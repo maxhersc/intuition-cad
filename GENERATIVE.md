@@ -1,6 +1,6 @@
 # Generative design: stress, optimize, topology — design note
 
-**Status, 2026-11-29: stage (a) folded into `ENGINEERING_MCP.md`; the rest set aside.**
+**Status, 2026-11-30: stage (a) BUILT as `simulate("stress")` (`ENGINEERING_MCP.md` step 6a, `kernel/athena_kernel/stress.py`); the rest set aside.**
 Written 2026-11-27 on `claude/busy-dirac-048aac` (commit `21f083a`) and copied here.
 The owner left the call to me. Stage (a), `stress`, is the plan's FEA query (its §5
 and §9). Stage (b), a server-side `optimize` loop, is dropped: under

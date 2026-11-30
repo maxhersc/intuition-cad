@@ -363,7 +363,7 @@ def _object(**props) -> dict:
 
 
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
-SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle")
+SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress")
 
 SIMULATE_HELP = (
     "Test a machine, from the exact solids and the joint records; reads and "
@@ -399,6 +399,20 @@ SIMULATE_HELP = (
     "- buckle: section, length_mm, E_gpa, source, yield_mpa, end (pinned, "
     "fixed_free, fixed_pinned, fixed_fixed), load_n - Euler's critical load and "
     "whether it holds\n"
+    "- stress: a real linear-static finite-element solve of ONE body (gmsh and ccx "
+    "on a copy of the solid; seconds for a small part). body, fixed (face selectors "
+    "held in place, e.g. faces(at=\"min x\"): a support or a bolt), loads ([{faces, "
+    "force_n: [fx, fy, fz]} (the total, spread over the faces) or {faces, "
+    "pressure_mpa} (positive pushes in)]) and/or gravity, E_gpa + E_source, poisson "
+    "+ poisson_source, yield_mpa + yield_source (or one `source` for all), mesh_mm "
+    "(default from the body's size, stated), converge (solves again at half the "
+    "size and says how far each answer moved), away_mm, probes ([{point}]: the "
+    "stress at the nearest node) - peak von Mises and where, max displacement, "
+    "safety factor, the reaction against the load, mesh size and count. A peak at a "
+    "fixed or loaded face's edge depends on the mesh and is NOT a yield "
+    "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact. "
+    "A force at a POINT, a moment, a `guess` source, a missing source or a solver "
+    "that is not here is answered NOT MEASURED with the reason, never a number\n"
     "No modulus, yield, mass or torque rating is stored anywhere: you supply "
     "them, with their source.")
 
@@ -1275,10 +1289,15 @@ def simulate_text(answer) -> str:
     if not isinstance(answer, dict):
         return json.dumps(answer, default=str)[:SIMULATE_CHARS]
     head = [str(answer.get("summary") or "")]
+    keep = ["summary", "assumptions"]
+    if "measured" in answer and answer.get("warnings"):
+        # a finite-element answer: what it cannot be trusted for goes in the head,
+        # where the front-clipping cannot take it
+        head.append("Warnings: " + "; ".join(answer["warnings"]))
+        keep.append("warnings")
     if answer.get("assumptions"):
         head.append("Assumptions: " + "; ".join(answer["assumptions"]))
-    detail = {k: v for k, v in answer.items()
-              if k not in ("summary", "assumptions")}
+    detail = {k: v for k, v in answer.items() if k not in keep}
     body = json.dumps(detail, default=str, separators=(",", ":"))
     text = "\n".join(h for h in head if h)
     room = SIMULATE_CHARS - len(text) - 20

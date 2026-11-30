@@ -665,8 +665,16 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     one), and on Fusion, which has no such operation.
     """
     fields = {"design": design} if design else {}
+    wait = MEASURE_TIMEOUT_SECONDS
+    if str(query).strip().lower() == "stress":
+        # a finite-element solve keeps its own time limit (`time_limit_s`, at most
+        # 100 s, default 45): the wait is that, and a margin, never less than the rest
+        try:
+            wait = max(wait, min(float(args.get("time_limit_s", 45.0)), 100.0) + 20.0)
+        except (TypeError, ValueError):
+            wait = max(wait, 65.0)
     reply = send_request_to_fusion("measure", query=query, args=args,
-                                   timeout=MEASURE_TIMEOUT_SECONDS, **fields)
+                                   timeout=wait, **fields)
     if reply.get("status") != "success":
         error = str(reply.get("error") or "the CAD kernel gave no answer")
         error = error.strip().splitlines()[-1] if error.strip() else error

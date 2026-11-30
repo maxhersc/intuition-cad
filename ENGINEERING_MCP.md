@@ -6,7 +6,8 @@ plugin). **Built: step 1 (measured), step 2 (the concurrent server, a kernel per
 design), step 3 (designs as files, `project`, `init`, `build`), step 4 (assemblies:
 `use(...)`, nested, staleness by content hash), step 5 (`interfaces.json` under a file
 lock, `interfaces`, `envelope`, `contract`, `integrate`), step 6 (the project-level `check`
-with a `scope`, requirements in `project.toml`, `bom`).** Everything else here is not
+with a `scope`, requirements in `project.toml`, `bom`), step 6a (`simulate("stress")`, a
+finite-element query validated against closed forms).** Everything else here is not
 built.
 It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which has landed.
 **Live check, 2026-11-29** (a real `claude -p` session, Sonnet 5.5, against the
@@ -334,9 +335,22 @@ real kernel.
    live Claude Code session using either; `accept` items of a design in ANOTHER server
    process (they live in the server that holds the design; only `project.toml`'s
    requirements are shared).
-6a. **`stress`** (`GENERATIVE.md` §5): validated against the cantilever, tube
-   and tension cases on a mesh-refinement series, each break listed there
-   made to fail.
+6a. **`stress`** (`GENERATIVE.md` §5). **BUILT 2026-11-30.** `simulate("stress")`: `gmsh`
+   and `ccx` as separate programs on a copy of one body; fixed faces and face loads by
+   selector, E, Poisson and yield each with a tagged source; peak von Mises and where,
+   displacement, safety factor, reaction against the load, warnings. A point load, a
+   moment, a guess or missing source, or a missing or failed solver is answered NOT
+   MEASURED with the reason, never refused. Validated on the real kernel against a
+   cantilever, a tube, a bar in tension, Lame's thick tube and gravity, on three-size mesh
+   series whose measured errors are the tolerances in `tests/test_kernel_stress.py`; each
+   break listed in `GENERATIVE.md` §5 (wrong fixed face, wrong load face, units off by 1000,
+   Poisson 0.5, E halved, load flipped, reaction omitted) makes that validation fail.
+   Acceptance kinds `fem_stress` and `fem_displacement`. **gmsh and ccx are GPL and are used
+   only as separate programs; whether a release ships them (with notices and source) or strips
+   them (and `stress` reads NOT MEASURED there) is still the owner's decision** (§10;
+   `gui/make-release.sh` and `RELEASE.md` are untouched). Not verified: a live Claude Code
+   session using it; shapes with curved faces beyond a tube; parts over about 100 000
+   elements (the cap); a release bundle (the tools were probed in the development kernel only).
 7. **Electrical v1**: the record, `power`, `harness`, the seated-on-a-body
    check.
 8. **The surface trimmed and described**: `begin`, `git`, `doc`, `note` off

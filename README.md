@@ -165,6 +165,13 @@ its `ATHENA.md`, notes, components and git are the ones used.
   material, mass and the source of each number (a library part names its library
   entry; a body with no material has its mass MISSING and the total reads
   INCOMPLETE), in `build/bom.md` and `build/bom.csv`.
+- **A real stress check.** `simulate` with `stress` solves one body by finite elements
+  (`gmsh` and `ccx`, run as separate programs on a copy, so the design is untouched):
+  fixed faces and face loads by selector, the modulus, Poisson's ratio and yield stress
+  each with a source. It answers the peak von Mises stress and where, the displacement,
+  the safety factor and whether the reaction equals the load, and says that a peak at a
+  support's edge is the mesh, not a prediction (judge the stress away from it). A force at
+  a point, a guessed number or a missing solver reads NOT MEASURED with the reason.
 - The server answers calls **concurrently**: calls on different designs run at
   once, each in a CAD kernel process of its own (`AI_CAD_KERNEL_POOL`, default
   5); calls on one design run in order. Tools

@@ -1476,5 +1476,26 @@ def held(pose=None, move_mm=1.5, bonded=None, snap=None):
     return _held.held(pose=pose, move_mm=move_mm, bonded=bonded, snap=snap)
 
 
+def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, poisson=None,
+           poisson_source=None, yield_mpa=None, yield_source=None, source=None,
+           density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
+           away_mm=None, probes=None, time_limit_s=45.0):
+    """A linear-static finite-element analysis of one body (`stress.py`, GENERATIVE.md
+    section 5): `gmsh` and `ccx` as separate programs on a copy of the solid. `fixed`:
+    face selectors held in all three translations; `loads`: [{faces, force_n: [fx, fy,
+    fz]} (the total, spread over the faces) or {faces, pressure_mpa} (positive pushes
+    in)], and/or `gravity`. `E_gpa`, `poisson`, `yield_mpa` each with a tagged source
+    (`E_source`, ...; or one `source` for all): none is looked up. A point load, a
+    guess, a missing source, a solver that is not here or that fails are answered
+    NOT MEASURED with the reason, never refused."""
+    from . import stress as _stress
+    return _stress.stress(
+        body, fixed, loads=loads, gravity=gravity, E_gpa=E_gpa, E_source=E_source,
+        poisson=poisson, poisson_source=poisson_source, yield_mpa=yield_mpa,
+        yield_source=yield_source, source=source, density_g_cm3=density_g_cm3,
+        density_source=density_source, mesh_mm=mesh_mm, converge=converge, away_mm=away_mm,
+        probes=probes, time_limit_s=time_limit_s)
+
+
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
-           "sweep": sweep, "beam": beam, "buckle": buckle, "held": held}
+           "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress}

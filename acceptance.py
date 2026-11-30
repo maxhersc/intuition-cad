@@ -142,6 +142,22 @@ KINDS: dict[str, str] = {
                  "yield_mpa, source, load_n, then min_buckling_factor. E and "
                  "yield are YOURS, from a datasheet or the person: none is "
                  "looked up.",
+    "fem_stress": "the von Mises stress of one body under stated loads, from a real "
+                  "finite-element solve (`simulate stress`), measured. Fields: body, "
+                  "fixed (face selectors), loads ([{faces, force_n} | {faces, "
+                  "pressure_mpa}]) and/or gravity, E_gpa + E_source, poisson + "
+                  "poisson_source, yield_mpa + yield_source (or one `source`), mesh_mm, "
+                  "converge, then max_stress_mpa with limit_source (datasheet | brief | "
+                  "measured | calculated | guess: where the LIMIT came from) and/or "
+                  "min_safety_factor (needs yield_mpa), and region (away, the default: "
+                  "the peak one depth of the body away from every fixed or loaded face; "
+                  "or peak). A peak at a constraint edge is mesh-dependent and reads NOT "
+                  "MEASURED; so does a guess, a missing source, a point load or a solver "
+                  "that is not here.",
+    "fem_displacement": "the largest displacement of one body under stated loads, from "
+                        "the same finite-element solve. Fields: as `fem_stress`, then "
+                        "max_displacement_mm with limit_source. NOT MEASURED on a guess, "
+                        "a missing source, a point load or no solver.",
     "held": "the parts hold together, measured: each body slid 1.5 mm along "
             "each axis inside its part, and each joint's moving side against "
             "the rest, must meet something; and with the fasteners out it "
@@ -156,13 +172,18 @@ KINDS: dict[str, str] = {
 
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
-        "balance", "joint_torque", "structure", "held")
+        "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement")
 
 #: The kinds the machine tests answer, and for each the arguments an item may
 #: carry (the query's own) and the limits it is checked against. An argument or
 #: limit not listed here makes the item NOT MEASURED, naming it (`merge`): a
 #: typo that silently dropped a pose would test a different machine from the
 #: one the agent meant.
+#: What a finite-element item carries to `simulate stress`, the query's own arguments.
+FEM_ARGS = ("body", "fixed", "loads", "gravity", "E_gpa", "E_source", "poisson",
+            "poisson_source", "yield_mpa", "yield_source", "source", "density_g_cm3",
+            "density_source", "mesh_mm", "converge", "away_mm", "time_limit_s")
+
 MACHINE_ARGS = {
     "motion": ("joints", "steps", "mode", "at", "ignore", "max_overlap_mm3",
                "min_gap_mm", "time_limit_s"),
@@ -175,6 +196,8 @@ MACHINE_ARGS = {
                   "load_n_per_mm", "yield_mpa", "self_weight", "material",
                   "density_g_cm3", "end", "k"),
     "held": ("bonded", "snap", "move_mm"),
+    "fem_stress": FEM_ARGS,
+    "fem_displacement": FEM_ARGS,
 }
 MACHINE_LIMITS = {
     "motion": (), "reach": ("min_mm", "max_mm"), "mass": ("min_g", "max_g"),
@@ -183,6 +206,8 @@ MACHINE_LIMITS = {
     "structure": ("max_deflection_mm", "max_stress_mpa", "min_safety_factor",
                   "min_buckling_factor"),
     "held": (),
+    "fem_stress": ("max_stress_mpa", "min_safety_factor", "limit_source", "region"),
+    "fem_displacement": ("max_displacement_mm", "limit_source"),
 }
 MACHINE = tuple(MACHINE_ARGS)
 
@@ -364,7 +389,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
     item["sim"] = sim
     limits = {k: raw[k] for k in MACHINE_LIMITS[kind] if raw.get(k) is not None}
     for key, value in limits.items():
-        if key != "limit_source" and _num(value) is None:
+        if key not in ("limit_source", "region") and _num(value) is None:
             problems.append(f"{label}: `{key}` must be a number")
     lo = hi = None
     if kind in ("motion", "held"):
@@ -396,6 +421,36 @@ def _machine_item(kind, raw, item, label) -> list[str]:
                             f"0.15 N*m\", \"datasheet: ...\", or \"guess\")")
         else:
             item["limit_source"] = " ".join(str(limits["limit_source"]).split())
+    elif kind in ("fem_stress", "fem_displacement"):
+        for key in ("body", "fixed"):
+            if key not in sim:
+                problems.append(f"{label}: a finite-element item needs `{key}`"
+                                + (" (the body to solve)" if key == "body"
+                                   else " (face selectors held in place)"))
+        if "loads" not in sim and not sim.get("gravity"):
+            problems.append(f"{label}: give `loads` (forces or pressures on faces) or "
+                            f"`gravity: true`")
+        wanted = (("max_stress_mpa", "min_safety_factor") if kind == "fem_stress"
+                  else ("max_displacement_mm",))
+        if not any(k in limits for k in wanted):
+            problems.append(f"{label}: give a limit: {', '.join(wanted)}")
+        for key in ("max_stress_mpa", "max_displacement_mm"):
+            if key in limits and (_num(limits[key]) or 0) <= 0:
+                problems.append(f"{label}: `{key}` must be above 0")
+        if "max_stress_mpa" in limits or "max_displacement_mm" in limits:
+            tag = str(limits.get("limit_source") or "").split(":", 1)[0].strip().lower()
+            if tag not in SOURCE_TAGS:
+                problems.append(f"{label}: needs `limit_source`: where the limit came from, "
+                                f"starting with one of {', '.join(SOURCE_TAGS)}")
+            else:
+                item["limit_source"] = " ".join(str(limits["limit_source"]).split())
+        if "min_safety_factor" in limits and "yield_mpa" not in sim:
+            problems.append(f"{label}: a safety factor needs `yield_mpa` (with its source)")
+        region = str(limits.get("region") or "away").strip().lower()
+        if region not in ("away", "peak"):
+            problems.append(f"{label}: `region` is `away` (the default) or `peak`")
+        item["region"] = region if kind == "fem_stress" else None
+        hi = _num(limits.get("max_stress_mpa", limits.get("max_displacement_mm")))
     elif kind == "structure":
         beam = "case" in sim
         wanted = (("max_deflection_mm", "max_stress_mpa", "min_safety_factor")
@@ -415,7 +470,8 @@ def _machine_item(kind, raw, item, label) -> list[str]:
                 problems.append(f"{label}: needs `{key}`")
         if not beam and "load_n" not in sim:
             problems.append(f"{label}: a buckling factor needs the `load_n`")
-    item["limits"] = {k: _num(v) for k, v in limits.items() if k != "limit_source"}
+    item["limits"] = {k: _num(v) for k, v in limits.items()
+                      if k not in ("limit_source", "region")}
     item.update(lo=lo, hi=hi)
     return problems
 
@@ -563,6 +619,14 @@ def _describe_machine(item: dict, span: str) -> str:
                 "comes apart with the fasteners out"
                 + (f", {len(sim['bonded'])} bond(s) stated" if sim.get("bonded") else "")
                 + (f", {len(sim['snap'])} snap(s) stated" if sim.get("snap") else ""))
+    if kind in ("fem_stress", "fem_displacement"):
+        what = ("von Mises stress" + (" away from the supports" if item.get("region") != "peak"
+                                      else " (peak)")) if kind == "fem_stress" \
+            else "largest displacement"
+        bits = [f"{k.replace('_', ' ')} {'<=' if k.startswith('max') else '>='} {v:g}"
+                for k, v in limits.items()]
+        return (f"{what} of {sim.get('body')} under its loads: " + ", ".join(bits)
+                + (f" [limit: {item['limit_source']}]" if item.get("limit_source") else ""))
     if kind == "joint_torque":
         return (f"{sim.get('joint')} holds at most {item['hi']:g}{at} "
                 f"[limit: {item.get('limit_source', '?')}]")
@@ -807,11 +871,76 @@ def _machine_result(item, state, measure) -> Result:
             if row.get("guessed") or item["limit_source"].lower().startswith("guess"):
                 return out(UNMEASURED, text + "; a GUESS is in it")
             return out(PASS if row["load_abs"] <= hi + 1e-9 else FAIL, text)
+        if kind in ("fem_stress", "fem_displacement"):
+            return _fem_result(item, sim, limits, measure, out)
         return _structure_result(item, sim, limits, measure, out)
     except Unavailable as exc:
         return out(UNMEASURED, str(exc) or "cannot be measured here")
     except Exception as exc:    # noqa: BLE001 — the kernel's refusal is the result
         return out(FAIL, f"could not be measured: {exc}")
+
+
+def _fem_result(item, sim, limits, measure, out) -> Result:
+    """A finite-element item. PASS and FAIL need a solve that was MADE and that
+    reads one place: a setup the solver could not take, a guess, a missing source,
+    a solver that is not here, a peak at a constraint edge (mesh-dependent, not a
+    yield prediction), a reaction that does not equal the load, or a mesh that was
+    asked to converge and did not, is NOT MEASURED with the reason."""
+    kind = item["kind"]
+    got = measure("stress", **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "the finite-element solve was not made"))
+    if str(item.get("limit_source", "")).lower().startswith("guess"):
+        return out(UNMEASURED, "the limit's source is a GUESS, so nothing is proved either way")
+    unbalanced = [w for w in got.get("warnings") or [] if w.startswith("the reaction does not")]
+    if unbalanced:
+        return out(UNMEASURED, unbalanced[0])
+    conv = got.get("convergence") or {}
+    sizing = f"mesh {got['mesh']['size_mm']:g} mm" + ("" if sim.get("converge") else
+                                                       ", not checked for convergence")
+    if kind == "fem_displacement":
+        value = got["max_displacement_mm"]
+        text = (f"largest displacement {value:.4g} mm against a limit of "
+                f"{limits['max_displacement_mm']:g} mm [{item.get('limit_source')}] ({sizing})")
+        if sim.get("converge") and conv.get("ran") and not conv.get("displacement_converged"):
+            return out(UNMEASURED, text + f"; NOT CONVERGED: it moved "
+                       f"{100 * conv['max_displacement_change']:+.1f}% on halving the mesh")
+        return out(PASS if value <= limits["max_displacement_mm"] else FAIL, text)
+    region = item.get("region") or "away"
+    if region == "away":
+        away = got.get("peak_away_from_constraints")
+        if away is None:
+            return out(UNMEASURED, "no node lies far enough from the fixed and loaded faces to "
+                                   "read a stress there (give `away_mm`, or ask for region "
+                                   "`peak`)")
+        value, where = away["von_mises_mpa"], f"away from the supports (>= {away['min_distance_mm']:g} mm)"
+        converged = conv.get("peak_away_converged")
+    else:
+        value, where = got["max_von_mises_mpa"], "at the peak"
+        converged = conv.get("peak_converged")
+        if got.get("peak_at_constraint"):
+            return out(UNMEASURED, f"the peak von Mises stress {value:.1f} MPa sits at a fixed or "
+                                   f"loaded face's edge: it depends on the mesh and is not a "
+                                   f"yield prediction. Use region `away`")
+    parts, bad = [], False
+    if "max_stress_mpa" in limits:
+        parts.append(f"von Mises {value:.2f} MPa {where} against a limit of "
+                     f"{limits['max_stress_mpa']:g} MPa [{item.get('limit_source')}]")
+        bad = bad or value > limits["max_stress_mpa"]
+    if "min_safety_factor" in limits:
+        yld = (got.get("inputs") or {}).get("yield_mpa")
+        if yld is None:
+            return out(UNMEASURED, "no safety factor: `yield_mpa` was not given with a source")
+        if got.get("guessed"):
+            return out(UNMEASURED, "the yield stress is a GUESS, so there is no safety factor")
+        factor = yld["value"] / value if value > 0 else float("inf")
+        parts.append(f"safety factor {factor:.3g} {where} against {limits['min_safety_factor']:g} "
+                     f"[yield: {yld['source']}]")
+        bad = bad or factor < limits["min_safety_factor"]
+    text = "; ".join(parts) + f" ({sizing})"
+    if sim.get("converge") and conv.get("ran") and converged is False:
+        return out(UNMEASURED, text + "; NOT CONVERGED on halving the mesh")
+    return out(FAIL if bad else PASS, text)
 
 
 def _structure_result(item, sim, limits, measure, out) -> Result:

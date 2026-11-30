@@ -56,9 +56,9 @@ def result(it, kernel, state=None):
 # ═════════════════════════════════════════════════════════════════════════════
 section("Declaring: the same fields as the query, and nothing else")
 
-check("the six kinds, and `held`, are listed with their fields for the agent",
-      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 7
-      and "held" in A.MACHINE)
+check("the six kinds, `held` and the two finite-element kinds are listed with their fields for the agent",
+      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 9
+      and "held" in A.MACHINE and {"fem_stress", "fem_displacement"} <= set(A.MACHINE))
 m = item(id="swing", says="the arm swings 0-90 with no collision", kind="motion",
          joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=30,
          ignore=[["A", "B", "a shaft in its bearing"]])
