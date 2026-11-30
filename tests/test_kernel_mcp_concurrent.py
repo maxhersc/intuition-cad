@@ -147,8 +147,8 @@ try:
           [t["name"] for t in tools if "readOnlyHint" not in t.get("annotations", {})])
     ro = {t["name"] for t in tools if t["annotations"]["readOnlyHint"]}
     check("the reads are marked read-only",
-          {"state", "measure", "simulate", "render", "check", "part", "catalog",
-           "recipe", "search", "fetch", "facts"} <= ro, sorted(ro))
+          {"state", "measure", "simulate", "render", "part", "catalog",
+           "recipe", "search", "fetch", "facts", "bom"} <= ro and "check" not in ro, sorted(ro))
     check("the builders are not", not ({"program", "program_edit", "rewind", "undo",
                                          "accept", "done", "photo"} & ro))
 
@@ -215,7 +215,9 @@ try:
              ("measure", {"query": "distance", "args": {"a": "Block", "b": [100, 0, 0]}}),
              ("simulate", {"query": "mass", "args": {}}), ("render", {}), ("check", {})]
     for tool, args in calls:
-        assert tool in ro, tool
+        # `check` is not read-only over MCP (with a `scope` it builds and writes a
+        # table), but with none it still leaves the design as it found it
+        assert tool in ro or tool == "check", tool
         bad, text = c.call(tool, session="ro", **args)
         check(f"{tool} answers", not bad, text[:160])
         check("  ...and leaves the state and recipe as they were", fingerprint() == before)

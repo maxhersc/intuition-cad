@@ -153,6 +153,18 @@ its `ATHENA.md`, notes, components and git are the ones used.
   other), `envelope` gives a part the box it may occupy, and `integrate` measures
   a built assembly against all of it: every pair of parts, each envelope, each
   interface. What it cannot measure it says so, it never guesses a pass.
+- **The whole project checked, and a bill of materials.** `project.toml` may hold
+  requirements (`[[requirement]]` tables: an id, a sentence, the `design` it is
+  measured on and the fields of an `accept` item, e.g. `kind = "mass"`,
+  `max_g = 400`). `check` with `scope` = `project`, `assembly:assemblies/arm.py` or a
+  design path builds what is stale first (and says so), measures the requirements
+  and each design's own `accept` items, writes one table to `build/check.md` and
+  answers with the counts and every item that is not a pass, with its number. It
+  never refuses; a measurement that could not be made is NOT MEASURED, never a
+  pass. `bom` lists a built assembly's bodies, identical ones grouped, with
+  material, mass and the source of each number (a library part names its library
+  entry; a body with no material has its mass MISSING and the total reads
+  INCOMPLETE), in `build/bom.md` and `build/bom.csv`.
 - The server answers calls **concurrently**: calls on different designs run at
   once, each in a CAD kernel process of its own (`AI_CAD_KERNEL_POOL`, default
   5); calls on one design run in order. Tools
@@ -168,10 +180,10 @@ its `ATHENA.md`, notes, components and git are the ones used.
   scorer, the run ledger, run logs and the test suite.
 - Pushing with `git` needs `person_confirmed: true`, so the client asks you.
 
-What it is growing into, a whole-project engineering environment (electrical,
-a bill of materials), is planned in `ENGINEERING_MCP.md`; designs as files,
-assemblies, interfaces and `integrate`, the concurrent server and a kernel per
-design are built.
+What it is growing into, a whole-project engineering environment (electrical),
+is planned in `ENGINEERING_MCP.md`; designs as files, assemblies, interfaces and
+`integrate`, the project-level `check` and `bom`, the concurrent server and a kernel
+per design are built.
 
 ---
 

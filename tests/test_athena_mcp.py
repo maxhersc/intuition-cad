@@ -42,9 +42,9 @@ check("every one-agent tool is offered but ask_user, look (it is `render`), the 
       "start_chat and Claude Code's own git, doc and note",
       set(agent) - set(offered) == GONE, set(agent) - set(offered))
 check("the only additions are the project tools `project`, `init`, `build`, the contract's "
-      "`contract`, `interfaces`, `envelope`, `integrate`, and `render`; `begin` (the run ceremony) is gone",
+      "`contract`, `interfaces`, `envelope`, `integrate`, `bom`, and `render`; `begin` (the run ceremony) is gone",
       set(offered) - set(agent) == {"project", "init", "build", "contract", "interfaces", "envelope",
-                                    "integrate", "render"}
+                                    "integrate", "bom", "render"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -55,9 +55,18 @@ def _without_design(schema):
     return schema
 
 
-check("a tool's schema is the one agent's, verbatim, bar the optional `design`",
-      all(_without_design(offered[n]["inputSchema"]) == agent[n]["input_schema"]
-          for n in offered if n in agent))
+def _without_scope(schema):
+    schema = _without_design(schema)
+    schema["properties"].pop("scope", None)      # `check`'s project-level scope, MCP only
+    return schema
+
+
+check("a tool's schema is the one agent's, verbatim, bar the optional `design` (and `check`'s `scope`)",
+      all(_without_scope(offered[n]["inputSchema"]) == agent[n]["input_schema"]
+          for n in offered if n in agent)
+      and "scope" in offered["check"]["inputSchema"]["properties"]
+      and "scope" not in agent["check"]["input_schema"]["properties"]
+      and "required" not in offered["check"]["inputSchema"])
 check("a description is the one agent's unless the MCP server states it for a project: "
       "then it is stated whole, or prefixed",
       all(offered[n]["description"] == agent[n]["description"]
@@ -74,7 +83,8 @@ check("the project-level tools (project, init, part, catalog, search, contract, 
 check("`session` is no longer in any schema (it is still accepted, below)",
       not any("session" in t["inputSchema"]["properties"] for t in offered.values()))
 stated = (set(athena_mcp.MCP_DESCRIPTIONS) | set(athena_mcp.MCP_PREFIX)
-          | {"build", "project", "init", "render", "contract", "interfaces", "envelope", "integrate"})
+          | {"build", "project", "init", "render", "contract", "interfaces", "envelope", "integrate",
+             "bom"})
 check("every tool the server describes for a project says what it acts on (a design, the "
       "project, the library or a file) and stands alone",
       all(any(w in offered[n]["description"].lower() for w in ("design", "project", "library", "file"))
@@ -124,7 +134,7 @@ check("build takes no required argument: `design` names the file",
 listed = rpc("tools/list")["result"]["tools"]
 check("tools/list serves the project tools first, then the one agent's tools in its order, then render",
       [t["name"] for t in listed] == ["project", "init", "build", "contract", "interfaces", "envelope",
-                                      "integrate"] + [n for n in agent if n not in GONE]
+                                      "integrate", "bom"] + [n for n in agent if n not in GONE]
       + ["render"], [t["name"] for t in listed][:8])
 
 section("Every tool says whether it only reads (annotations)")
@@ -140,9 +150,14 @@ check("every non-action tool has its OWN entry in the table (a new tool must be 
 by_name = {t["name"]: t["annotations"] for t in program_tools + everything}
 by_name["begin"] = athena_mcp.annotations_for("begin")     # only a research arm lists it
 check("the reads are read-only",
-      all(by_name[n]["readOnlyHint"] for n in ("state", "measure", "simulate", "render", "check", "project",
+      all(by_name[n]["readOnlyHint"] for n in ("state", "measure", "simulate", "render", "project",
                                                  "part", "catalog", "recipe", "search", "fetch", "facts",
-                                                 "contract", "integrate")))
+                                                 "contract", "integrate", "bom")))
+check("`check` is NOT read-only (with a scope it builds stale designs and writes build/check.md) "
+      "but only adds: it never changes a design file, so it is not destructive; `bom` writes only its "
+      "own report, as `integrate` does",
+      by_name["check"]["readOnlyHint"] is False and by_name["check"]["destructiveHint"] is False
+      and by_name["bom"]["readOnlyHint"] is True)
 check("everything that changes the design, the project or the run is not",
       not any(by_name[n]["readOnlyHint"] for n in
               ("program", "program_edit", "rewind", "undo", "accept", "done", "photo",

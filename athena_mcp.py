@@ -54,6 +54,13 @@ DEPRECATED alias, still accepted on every call (not in any schema): a name for a
 SCRATCH design with no file. A call that names neither is the default scratch
 design. `project` reads the folder and the build records under `build/`.
 
+THE WHOLE PROJECT (ENGINEERING_MCP.md step 6; `project_check.py`, `bom.py`). `check` takes
+a `scope` (`project`, `assembly:<path>` or a design path): it builds stale designs first
+and says so, measures `project.toml`'s `[[requirement]]` tables and each design's own
+`accept` items, writes ONE table to `build/check.md` and refuses nothing. It is therefore
+not read-only. `bom {assembly}` writes `build/bom.md` and `build/bom.csv` (read-only, as
+`integrate` is).
+
 SEVERAL AGENTS AT ONCE (`SWARM.md`). Two ways, and they combine:
   * one server per agent, each with its own `--workspace` (its own kernel
     settings, run logs, ledger and renders; `workspace.py`): the way for a
@@ -168,9 +175,12 @@ import athena_research  # noqa: E402
 import research_arms  # noqa: E402
 import acceptance  # noqa: E402
 import assembly_files  # noqa: E402
+import bom as bom_lines  # noqa: E402
 import components  # noqa: E402
 import integrate_checks  # noqa: E402
 import program_recipe  # noqa: E402
+import parts_library  # noqa: E402
+import project_check  # noqa: E402
 import project_contract  # noqa: E402
 import project_files  # noqa: E402
 import project_rules  # noqa: E402
@@ -344,6 +354,25 @@ INTEGRATE = {
                                    "not measured exactly (default 25)."}}},
 }
 
+BOM = {
+    "name": "bom",
+    "description": (
+        "The bill of materials of a BUILT assembly (reads and changes nothing but its "
+        "report, as `integrate` does): every body, identical ones grouped and counted "
+        "(one design placed three times is one line, count 3), with material, volume, "
+        "mass and where each number came from. A library part (screw, nut, servo) names "
+        "its library id and revision and, for a mass, the density the entry states with "
+        "the page it was read from; a body whose material is only in the kernel's density "
+        "table is marked as having no cited datasheet; a body with no material has its "
+        "mass MISSING, named, and the total reads INCOMPLETE (a lower bound), never 0. "
+        "Electrical components are not in it yet. The answer is the totals and the gaps; "
+        "the whole table is written to `build/bom.md` and `build/bom.csv`. `assembly` is "
+        "the design, e.g. `assemblies/arm.py` (a part works too)."),
+    "inputSchema": {"type": "object", "properties": {
+        "assembly": {"type": "string",
+                     "description": "The assembly: `assemblies/arm.py` or `arm`."}}},
+}
+
 #: What a client reads for each tool that stands in front of a PROJECT, not a
 #: single part (every description must stand alone: Claude Code cuts a server's
 #: instructions at about 2,000 characters, a tool's description arrives whole).
@@ -367,6 +396,25 @@ MCP_DESCRIPTIONS = {
                "Reads only."),
     "undo": ("Put one design back as its previous program built it (one step per "
              "call). For a design that is a file the file is written back too."),
+    "check": ("Measure designs against what they must meet, item by item, with numbers. "
+              "WITHOUT `scope`: one design's own acceptance items (declared with `accept`), "
+              "answered here; an item measured before on this same design is reused. WITH "
+              "`scope`, the whole picture: `project` (every design), `assembly:assemblies/"
+              "arm.py` (that assembly and every design it places) or a design path such as "
+              "`parts/base.py`. It re-measures the project's REQUIREMENTS from `project.toml` "
+              "(each a `[[requirement]]` table: `id`, `says`, `design` (the part or assembly it "
+              "is measured on) and the fields of an `accept` item of that kind, e.g. `kind = "
+              "\"mass\"`, `max_g = 400`; kinds: mass, reach, motion, balance, joint_torque, "
+              "structure, size, volume, gap (`clearance`), wall, held ...) plus each design's "
+              "own `accept` items. A design whose file changed, or that this server has not "
+              "built, is BUILT FIRST and the answer says so. It writes ONE table to "
+              "`build/check.md` and answers with the counts (passed, failed, NOT MEASURED, "
+              "given up) and every item that is not a pass, with its number and why. It never "
+              "refuses on a result: you decide what is good enough. A measurement that could "
+              "not be made (a design that did not build, a cut-short sweep, an incomplete or "
+              "guessed mass, a refused question) is NOT MEASURED, never a pass. Not read-only: "
+              "it may build, and it writes the table; it never changes a design file or "
+              "`project.toml`."),
     "catalog": ("The kernel's ready-made operations, callable INSIDE a design "
                 "program as `ops.<id>(slot=value, ...)`, acting on bodies by name: "
                 "involute spur gears that mesh (`spur_gear` with `mesh_with`), gear "
@@ -385,9 +433,6 @@ MCP_PREFIX = {
                  "nothing). "),
     "accept": ("State a design's requirements as checkable items the harness "
                "measures; call it before building and to add one. "),
-    "check": ("Measure one design against its acceptance items, item by item, with "
-              "numbers (reads and changes nothing; an item measured before on this "
-              "same design is reused). "),
     "done": ("Finish a design's run: this REPORTS and ends the run, it never "
              "refuses. The answer lists every failing, unmeasured and given-up "
              "item with its number; a failing item records the run as not done. "
@@ -487,6 +532,13 @@ DESIGN = {"type": "string",
                           "this server. Several agents sharing a server each "
                           "name their own.")}
 
+#: `check`'s extra argument over MCP: what to measure (the one agent's own
+#: `check`, which the app keeps, takes none).
+CHECK_SCOPE = {"type": "string",
+               "description": ("What to check: `project`, `assembly:<path>` (that assembly and "
+                               "every design it places) or a design path (`parts/base.py`). "
+                               "Leave it out for one design's own acceptance items (`design`).")}
+
 #: The older way to name your own work, before a design was a file: a name that
 #: is a scratch design and a run of its own. STILL ACCEPTED on every call (the
 #: benchmark runners, `SWARM.md` and the tests use it) but no longer offered in
@@ -520,7 +572,15 @@ STATELESS = ("part", "catalog", "search", "project", "init",
 #:   simulate      yes        a pose is computed, never applied; results kept
 #:                            only in the kernel's own cache
 #:   render        yes        draws a picture file, changes nothing of the part
-#:   check         yes        measures and reports; keeps its results for reuse
+#:   check         no, adds   with `scope` it BUILDS stale designs (the kernel's part is
+#:                            brought in line with the file; no file is touched) and
+#:                            writes build/check.md and each design's check record.
+#:                            Unlike `integrate`, which only reads a part somebody
+#:                            else built, a check that may build changes what the
+#:                            kernel holds, so it is not read-only (the cost: Claude
+#:                            Code runs its own parallel `check` calls one at a time)
+#:   bom           yes        measures a built assembly; writes only build/bom.md and
+#:                            build/bom.csv, as `integrate` writes its report
 #:   part          yes        library lookup
 #:   catalog       yes        text
 #:   recipe        yes        returns the program
@@ -554,7 +614,8 @@ ANNOTATIONS = {
     "measure": {"readOnlyHint": True},
     "simulate": {"readOnlyHint": True},
     "render": {"readOnlyHint": True},
-    "check": {"readOnlyHint": True},
+    "check": {"readOnlyHint": False, "destructiveHint": False},
+    "bom": {"readOnlyHint": True},
     "part": {"readOnlyHint": True},
     "catalog": {"readOnlyHint": True},
     "recipe": {"readOnlyHint": True},
@@ -627,14 +688,17 @@ def mcp_tools(dev: bool = False) -> list[dict]:
     # first call and is recorded per change. A research arm is measured as it
     # was, with `begin` and without the project tools.
     tools = [BEGIN] if arm else [PROJECT, INIT, BUILD, CONTRACT, INTERFACES, ENVELOPE,
-                                 INTEGRATE]
+                                 INTEGRATE, BOM]
     # A research arm filters the product list as it stood when the research
     # ran (the typed catalog and `script`); the product builds with `program`.
     for tool in one_agent.tools("actions" if arm else None):
         if tool["name"] in LEFT_OUT:
             continue
+        schema = tool["input_schema"]
+        if tool["name"] == "check" and not arm:
+            schema = {**schema, "properties": {**schema.get("properties", {}), "scope": CHECK_SCOPE}}
         tools.append({"name": tool["name"], "description": tool["description"],
-                      "inputSchema": tool["input_schema"]})
+                      "inputSchema": schema})
     tools.append(RENDER)
     if arm:
         # A research arm (CAD_RESEARCH.md): the harness tools plus the arm's
@@ -919,14 +983,23 @@ class AthenaServer(StdioServer):
         need no design, do not (see CONCURRENCY above)."""
         if name in STATELESS and not research_arms.current():
             return None
+        if self._scoped_check(name, arguments):
+            # it walks several designs, taking each one's lock in turn
+            return None
         slot_name, _, error = self._named(dict(arguments or {}))
         return ("design", MAIN if error else slot_name)
+
+    @staticmethod
+    def _scoped_check(name: str, arguments) -> bool:
+        """`check` with a `scope`: the project-level check (`_check_scope`)."""
+        return (name == "check" and not research_arms.current()
+                and (arguments or {}).get("scope") not in (None, ""))
 
     def cancelled_call(self, name: str, arguments: dict, started: bool) -> None:
         """A cancelled call that had begun may have left a change in the kernel
         that this server never saw finish: say so with the next answer."""
-        if not started or annotations_for(name).get("readOnlyHint"):
-            return
+        if not started or annotations_for(name).get("readOnlyHint") or name == "check":
+            return                       # a check changes no design (a build it ran is a file's)
         slot_name, _, error = self._named(dict(arguments or {}))
         slot = self.slots.get(MAIN if error else slot_name)
         if slot is not None:
@@ -960,6 +1033,8 @@ class AthenaServer(StdioServer):
         arm = research_arms.current()
         if name in STATELESS and not arm:
             return self._stateless(name, arguments)
+        if self._scoped_check(name, arguments):
+            return self._check_scope(arguments)
         slot = self._select(slot_name, ref)
         poll, note = self._poll_for(name)
         self._here.used = []
@@ -1014,6 +1089,8 @@ class AthenaServer(StdioServer):
             return self._render()
         if name == "integrate":
             return self._integrate(slot, arguments)
+        if name == "bom":
+            return self._bom(slot)
         if name == "begin":
             return self._begin(arguments)
         if name == "brief":
@@ -1260,19 +1337,27 @@ class AthenaServer(StdioServer):
 
     def _record_check(self, slot: _Slot, state, tool: str) -> None:
         """Leave the last check's failures under `build/` (for `project`)."""
-        file = slot.file
         try:
             results = (state.settled if tool == "done" and state.finished
                        else state.results(deep=True))
         except Exception:   # noqa: BLE001 — a record is never worth the answer
             return
+        self._write_check_record(slot, tool, results)
+
+    @staticmethod
+    def _write_check_record(slot: _Slot, tool: str, results) -> None:
+        file = slot.file
         record = {"at": project_files.now_text(), "tool": tool,
                   "sha256": (file.built or {}).get("sha256", ""),
                   "items": len(results),
                   "failing": [{"id": r.id, "says": r.says, "measured": r.measured}
                               for r in results if r.status == acceptance.FAIL],
                   "unmeasured": [r.id for r in results if r.status == acceptance.UNMEASURED],
-                  "given_up": [r.id for r in results if r.status == acceptance.GIVEN_UP]}
+                  "given_up": [r.id for r in results if r.status == acceptance.GIVEN_UP],
+                  # why each was given up, so a later check of this same file still
+                  # reports it as given up (never as a pass)
+                  "given_up_why": {r.id: r.why for r in results
+                                   if r.status == acceptance.GIVEN_UP}}
         file.last_check = record
         project_files.write_check(file.ref, record)
 
@@ -1457,6 +1542,255 @@ class AthenaServer(StdioServer):
             head.append("... more in the table.")
         head.append(where)
         return [text_block("\n".join(head))], False
+
+    # ── the project-level check ─────────────────────────────────────────────
+
+    def _stale_reason(self, slot: _Slot) -> str:
+        """Why *slot*'s design needs building, in a phrase; '' when it looks fresh."""
+        file = slot.file
+        if file.built is None:
+            return "this server held no build of it"
+        text, _ = file.text()
+        if text is None:
+            return "its file is gone"
+        if project_files.sha(text) != file.built.get("sha256"):
+            return "its file changed since the last build"
+        root = project_files.project_root(self._project_folder())
+        reasons = assembly_files.stale_reasons(root, file.ref, file.built) if root else []
+        return "; ".join(reasons)
+
+    def _check_scope(self, arguments: dict):
+        """`check` with a `scope` (`project`, `assembly:<path>` or a design path):
+        the project's requirements from `project.toml` plus each design's own
+        acceptance items, measured on the designs in scope, building what is stale
+        first. Writes `build/check.md`; refuses nothing on a result."""
+        root = project_files.project_root(self._project_folder())
+        if root is None:
+            return [text_block("This server has no project folder, so there are no "
+                               "requirements to check. Start it in the project's folder "
+                               "(Claude Code does).")], True
+        kind, target = project_check.parse_scope(arguments.get("scope"))
+        if not kind:
+            return [text_block(f"{target}. `scope` is `project`, `assembly:assemblies/arm.py` "
+                               f"or a design path such as `parts/base.py`.")], True
+        loaded = project_check.load_requirements(root)
+        notes = list(loaded.notes)
+        rows: list[project_check.Row] = []
+        if kind == "project":
+            refs = list(project_files.parts_listing(root))
+            label = "project"
+        else:
+            try:
+                ref = project_files.resolve(root, target)
+            except project_files.DesignError as exc:
+                return [text_block(str(exc))], True
+            if not ref.exists:
+                return [text_block(f"{ref.rel} does not exist, so there is nothing to check. "
+                                   f"`project` lists the designs.")], True
+            refs, label = [ref], ref.rel
+            if kind == "assembly":
+                label = f"assembly {ref.rel}"
+                graph = assembly_files.graph(root, ref)
+                if graph.cycle:
+                    notes.append(f"{ref.rel} places itself, through "
+                                 f"{assembly_files.cycle_text(graph.cycle)}: only it was checked")
+                else:
+                    refs = []
+                    for rel in graph.order():
+                        try:
+                            refs.append(project_files.resolve(root, rel))
+                        except project_files.DesignError:
+                            continue
+        # which requirement is measured on which design
+        by_rel: dict[str, list] = {}
+        known = {r.rel for r in refs}
+        outside = 0
+        for req in loaded.requirements:
+            try:
+                rref = project_files.resolve(root, req.design) if req.design else None
+            except project_files.DesignError as exc:
+                rref, why = None, str(exc)
+            else:
+                why = "it names no `design`"
+            if rref is None:
+                if kind == "project":
+                    rows.append(project_check.not_measured(
+                        req.design or "(no design)", "requirement", req.id, req.says,
+                        (req.item or {}).get("kind", "stated"),
+                        f"the requirement cannot be placed: {why}"))
+                else:
+                    outside += 1
+                continue
+            if rref.rel not in known:
+                if kind != "project":
+                    outside += 1
+                    continue
+                if not rref.exists:
+                    rows.append(project_check.not_measured(
+                        rref.rel, "requirement", req.id, req.says,
+                        (req.item or {}).get("kind", "stated"),
+                        f"{rref.rel} does not exist, so nothing could be measured on it"))
+                    continue
+                refs.append(rref)
+                known.add(rref.rel)
+            by_rel.setdefault(rref.rel, []).append(req)
+        if outside:
+            notes.append(f"{outside} requirement(s) in {project_check.TOML} are about designs "
+                         f"outside this scope; `check` with scope `project` measures them")
+        builds: list[str] = []
+        without_items: list[str] = []
+        poll, note = self._poll_for("check")
+        llm.set_call_hooks(poll, note)
+        try:
+            for n, ref in enumerate(refs, 1):
+                if note is not None:
+                    note(f"check: design {n} of {len(refs)} ({ref.rel})", n - 1, len(refs))
+                got, built, held_items = self._check_design(ref, by_rel.get(ref.rel, []))
+                rows += got
+                if built:
+                    builds.append(built)
+                if not held_items:
+                    without_items.append(ref.rel)
+        finally:
+            llm.set_call_hooks(None, None)
+        if without_items:
+            notes.append("No `accept` items are held by this server for: "
+                         + ", ".join(without_items) + " (items declared with `accept` live in "
+                         "the server that holds the design; requirements in "
+                         f"{project_check.TOML} are what every server shares)")
+        if not loaded.present:
+            notes.append(f"There is no {project_check.TOML}, so there are no project "
+                         f"requirements (`init` with a `name` makes one).")
+        at = project_files.now_text()
+        text = project_check.table(label, at, rows, builds, notes, loaded.problems)
+        out = project_files.build_dir(root) / "check.md"
+        try:
+            project_files.write_atomic(out, text)
+            where = f"The whole table is in {out.relative_to(root).as_posix()}."
+        except OSError as exc:
+            where = f"(the table could not be written under build/: {exc})"
+        reply = project_check.answer(label, rows, builds, notes, loaded.problems, where)
+        return [text_block(self._clip_reply(reply))], False
+
+    @staticmethod
+    def _clip_reply(text: str) -> str:
+        return one_agent._clip(text, project_files.BIG_ANSWER_CHARS)
+
+    def _check_design(self, ref, reqs):
+        """Build *ref* if it needs it, then measure the requirements on it and its
+        own acceptance items. Returns (rows, a line saying it was built or did not
+        build ('' when it was fresh), whether this server holds items for it)."""
+        slot = self._select(f"file:{ref.rel}", ref)
+        self._here.used = []
+        self._here.stack = [ref.rel]
+        rows: list[project_check.Row] = []
+        rel = ref.rel
+        with slot.lock:
+            with self._aim(slot), program_recipe.using_designs(self._resolve_use):
+                if slot.state is None:
+                    self._open("(no request given; opened by a tool call)")
+                state = slot.state
+                reason = self._stale_reason(slot)
+                text, bad = self._build(slot, state)
+                if bad:
+                    why = (text.strip().splitlines() or ["it did not build"])[0][:300]
+                    for req in reqs:
+                        rows.append(project_check.not_measured(
+                            rel, "requirement", req.id, req.says,
+                            (req.item or {}).get("kind", "stated"),
+                            f"{rel} did not build: {why}"))
+                    for item in state.items:
+                        rows.append(project_check.not_measured(
+                            rel, "item", item["id"], item.get("says", ""), item["kind"],
+                            f"{rel} did not build: {why}"))
+                    return rows, f"{rel} DID NOT BUILD ({why})", bool(state.items)
+                built = ""
+                if slot.last_build == "built":
+                    built = f"{rel} ({reason or 'the kernel no longer held its part'})"
+                state.ctx.refresh_state()
+                if state.items:
+                    try:
+                        results = state.results(deep=True)
+                    except llm.PipelineCancelled:
+                        raise
+                    except Exception as exc:   # noqa: BLE001 - reported, not raised
+                        results = [acceptance.Result(i["id"], i.get("says", ""), i["kind"],
+                                                     acceptance.UNMEASURED,
+                                                     f"the check raised {type(exc).__name__}: {exc}")
+                                   for i in state.items]
+                    record = project_files.read_check(ref)
+                    if record and record.get("sha256") == (slot.file.built or {}).get("sha256"):
+                        give_up = [{"id": i, "why": w}
+                                   for i, w in (record.get("given_up_why") or {}).items()]
+                        results = acceptance.settle(results, give_up)
+                    rows += [project_check.honest(r, rel, "item") for r in results]
+                for req in reqs:
+                    kind = (req.item or {}).get("kind", "stated")
+                    if req.problem or req.item is None:
+                        rows.append(project_check.not_measured(
+                            rel, "requirement", req.id, req.says, kind,
+                            f"cannot be measured as written: {req.problem}"))
+                        continue
+                    try:
+                        got = acceptance.evaluate([req.item], state.ctx.state,
+                                                  measure=one_agent._measure, held=False)
+                    except llm.PipelineCancelled:
+                        raise
+                    except Exception as exc:   # noqa: BLE001 - reported, not raised
+                        rows.append(project_check.not_measured(
+                            rel, "requirement", req.id, req.says, kind,
+                            f"the measurement raised {type(exc).__name__}: {exc}"))
+                        continue
+                    rows += [project_check.honest(r, rel, "requirement") for r in got]
+                self._write_check_record(slot, "check",
+                                         [project_check.to_result(r) for r in rows])
+                return rows, built, bool(state.items)
+
+    def _bom(self, slot: _Slot):
+        """`bom`: the bill of materials of a built assembly. Reads; writes only
+        `build/bom.md` and `build/bom.csv`."""
+        file = slot.file
+        if file is None:
+            return [text_block("`bom` needs an assembly: pass `assembly` as a file in the "
+                               "project (`assemblies/arm.py`) or its name (`arm`).")], True
+        if file.built is None:
+            return [text_block(f"{file.ref.rel} has not been built in this server yet: `build` "
+                               f"it, then `bom`.")], True
+        root = project_files.project_root(self._project_folder())
+        try:
+            mass = llm.measure("mass")
+            parts = llm.measure("part_pairs", near_mm=0.0)["parts"]
+            bodies = (llm.get_fusion_state().get("state") or {}).get("bodies") or []
+        except llm.PipelineError as exc:
+            return [text_block(f"bom could not read {file.ref.rel}: {exc}")], True
+        library = parts_library.library(str(root) if root else None)
+        data = bom_lines.build(bodies, mass, parts, lambda lid: library.entries.get(lid),
+                               library.sources)
+        at = project_files.now_text()
+        where = ""
+        if root is not None:
+            try:
+                project_files.write_atomic(project_files.build_dir(root) / "bom.md",
+                                           bom_lines.md(data, file.ref.rel, at))
+                project_files.write_atomic(project_files.build_dir(root) / "bom.csv",
+                                           bom_lines.csv_text(data))
+                where = "The whole table is in build/bom.md and build/bom.csv."
+            except OSError as exc:
+                where = f"(the table could not be written under build/: {exc})"
+        head = [f"Bill of materials of {file.ref.rel}: {bom_lines.totals_line(data)}."]
+        note = self._staleness(file)
+        if note:
+            head.insert(0, note)
+        head += bom_lines.gaps_lines(data)
+        head += [f"  {ln.count} x {ln.name}"
+                 + (f" [{ln.library_id}]" if ln.library_id else "")
+                 + f": {ln.material or 'no material'}, "
+                 + ("mass MISSING" if ln.mass_g is None else f"{ln.mass_total_g:g} g")
+                 for ln in data.lines[:25]]
+        if len(data.lines) > 25:
+            head.append("... more lines in the table.")
+        head.append(where)
+        return [text_block("\n".join(h for h in head if h))], False
 
     def _begin(self, arguments: dict):
         brief = str(arguments.get("brief") or "").strip()

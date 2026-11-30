@@ -5,7 +5,8 @@ Status: **questions answered 2026-11-29** (the owner's answers in §11: parts as
 plugin). **Built: step 1 (measured), step 2 (the concurrent server, a kernel per
 design), step 3 (designs as files, `project`, `init`, `build`), step 4 (assemblies:
 `use(...)`, nested, staleness by content hash), step 5 (`interfaces.json` under a file
-lock, `interfaces`, `envelope`, `contract`, `integrate`).** Everything else here is not
+lock, `interfaces`, `envelope`, `contract`, `integrate`), step 6 (the project-level `check`
+with a `scope`, requirements in `project.toml`, `bom`).** Everything else here is not
 built.
 It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which has landed.
 **Live check, 2026-11-29** (a real `claude -p` session, Sonnet 5.5, against the
@@ -320,7 +321,19 @@ real kernel.
    rechecks. Not built: other interface kinds, a part's program marking its own faces,
    `integrate` marking rechecks itself (it reports; a person or agent runs
    `interfaces` to mark). Not verified: a live Claude Code agent team using it.
-6. **Project-level check and `bom`.**
+6. **Project-level check and `bom`.** **BUILT 2026-11-30.** `project.toml` holds
+   `[[requirement]]` tables (acceptance items that name a `design`); `check {scope}`
+   (`project`, `assembly:<path>`, a design path) builds stale designs first and says
+   so, measures the requirements and each design's own `accept` items, writes ONE
+   table to `build/check.md` and answers with the counts and every non-pass; nothing
+   refuses; a kernel refusal, an incomplete or guessed mass, a cut-short sweep and a
+   design that did not build are NOT MEASURED. `check` is not read-only (it may
+   build); `bom {assembly}` is (it writes `build/bom.md` and `build/bom.csv`): identical
+   bodies grouped, a library part's source, a body with no material MISSING and the
+   total INCOMPLETE. Not built: electrical lines in the BOM (step 7). Not verified: a
+   live Claude Code session using either; `accept` items of a design in ANOTHER server
+   process (they live in the server that holds the design; only `project.toml`'s
+   requirements are shared).
 6a. **`stress`** (`GENERATIVE.md` §5): validated against the cantilever, tube
    and tension cases on a mesh-refinement series, each break listed there
    made to fail.
