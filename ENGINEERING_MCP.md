@@ -2,7 +2,8 @@
 
 Status: **questions answered 2026-11-29** (the owner's answers in §11: parts as
 `.py` files, electrical v1 as proposed, `done` only reports, plain MCP with no
-plugin). Nothing here is built.
+plugin). **Built: step 1 (measured), step 2 (the concurrent server, a kernel per
+design).** Everything else here is not built.
 It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which is being carried
 out now and touches the same files (`athena_mcp.py`, `one_agent.py`), so
 nothing in this note starts until that lands.
@@ -265,7 +266,12 @@ real kernel.
 
 1. **Measure Claude Code first. DONE 2026-11-29** (§1): yes for subagents,
    and for the main session only on `readOnlyHint` tools. So §6 is needed.
-2. **Concurrent server, kernel per design** (§6).
+2. **Concurrent server, kernel per design** (§6). **BUILT 2026-11-29.** A thread
+   per call, a lane per design, a kernel process per design (`kernel_pool.home`,
+   cap 5, then shared), `readOnlyHint` on every read, progress heartbeats,
+   cancel that stops WAITING (the kernel finishes what it was given), `done` only
+   reports. Not verified: a live Claude Code run against it; more than three
+   concurrent subagents; kernel memory at the cap on a small machine.
 3. **Designs as files**: `build {design}` from a `.py` path, keyed by hash;
    `program` / `program_edit` write the file; `session` replaced by `design`.
 4. **Assemblies**: `use(...)` in a program, nested; `simulate` and `measure`

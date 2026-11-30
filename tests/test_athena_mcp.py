@@ -86,6 +86,35 @@ check("tools/list serves them in the one agent's order",
                                                  if n not in ("ask_user", "look", "start_chat")]
       + ["render"], [t["name"] for t in listed][:8])
 
+section("Every tool says whether it only reads (annotations)")
+everything = athena_mcp.mcp_tools(dev=True)
+check("every tool, research ones included, carries an explicit boolean readOnlyHint",
+      all(isinstance(t.get("annotations", {}).get("readOnlyHint"), bool) for t in everything))
+os.environ["AI_CAD_AUTHORING"] = "program"
+program_tools = athena_mcp.mcp_tools(dev=True)
+os.environ["AI_CAD_AUTHORING"] = "actions"
+named = {t["name"] for t in program_tools + everything} - {a.id for a in fusion_actions.available()}
+check("every non-action tool has its OWN entry in the table (a new tool must be decided)",
+      named <= set(athena_mcp.ANNOTATIONS), sorted(named - set(athena_mcp.ANNOTATIONS)))
+by_name = {t["name"]: t["annotations"] for t in program_tools + everything}
+check("the reads are read-only",
+      all(by_name[n]["readOnlyHint"] for n in ("state", "measure", "simulate", "render", "check",
+                                                 "part", "catalog", "recipe", "search", "fetch", "facts")))
+check("everything that changes the design, the project or the run is not",
+      not any(by_name[n]["readOnlyHint"] for n in
+              ("program", "program_edit", "script", "rewind", "undo", "accept", "done", "photo",
+               "note", "doc", "git", "component", "begin", "brief", "swarm", "tests")))
+check("every catalog action is a change to the part",
+      all(by_name[a.id]["readOnlyHint"] is False for a in fusion_actions.available()))
+check("accept only adds (never destructive); a replacing tool does not claim it",
+      by_name["accept"]["destructiveHint"] is False and "destructiveHint" not in by_name["program"])
+check("the research reads are read-only and the writers are not",
+      all(by_name[n]["readOnlyHint"] for n in ("briefs", "score", "runs", "run", "compare", "job"))
+      and not by_name["brief"]["readOnlyHint"])
+check("kernel-free tools are the ones a server answers without a run",
+      set(athena_mcp.STATELESS) == {"part", "catalog", "search"}
+      and all(by_name[n]["readOnlyHint"] for n in athena_mcp.STATELESS))
+
 section("The instructions a client reads")
 text = athena_mcp.instructions()
 check("they fit under Claude Code's cap on server instructions (about 2,000 characters)",

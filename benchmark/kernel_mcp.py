@@ -68,6 +68,9 @@ TOOLS = [
 
 class Server(StdioServer):
     SERVER = {"name": "athena-bare-kernel", "version": "1"}
+    # Condition K is measured as it was: one message at a time. Its handlers
+    # share one kernel and a started flag and are not written for threads.
+    CONCURRENT = False
 
     def __init__(self, kernel: kernel_client.Kernel | None = None):
         self.tmp = Path(tempfile.mkdtemp(prefix="athena-bare-kernel-"))

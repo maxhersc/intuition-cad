@@ -11,19 +11,23 @@ server sets `AI_CAD_BACKEND=kernel` itself.
 ONE SOURCE OF TRUTH. The tool specs are `one_agent.tools()` and the handlers
 are `one_agent._Run`'s, so the harness holds the line exactly as it does for
 the one agent: every action is a guarded operation that happens or is refused,
-`script` is rolled back when its declared postconditions are not met, and
-`done` is REFUSED while a measured acceptance item fails. The only
-differences:
+`script` is rolled back when its declared postconditions are not met. The
+only differences:
 
   * `ask_user` is left out: the client is the person's, so it asks them.
   * `begin` is added. A run (one turn) opens at the first tool call, or at
     `begin`, which names the request and may start a new design instead of
-    continuing the open part. The run is `pipeline._metered_run`, so the log
+    continuing the open part. The run is `runtime._metered_run`, so the log
     directory, `summary.txt`, the ledger row (condition `B`) and the saved
     design are the harness's, as for any run.
   * `render` is added: the iso view as an MCP image.
-  * A run ends at an accepted `done` (the next call opens a continuation of
-    the same part) or when the client disconnects (not done, if it built).
+  * A run ends at `done` (the next call opens a continuation of the same
+    part) or when the client disconnects (not done, if it built). OVER MCP
+    `done` ONLY REPORTS (owner, 2026-11-29: "only report and let Claude Code
+    decide"): it answers with every failing, unmeasured and given-up item,
+    ends the run, and records `not done` when something failed; it never
+    refuses and never keeps the run open (`_Run.client_decides`). The app's
+    one agent keeps its refusal.
 
 The model behind the client is not known here, so the ledger row carries
 this process's configured model, not the client's.
@@ -45,6 +49,31 @@ SEVERAL AGENTS AT ONCE (`SWARM.md`). Two ways, and they combine:
 `--dev` adds the research tools (`athena_research.py`): the briefs, the real
 scorer, the ledger, the run logs and the test suite.
 
+CONCURRENCY (ENGINEERING_MCP.md section 6; measured in `research/mcp_probe/`:
+Claude Code's subagents call one server at once, and its own parallel calls
+overlap for tools carrying `readOnlyHint`). What runs at once and what waits:
+
+  * PARALLEL: calls on DIFFERENT sessions (designs). Each session is given a
+    kernel process of its own (`kernel_pool.KernelPool.home`, up to
+    `AI_CAD_KERNEL_POOL`, default 5), because ONE KERNEL RUNS ONE REQUEST AT A
+    TIME. Past that cap new designs share the least-loaded kernel: still
+    correct (every request names its design) and no longer parallel.
+  * PARALLEL: the kernel-free tools (`part`, `catalog`, `search`) never wait
+    behind a design and need no kernel.
+  * SERIAL, in arrival order: calls on ONE session. Each call's whole body
+    (run, kernel requests, bookkeeping) is one unit, so a `state` sent after a
+    `program` sees the program's result.
+  * `initialize`, `ping` and `tools/list` are always answered at once.
+  * PROGRESS: a call that carries `_meta.progressToken` is sent
+    `notifications/progress`: a heartbeat every couple of seconds while it
+    waits on the kernel (a sweep, a take-apart, a boolean), and "item n of m"
+    from `check` and `done`.
+  * CANCEL (`notifications/cancelled`): a call not yet started never runs and
+    gets no reply. A running call stops WAITING at its next kernel checkpoint
+    (about 4 times a second) and its reply is dropped. It does NOT stop the
+    kernel: an operation already sent finishes there, and a `program` that was
+    sent still changes the part; the next answer on that design says so.
+
 `--run-dir DIR` (env `ATHENA_RUN_DIR`) is for a benchmark RUNNER, not the agent:
 when a run ends (an accepted `done`, or the client disconnecting) the server
 writes the finished design into DIR as `part.step`, `state.json`,
@@ -57,13 +86,16 @@ run and the part. See `benchmark_launch.py`.
 
 from __future__ import annotations
 
+import atexit
 import base64
 import contextlib
 import copy
 import os
 import re
+import shutil
 import sys
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -105,7 +137,11 @@ else:
 os.environ["AI_CAD_BACKEND"] = "kernel"
 os.environ.setdefault("AI_CAD_CONDITION", "B")
 
+import agent_tools  # noqa: E402
+import kernel_client  # noqa: E402
+import kernel_pool  # noqa: E402
 import llm  # noqa: E402
+import mcp_stdio  # noqa: E402
 import one_agent  # noqa: E402
 import pipeline  # noqa: E402
 import runtime  # noqa: E402
@@ -210,17 +246,103 @@ SESSION = {"type": "string",
 _SESSION_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 MAIN = "main"
 
+#: Tools that read nothing of a design and need no kernel: answered without
+#: opening a run, and never queued behind a design's calls.
+STATELESS = ("part", "catalog", "search")
+
+#: Every tool's MCP `annotations`, decided from what its handler does, and
+#: pinned by `tests/test_athena_mcp.py` (every tool has an explicit entry, and
+#: `tests/test_kernel_mcp_concurrent.py` checks each read-only one leaves the
+#: design as it found it). `readOnlyHint: true` is what makes Claude Code run
+#: the tool alongside its own other calls (measured 2026-11-29), so it is given
+#: only where the design and the project are left exactly as they were.
+#: What a tool keeps for ITSELF (the quote check's pages, the acceptance
+#: measurements it reuses, a picture on disk) is not the design.
+#: `destructiveHint: false` marks a writer that only adds; the rest replace.
+#:
+#:   tool          read-only  why
+#:   state         yes        reads the exact solids
+#:   measure       yes        the kernel's measurements read and never write
+#:   simulate      yes        a pose is computed, never applied; results kept
+#:                            only in the kernel's own cache
+#:   render        yes        draws a picture file, changes nothing of the part
+#:   check         yes        measures and reports; keeps its results for reuse
+#:   part          yes        library lookup
+#:   catalog       yes        text
+#:   recipe        yes        returns the program
+#:   search        yes        asks the web
+#:   fetch         yes        reads a page (kept for the quote check)
+#:   facts         yes        grades quotes against pages already fetched
+#:   accept        no, adds   declares or revises acceptance items (never removes)
+#:   program       no         replaces the whole design
+#:   program_edit  no         replaces the whole design
+#:   script        no         one guarded change
+#:   rewind        no         changes the recipe and replays it
+#:   undo          no         puts the previous program back
+#:   done          no         ends the run and records it (ledger row)
+#:   photo         no         sets the design's reference photo
+#:   note, doc,    no         write the project's decisions, notes, components
+#:   component, git           and history
+#:   begin         no         opens a run, may forget the part
+#:   every action tool        no (each is one change to the part)
+#:   research tools           read-only: briefs score runs run compare lessons
+#:                            script_shapes edit_summary job; not: brief swarm
+#:                            tests
+ANNOTATIONS = {
+    "state": {"readOnlyHint": True},
+    "measure": {"readOnlyHint": True},
+    "simulate": {"readOnlyHint": True},
+    "render": {"readOnlyHint": True},
+    "check": {"readOnlyHint": True},
+    "part": {"readOnlyHint": True},
+    "catalog": {"readOnlyHint": True},
+    "recipe": {"readOnlyHint": True},
+    "search": {"readOnlyHint": True},
+    "fetch": {"readOnlyHint": True},
+    "facts": {"readOnlyHint": True},
+    "accept": {"readOnlyHint": False, "destructiveHint": False},
+    "program": {"readOnlyHint": False},
+    "program_edit": {"readOnlyHint": False},
+    "script": {"readOnlyHint": False},
+    "rewind": {"readOnlyHint": False},
+    "undo": {"readOnlyHint": False},
+    "done": {"readOnlyHint": False},
+    "photo": {"readOnlyHint": False},
+    "note": {"readOnlyHint": False, "destructiveHint": False},
+    "doc": {"readOnlyHint": False},
+    "component": {"readOnlyHint": False, "destructiveHint": False},
+    "git": {"readOnlyHint": False},
+    "begin": {"readOnlyHint": False},
+    "intent": {"readOnlyHint": False, "destructiveHint": False},
+    "critique": {"readOnlyHint": False, "destructiveHint": False},
+    # the research tools (`--dev`)
+    "briefs": {"readOnlyHint": True}, "score": {"readOnlyHint": True},
+    "runs": {"readOnlyHint": True}, "run": {"readOnlyHint": True},
+    "compare": {"readOnlyHint": True}, "lessons": {"readOnlyHint": True},
+    "script_shapes": {"readOnlyHint": True}, "edit_summary": {"readOnlyHint": True},
+    "job": {"readOnlyHint": True},
+    "brief": {"readOnlyHint": False}, "swarm": {"readOnlyHint": False},
+    "tests": {"readOnlyHint": False, "destructiveHint": False},
+}
+
+
+def annotations_for(name: str) -> dict:
+    """A tool's annotations: its entry above, else (a catalog action, a
+    research arm's own tool) a tool that changes the part."""
+    return dict(ANNOTATIONS.get(name) or {"readOnlyHint": False})
+
 
 def _with_session(tool: dict) -> dict:
     tool = copy.deepcopy(tool)
     tool["inputSchema"].setdefault("properties", {})["session"] = SESSION
+    tool["annotations"] = annotations_for(tool["name"])
     return tool
 
 
 def mcp_tools(dev: bool = False) -> list[dict]:
     """`one_agent.tools()` in MCP's shape, plus `begin` and `render`, and with
     `dev` the research tools (`athena_research.py`). Every tool takes an
-    optional `session`."""
+    optional `session` and carries its `annotations`."""
     tools = [BEGIN]
     arm = research_arms.current()
     # A research arm filters the product list as it stood when the research
@@ -253,6 +375,13 @@ class _Slot:
         self.ctx = None
         self.brief_name: str | None = None
         self.arm = research_arms.ArmState()
+        #: One call at a time on a session, whatever calls it. The lane in
+        #: `mcp_stdio` already queues them in arrival order; this is what keeps
+        #: a caller that bypasses it (`handle` from two threads) honest.
+        self.lock = threading.RLock()
+        #: Said at the front of the next answer: a call on this session was
+        #: cancelled while the kernel was working on it.
+        self.cancel_note = ""
 
     # The research tools ask their context for these.
     def scores_dir(self) -> Path:
@@ -268,6 +397,39 @@ class _Slot:
         return folder
 
 
+def _clean_stale_pools(parent: Path) -> None:
+    """Remove the kernel folders of servers that died without cleaning up."""
+    if not parent.is_dir():
+        return
+    for old in parent.iterdir():
+        try:
+            os.kill(int(old.name), 0)
+        except ValueError:
+            continue
+        except ProcessLookupError:
+            shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            continue                         # alive, or not ours to ask
+
+
+class _KernelOf:
+    """The kernel a session's design lives in, found (and started) only when
+    something first asks it for anything, so a call that never reaches the CAD
+    (a refused `begin`, a research tool) starts no process."""
+
+    def __init__(self, server, design_id: str):
+        self._server, self._design = server, design_id
+        self._member = None
+
+    def _get(self):
+        if self._member is None:
+            self._member = self._server.pool().home(self._design)
+        return self._member
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
 class AthenaServer(StdioServer):
     SERVER = {"name": "athena", "version": "2"}
 
@@ -281,6 +443,11 @@ class AthenaServer(StdioServer):
         self.run_dir = Path(named) if named else None
         self.tmp = Path(tempfile.mkdtemp(prefix="athena-mcp-"))
         self.slots: dict[str, _Slot] = {}
+        self._slots_lock = threading.Lock()
+        #: The session THIS THREAD's call is about (several calls run at once).
+        self._here = threading.local()
+        self._pool: kernel_pool.KernelPool | None = None
+        self._pool_lock = threading.Lock()
         self.cur = self._slot(MAIN)
         self.INSTRUCTIONS = instructions()
         # The project is the folder the client started the server in (Claude
@@ -293,30 +460,63 @@ class AthenaServer(StdioServer):
             runtime.use_project(str(here))
 
     # The one session most callers have, as the attributes the server used to
-    # have; the tests and `_open` read them.
+    # have; the tests and `_open` read them. Per thread: calls run at once.
+    cur = property(lambda self: getattr(self._here, "slot", None) or self._slot(MAIN),
+                   lambda self, slot: setattr(self._here, "slot", slot))
     state = property(lambda self: self.cur.state)
     run = property(lambda self: self.cur.run)
     ctx = property(lambda self: self.cur.ctx)
 
     def _slot(self, name: str) -> _Slot:
-        slot = self.slots.get(name)
-        if slot is None:
-            design = self.session_id if name == MAIN else f"{self.session_id}.{name}"
-            slot = self.slots[name] = _Slot(name, design, self.tmp)
-        return slot
+        with self._slots_lock:
+            slot = self.slots.get(name)
+            if slot is None:
+                design = (self.session_id if name == MAIN
+                          else f"{self.session_id}.{name}")
+                slot = self.slots[name] = _Slot(name, design, self.tmp)
+            return slot
+
+    # ── kernels: one process per design being worked on ─────────────────────
+
+    def pool(self) -> kernel_pool.KernelPool:
+        """The server's kernels, made on first use. Their folders are under
+        the workspace (`mcp-kernels/<pid>/k0/...`), so two servers never share
+        a FreeCAD settings folder, and are removed with the server."""
+        with self._pool_lock:
+            if self._pool is None:
+                parent = kernel_client.private_home().parent / "mcp-kernels"
+                _clean_stale_pools(parent)
+                root = parent / str(os.getpid())
+                root.mkdir(parents=True, exist_ok=True)
+                # Registered BEFORE the pool, so it runs AFTER the pool's own
+                # shutdown (atexit is last in, first out).
+                atexit.register(shutil.rmtree, root, ignore_errors=True)
+                self._pool = kernel_pool.KernelPool(
+                    size=kernel_pool.server_pool_size(), root=root)
+            return self._pool
+
+    @contextlib.contextmanager
+    def _aim(self, slot: _Slot):
+        """Aim this thread's kernel requests at *slot*'s design, in the
+        kernel that design lives in (`KernelPool.home`). Thread-local both
+        ways: another call's `use_design` or kernel never moves this one's."""
+        lazy = _KernelOf(self, slot.design_id)
+        with llm.scoped_design(), kernel_client.using(lazy):
+            llm.use_design(slot.design_id)
+            yield lazy
 
     def _select(self, name: str) -> _Slot:
-        """Make *name* the session this call is about, and aim the kernel at
-        its design: the kernel keeps several open and a request names one."""
+        """Make *name* the session this thread's call is about."""
         self.cur = self._slot(name)
-        llm.use_design(self.cur.design_id)
         return self.cur
 
     # ── the run ─────────────────────────────────────────────────────────────
 
-    def _open(self, brief: str, new_design: bool = False) -> None:
-        """Open a run exactly as `one_agent.turn` does, minus its model loop."""
-        pl, slot = self.pl, self.cur
+    def _open(self, brief: str, new_design: bool = False,
+              slot: _Slot | None = None) -> None:
+        """Open a run exactly as `one_agent.turn` does, minus its model loop.
+        Inside `_aim` (it asks the kernel for the state)."""
+        pl, slot = self.pl, slot or self.cur
         sess = runtime.get_session(slot.design_id)
         if new_design:
             sess.start_new_design(brief)
@@ -331,10 +531,14 @@ class AthenaServer(StdioServer):
         slot.stack, slot.ctx, slot.run = stack, ctx, run
         slot.state = one_agent._Run(pl, ctx, run, sess)
         slot.state.client_asks = True       # the client asks the person itself
+        # ...and decides when it is done. A research ARM is measured as it was
+        # (its `done` still refuses), so only the product reports.
+        slot.state.client_decides = research_arms.current() is None
         one_agent.start_stage(pl, ctx)
 
     def _close(self, slot: _Slot | None = None) -> None:
-        """End the run: how it ended, the outcome, the ledger row, the save."""
+        """End the run: how it ended, the outcome, the ledger row, the save.
+        Inside `_aim`."""
         slot = slot or self.cur
         stack, state, ctx, run = slot.stack, slot.state, slot.ctx, slot.run
         slot.stack = slot.state = slot.ctx = slot.run = None
@@ -369,6 +573,47 @@ class AthenaServer(StdioServer):
     def tool_list(self) -> list[dict]:
         return mcp_tools(self.dev)
 
+    def lane_key(self, name: str, arguments: dict):
+        """Calls on one session queue; different sessions, and the tools that
+        need no design, do not (see CONCURRENCY above)."""
+        if name in STATELESS and not research_arms.current():
+            return None
+        session = (arguments or {}).get("session")
+        if isinstance(session, str) and _SESSION_NAME.match(session):
+            return ("session", session)
+        return ("session", MAIN)
+
+    def cancelled_call(self, name: str, arguments: dict, started: bool) -> None:
+        """A cancelled call that had begun may have left a change in the kernel
+        that this server never saw finish: say so with the next answer."""
+        if not started or annotations_for(name).get("readOnlyHint"):
+            return
+        session = (arguments or {}).get("session")
+        slot = self.slots.get(session if isinstance(session, str) and session
+                              in self.slots else MAIN)
+        if slot is not None:
+            slot.cancel_note = (
+                f"(An earlier `{name}` on this design was cancelled while the "
+                "kernel was running it. A step already sent finishes there, so "
+                "the part may include its change; `state` shows what is true.)")
+
+    def _poll_for(self, name: str):
+        """The checkpoint `llm.raise_if_cancelled` runs while this call waits on
+        the kernel: stop waiting if the client cancelled, else a heartbeat."""
+        ctx = mcp_stdio.current()
+        if ctx is None:
+            return None, None
+
+        def poll():
+            if ctx.cancelled.is_set():
+                raise llm.PipelineCancelled("cancelled by the client")
+            ctx.beat(f"{name}: waiting on the CAD kernel")
+
+        def note(message, done=None, total=None):
+            ctx.progress(message, done, total)
+
+        return poll, note
+
     def call_tool(self, name: str, arguments: dict):
         arguments = dict(arguments or {})
         session = arguments.pop("session", None)
@@ -377,7 +622,34 @@ class AthenaServer(StdioServer):
         if not isinstance(session, str) or not _SESSION_NAME.match(session):
             return [text_block("`session` is letters, digits, `_` and `-`, "
                                "up to 32 characters.")], True
+        arm = research_arms.current()
+        if name in STATELESS and not arm:
+            return self._stateless(name, arguments)
         slot = self._select(session)
+        poll, note = self._poll_for(name)
+        with slot.lock:
+            llm.set_call_hooks(poll, note)
+            try:
+                with self._aim(slot):
+                    blocks, bad = self._call_on(slot, name, arguments, arm)
+            finally:
+                llm.set_call_hooks(None, None)
+        if slot.cancel_note and blocks and blocks[0].get("type") == "text":
+            blocks = [text_block(slot.cancel_note + "\n" + blocks[0]["text"])] + blocks[1:]
+            slot.cancel_note = ""
+        return blocks, bad
+
+    def _stateless(self, name: str, arguments: dict):
+        """`part`, `catalog` and `search` read no design: no run, no kernel."""
+        if name == "part":
+            text, bad = one_agent.part_answer(arguments)
+        else:
+            text, bad = agent_tools.HANDLERS[name](None, arguments)
+        text = one_agent._clip(text, agent_tools.RESULT_CHARS.get(
+            name, one_agent.RESULT_CHARS))
+        return [text_block(text)], bad
+
+    def _call_on(self, slot: _Slot, name: str, arguments: dict, arm):
         if name == "render":
             return self._render()
         if name == "begin":
@@ -390,7 +662,6 @@ class AthenaServer(StdioServer):
                                    "server with --dev.")], True
             text, bad = athena_research.HANDLERS[name](arguments, slot)
             return [text_block(text)], bad
-        arm = research_arms.current()
         if arm and not any(t["name"] == name for t in self.tool_list()):
             return [text_block(f"There is no tool `{name}`.")], True
         if slot.state is None:
@@ -466,14 +737,24 @@ class AthenaServer(StdioServer):
     def tool_error(self, exc: Exception):
         if isinstance(exc, llm.PipelineError):
             return [text_block(f"Athena cannot continue: {exc}")]
+        if isinstance(exc, kernel_client.KernelError):
+            return [text_block(f"Athena cannot continue: the CAD kernel is not "
+                               f"available: {exc}")]
         return None
 
     def close(self) -> None:
         for slot in list(self.slots.values()):
+            if slot.stack is None:
+                continue
             try:
-                self._close(slot)
+                with slot.lock, self._aim(slot):
+                    self._close(slot)
             except Exception as exc:   # noqa: BLE001 — an epitaph never blocks exit
                 print(f"athena_mcp: could not close the run: {exc}", file=sys.stderr)
+        if self._pool is not None:
+            root = self._pool.root
+            self._pool.shutdown()
+            shutil.rmtree(root, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None) -> int:

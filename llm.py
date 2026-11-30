@@ -389,6 +389,34 @@ def set_pause_credit_hook(fn) -> None:
     _pause_credit_hook = fn
 
 
+#: One MCP call's own checkpoint and progress, per thread (`athena_mcp.py`,
+#: ENGINEERING_MCP.md section 6). Several calls run at once in one process, and
+#: the stop flag above is the whole process's: a client cancelling ONE call
+#: must not stop the others. `set_call_hooks(poll=, progress=)` installs, for
+#: this thread, a `poll()` that `raise_if_cancelled` runs first (it raises
+#: PipelineCancelled for a cancelled call and may send a heartbeat) and a
+#: `progress(message, done, total)` that `note_progress` forwards to. Without
+#: hooks both are no-ops.
+_call_hooks = threading.local()
+
+
+def set_call_hooks(poll=None, progress=None) -> None:
+    """Install (or, with None, remove) this thread's call hooks."""
+    _call_hooks.poll, _call_hooks.progress = poll, progress
+
+
+def note_progress(message: str, done: float | None = None,
+                  total: float | None = None) -> None:
+    """Say how a long call is getting on; nothing happens unless this thread's
+    call asked for progress (an MCP client sent a progress token)."""
+    hook = getattr(_call_hooks, "progress", None)
+    if hook is not None:
+        try:
+            hook(message, done, total)
+        except Exception:   # noqa: BLE001 — a progress note never costs the call
+            pass
+
+
 def raise_if_cancelled() -> None:
     """Call at loop/stage boundaries; raises PipelineCancelled if stopped.
 
@@ -397,6 +425,9 @@ def raise_if_cancelled() -> None:
     The wait polls the cancel flag too, so `/stop` still ends a paused run
     immediately instead of waiting on a `/pause` that may never be lifted.
     """
+    poll = getattr(_call_hooks, "poll", None)
+    if poll is not None:
+        poll()                      # raises PipelineCancelled for a cancelled call
     if _pause_flag.is_set() and not _cancel_flag.is_set():
         started = time.monotonic()
         while _pause_flag.is_set() and not _cancel_flag.is_set():
@@ -507,6 +538,22 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
     return _kernel_request(request_type, script, timeout=timeout, **extra)
 
 
+def _render_paths() -> dict:
+    """Where the kernel in use writes a script's pictures: the shared files,
+    or, for a pool member (several run at once), its own, so two designs never
+    overwrite one another's picture."""
+    own = getattr(kernel_client.active(), "render_paths", None)
+    if own is not None:
+        return own()
+    return {"iso": str(RENDER_PATH),
+            **{label.lower(): str(path) for label, path in RENDER_VIEW_PATHS.items()}}
+
+
+def current_render_path() -> Path:
+    """The iso picture the kernel in use writes after a script."""
+    return Path(_render_paths()["iso"])
+
+
 def _kernel_request(request_type: str, script: str | None = None,
                     *, timeout: float | None = None, **extra) -> dict:
     """The same request, sent to Intuition CAD's own kernel instead of to Fusion.
@@ -531,9 +578,7 @@ def _kernel_request(request_type: str, script: str | None = None,
         # `render=False` is `no_render`'s request; the kernel's own word for
         # "no render" is an empty set of paths.
         fields["render"] = ({} if extra.get("render") is False else
-                            {"iso": str(RENDER_PATH),
-                             **{label.lower(): str(path)
-                                for label, path in RENDER_VIEW_PATHS.items()}})
+                            _render_paths())
     wait = response_timeout(script) if timeout is None else timeout
     try:
         return kernel_client.active().request(
@@ -2790,14 +2835,17 @@ def create_run_log_dir(user_prompt: str) -> Path:
     of them writing `summary.txt` into the same directory would leave a file
     describing neither.
     """
-    LOG_DIR.mkdir(exist_ok=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
     run_id  = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_dir = LOG_DIR / run_id
     suffix = 2
-    while run_dir.exists():
-        run_dir = LOG_DIR / f"{run_id}_{suffix}"
-        suffix += 1
-    run_dir.mkdir()
+    while True:
+        try:
+            run_dir.mkdir()      # the claim IS the mkdir: two threads (the MCP
+            break                # server opens runs concurrently) cannot share one
+        except FileExistsError:
+            run_dir = LOG_DIR / f"{run_id}_{suffix}"
+            suffix += 1
     (run_dir / "request.txt").write_text(user_prompt + "\n", encoding="utf-8")
     return run_dir
 

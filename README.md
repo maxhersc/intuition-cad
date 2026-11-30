@@ -133,7 +133,14 @@ its `ATHENA.md`, notes, components and git are the ones used.
 - Each tool's rules are in its own description, because Claude Code cuts a
   server's instructions at about 2,000 characters.
 - Every tool takes an optional `session`, so subagents sharing one server each
-  get a design of their own.
+  get a design of their own. The server answers calls **concurrently**: calls
+  on different sessions run at once, each in a CAD kernel process of its own
+  (`AI_CAD_KERNEL_POOL`, default 5); calls on one session run in order. Tools
+  that only read say so (`readOnlyHint`), so Claude Code runs its own parallel
+  reads together; long calls send progress, and a cancelled call stops being
+  waited for (the kernel finishes what it was given).
+- `done` over MCP only reports: it lists what fails or could not be measured,
+  ends the run and records it as not done, and leaves the decision to the client.
 - `serve --workspace DIR` gives a server its own kernel settings, logs and
   renders, for running many at once; `swarm --root DIR --count N` writes one
   config per worker. See `SWARM.md`.
@@ -231,7 +238,7 @@ set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
 | `AI_CAD_HELD` | on (off in a research arm) | `0` stops `check` and `done` asking whether the design holds together and comes apart. |
 | `AI_CAD_DESIGN_REVIEW` | — | `1`: the agent states what a real version of the object has, and `done` waits for a critique made after looking at the latest build. Off by default. |
 | `AI_CAD_DELEGATE` | — | `1`: a `delegate` tool hands bounded jobs to cheap workers on copies of the part (condition B2). |
-| `AI_CAD_KERNEL_POOL` | `3` | Kernel processes the pool holds: the most workers that run at once. |
+| `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the most workers that run at once; the MCP server gives each design one, and designs past the cap share a kernel. |
 | `AI_CAD_TREE_DEPTH` | `3` | The tree's levels, the root counted as one. |
 | `AI_CAD_TREE_AGENTS` | `8` | The most agents the tree has live at once. |
 | `AI_CAD_TREE_TOKENS` | `2000000` | The tree's token budget when none is set; a child's is carved out of its parent's. |

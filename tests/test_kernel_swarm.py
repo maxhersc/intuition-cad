@@ -129,8 +129,10 @@ for name in workers:
     ledger_file = folder / "run" / "self_correction_logs" / ledger.LEDGER_NAME
     rows = [json.loads(line) for line in ledger_file.read_text().splitlines()] if ledger_file.exists() else []
     check(f"{name}: exactly one ledger row, in its own folder", len(rows) == 1, (str(ledger_file), len(rows)))
+    # One kernel per design, each with its own settings under the workspace
+    # (`mcp-kernels/<pid>/k0/home`): two servers never share a FreeCAD config.
     check(f"{name}: the kernel wrote its settings in its own folder",
-          any((folder / "kernel-home").iterdir()))
+          any(folder.glob("mcp-kernels/*/k0/home/*")))
     check(f"{name}: the scorer's STEP is in its own scores folder",
           len(list((folder / "scores").glob("*.step"))) == 1)
 

@@ -90,7 +90,7 @@ try:
                           new_design=True)
     check("begin opens a run on an empty part", not bad and "no bodies" in text, text)
 
-    section("done is held to the acceptance list, for a client too")
+    section("done REPORTS the acceptance list to a client, which decides (owner, 2026-11-29)")
     bad, text, _ = c.call("accept", items=[HOLES, SIZE])
     check("accept takes the list", not bad and "2 item(s)" in text, text)
     bad, text, _ = c.call("extrude_rectangle", **box("Plate", 60, 40, 8))
@@ -99,10 +99,13 @@ try:
     c.call("fillet_edges", body_name="Plate", radius_mm=1.0)
     runs_before = len(ledger.read(llm.LOG_DIR))
     bad, text, _ = c.call("done", summary="A 60 x 40 plate with four holes.")
-    check("done on a plate with no holes is refused, naming the measured number",
-          bad and "REFUSED" in text and "0 through-hole" in text, text)
-    check("  ...and the refusal did not end the run (no ledger row)",
-          len(ledger.read(llm.LOG_DIR)) == runs_before)
+    check("done on a plate with no holes is NOT refused: it reports the measured number",
+          not bad and "Run ended." in text and "REFUSED" not in text
+          and "0 through-hole" in text and "1 measured item(s) fail: holes" in text, text)
+    rows_now = ledger.read(llm.LOG_DIR)
+    check("  ...and the run ended, recorded as not done (an item was not met)",
+          len(rows_now) == runs_before + 1 and rows_now[-1].ended.startswith("not done")
+          and "not met" in rows_now[-1].ended, [r.ended for r in rows_now[-2:]])
     bad, text, _ = c.call("hole", body_name="Plate", center_x_mm=-20, center_y_mm=-10,
                           dia_mm=4, more_centers_mm="20,-10,-20,10,20,10")
     check("the holes are cut", not bad, text)

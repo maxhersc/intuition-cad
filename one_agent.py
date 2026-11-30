@@ -665,6 +665,18 @@ def _pairs(args: dict) -> list[tuple[str, float]]:
     return out
 
 
+def part_answer(args) -> tuple[str, bool]:
+    """`part`'s answer. It needs no run, so the MCP server answers it without
+    opening one (and so without the kernel)."""
+    text = parts_library.part(args.get("query"), runtime._project_folder,
+                              research=False)
+    if text.startswith("No part in the library"):
+        known = agent_tools.board_or_connector(str(args.get("query") or ""))
+        if known:
+            return known, False
+    return text, False
+
+
 class _Run:
     """What one turn holds: the pipeline module, the context and the counters."""
 
@@ -699,6 +711,11 @@ class _Run:
         self.facts: list = []
         self.chats_started = 0
         self.client_asks = False
+        #: Set by the MCP server (owner, 2026-11-29: "only report and let
+        #: Claude Code decide"): `done` reports what is failing, unmeasured
+        #: or given up and ENDS the run; it never refuses and never keeps
+        #: the run open. The app's one agent leaves it False.
+        self.client_decides = False
         self.history: list = []
         #: Condition T: the tree this turn is the root of (`agent_tree.py`).
         self.tree = None
@@ -730,6 +747,7 @@ class _Run:
         given = args.get("args") or {}
         if not isinstance(given, dict):
             return "`args` is an object of the query's arguments.", True
+        llm.note_progress(f"simulate {query}: running in the CAD kernel")
         try:
             answer = llm.measure(query, **given)
         except llm.PipelineCancelled:
@@ -818,13 +836,7 @@ class _Run:
         return picture
 
     def part(self, args):
-        text = parts_library.part(args.get("query"), runtime._project_folder,
-                                  research=False)
-        if text.startswith("No part in the library"):
-            known = agent_tools.board_or_connector(str(args.get("query") or ""))
-            if known:
-                return known, False
-        return text, False
+        return part_answer(args)
 
     def findings(self):
         return design_checks.physical_findings(self.ctx.state)
@@ -849,7 +861,11 @@ class _Run:
         if held_gate() and not any(i["kind"] == "held" for i in units):
             units.insert(0, None)            # the harness's own `held` item
         reused = 0
-        for unit in units:
+        for n, unit in enumerate(units, 1):
+            llm.note_progress(
+                f"check: item {n} of {len(units)} "
+                f"({'held and take-apart' if unit is None else unit.get('id', '?')})",
+                n - 1, len(units))
             key = (design, json.dumps(unit, sort_keys=True, default=str))
             if key in self._kept:
                 reused += 1
@@ -912,9 +928,13 @@ class _Run:
     def done(self, args):
         said = str(args.get("summary") or "").strip() or "Done."
         give_up, bad = acceptance.parse_give_up(args.get("give_up"))
+        notes: list[str] = []
         if bad:
-            return "`done` REFUSED: " + "; ".join(bad) + ".", True
-        if design_review() and self.builds and self.critiqued_at != self.builds:
+            if not self.client_decides:
+                return "`done` REFUSED: " + "; ".join(bad) + ".", True
+            notes.append("Not used (`give_up`): " + "; ".join(bad) + ".")
+        if (design_review() and self.builds and self.critiqued_at != self.builds
+                and not self.client_decides):
             self.refusals += 1
             return ("`done` REFUSED: the design as it stands has not been critiqued. "
                     "`look` at it, then `critique` it against your `intent` list."
@@ -922,24 +942,43 @@ class _Run:
                     "`done` REFUSED: state what a real one has with `intent`, then "
                     "`look` at the design and `critique` it."), True
         if self.actions and not self.items:
-            return ("`done` REFUSED: this turn built the part and declared no "
-                    "acceptance list. Call `accept` with the numbers the "
-                    "request asked for, check the part against them, then call "
-                    "`done` again."), True
+            if not self.client_decides:
+                return ("`done` REFUSED: this turn built the part and declared no "
+                        "acceptance list. Call `accept` with the numbers the "
+                        "request asked for, check the part against them, then call "
+                        "`done` again."), True
+            notes.append("No acceptance list was declared, so nothing was measured "
+                         "against the request.")
         self.ctx.refresh_state()
         results = self.results(deep=True)
         why = acceptance.refusal(results, give_up)
         if why:
-            self.refusals += 1
-            return why, True
+            if not self.client_decides:
+                self.refusals += 1
+                return why, True
+            known = {r.id for r in results} | {r.id.split(":", 1)[0] for r in results}
+            gone = {g["id"] for g in give_up}
+            failing = [r.id for r in results if r.status == acceptance.FAIL
+                       and r.id not in gone and r.id.split(":", 1)[0] not in gone]
+            if failing:
+                notes.append(f"{len(failing)} measured item(s) fail: "
+                             + ", ".join(failing) + ". The run ends as not done and "
+                             "records that; nothing was held back.")
+            strays = [g["id"] for g in give_up if g["id"] not in known]
+            if strays:
+                notes.append("Not on the list (ignored): " + ", ".join(strays) + ".")
         settled = acceptance.settle(results, give_up)
         self.settled = settled
         if not self.ctx.recipe:
             said += " (Nothing was built.)"
         block = acceptance.report(self.items, settled)
+        unmeasured = [r.id for r in settled if r.status == acceptance.UNMEASURED]
+        if unmeasured and self.client_decides:
+            notes.append("Not measured (no verdict either way): "
+                         + ", ".join(unmeasured) + ".")
         self.summary = said + ("\n\n" + block if block else "")
         self.finished = True
-        return "Run ended.", False
+        return "Run ended." + "".join("\n" + n for n in notes), False
 
     def rewind(self, args):
         ctx = self.ctx

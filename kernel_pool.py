@@ -40,6 +40,10 @@ import kernel_client
 from kernel_client import Kernel, KernelError
 
 DEFAULT_SIZE = 3
+#: What the MCP server's own pool holds (`home`): one kernel per design being
+#: worked on, so more than a fork tree's three. A FreeCAD kernel is a few
+#: hundred megabytes; past the cap designs SHARE a kernel (see `home`).
+SERVER_SIZE = 5
 SIZE_ENV = "AI_CAD_KERNEL_POOL"
 
 
@@ -53,6 +57,14 @@ def pool_size() -> int:
         return max(1, int(os.environ.get("AI_CAD_KERNEL_POOL", "") or DEFAULT_SIZE))
     except ValueError:
         return DEFAULT_SIZE
+
+
+def server_pool_size() -> int:
+    """The cap on the MCP server's pool: AI_CAD_KERNEL_POOL, else 5."""
+    try:
+        return max(1, int(os.environ.get(SIZE_ENV, "") or SERVER_SIZE))
+    except ValueError:
+        return SERVER_SIZE
 
 
 class Member(Kernel):
@@ -94,6 +106,7 @@ class KernelPool:
         self.root.mkdir(parents=True, exist_ok=True)
         self._members: list[Member] = []
         self._free: list[Member] = []
+        self._homes: dict[str, Member] = {}
         self._cond = threading.Condition()
         self._closed = False
         atexit.register(self.shutdown)
@@ -144,6 +157,46 @@ class KernelPool:
             if not self._closed and member in self._members:
                 self._free.append(member)
             self._cond.notify()
+
+    # ── a kernel for a design ───────────────────────────────────────────────
+
+    def home(self, design: str) -> Member:
+        """The kernel *design* lives in, for as long as this pool does.
+
+        ENGINEERING_MCP.md section 6: ONE KERNEL PROCESS RUNS ONE REQUEST AT A
+        TIME (`Kernel.request` holds the process's lock for the whole
+        request), so two designs that must be worked on at once need two
+        processes. A design is given a member the first time it is named and
+        keeps it, so its document is never copied or moved. Members are made
+        as designs arrive, up to the cap; past the cap a new design SHARES the
+        member holding the fewest designs. Sharing is correct and not fast:
+        every request names its design, so nothing mixes, and requests to one
+        member wait in line behind its lock. A member is started before it is
+        returned. Nothing here touches the shared kernel or a fork.
+        """
+        with self._cond:
+            if self._closed:
+                raise KernelError("the kernel pool was shut down")
+            member = self._homes.get(design)
+            if member is None:
+                if len(self._members) < self.size:
+                    member = Member(self.root / f"k{len(self._members)}",
+                                    self.executable)
+                    self._members.append(member)
+                else:
+                    member = min(self._members, key=lambda m: len(m.designs))
+                member.designs.add(design)
+                self._homes[design] = member
+        with member._lock:                 # two designs sharing a member start it once
+            member.start()
+        return member
+
+    def shared_homes(self) -> dict[str, list[str]]:
+        """Which designs live in which member (`k0`...), for what says so."""
+        out: dict[str, list[str]] = {}
+        for design, member in self._homes.items():
+            out.setdefault(member.folder.name, []).append(design)
+        return out
 
     # ── fork ────────────────────────────────────────────────────────────────
 

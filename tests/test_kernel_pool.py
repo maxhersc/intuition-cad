@@ -324,6 +324,44 @@ check("the timings are numbers (the figures are the result, not a threshold)",
       min(series) > 0 and min(parallel) > 0)
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("`home`: a kernel per design for the MCP server (ENGINEERING_MCP.md section 6)")
+
+hp = kernel_pool.KernelPool(size=2, root=TMP / "home-pool")
+m_a = hp.home("design-a")
+m_b = hp.home("design-b")
+check("two designs get two kernel processes, both started",
+      m_a is not m_b and m_a.running() and m_b.running() and m_a.pid() != m_b.pid())
+check("a design keeps its kernel on every later call", hp.home("design-a") is m_a)
+m_c = hp.home("design-c")
+check("past the cap a new design SHARES the least loaded kernel (here a's or b's)",
+      m_c in (m_a, m_b) and len(hp.members()) == 2)
+check("  ...and the shared homes say who lives where",
+      sorted(d for ds in hp.shared_homes().values() for d in ds) == ["design-a", "design-b", "design-c"])
+results = {}
+
+
+def timed(name, member, design, size):
+    t = time.monotonic()
+    build(member, design, cube(name, size))
+    results[design] = (t, time.monotonic())
+
+
+ta = threading.Thread(target=timed, args=("A", m_a, "design-a", 10))
+tb = threading.Thread(target=timed, args=("B", m_b, "design-b", 20))
+ta.start(), tb.start(), ta.join(), tb.join()
+check("each design's work is its own in its own kernel",
+      names(state_of(m_a, "design-a")) == ["A"] and names(state_of(m_b, "design-b")) == ["B"])
+shared = m_c
+build(shared, "design-c", cube("C", 5))
+check("a design sharing a kernel does not see or disturb the other's part",
+      names(state_of(shared, "design-c")) == ["C"]
+      and names(state_of(m_a, "design-a")) == ["A"])
+check("`home` leaves the pool's fork machinery alone (no member was ever free)", hp._free == [])
+check("the MCP server's pool is bigger than a fork tree's, and the env var moves it",
+      kernel_pool.SERVER_SIZE > kernel_pool.DEFAULT_SIZE and kernel_pool.server_pool_size() >= 1)
+hp.shutdown()
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("Shutdown leaves no kernel process behind")
 
 pids = pool.pids() + p3.pids()
@@ -344,4 +382,4 @@ check("a shut-down pool refuses a fork", refused)
 check("shutting down twice is harmless", pool.shutdown() is None)
 check("the shared kernel was never made", kernel_client._shared is None)
 
-raise SystemExit(report(min_checks=47))
+raise SystemExit(report(min_checks=57))

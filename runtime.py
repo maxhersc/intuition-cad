@@ -1174,8 +1174,9 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
             json.dumps(decision, indent=2, default=str), encoding="utf-8")
         (step_dir / "response.json").write_text(
             json.dumps(response, indent=2, default=str), encoding="utf-8")
-        if response.get("render_updated") and RENDER_PATH.exists():
-            shutil.copy2(RENDER_PATH, step_dir / "render.png")
+        picture = llm.current_render_path()
+        if response.get("render_updated") and picture.exists():
+            shutil.copy2(picture, step_dir / "render.png")
 
     if ctx is not None and ctx.entry != STAGES[0]:
         emit("pipeline_start", brief=brief, entry=ctx.entry)
