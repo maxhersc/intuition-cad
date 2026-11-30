@@ -1072,11 +1072,15 @@ def run(query, args=None):
         from . import mechanics      # the machine tests answer here too
         function = mechanics.QUERIES.get(str(query or "").strip().lower())
     if function is None:
-        from . import mechanics
+        from . import integrate      # and so do the assembly's (`integrate.py`)
+        function = integrate.QUERIES.get(str(query or "").strip().lower())
+    if function is None:
+        from . import integrate, mechanics
         raise model.KernelError(
             f"there is no measurement called {query!r}. The measurements "
             f"are: {', '.join(sorted(set(QUERIES) - {'measure'}))}; the "
-            f"machine tests are: {', '.join(sorted(mechanics.QUERIES))}.")
+            f"machine tests are: {', '.join(sorted(mechanics.QUERIES))}; the "
+            f"assembly's are: {', '.join(sorted(integrate.QUERIES))}.")
     args = {} if args is None else args
     if not isinstance(args, dict):
         raise model.KernelError("a measurement's arguments are a dict")

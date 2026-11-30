@@ -4,7 +4,9 @@ Status: **questions answered 2026-11-29** (the owner's answers in §11: parts as
 `.py` files, electrical v1 as proposed, `done` only reports, plain MCP with no
 plugin). **Built: step 1 (measured), step 2 (the concurrent server, a kernel per
 design), step 3 (designs as files, `project`, `init`, `build`), step 4 (assemblies:
-`use(...)`, nested, staleness by content hash).** Everything else here is not built.
+`use(...)`, nested, staleness by content hash), step 5 (`interfaces.json` under a file
+lock, `interfaces`, `envelope`, `contract`, `integrate`).** Everything else here is not
+built.
 It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which has landed.
 **Live check, 2026-11-29** (a real `claude -p` session, Sonnet 5.5, against the
 built server in a fresh project): `project`, `init`, a part file written with
@@ -305,6 +307,19 @@ real kernel.
    team), assemblies of dozens of parts (the cost is a kernel per design up to the
    cap, then shared).
 5. **Interfaces and envelopes** as a file, with `integrate` measuring them.
+   **BUILT 2026-11-29.** `interfaces.json` is `contract.py`'s record (reused, with a
+   tolerant `restore` and piecewise `declare_interface` / `set_envelope`), changed only
+   by a read-check-write under an `fcntl` file lock, so two server processes lose no
+   edit; tools `interfaces {list|declare|request|accept|reject|acknowledge}`,
+   `envelope {part, box}`, read-only `contract` (so a read does not serialise Claude
+   Code's parallel calls) and read-only `integrate {assembly}`: every pair of parts, each
+   part against its envelope, each declared interface of kind `gap`, `contact`, `fit`
+   (diametral clearance, limits stated by the caller: no fit-class table exists in
+   the repository) or `coaxial`, measured from the spec's body names; anything it cannot
+   measure reads NOT MEASURED with what to add. `project` lists held requests and
+   rechecks. Not built: other interface kinds, a part's program marking its own faces,
+   `integrate` marking rechecks itself (it reports; a person or agent runs
+   `interfaces` to mark). Not verified: a live Claude Code agent team using it.
 6. **Project-level check and `bom`.**
 6a. **`stress`** (`GENERATIVE.md` §5): validated against the cantilever, tube
    and tension cases on a mesh-refinement series, each break listed there

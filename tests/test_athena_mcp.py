@@ -41,9 +41,10 @@ GONE = {"ask_user", "look", "start_chat", "git", "doc", "note"}
 check("every one-agent tool is offered but ask_user, look (it is `render`), the app's "
       "start_chat and Claude Code's own git, doc and note",
       set(agent) - set(offered) == GONE, set(agent) - set(offered))
-check("the only additions are the project tools `project`, `init`, `build`, and `render`; "
-      "`begin` (the run ceremony) is gone",
-      set(offered) - set(agent) == {"project", "init", "build", "render"}
+check("the only additions are the project tools `project`, `init`, `build`, the contract's "
+      "`contract`, `interfaces`, `envelope`, `integrate`, and `render`; `begin` (the run ceremony) is gone",
+      set(offered) - set(agent) == {"project", "init", "build", "contract", "interfaces", "envelope",
+                                    "integrate", "render"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -67,17 +68,31 @@ check("every design-level tool takes an optional `design`, and none requires it"
       all("design" in t["inputSchema"]["properties"]
           and "design" not in t["inputSchema"].get("required", [])
           for n, t in offered.items() if n not in athena_mcp.PROJECT_LEVEL))
-check("the project-level tools (project, init, part, catalog, search) take no `design`",
+check("the project-level tools (project, init, part, catalog, search, contract, interfaces, "
+      "envelope) take no `design`",
       all("design" not in offered[n]["inputSchema"]["properties"] for n in athena_mcp.PROJECT_LEVEL))
 check("`session` is no longer in any schema (it is still accepted, below)",
       not any("session" in t["inputSchema"]["properties"] for t in offered.values()))
-stated = set(athena_mcp.MCP_DESCRIPTIONS) | set(athena_mcp.MCP_PREFIX) | {"build", "project", "init", "render"}
+stated = (set(athena_mcp.MCP_DESCRIPTIONS) | set(athena_mcp.MCP_PREFIX)
+          | {"build", "project", "init", "render", "contract", "interfaces", "envelope", "integrate"})
 check("every tool the server describes for a project says what it acts on (a design, the "
       "project, the library or a file) and stands alone",
       all(any(w in offered[n]["description"].lower() for w in ("design", "project", "library", "file"))
           for n in stated if n in offered),
       [n for n in stated if n in offered and not any(
           w in offered[n]["description"].lower() for w in ("design", "project", "library", "file"))])
+check("`integrate` names its design `assembly` (and, like every design-level tool, takes `design`); "
+      "`interfaces` requires its `action`; `envelope` requires `part` and `box`",
+      "assembly" in offered["integrate"]["inputSchema"]["properties"]
+      and "design" in offered["integrate"]["inputSchema"]["properties"]
+      and offered["interfaces"]["inputSchema"]["required"] == ["action"]
+      and offered["envelope"]["inputSchema"]["required"] == ["part", "box"])
+check("the contract tools say what they act on and what is read-only: `contract` reads, `interfaces` "
+      "writes and says nothing checks `by`, `integrate` never refuses",
+      all(w in offered["interfaces"]["description"] for w in ("interfaces.json", "ONE owner", "nothing checks it"))
+      and "Reads only" in offered["contract"]["description"]
+      and "Never refuses on a result" in offered["integrate"]["description"]
+      and "NOT MEASURED" in offered["integrate"]["description"])
 check("the research tools are not offered without --dev",
       not ({"score", "runs", "tests", "swarm"} & set(offered)))
 dev_names = {t["name"] for t in athena_mcp.mcp_tools(dev=True)}
@@ -108,7 +123,8 @@ check("build takes no required argument: `design` names the file",
       "required" not in offered["build"]["inputSchema"] or not offered["build"]["inputSchema"]["required"])
 listed = rpc("tools/list")["result"]["tools"]
 check("tools/list serves the project tools first, then the one agent's tools in its order, then render",
-      [t["name"] for t in listed] == ["project", "init", "build"] + [n for n in agent if n not in GONE]
+      [t["name"] for t in listed] == ["project", "init", "build", "contract", "interfaces", "envelope",
+                                      "integrate"] + [n for n in agent if n not in GONE]
       + ["render"], [t["name"] for t in listed][:8])
 
 section("Every tool says whether it only reads (annotations)")
@@ -125,11 +141,13 @@ by_name = {t["name"]: t["annotations"] for t in program_tools + everything}
 by_name["begin"] = athena_mcp.annotations_for("begin")     # only a research arm lists it
 check("the reads are read-only",
       all(by_name[n]["readOnlyHint"] for n in ("state", "measure", "simulate", "render", "check", "project",
-                                                 "part", "catalog", "recipe", "search", "fetch", "facts")))
+                                                 "part", "catalog", "recipe", "search", "fetch", "facts",
+                                                 "contract", "integrate")))
 check("everything that changes the design, the project or the run is not",
       not any(by_name[n]["readOnlyHint"] for n in
               ("program", "program_edit", "rewind", "undo", "accept", "done", "photo",
-               "component", "build", "init", "begin", "brief", "swarm", "tests")))
+               "component", "build", "init", "begin", "brief", "swarm", "tests",
+               "interfaces", "envelope")))
 check("every catalog action is a change to the part",
       all(by_name[a.id]["readOnlyHint"] is False for a in fusion_actions.available()))
 check("accept only adds (never destructive); a replacing tool does not claim it",
@@ -138,8 +156,10 @@ check("the research reads are read-only and the writers are not",
       all(by_name[n]["readOnlyHint"] for n in ("briefs", "score", "runs", "run", "compare", "job"))
       and not by_name["brief"]["readOnlyHint"])
 check("kernel-free tools are the ones a server answers without a run",
-      set(athena_mcp.STATELESS) == {"part", "catalog", "search", "project", "init"}
-      and all(by_name[n]["readOnlyHint"] for n in athena_mcp.STATELESS if n != "init")
+      set(athena_mcp.STATELESS) == {"part", "catalog", "search", "project", "init",
+                                    "contract", "interfaces", "envelope"}
+      and all(by_name[n]["readOnlyHint"] for n in athena_mcp.STATELESS
+              if n not in ("init", "interfaces", "envelope"))
       and by_name["init"]["destructiveHint"] is False)
 
 section("The instructions a client reads")

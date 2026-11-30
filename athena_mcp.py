@@ -106,6 +106,7 @@ import atexit
 import base64
 import contextlib
 import copy
+import json
 import os
 import re
 import shutil
@@ -168,7 +169,9 @@ import research_arms  # noqa: E402
 import acceptance  # noqa: E402
 import assembly_files  # noqa: E402
 import components  # noqa: E402
+import integrate_checks  # noqa: E402
 import program_recipe  # noqa: E402
+import project_contract  # noqa: E402
 import project_files  # noqa: E402
 import project_rules  # noqa: E402
 import run_output  # noqa: E402
@@ -218,7 +221,17 @@ BUILD = {
         "file's last build, the findings) and keeps the part by the file's hash: "
         "building an unchanged file is free. Edit the file with your own file tools, "
         "then `build` again; nothing rebuilds behind your back. A file that does not "
-        "exist is not an error to name: say so and create it with `program`."),
+        "exist is not an error to name: say so and create it with `program`.\n"
+        "ASSEMBLIES: a file under `assemblies/` is a design that places OTHER designs: "
+        "`use(\"parts/shoulder.py\", at=(x, y, z), rotate=(rx, ry, rz) | axis=(x, y, z), "
+        "angle=deg, name=\"Shoulder\", grounded=False)` brings that design in as ONE part "
+        "(its bodies named `<name>.<body>`; it returns the name) and `joint(name, moving=, "
+        "fixed=, kind=, origin=, axis=, range=)` / `link(...)` join the parts. Building the "
+        "assembly builds each design it places, or reuses it by content hash; the answer "
+        "says which designs it placed and which it rebuilt. Editing a placed design's file "
+        "makes every assembly above it STALE in `project`. Exactly one part is "
+        "`grounded=True`. `simulate`, `measure`, `check`, `render` and `integrate` take the "
+        "assembly as `design`."),
     "inputSchema": {"type": "object", "properties": {}},
 }
 
@@ -244,6 +257,91 @@ INIT = {
         "exists is touched; running it twice changes nothing."),
     "inputSchema": {"type": "object", "properties": {
         "name": {"type": "string", "description": "The project's name."}}},
+}
+
+CONTRACT = {
+    "name": "contract",
+    "description": (
+        "Read the project's CONTRACT between parts, kept in `interfaces.json`: each part's "
+        "envelope (the box it may occupy in the assembly), each interface (what joins parts: "
+        "a gap to keep, a shaft in a bore, a mounting axis) with its ONE owner, its users, "
+        "its kind and its spec of numbers, the change requests still HELD for an owner, and "
+        "the parts that must look again after an accepted change. Reads only; it is what a "
+        "subagent reads before touching a part another part depends on. Change it with "
+        "`interfaces` and `envelope`."),
+    "inputSchema": {"type": "object", "properties": {}},
+}
+
+INTERFACES = {
+    "name": "interfaces",
+    "description": (
+        "Declare and change the interfaces between parts in the project's contract "
+        "(`interfaces.json`, safe when several agents write at once: each change is applied "
+        "to the file as it is then). An interface joins parts: a gap to keep, a shaft in its "
+        "bore, two axes that must line up. It has ONE owner (a part or assembly name, or "
+        "`root`), its users, a `kind` and a `spec` of numbers. `action`: `declare` {id, owner, "
+        "users, kind, says, spec}; `request` {id, by, change, why}: a change to the spec, "
+        "applied at once if `by` is the owner (or `root`), otherwise HELD until the owner "
+        "accepts; `accept` / `reject` {request, by, reason}: only the owner or `root` decides; "
+        "an accepted change marks the owner, the users and the requester to recheck (shown by "
+        "`project` and `contract`); `acknowledge` {by}: that part has looked again; `list` "
+        "reads (use `contract`, which only reads). `by` is who you say you are, a part's name "
+        "or `root`: nothing checks it. `integrate` measures the kinds `gap` {a, b, min_mm?, "
+        "max_mm?}, `contact` {a, b, tol_mm?, min_area_mm2?}, `fit` {shaft, bore, "
+        "shaft_dia_mm?, bore_dia_mm?, min_clearance_mm?, max_clearance_mm?} (diametral) and "
+        "`coaxial` {a, b, tol_mm?, tol_deg?, a_dia_mm?, b_dia_mm?, a_near?, b_near?}; name "
+        "bodies as the assembly does (`Shoulder.horn`). Any other kind is a record for the "
+        "people who build to it, and `integrate` reads it NOT MEASURED."),
+    "inputSchema": {"type": "object", "properties": {
+        "action": {"type": "string", "enum": list(project_contract.ACTIONS)},
+        "id": {"type": "string", "description": "The interface (declare, request)."},
+        "owner": {"type": "string", "description": "declare: the one part, assembly or `root` that answers for it."},
+        "users": {"type": "array", "items": {"type": "string"},
+                  "description": "declare: the parts that build to it."},
+        "kind": {"type": "string", "description": "declare: gap | contact | fit | coaxial (measured), or any word."},
+        "says": {"type": "string", "description": "declare: what it is, in a sentence."},
+        "spec": {"type": "object", "description": "declare: the numbers and body names."},
+        "by": {"type": "string", "description": "Who you are: a part's name, or `root`."},
+        "change": {"type": "object", "description": "request: spec keys to set (null removes one)."},
+        "why": {"type": "string", "description": "request: the reason."},
+        "request": {"type": "string", "description": "accept / reject: the request's id (`r3`)."},
+        "reason": {"type": "string", "description": "accept / reject: the reason."}},
+        "required": ["action"]},
+}
+
+ENVELOPE = {
+    "name": "envelope",
+    "description": (
+        "Set the box a part may occupy, in the ASSEMBLY's frame (mm), in the project's "
+        "contract (`interfaces.json`). `box` is `{min: [x, y, z], max: [x, y, z]}` or six "
+        "numbers `[x0, y0, z0, x1, y1, z1]`; `null` clears it. `part` is the part's name as "
+        "the assembly places it (`Shoulder`) or its design's name (`shoulder`). `integrate` "
+        "checks each part against its envelope and says by how much and which side it leaves "
+        "it. Envelopes of two parts that overlap are noted, not refused."),
+    "inputSchema": {"type": "object", "properties": {
+        "part": {"type": "string", "description": "The part's name."},
+        "box": {"description": "{min:[x,y,z], max:[x,y,z]} or six numbers, in mm; null clears."}},
+        "required": ["part", "box"]},
+}
+
+INTEGRATE = {
+    "name": "integrate",
+    "description": (
+        "Check a BUILT assembly as a whole (reads and changes nothing but its report): every "
+        "pair of parts' interference and clearance (a pair farther apart than `near_mm` by its "
+        "boxes is `far` and says only that), each part against its envelope, and each "
+        "interface in the contract measured from its spec (kinds gap, contact, fit, coaxial; "
+        "see `interfaces`). A check that cannot be made, because the kind is not one of "
+        "those, the spec names no body the assembly has, a limit is not stated or the bodies "
+        "hold several candidates, reads NOT MEASURED with what to add; it is never a PASS. "
+        "Never refuses on a result. The whole table is written to `build/` and the answer "
+        "is the summary and what failed. `assembly` is the design, e.g. `assemblies/arm.py`."),
+    "inputSchema": {"type": "object", "properties": {
+        "assembly": {"type": "string",
+                     "description": "The assembly: `assemblies/arm.py` or `arm`."},
+        "near_mm": {"type": "number",
+                    "description": "Pairs of parts farther apart than this by their boxes are "
+                                   "not measured exactly (default 25)."}}},
 }
 
 #: What a client reads for each tool that stands in front of a PROJECT, not a
@@ -297,7 +395,8 @@ MCP_PREFIX = {
     "rewind": "Change one design by changing the numbers in its recipe. ",
     "program": ("Build one design from a program. With `design` naming a file, the "
                 "program is written to that file (created if missing) once it "
-                "builds, so the file stays the truth. "),
+                "builds, so the file stays the truth. In a file under `assemblies/`, "
+                "`use(path, at=, name=)` places other designs as parts (see `build`). "),
     "program_edit": ("Change part of one design's program. With `design` naming a "
                      "file the edits are made on the file's CURRENT text (including "
                      "what you edited by hand) and written back. "),
@@ -399,7 +498,8 @@ MAIN = "main"
 
 #: Tools that read nothing of a design and need no kernel: answered without
 #: opening a run, and never queued behind a design's calls.
-STATELESS = ("part", "catalog", "search", "project", "init")
+STATELESS = ("part", "catalog", "search", "project", "init",
+             "contract", "interfaces", "envelope")
 
 #: Every tool's MCP `annotations`, decided from what its handler does, and
 #: pinned by `tests/test_athena_mcp.py` (every tool has an explicit entry, and
@@ -437,6 +537,13 @@ STATELESS = ("part", "catalog", "search", "project", "init")
 #:   photo         no         sets the design's reference photo
 #:   note, doc,    no         write the project's decisions, notes, components
 #:   component, git           and history
+#:   contract      yes        reads interfaces.json
+#:   interfaces    no         declares and changes the contract file (an accepted
+#:                            request REPLACES spec values, so not "adds only")
+#:   envelope      no         sets or clears one part's box in the contract file
+#:   integrate     yes        measures a built assembly; writes only its own report
+#:                            under build/, as render writes its picture, and leaves
+#:                            the design, the parts and the contract as they were
 #:   begin         no         opens a run, may forget the part
 #:   every action tool        no (each is one change to the part)
 #:   research tools           read-only: briefs score runs run compare lessons
@@ -470,6 +577,10 @@ ANNOTATIONS = {
     "build": {"readOnlyHint": False, "destructiveHint": False},
     "project": {"readOnlyHint": True},
     "init": {"readOnlyHint": False, "destructiveHint": False},
+    "contract": {"readOnlyHint": True},
+    "interfaces": {"readOnlyHint": False},
+    "envelope": {"readOnlyHint": False},
+    "integrate": {"readOnlyHint": True},
     "intent": {"readOnlyHint": False, "destructiveHint": False},
     "critique": {"readOnlyHint": False, "destructiveHint": False},
     # the research tools (`--dev`)
@@ -490,7 +601,8 @@ def annotations_for(name: str) -> dict:
 
 
 #: Tools that are about the project or the library, not one design.
-PROJECT_LEVEL = ("project", "init", "part", "catalog", "search")
+PROJECT_LEVEL = ("project", "init", "part", "catalog", "search",
+                 "contract", "interfaces", "envelope")
 
 
 def _with_design(tool: dict) -> dict:
@@ -514,7 +626,8 @@ def mcp_tools(dev: bool = False) -> list[dict]:
     # `begin` (the run ceremony) is gone from the product: a run opens at the
     # first call and is recorded per change. A research arm is measured as it
     # was, with `begin` and without the project tools.
-    tools = [BEGIN] if arm else [PROJECT, INIT, BUILD]
+    tools = [BEGIN] if arm else [PROJECT, INIT, BUILD, CONTRACT, INTERFACES, ENVELOPE,
+                                 INTEGRATE]
     # A research arm filters the product list as it stood when the research
     # ran (the typed catalog and `script`); the product builds with `program`.
     for tool in one_agent.tools("actions" if arm else None):
@@ -872,6 +985,8 @@ class AthenaServer(StdioServer):
             text, bad = self._project()
         elif name == "init":
             text, bad = self._init(arguments)
+        elif name in ("contract", "interfaces", "envelope"):
+            text, bad = self._contract_tool(name, arguments)
         else:
             text, bad = agent_tools.HANDLERS[name](None, arguments)
         text = one_agent._clip(text, max(agent_tools.RESULT_CHARS.get(name, 0),
@@ -897,6 +1012,8 @@ class AthenaServer(StdioServer):
     def _call_on(self, slot: _Slot, name: str, arguments: dict, arm):
         if name == "render":
             return self._render()
+        if name == "integrate":
+            return self._integrate(slot, arguments)
         if name == "begin":
             return self._begin(arguments)
         if name == "brief":
@@ -1239,12 +1356,107 @@ class AthenaServer(StdioServer):
                              + ", ".join(checked["unmeasured"]))
             if record and record.get("findings"):
                 lines.append("    notes: " + "; ".join(record["findings"]))
+        lines += project_contract.summary(root)
         comps = components.load_all(str(root))
         lines.append("Components: " + (", ".join(c["name"] for c in comps) if comps else "none") + ".")
         if scratch:
             lines.append("Scratch designs in this server (no file):")
             lines += scratch
         return "\n".join(lines), False
+
+    # ── the contract between parts, and the whole assembly checked ──────────
+
+    def _contract_tool(self, name: str, arguments: dict):
+        """`contract`, `interfaces` and `envelope`: the project's
+        `interfaces.json`. Files only: no run and no kernel."""
+        root = project_files.project_root(self._project_folder())
+        if root is None:
+            return ("This server has no project folder, so there is no contract file. Start "
+                    "it in the project's folder (Claude Code does)."), True
+        if name == "contract":
+            text, bad = project_contract.view(root)
+            return project_files.big_answer(root, "contract.txt", text), bad
+        if name == "interfaces":
+            return project_contract.run(root, arguments)
+        return project_contract.set_envelope(root, arguments)
+
+    def _integrate(self, slot: _Slot, arguments: dict):
+        """`integrate`: every pair of parts, every envelope and every declared
+        interface of a built assembly, measured. Reads; writes only its report."""
+        file = slot.file
+        if file is None:
+            return [text_block("`integrate` needs an assembly: pass `assembly` as a file in the "
+                               "project (`assemblies/arm.py`) or its name (`arm`).")], True
+        if file.built is None:
+            return [text_block(f"{file.ref.rel} has not been built in this server yet: `build` "
+                               f"it, then `integrate`.")], True
+        root = project_files.project_root(self._project_folder())
+        near = arguments.get("near_mm", 25.0)
+        try:
+            found = llm.measure("part_pairs", near_mm=near)
+        except llm.PipelineError as exc:
+            return [text_block(f"integrate could not read the assembly's parts: {exc}")], True
+        parts = {p["name"]: list(p["bodies"]) for p in found["parts"]}
+        bodies = [b for members in parts.values() for b in members]
+        scene = integrate_checks.Scene(bodies, parts, lambda query, **args: llm.measure(query, **args))
+        contract, notes, _, problem = project_contract.load(root)
+        results = []
+        interfaces = list(contract.interfaces.items())
+        if problem:
+            interfaces = []
+        for iid, interface in interfaces:
+            results.append(integrate_checks.check_interface(iid, interface, scene))
+        designs = {p["name"]: p.get("design") for p in found["parts"] if p.get("design")}
+        elsewhere = []
+        for name, section in ([] if problem else contract.sections.items()):
+            if not section["envelope"]:
+                continue
+            owner = integrate_checks.envelope_owner(name, parts, designs)
+            if owner is None:
+                elsewhere.append(name)
+                continue
+            row = next(p for p in found["parts"] if p["name"] == owner)
+            lo, hi = row["box_mm"][:3], row["box_mm"][3:]
+            result = integrate_checks.check_envelope(owner, section["envelope"],
+                                                     {"min": lo, "max": hi})
+            results.append(result)
+        pairs = found["pairs"]
+        lines = [f"Integration of {file.ref.rel} ({project_files.now_text()})",
+                 integrate_checks.summary_line(results, pairs), "",
+                 f"Part pairs ({found['summary']}):"]
+        lines += integrate_checks.pair_lines(pairs) or ["  (fewer than two parts)"]
+        lines += ["", "Checks (envelopes and declared interfaces):"]
+        lines += [f"  {r.line()}" for r in results] or ["  none declared (`interfaces declare`, `envelope`)"]
+        if elsewhere:
+            lines += ["", "Envelopes of parts this assembly does not have (not checked here): "
+                      + ", ".join(elsewhere)]
+        if problem:
+            lines += ["", f"Contract: {problem}; no interface or envelope could be read."]
+        lines += [f"Contract note: {n}" for n in notes]
+        table = "\n".join(lines) + "\n"
+        out = project_files.build_dir(root) / f"{file.ref.slug}.integrate.txt"
+        try:
+            project_files.write_atomic(out, table)
+            project_files.write_atomic(out.with_suffix(".json"), json.dumps({
+                "design": file.ref.rel, "at": project_files.now_text(), "pairs": pairs,
+                "results": [r.as_dict() for r in results]}, indent=1) + "\n")
+            where = f"The whole table is in {out.relative_to(root).as_posix()}."
+        except OSError as exc:
+            where = f"(the table could not be written under build/: {exc})"
+        head = [f"Integrated {file.ref.rel}: " + integrate_checks.summary_line(results, pairs) + "."]
+        note = self._staleness(file)
+        if note:
+            head.insert(0, note)
+        worst = [p for p in pairs if p["verdict"] == "interfering"][:8]
+        for p in worst:
+            head.append(f"INTERFERING  {p['a']} / {p['b']}: {p['overlap_mm3']:g} mm3 shared"
+                        + (f" [joint {', '.join(p['joints'])}]" if p.get("joints") else ""))
+        loud = [r for r in results if r.status != integrate_checks.PASS][:25]
+        head += [r.line() for r in loud]
+        if len([r for r in results if r.status != integrate_checks.PASS]) > len(loud):
+            head.append("... more in the table.")
+        head.append(where)
+        return [text_block("\n".join(head))], False
 
     def _begin(self, arguments: dict):
         brief = str(arguments.get("brief") or "").strip()

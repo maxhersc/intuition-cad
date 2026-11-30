@@ -146,6 +146,13 @@ its `ATHENA.md`, notes, components and git are the ones used.
   says which it rebuilt; edit a part's file and `project` shows every assembly
   above it stale, and a `build` of the assembly rebuilds only that part.
   `simulate`, `measure`, `check` and `render` take the assembly as a `design`.
+- **Interfaces between parts** are a file too, `interfaces.json`: who owns each
+  (a gap to keep, a shaft in its bore), who builds to it, and a spec of numbers;
+  `interfaces` declares and changes them (the owner's change applies, anyone
+  else's is held for the owner; edits from several agents never overwrite each
+  other), `envelope` gives a part the box it may occupy, and `integrate` measures
+  a built assembly against all of it: every pair of parts, each envelope, each
+  interface. What it cannot measure it says so, it never guesses a pass.
 - The server answers calls **concurrently**: calls on different designs run at
   once, each in a CAD kernel process of its own (`AI_CAD_KERNEL_POOL`, default
   5); calls on one design run in order. Tools
@@ -161,10 +168,10 @@ its `ATHENA.md`, notes, components and git are the ones used.
   scorer, the run ledger, run logs and the test suite.
 - Pushing with `git` needs `person_confirmed: true`, so the client asks you.
 
-What it is growing into, a whole-project engineering environment (interfaces
-between parts, electrical, a bill of materials), is planned in
-`ENGINEERING_MCP.md`; designs as files, assemblies, the concurrent server and a
-kernel per design are built.
+What it is growing into, a whole-project engineering environment (electrical,
+a bill of materials), is planned in `ENGINEERING_MCP.md`; designs as files,
+assemblies, interfaces and `integrate`, the concurrent server and a kernel per
+design are built.
 
 ---
 
