@@ -7,7 +7,8 @@ design), step 3 (designs as files, `project`, `init`, `build`), step 4 (assembli
 `use(...)`, nested, staleness by content hash), step 5 (`interfaces.json` under a file
 lock, `interfaces`, `envelope`, `contract`, `integrate`), step 6 (the project-level `check`
 with a `scope`, requirements in `project.toml`, `bom`), step 6a (`simulate("stress")`, a
-finite-element query validated against closed forms).** Everything else here is not
+finite-element query validated against closed forms), step 7 (the electrical record,
+`power`, `harness`, the seated check, the BOM section).** Everything else here is not
 built.
 It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which has landed.
 **Live check, 2026-11-29** (a real `claude -p` session, Sonnet 5.5, against the
@@ -331,7 +332,7 @@ real kernel.
    design that did not build are NOT MEASURED. `check` is not read-only (it may
    build); `bom {assembly}` is (it writes `build/bom.md` and `build/bom.csv`): identical
    bodies grouped, a library part's source, a body with no material MISSING and the
-   total INCOMPLETE. Not built: electrical lines in the BOM (step 7). Not verified: a
+   total INCOMPLETE; step 7 adds the electrical section. Not verified: a
    live Claude Code session using either; `accept` items of a design in ANOTHER server
    process (they live in the server that holds the design; only `project.toml`'s
    requirements are shared).
@@ -351,8 +352,19 @@ real kernel.
    `gui/make-release.sh` and `RELEASE.md` are untouched). Not verified: a live Claude Code
    session using it; shapes with curved faces beyond a tube; parts over about 100 000
    elements (the cap); a release bundle (the tools were probed in the development kernel only).
-7. **Electrical v1**: the record, `power`, `harness`, the seated-on-a-body
-   check.
+7. **Electrical v1.** **BUILT 2026-11-30.** `electrical.json` (components with sourced
+   ratings, pins and a seat; nets; rails with a supply and loads; a harness of wires and
+   connector mates), edited by `electrical {show|add|connect|set|remove}` under the same
+   file lock as the contract (its own lock file), read by `electrical_show`, `power` and
+   `harness` (all read-only, no kernel), and by `integrate` (the SEATED check) and `bom` (an
+   electrical section whose mass is not added to the mechanical total). Every number carries
+   a source; a guess, a bare number or a missing one is INCOMPLETE, never a pass; OVER only
+   on sourced numbers alone. The parts library holds no electrical rating, so every rating is
+   the caller's. Positions are in the assembly's frame. `harness` lengths are straight-line
+   LOWER BOUNDS; no ampacity table exists, so gauge is compared only when the person gave
+   an `ampacity_a`. Not built: a schematic, a PCB, circuit simulation, derating, a routed
+   length, a position that follows a design's own placement. Not verified: a live Claude Code
+   session writing the record; an agent team writing it (two server processes are tested).
 8. **The surface trimmed and described**: `begin`, `git`, `doc`, `note` off
    the MCP list; every description rewritten to stand alone for a project,
    not a part; `install` and `doctor` updated.

@@ -315,9 +315,9 @@ check("the total is INCOMPLETE when any mass is missing, and names them",
 check("what has no material is named as a gap", any("No material named: Lump, Nut1" in g for g in bom.gaps_lines(b)),
       bom.gaps_lines(b))
 text = bom.md(b, "assemblies/arm.py", "t")
-check("the markdown has the gaps first, every line, the library part's sources and the electrical placeholder",
+check("the markdown has the gaps first, every line, the library part's sources and the electrical section",
       text.index("## Gaps") < text.index("## Lines") and "iso-4762-m3" in text and "fasten.it https://fasten.it/x" in text
-      and "MISSING" in text and "Electrical components" in text and "later step" in text, text[:400])
+      and "MISSING" in text and "Electrical components" in text and "None recorded" in text, text[:400])
 rows_csv = list(csv.reader(io.StringIO(bom.csv_text(b))))
 check("the CSV has a header, a line per group and a TOTAL row that says INCOMPLETE",
       tuple(rows_csv[0]) == bom.CSV_COLUMNS and len(rows_csv) == len(b.lines) + 2

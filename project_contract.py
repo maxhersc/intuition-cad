@@ -76,11 +76,14 @@ def path(project: Path) -> Path:
 
 
 @contextlib.contextmanager
-def locked(project: Path, seconds: float = LOCK_SECONDS):
-    """An exclusive lock on the project's contract, across processes."""
+def locked(project: Path, seconds: float = LOCK_SECONDS, lock: str = LOCK,
+           file: str = FILE):
+    """An exclusive lock on the project's contract, across processes. *lock*
+    and *file* name another record kept the same way (`electrical.py` takes
+    its own lock file, so the two never wait on each other)."""
     folder = project_files.build_dir(Path(project))
     folder.mkdir(parents=True, exist_ok=True)
-    handle = open(folder / LOCK, "a+")
+    handle = open(folder / lock, "a+")
     try:
         if fcntl is not None:
             deadline = time.monotonic() + seconds
@@ -91,7 +94,7 @@ def locked(project: Path, seconds: float = LOCK_SECONDS):
                 except OSError:
                     if time.monotonic() >= deadline:
                         raise ContractFileError(
-                            f"{FILE} is being written by another process and stayed locked for "
+                            f"{file} is being written by another process and stayed locked for "
                             f"{seconds:g} s; try again") from None
                     time.sleep(0.02)
         yield

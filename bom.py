@@ -21,7 +21,12 @@ lower bound and the answer says so first. Nothing is looked up from memory; a
 library entry that cannot be found, or that states no density (an ISO 4032 nut),
 is a gap that is named.
 
-Electrical components are not part of this table: step 7 of ENGINEERING_MCP.md.
+ELECTRICAL COMPONENTS (`electrical.json`) have a section of their own, built by
+`electrical.bom_lines` and handed in as text and rows: count, library id and revision, each
+rating with its source, a mass (stated by the person, or the library entry's, else
+MISSING and that total INCOMPLETE) and the seat. Their mass is NOT added to the
+mechanical total: a servo or a board usually has a body in the assembly as well, and
+adding both would count it twice.
 """
 from __future__ import annotations
 
@@ -245,7 +250,7 @@ def gaps_lines(b: Bom) -> list[str]:
     return out
 
 
-def md(b: Bom, label: str, at: str) -> str:
+def md(b: Bom, label: str, at: str, electrical: list[str] | None = None) -> str:
     lines = [f"# Bill of materials: {label}", "", f"Made {at}. {totals_line(b)}.", ""]
     gaps = gaps_lines(b)
     if gaps:
@@ -270,8 +275,8 @@ def md(b: Bom, label: str, at: str) -> str:
             lines.append("  density: " + (f"{d['g_cm3']:g} g/cm3, {d['status']} "
                                            f"({', '.join(d['source'])})" if d else
                                            "none stated by the entry, so a mass is MISSING"))
-    lines += ["", "## Electrical components", "",
-              "Not in this table: the electrical record is a later step of ENGINEERING_MCP.md."]
+    lines += electrical if electrical else [
+        "", "## Electrical components", "", "None recorded (`electrical.json`)."]
     lines += [""] + [f"Note: {n}" for n in b.notes]
     return "\n".join(lines) + "\n"
 
@@ -285,7 +290,7 @@ CSV_COLUMNS = ("count", "name", "members", "part", "design", "kind", "library_id
                "mass_source", "gaps")
 
 
-def csv_text(b: Bom) -> str:
+def csv_text(b: Bom, electrical_rows: list[list] | None = None) -> str:
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
     w.writerow(CSV_COLUMNS)
@@ -299,4 +304,6 @@ def csv_text(b: Bom) -> str:
     status = "COMPLETE" if b.complete else "INCOMPLETE (a lower bound: " + ", ".join(b.missing) + ")"
     w.writerow(["TOTAL", "", "", "", "", "", "", "", "", round(b.total_volume_cm3, 4), "",
                 b.total_mass_g, status, ""])
+    for row in electrical_rows or []:
+        w.writerow(row)
     return out.getvalue()

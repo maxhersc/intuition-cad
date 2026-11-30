@@ -177,6 +177,7 @@ import acceptance  # noqa: E402
 import assembly_files  # noqa: E402
 import bom as bom_lines  # noqa: E402
 import components  # noqa: E402
+import electrical  # noqa: E402
 import integrate_checks  # noqa: E402
 import program_recipe  # noqa: E402
 import parts_library  # noqa: E402
@@ -373,6 +374,96 @@ BOM = {
                      "description": "The assembly: `assemblies/arm.py` or `arm`."}}},
 }
 
+
+ELECTRICAL_SHOW = {
+    "name": "electrical_show",
+    "description": (
+        "Read the project's ELECTRICAL RECORD, `electrical.json` in the project root: the "
+        "components (kind, library part, ratings each with a source, pins, the body each is "
+        "seated on), the nets, the power rails (voltage, supply, loads), the wires and the "
+        "connector mates, then every open problem (an unknown pin, a net with one pin, a rating "
+        "with no source) in words. The file is plain JSON: you may also read or edit it directly "
+        "with your own file tools. Reads only."),
+    "inputSchema": {"type": "object", "properties": {}},
+}
+
+ELECTRICAL = {
+    "name": "electrical",
+    "description": (
+        "Change the project's electrical record, `electrical.json` (a record to CHECK: no schematic, "
+        "no PCB, no circuit simulation). Safe when several agents write at once (each change is "
+        "applied to the file as it is then); a file that is not valid JSON is never overwritten. "
+        "Nothing is refused for being incomplete: an unknown pin, a net with one pin or a rating "
+        "with no source is kept and named in the answer. Units: volts, amps, mAh, grams, mm. EVERY "
+        "NUMBER carries a source, `{\"value\": 3, \"source\": \"datasheet\", \"ref\": \"p.4\"}` with "
+        "source one of datasheet | brief | measured | calculated | guess; a bare number or a guess "
+        "makes `power` and `harness` say INCOMPLETE. The parts library holds no electrical rating: "
+        "read them from the datasheet (`fetch`). `action`: `add` {what: component | rail | load | "
+        "wire | mate, id, data}: component data is {kind: board | servo | motor | battery | regulator "
+        "| connector | sensor | led | other, part (a library id), count, ratings {name: number}, pins "
+        "{name: {role, at: [x, y, z] in the component's frame}}, seat {body, at, box, rotate_deg, "
+        "tol_mm}, mass_g}; rail data {voltage, supply {pin: \"psu.OUT\", max_current}, loads [{pin, "
+        "typ, max, duty 0..1}]} (a load of an existing rail: what=load, id=the rail); wire data {from, "
+        "to, gauge {mm2 | awg}, colour, route_mm, ampacity_a}; mate data {a, b, pins?} (two connector "
+        "components). `connect` {net, pins: [\"ctrl.GND\", ...]} joins pins on a net. `set` {path, "
+        "value}: any field by dotted path (`components.ctrl.ratings.supply_v`, "
+        "`rails.5v.supply.max_current`); null clears it. `remove` {what, id, pin?}. `show` reads (use "
+        "`electrical_show`, which only reads). Positions are in the ASSEMBLY's frame, mm: `seat.at` is "
+        "the component's origin, a pin's `at` is in the component's own frame (turned by "
+        "`seat.rotate_deg`, X then Y then Z), `seat.box` the volume it fills. `integrate` checks every "
+        "seat against the built assembly."),
+    "inputSchema": {"type": "object", "properties": {
+        "action": {"type": "string", "enum": list(electrical.ACTIONS)},
+        "what": {"type": "string", "enum": list(electrical.WHATS) + ["pin"],
+                 "description": "add / remove: what kind of entry."},
+        "id": {"type": "string", "description": "The entry's id (letters, digits, _ and -); for a "
+                                                "load, the rail's; for removing a pin, the net's."},
+        "data": {"type": "object", "description": "add: the entry's fields."},
+        "net": {"type": "string", "description": "connect: the net's name."},
+        "pins": {"type": "array", "items": {"type": "string"},
+                 "description": "connect: pins as `component.pin`."},
+        "pin": {"type": "string", "description": "remove what=load / pin: the pin."},
+        "path": {"type": "string", "description": "set: dotted path of the field."},
+        "value": {"description": "set: the new value (a number, text or object; null clears)."}},
+        "required": ["action"]},
+}
+
+POWER = {
+    "name": "power",
+    "description": (
+        "Each power rail of `electrical.json` against its source: the sum of its loads' maximum "
+        "currents (all at once, A) and of their typical currents times duty cycle (average, A) "
+        "against the supply's maximum, the margin, the watts, and the source of every number. A "
+        "rail with a guess, a load with no current, a number with no source or a supply with no "
+        "rating is INCOMPLETE and names what is missing, never a pass; it reads OVER when the "
+        "sourced numbers alone already exceed the supply. A battery component with a `capacity_mah` "
+        "rating also gets its run time at the stated duty cycles (capacity / average current, "
+        "rated capacity, not derated) and a floor with every load at its maximum. Sums only: no "
+        "circuit is solved. Reads only; it writes no file."),
+    "inputSchema": {"type": "object", "properties": {
+        "rail": {"type": "string", "description": "Only this rail (default: every rail)."}}},
+}
+
+HARNESS = {
+    "name": "harness",
+    "description": (
+        "The wires of `electrical.json`: each wire's STRAIGHT-LINE length between its two end pins, "
+        "in mm, from the pins' positions in the assembly's frame (the component's `seat.at` plus the "
+        "pin's `at`, turned by `seat.rotate_deg`). That is a LOWER BOUND on the wire: a real route "
+        "is longer. A `route_mm` you stated is shown beside it and called IMPOSSIBLE when shorter "
+        "than the straight line. Gauge against current is compared ONLY when you gave the wire an "
+        "`ampacity_a` with a source (no ampacity table exists here and none is looked up); "
+        "otherwise it shows the current the wire would carry, from `power`'s rails. Connector mates "
+        "are listed with the wire on each side of each pin pair, and wire ends on a connector no "
+        "mate covers are named. A wire whose pins cannot be placed (no seat, no pin position, a "
+        "seat body the built assembly lacks) is NOT MEASURED with what to add, never passed. With "
+        "`assembly` (a BUILT assembly, e.g. `assemblies/arm.py`) every seat body is checked to "
+        "exist in it. Reads only; it writes no file."),
+    "inputSchema": {"type": "object", "properties": {
+        "assembly": {"type": "string",
+                     "description": "A built assembly to check the seats against (optional)."}}},
+}
+
 #: What a client reads for each tool that stands in front of a PROJECT, not a
 #: single part (every description must stand alone: Claude Code cuts a server's
 #: instructions at about 2,000 characters, a tool's description arrives whole).
@@ -551,7 +642,7 @@ MAIN = "main"
 #: Tools that read nothing of a design and need no kernel: answered without
 #: opening a run, and never queued behind a design's calls.
 STATELESS = ("part", "catalog", "search", "project", "init",
-             "contract", "interfaces", "envelope")
+             "contract", "interfaces", "envelope", "electrical_show", "electrical", "power")
 
 #: Every tool's MCP `annotations`, decided from what its handler does, and
 #: pinned by `tests/test_athena_mcp.py` (every tool has an explicit entry, and
@@ -604,6 +695,12 @@ STATELESS = ("part", "catalog", "search", "project", "init",
 #:   integrate     yes        measures a built assembly; writes only its own report
 #:                            under build/, as render writes its picture, and leaves
 #:                            the design, the parts and the contract as they were
+#:   electrical_show yes      reads electrical.json
+#:   electrical    no         adds to, sets and removes entries of electrical.json (`set`
+#:                            replaces a value and `remove` deletes, so not "adds only")
+#:   power         yes        sums read from electrical.json; writes nothing
+#:   harness       yes        straight-line lengths from electrical.json (with an assembly,
+#:                            it reads that built assembly's part list); writes nothing
 #:   begin         no         opens a run, may forget the part
 #:   every action tool        no (each is one change to the part)
 #:   research tools           read-only: briefs score runs run compare lessons
@@ -642,6 +739,10 @@ ANNOTATIONS = {
     "interfaces": {"readOnlyHint": False},
     "envelope": {"readOnlyHint": False},
     "integrate": {"readOnlyHint": True},
+    "electrical_show": {"readOnlyHint": True},
+    "electrical": {"readOnlyHint": False},
+    "power": {"readOnlyHint": True},
+    "harness": {"readOnlyHint": True},
     "intent": {"readOnlyHint": False, "destructiveHint": False},
     "critique": {"readOnlyHint": False, "destructiveHint": False},
     # the research tools (`--dev`)
@@ -663,7 +764,7 @@ def annotations_for(name: str) -> dict:
 
 #: Tools that are about the project or the library, not one design.
 PROJECT_LEVEL = ("project", "init", "part", "catalog", "search",
-                 "contract", "interfaces", "envelope")
+                 "contract", "interfaces", "envelope", "electrical_show", "electrical", "power")
 
 
 def _with_design(tool: dict) -> dict:
@@ -688,7 +789,7 @@ def mcp_tools(dev: bool = False) -> list[dict]:
     # first call and is recorded per change. A research arm is measured as it
     # was, with `begin` and without the project tools.
     tools = [BEGIN] if arm else [PROJECT, INIT, BUILD, CONTRACT, INTERFACES, ENVELOPE,
-                                 INTEGRATE, BOM]
+                                 INTEGRATE, BOM, ELECTRICAL_SHOW, ELECTRICAL, POWER, HARNESS]
     # A research arm filters the product list as it stood when the research
     # ran (the typed catalog and `script`); the product builds with `program`.
     for tool in one_agent.tools("actions" if arm else None):
@@ -981,13 +1082,22 @@ class AthenaServer(StdioServer):
     def lane_key(self, name: str, arguments: dict):
         """Calls on one design queue; different designs, and the tools that
         need no design, do not (see CONCURRENCY above)."""
-        if name in STATELESS and not research_arms.current():
+        if self._is_stateless(name, arguments) and not research_arms.current():
             return None
         if self._scoped_check(name, arguments):
             # it walks several designs, taking each one's lock in turn
             return None
         slot_name, _, error = self._named(dict(arguments or {}))
         return ("design", MAIN if error else slot_name)
+
+    @staticmethod
+    def _is_stateless(name: str, arguments) -> bool:
+        """A tool that needs no design and no kernel: the project's files only.
+        `harness` is one until it is given a built assembly to check seats against."""
+        if name in STATELESS:
+            return True
+        return name == "harness" and not any(
+            (arguments or {}).get(k) not in (None, "") for k in ("assembly", "design", _SESSION_ALIAS))
 
     @staticmethod
     def _scoped_check(name: str, arguments) -> bool:
@@ -1027,11 +1137,12 @@ class AthenaServer(StdioServer):
 
     def call_tool(self, name: str, arguments: dict):
         arguments = dict(arguments or {})
+        stateless = self._is_stateless(name, arguments)
         slot_name, ref, error = self._named(arguments)
         if error:
             return [text_block(error)], True
         arm = research_arms.current()
-        if name in STATELESS and not arm:
+        if stateless and not arm:
             return self._stateless(name, arguments)
         if self._scoped_check(name, arguments):
             return self._check_scope(arguments)
@@ -1062,6 +1173,8 @@ class AthenaServer(StdioServer):
             text, bad = self._init(arguments)
         elif name in ("contract", "interfaces", "envelope"):
             text, bad = self._contract_tool(name, arguments)
+        elif name in ("electrical_show", "electrical", "power", "harness"):
+            text, bad = self._electrical_tool(name, arguments)
         else:
             text, bad = agent_tools.HANDLERS[name](None, arguments)
         text = one_agent._clip(text, max(agent_tools.RESULT_CHARS.get(name, 0),
@@ -1089,6 +1202,8 @@ class AthenaServer(StdioServer):
             return self._render()
         if name == "integrate":
             return self._integrate(slot, arguments)
+        if name == "harness":
+            return self._harness(slot, arguments)
         if name == "bom":
             return self._bom(slot)
         if name == "begin":
@@ -1442,6 +1557,7 @@ class AthenaServer(StdioServer):
             if record and record.get("findings"):
                 lines.append("    notes: " + "; ".join(record["findings"]))
         lines += project_contract.summary(root)
+        lines += electrical.summary(root)
         comps = components.load_all(str(root))
         lines.append("Components: " + (", ".join(c["name"] for c in comps) if comps else "none") + ".")
         if scratch:
@@ -1464,6 +1580,52 @@ class AthenaServer(StdioServer):
         if name == "interfaces":
             return project_contract.run(root, arguments)
         return project_contract.set_envelope(root, arguments)
+
+    def _electrical_tool(self, name: str, arguments: dict, bodies=None, assembly: str = ""):
+        """`electrical_show`, `electrical`, `power` and `harness`: `electrical.json`.
+        Files only: no run and no kernel (`harness` with an assembly is given its
+        part and body names by `_harness`)."""
+        root = project_files.project_root(self._project_folder())
+        if root is None:
+            return ("This server has no project folder, so there is no electrical record. Start "
+                    "it in the project's folder (Claude Code does)."), True
+        if name == "electrical":
+            return electrical.run(root, arguments)
+        if name == "electrical_show":
+            text, bad = electrical.view(root)
+            return project_files.big_answer(root, "electrical.txt", text), bad
+        rec, problem = electrical.load(root)
+        if problem:
+            return problem + ".", True
+        if name == "power":
+            wanted = str(arguments.get("rail") or "").strip()
+            if wanted and wanted not in rec.rails:
+                return (f"There is no rail {wanted!r} (rails: {', '.join(rec.rails) or 'none'}). "
+                        f"`electrical_show` lists the record."), True
+            if wanted:
+                rec = electrical.Record(rec.components, rec.nets, {wanted: rec.rails[wanted]},
+                                        rec.wires, rec.mates, rec.problems)
+            return project_files.big_answer(root, "power.txt", electrical.power_text(rec)), False
+        text = electrical.harness_text(rec, bodies, assembly)
+        return project_files.big_answer(root, "harness.txt", text), False
+
+    def _harness(self, slot: _Slot, arguments: dict):
+        """`harness` with an assembly: the seats are read against the built parts."""
+        file = slot.file
+        if file is None:
+            return [text_block("`harness` with an assembly needs a file in the project "
+                               "(`assemblies/arm.py`) or its name.")], True
+        if file.built is None:
+            return [text_block(f"{file.ref.rel} has not been built in this server yet: `build` "
+                               f"it, then `harness`.")], True
+        try:
+            found = llm.measure("part_pairs", near_mm=0.0)
+        except llm.PipelineError as exc:
+            return [text_block(f"harness could not read the assembly's parts: {exc}")], True
+        names = {p["name"] for p in found["parts"]} | {b for p in found["parts"] for b in p["bodies"]}
+        text, bad = self._electrical_tool("harness", arguments, names, file.ref.rel)
+        note = self._staleness(file)
+        return [text_block(f"{note}\n{text}" if note else text)], bad
 
     def _integrate(self, slot: _Slot, arguments: dict):
         """`integrate`: every pair of parts, every envelope and every declared
@@ -1505,13 +1667,23 @@ class AthenaServer(StdioServer):
             result = integrate_checks.check_envelope(owner, section["envelope"],
                                                      {"min": lo, "max": hi})
             results.append(result)
+        rec, eproblem = electrical.load(root)
+        unseated: list[str] = []
+        if not eproblem and not rec.empty:
+            seated, unseated = electrical.seat_results(rec, scene)
+            results += seated
         pairs = found["pairs"]
         lines = [f"Integration of {file.ref.rel} ({project_files.now_text()})",
                  integrate_checks.summary_line(results, pairs), "",
                  f"Part pairs ({found['summary']}):"]
         lines += integrate_checks.pair_lines(pairs) or ["  (fewer than two parts)"]
-        lines += ["", "Checks (envelopes and declared interfaces):"]
+        lines += ["", "Checks (envelopes, declared interfaces, seated electrical components):"]
         lines += [f"  {r.line()}" for r in results] or ["  none declared (`interfaces declare`, `envelope`)"]
+        if unseated:
+            lines += ["", "Electrical components not seated on any body (information; give them "
+                      "a `seat` in electrical.json): " + ", ".join(unseated)]
+        if eproblem:
+            lines += ["", f"Electrical: {eproblem}; the seated check was not made."]
         if elsewhere:
             lines += ["", "Envelopes of parts this assembly does not have (not checked here): "
                       + ", ".join(elsewhere)]
@@ -1766,14 +1938,17 @@ class AthenaServer(StdioServer):
         library = parts_library.library(str(root) if root else None)
         data = bom_lines.build(bodies, mass, parts, lambda lid: library.entries.get(lid),
                                library.sources)
+        rec, eproblem = electrical.load(root) if root else (electrical.Record(), "")
+        elines = electrical.bom_lines(rec, lambda lid: library.entries.get(lid))
         at = project_files.now_text()
         where = ""
         if root is not None:
             try:
                 project_files.write_atomic(project_files.build_dir(root) / "bom.md",
-                                           bom_lines.md(data, file.ref.rel, at))
+                                           bom_lines.md(data, file.ref.rel, at,
+                                                        electrical.bom_md(elines) if elines else None))
                 project_files.write_atomic(project_files.build_dir(root) / "bom.csv",
-                                           bom_lines.csv_text(data))
+                                           bom_lines.csv_text(data, electrical.bom_csv_rows(elines)))
                 where = "The whole table is in build/bom.md and build/bom.csv."
             except OSError as exc:
                 where = f"(the table could not be written under build/: {exc})"
@@ -1782,6 +1957,18 @@ class AthenaServer(StdioServer):
         if note:
             head.insert(0, note)
         head += bom_lines.gaps_lines(data)
+        if elines:
+            etotal, emissing = electrical.bom_totals(elines)
+            head.append(f"Electrical components: {sum(x.count for x in elines)} in {len(elines)} line"
+                        f"{'' if len(elines) == 1 else 's'}; mass "
+                        + (f"{etotal:.2f} g" if not emissing else
+                           f"INCOMPLETE: at least {etotal:.2f} g (no mass for {', '.join(emissing)})")
+                        + " (not added to the total above: a part with a body is counted there)")
+            head += [f"  {x.count} x {x.id} [{x.kind}{', ' + x.part if x.part else ''}]: "
+                     + ("mass MISSING" if x.mass_total_g is None else f"{x.mass_total_g:g} g")
+                     + f"; {x.seat}" for x in elines[:25]]
+        elif eproblem:
+            head.append(f"Electrical: {eproblem}; its section is not in the table.")
         head += [f"  {ln.count} x {ln.name}"
                  + (f" [{ln.library_id}]" if ln.library_id else "")
                  + f": {ln.material or 'no material'}, "

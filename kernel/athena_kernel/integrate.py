@@ -1,6 +1,6 @@
 """What an assembly needs measured to be integrated (ENGINEERING_MCP.md section 5).
 
-Three read-only questions beside `measure.py`'s, answered from the bodies' own
+Four read-only questions beside `measure.py`'s, answered from the bodies' own
 exact solids and changing nothing (no transaction, no log, no history):
 
     part_pairs(near_mm)     every pair of PARTS (a body in no part is a part of its
@@ -15,6 +15,9 @@ exact solids and changing nothing (no transaction, no log, no history):
     contact_area(a, b)      how much of two bodies' surface is shared: the area where
                             a flat face of one lies on a flat face of the other,
                             and whether either also has a curved face on the other
+    box_contact(body, box_mm)   how far a BOX (a component's footprint, [x0, y0, z0, x1, y1,
+                            z1]) is from a body and how much of it the body fills: the
+                            seated check of `electrical.json`
 
 They use `measure.py`'s targets, nearest points and shared volume, so a number here
 is the same number `measure` gives for the same two bodies. Nothing here knows what
@@ -308,5 +311,37 @@ def contact_area(a, b, tol_mm=0.01):
                            "not counted" if curved else ""))}
 
 
-QUERIES = {"part_pairs": part_pairs, "cylinders": cylinders, "contact_area": contact_area}
+def box_contact(body, box_mm):
+    """How a box sits against one body: the least distance from the box to the
+    body (0 when they touch or share material), the volume they share and the
+    fraction of the BOX that lies inside the body.
+
+    *box_mm* is `[x0, y0, z0, x1, y1, z1]` in the assembly's frame, mm. A box
+    resting on a face has distance 0 and nothing shared; a box sunk into the
+    body shares volume; one floating above it has a distance."""
+    if not isinstance(box_mm, (list, tuple)) or len(box_mm) != 6:
+        raise model.KernelError(f"box_mm must be six numbers [x0, y0, z0, x1, y1, z1], "
+                                f"not {box_mm!r}")
+    lo = [measure._number(box_mm[i], "box_mm") for i in range(3)]
+    hi = [measure._number(box_mm[i], "box_mm") for i in range(3, 6)]
+    size = [h - l for l, h in zip(lo, hi)]
+    if min(size) <= 0:
+        raise model.KernelError("box_mm has a side of no length: each max must be above its min")
+    shape = model.shape_of(body)
+    box = Part.makeBox(size[0], size[1], size[2], V(*lo))
+    try:
+        dist = shape.distToShape(box)[0]
+        shared = abs(shape.common(box).Volume) if dist <= measure.TOUCH_MM else 0.0
+    except Exception as exc:
+        raise model.KernelError(f"the kernel could not measure the box against {body} ({exc})")
+    volume = size[0] * size[1] * size[2]
+    return {"body": body, "distance_mm": measure._r(dist), "overlap_mm3": measure._r(shared, 3),
+            "box_mm3": measure._r(volume, 3), "inside_fraction": measure._r(shared / volume, 4),
+            "summary": (f"the box is {dist:.3f} mm from {body}" if dist > measure.TOUCH_MM else
+                        f"the box touches {body}" if shared <= measure.OVERLAP_MM3 else
+                        f"{shared / volume * 100:.1f}% of the box is inside {body}")}
+
+
+QUERIES = {"part_pairs": part_pairs, "cylinders": cylinders, "contact_area": contact_area,
+           "box_contact": box_contact}
 

@@ -42,9 +42,11 @@ check("every one-agent tool is offered but ask_user, look (it is `render`), the 
       "start_chat and Claude Code's own git, doc and note",
       set(agent) - set(offered) == GONE, set(agent) - set(offered))
 check("the only additions are the project tools `project`, `init`, `build`, the contract's "
-      "`contract`, `interfaces`, `envelope`, `integrate`, `bom`, and `render`; `begin` (the run ceremony) is gone",
+      "`contract`, `interfaces`, `envelope`, `integrate`, `bom`, the electrical record's `electrical_show`, "
+      "`electrical`, `power`, `harness`, and `render`; `begin` (the run ceremony) is gone",
       set(offered) - set(agent) == {"project", "init", "build", "contract", "interfaces", "envelope",
-                                    "integrate", "bom", "render"}
+                                    "integrate", "bom", "electrical_show", "electrical", "power",
+                                    "harness", "render"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -134,8 +136,9 @@ check("build takes no required argument: `design` names the file",
 listed = rpc("tools/list")["result"]["tools"]
 check("tools/list serves the project tools first, then the one agent's tools in its order, then render",
       [t["name"] for t in listed] == ["project", "init", "build", "contract", "interfaces", "envelope",
-                                      "integrate", "bom"] + [n for n in agent if n not in GONE]
-      + ["render"], [t["name"] for t in listed][:8])
+                                      "integrate", "bom", "electrical_show", "electrical", "power",
+                                      "harness"] + [n for n in agent if n not in GONE]
+      + ["render"], [t["name"] for t in listed][:12])
 
 section("Every tool says whether it only reads (annotations)")
 everything = athena_mcp.mcp_tools(dev=True)
@@ -152,7 +155,8 @@ by_name["begin"] = athena_mcp.annotations_for("begin")     # only a research arm
 check("the reads are read-only",
       all(by_name[n]["readOnlyHint"] for n in ("state", "measure", "simulate", "render", "project",
                                                  "part", "catalog", "recipe", "search", "fetch", "facts",
-                                                 "contract", "integrate", "bom")))
+                                                 "contract", "integrate", "bom", "electrical_show", "power",
+                                                 "harness")))
 check("`check` is NOT read-only (with a scope it builds stale designs and writes build/check.md) "
       "but only adds: it never changes a design file, so it is not destructive; `bom` writes only its "
       "own report, as `integrate` does",
@@ -162,7 +166,7 @@ check("everything that changes the design, the project or the run is not",
       not any(by_name[n]["readOnlyHint"] for n in
               ("program", "program_edit", "rewind", "undo", "accept", "done", "photo",
                "component", "build", "init", "begin", "brief", "swarm", "tests",
-               "interfaces", "envelope")))
+               "interfaces", "envelope", "electrical")))
 check("every catalog action is a change to the part",
       all(by_name[a.id]["readOnlyHint"] is False for a in fusion_actions.available()))
 check("accept only adds (never destructive); a replacing tool does not claim it",
@@ -172,9 +176,10 @@ check("the research reads are read-only and the writers are not",
       and not by_name["brief"]["readOnlyHint"])
 check("kernel-free tools are the ones a server answers without a run",
       set(athena_mcp.STATELESS) == {"part", "catalog", "search", "project", "init",
-                                    "contract", "interfaces", "envelope"}
+                                    "contract", "interfaces", "envelope", "electrical_show",
+                                    "electrical", "power"}
       and all(by_name[n]["readOnlyHint"] for n in athena_mcp.STATELESS
-              if n not in ("init", "interfaces", "envelope"))
+              if n not in ("init", "interfaces", "envelope", "electrical"))
       and by_name["init"]["destructiveHint"] is False)
 
 section("The instructions a client reads")
