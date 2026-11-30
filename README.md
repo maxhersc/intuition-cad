@@ -132,10 +132,17 @@ its `ATHENA.md`, notes, components and git are the ones used.
 
 - Each tool's rules are in its own description, because Claude Code cuts a
   server's instructions at about 2,000 characters.
-- Every tool takes an optional `session`, so subagents sharing one server each
-  get a design of their own. The server answers calls **concurrently**: calls
-  on different sessions run at once, each in a CAD kernel process of its own
-  (`AI_CAD_KERNEL_POOL`, default 5); calls on one session run in order. Tools
+- **A design is a file** in your project: `parts/base.py` (a Python program,
+  `P = {...}` for the numbers you may change, then FreeCAD `Part` code). The
+  client writes and edits it with its own file tools and calls `build`;
+  `project` says which files are fresh or stale and what the last `check`
+  failed; `init` lays the folder out. Renders and long answers land in the
+  project's `build/` (gitignored). Every design-level tool takes an optional
+  `design` (a path, or a name that means `parts/<name>.py`); `session` still
+  works as a name for a scratch design with no file.
+- The server answers calls **concurrently**: calls on different designs run at
+  once, each in a CAD kernel process of its own (`AI_CAD_KERNEL_POOL`, default
+  5); calls on one design run in order. Tools
   that only read say so (`readOnlyHint`), so Claude Code runs its own parallel
   reads together; long calls send progress, and a cancelled call stops being
   waited for (the kernel finishes what it was given).
@@ -148,9 +155,10 @@ its `ATHENA.md`, notes, components and git are the ones used.
   scorer, the run ledger, run logs and the test suite.
 - Pushing with `git` needs `person_confirmed: true`, so the client asks you.
 
-What it is growing into, a whole-project engineering environment (many parts,
-assemblies, interfaces between them, electrical, a bill of materials), is
-planned in `ENGINEERING_MCP.md`.
+What it is growing into, a whole-project engineering environment (assemblies,
+interfaces between parts, electrical, a bill of materials), is planned in
+`ENGINEERING_MCP.md`; designs as files, the concurrent server and a kernel per
+design are built.
 
 ---
 

@@ -184,8 +184,8 @@ plain.close()
 section("one server shared by two sessions, calls interleaved")
 shared = Client()
 try:
-    shared.call("begin", brief="a plate", new_design=True, session="a")
-    shared.call("begin", brief="a cube", new_design=True, session="b")
+    shared.call("state", session="a")        # the deprecated `session` still names a scratch design
+    shared.call("state", session="b")
     check("a builds its plate", not shared.call("extrude_rectangle", session="a", **box("Plate", 60, 40, 8))[0])
     check("b builds its cube", not shared.call("extrude_rectangle", session="b", **box("Cube", 20, 20, 20))[0])
     _, state_a = shared.call("state", session="a")

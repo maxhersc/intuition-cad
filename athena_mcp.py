@@ -14,13 +14,14 @@ the one agent: every action is a guarded operation that happens or is refused,
 `script` is rolled back when its declared postconditions are not met. The
 only differences:
 
-  * `ask_user` is left out: the client is the person's, so it asks them.
-  * `begin` is added. A run (one turn) opens at the first tool call, or at
-    `begin`, which names the request and may start a new design instead of
-    continuing the open part. The run is `runtime._metered_run`, so the log
-    directory, `summary.txt`, the ledger row (condition `B`) and the saved
-    design are the harness's, as for any run.
-  * `render` is added: the iso view as an MCP image.
+  * `ask_user` is left out: the client is the person's, so it asks them. So
+    are `git`, `doc` and `note`: Claude Code has its own (they stay in the app).
+  * `begin` is gone from the product (the run ceremony; only a research ARM
+    still lists it). A run (one turn) opens at the first tool call. The run is
+    `runtime._metered_run`, so the log directory, `summary.txt`, the ledger row
+    (condition `B`) and the saved design are the harness's, as for any run.
+  * `render` is added: the iso view as an MCP image (also a file under
+    `build/`). `project`, `init` and `build` are added (see DESIGNS ARE FILES).
   * A run ends at `done` (the next call opens a continuation of the same
     part) or when the client disconnects (not done, if it built). OVER MCP
     `done` ONLY REPORTS (owner, 2026-11-29: "only report and let Claude Code
@@ -39,13 +40,28 @@ The protocol is `mcp_stdio.py`'s. STDOUT BELONGS TO THE PROTOCOL.
     python3 athena_mcp.py install [--client claude-code|claude-desktop|print]
     python3 athena_mcp.py swarm --root DIR --count N
 
+DESIGNS ARE FILES (ENGINEERING_MCP.md sections 4 and 5; `project_files.py`).
+The folder the server starts in is the PROJECT. A call's `design` is a file in
+it, as a path (`parts/base.py`) or a name (`base` = `parts/base.py`); the FILE is
+the design (today's program: `P = {...}` and FreeCAD `Part` code) and the kernel
+only holds a build of it. A client writes it with its own file tools and calls
+`build`; `program` / `program_edit` / `undo` / `rewind` write the file back, and
+`program_edit` edits what the file says NOW. A design is one slot of this
+server per file path, so the same path is the same design on every call (the
+kernel's own id for it carries this process's id, so a restarted server never
+meets a stale session: it rebuilds from the file, by hash). `session` is the
+DEPRECATED alias, still accepted on every call (not in any schema): a name for a
+SCRATCH design with no file. A call that names neither is the default scratch
+design. `project` reads the folder and the build records under `build/`.
+
 SEVERAL AGENTS AT ONCE (`SWARM.md`). Two ways, and they combine:
   * one server per agent, each with its own `--workspace` (its own kernel
     settings, run logs, ledger and renders; `workspace.py`): the way for a
-    swarm of `claude -p` processes;
-  * one server shared by agents that name a `session` in each call: every
-    session is a design of its own and a run of its own, so subagents of one
-    Claude Code session do not build on one another's part.
+    swarm of `claude -p` processes or an agent team. They share the project
+    folder, so the files and `build/` records are what they have in common;
+  * one server shared by agents that each name their own `design`: every
+    design is a run of its own, so subagents of one Claude Code session do not
+    build on one another's part.
 `--dev` adds the research tools (`athena_research.py`): the briefs, the real
 scorer, the ledger, the run logs and the test suite.
 
@@ -53,14 +69,14 @@ CONCURRENCY (ENGINEERING_MCP.md section 6; measured in `research/mcp_probe/`:
 Claude Code's subagents call one server at once, and its own parallel calls
 overlap for tools carrying `readOnlyHint`). What runs at once and what waits:
 
-  * PARALLEL: calls on DIFFERENT sessions (designs). Each session is given a
+  * PARALLEL: calls on DIFFERENT designs. Each design is given a
     kernel process of its own (`kernel_pool.KernelPool.home`, up to
     `AI_CAD_KERNEL_POOL`, default 5), because ONE KERNEL RUNS ONE REQUEST AT A
     TIME. Past that cap new designs share the least-loaded kernel: still
     correct (every request names its design) and no longer parallel.
-  * PARALLEL: the kernel-free tools (`part`, `catalog`, `search`) never wait
-    behind a design and need no kernel.
-  * SERIAL, in arrival order: calls on ONE session. Each call's whole body
+  * PARALLEL: the kernel-free tools (`part`, `catalog`, `search`, `project`,
+    `init`) never wait behind a design and need no kernel.
+  * SERIAL, in arrival order: calls on ONE design. Each call's whole body
     (run, kernel requests, bookkeeping) is one unit, so a `state` sent after a
     `program` sees the program's result.
   * `initialize`, `ping` and `tools/list` are always answered at once.
@@ -78,8 +94,8 @@ overlap for tools carrying `readOnlyHint`). What runs at once and what waits:
 when a run ends (an accepted `done`, or the client disconnecting) the server
 writes the finished design into DIR as `part.step`, `state.json`,
 `joints.json` and, last, `run_output.json`. No tool exposes this, so the agent
-can neither call it nor read it. A session other than the default writes to
-`DIR/<session>/`. The same folder is recorded on the run's ledger row
+can neither call it nor read it. A design other than the default writes to
+`DIR/<its slug>/` (`parts__base` for `parts/base.py`, or the session's name). The same folder is recorded on the run's ledger row
 (`run_dir`), which is how a runner joins the row, the client's own record of the
 run and the part. See `benchmark_launch.py`.
 """
@@ -96,6 +112,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -148,12 +165,20 @@ import runtime  # noqa: E402
 from mcp_stdio import StdioServer, text_block  # noqa: E402
 import athena_research  # noqa: E402
 import research_arms  # noqa: E402
+import acceptance  # noqa: E402
+import components  # noqa: E402
+import project_files  # noqa: E402
+import project_rules  # noqa: E402
 import run_output  # noqa: E402
 
 #: The tools the model has in `one_agent` that a client cannot offer, or that
 #: this server offers in MCP's own shape (`look` is `render` here: an MCP
 #: image, not an Anthropic image block).
-LEFT_OUT = ("ask_user", "look") + one_agent.agent_tools.APP_ONLY
+#: `git`, `doc` and `note` are Claude Code's own (its Bash, Edit and Write, its
+#: git, its memory): they stay in the app's one agent and are not offered here
+#: (ENGINEERING_MCP.md section 5, "Gone from the MCP surface").
+LEFT_OUT = (("ask_user", "look", "git", "doc", "note")
+            + one_agent.agent_tools.APP_ONLY)
 
 BEGIN = {
     "name": "begin",
@@ -172,8 +197,111 @@ BEGIN = {
 
 RENDER = {
     "name": "render",
-    "description": "A shaded isometric picture of the part, as a PNG.",
+    "description": (
+        "A shaded isometric picture of one design as it stands, as a PNG. For what "
+        "only an eye judges; read numbers from `state` and `measure`. The picture "
+        "is also kept as a file under `build/` in the project."),
     "inputSchema": {"type": "object", "properties": {}},
+}
+
+BUILD = {
+    "name": "build",
+    "description": (
+        "Build a design FROM ITS FILE: reads `parts/<name>.py` (the design program: "
+        "a top-level `P = {...}` of the numbers a person might change, then FreeCAD "
+        "`Part` code, `add_body(name, shape)`, `make_part`, `joint`, "
+        "`ops.<id>(...)`; see `program` for every name) and runs it as `program` "
+        "runs code, in one transaction, so a program that raises changes nothing. "
+        "Answers what it made (each body's size and volume, what changed since this "
+        "file's last build, the findings) and keeps the part by the file's hash: "
+        "building an unchanged file is free. Edit the file with your own file tools, "
+        "then `build` again; nothing rebuilds behind your back. A file that does not "
+        "exist is not an error to name: say so and create it with `program`."),
+    "inputSchema": {"type": "object", "properties": {}},
+}
+
+PROJECT = {
+    "name": "project",
+    "description": (
+        "The project in one answer: its design files (`parts/`, `assemblies/`), each "
+        "fresh or STALE (the file changed since anyone last built it) or never "
+        "built, with its bodies and volume; the person's `ATHENA.md` rules if "
+        "present; published components; the last `check`'s failures per design; and "
+        "the scratch designs this server holds. The first thing to read when you "
+        "join a project. Reads only."),
+    "inputSchema": {"type": "object", "properties": {}},
+}
+
+INIT = {
+    "name": "init",
+    "description": (
+        "Lay out a project in the folder this server was started in: `parts/` (one "
+        "`.py` design program per part), `assemblies/` (empty), `build/` (the "
+        "server's renders, build records and big answers; added to `.gitignore`), "
+        "and, when you give a `name`, a `project.toml` with it. Nothing that "
+        "exists is touched; running it twice changes nothing."),
+    "inputSchema": {"type": "object", "properties": {
+        "name": {"type": "string", "description": "The project's name."}}},
+}
+
+#: What a client reads for each tool that stands in front of a PROJECT, not a
+#: single part (every description must stand alone: Claude Code cuts a server's
+#: instructions at about 2,000 characters, a tool's description arrives whole).
+#: A tool not named here keeps the one agent's own text, which the test
+#: compares verbatim.
+MCP_DESCRIPTIONS = {
+    "state": ("Read one design as measured right now: its bodies with sizes and "
+              "volumes, faces, parameters and parts. Numbers come from here and "
+              "from `measure`, not from a picture. Reads only; a big answer is "
+              "written under `build/` and its path named."),
+    "part": ("Look a real part up in the parts library: a screw, nut, washer, "
+             "bearing, servo or hole size, by name and size (\"M3 socket head cap "
+             "screw\", \"M4 hex nut\", \"M3 clearance hole\"). Returns its "
+             "dimensions as numbers with tolerances, where each was read, and "
+             "whether two kinds of source agree. Several matches come back as a "
+             "list to choose from. Use these numbers for any bought part in any "
+             "design of the project. Reads only."),
+    "recipe": ("The design as the harness holds it: for a design that is a file, the "
+               "file's current text and its parameters; for a scratch design the "
+               "program that built it. Read it when you no longer have the text. "
+               "Reads only."),
+    "undo": ("Put one design back as its previous program built it (one step per "
+             "call). For a design that is a file the file is written back too."),
+    "catalog": ("The kernel's ready-made operations, callable INSIDE a design "
+                "program as `ops.<id>(slot=value, ...)`, acting on bodies by name: "
+                "involute spur gears that mesh (`spur_gear` with `mesh_with`), gear "
+                "trains, hinges, pins, helices and threads, shells, drafts, "
+                "patterns, text, perforations, ribs, holes of every kind. With no "
+                "`ids` it lists every one; name ids for their slots. "
+                "`ops.set_material(material, [bodies])` gives bodies a material "
+                "(and so a mass). Reads only."),
+}
+
+#: Added to the front of a tool's own description for a project: the one
+#: sentence that says what it is FOR here, when the original says only how.
+MCP_PREFIX = {
+    "measure": "Measure one design from its exact solids (reads and changes nothing). ",
+    "simulate": ("Test a design as a machine, when you choose (reads and changes "
+                 "nothing). "),
+    "accept": ("State a design's requirements as checkable items the harness "
+               "measures; call it before building and to add one. "),
+    "check": ("Measure one design against its acceptance items, item by item, with "
+              "numbers (reads and changes nothing; an item measured before on this "
+              "same design is reused). "),
+    "done": ("Finish a design's run: this REPORTS and ends the run, it never "
+             "refuses. The answer lists every failing, unmeasured and given-up "
+             "item with its number; a failing item records the run as not done. "
+             "You decide whether it is good enough. "),
+    "rewind": "Change one design by changing the numbers in its recipe. ",
+    "program": ("Build one design from a program. With `design` naming a file, the "
+                "program is written to that file (created if missing) once it "
+                "builds, so the file stays the truth. "),
+    "program_edit": ("Change part of one design's program. With `design` naming a "
+                     "file the edits are made on the file's CURRENT text (including "
+                     "what you edited by hand) and written back. "),
+    "photo": ("Set the reference photo of one design. "),
+    "component": ("A project-level tool: components are parts the person uses, "
+                  "shared by every design. "),
 }
 
 #: The one agent's system prompt tells it to `ask_user`; a client has no such
@@ -195,35 +323,48 @@ _ASK_HERE = ("- Ask the person only when a size you cannot choose is missing. "
 MCP_LIMIT = 1900
 
 _BUILD_TYPED = """\
-- Build with the action tools: each is one guarded operation that happens or is
-  refused with the reason, and leaves the part unchanged when refused. Copy body
-  names exactly; give `why` in one line.
+- Build with the action tools: each is one guarded operation, refused with the
+  reason (the part unchanged) or done. Copy body names exactly; give `why`.
 - When no action fits, `script` runs kernel Python as one step; declare in
   `expect` how the volume changes, and a script that misses is rolled back.
 - To change what exists, `rewind` (numbers on the recipe), not a second copy.
 """
 
 
+_PRODUCT = """\
+You work in an engineering project through a CAD kernel. Millimetres, Z up.
+- A design is a FILE: `parts/<name>.py` in the project (the folder this server
+  started in). Write and edit it with your own file tools, then `build` it.
+  Tools that take `design` act on that file's part; without it, on a scratch
+  part that lives only here. `project` lists files, what is stale and what failed.
+- Take numbers from `state` and `measure`, not from a picture (`render`).
+- `accept` states requirements as checkable items; `check` measures against
+  them. `done` only REPORTS what fails or is unmeasured and ends the run: you
+  decide whether it is good enough.
+- `part` gives sourced sizes for library parts. A size not given is yours to
+  choose; say what you chose.
+- Calls on different designs run at once: several agents name their own `design`.
+"""
+
 _BUILD_PROGRAM = """\
-- Build with `program`: one FreeCAD Part program that makes the WHOLE design
-  (bodies, parts, joints) and replaces it every call; a program that raises
+- A design file is one FreeCAD Part program making the WHOLE design (bodies,
+  parts, joints); `build` replaces the design from it, and a program that raises
   changes nothing. Numbers a person might change go in `P = {...}`. Build what a
-  real one has (mounting features, proportions, ribs, rounded edges), not the
-  minimum that passes. To change the design, `program_edit`. Gears, hinges,
-  threads: `catalog`, called as `ops.<id>(...)` in the program.
+  real one has (mounting features, ribs, rounded edges), not the minimum that
+  passes. Gears, hinges, threads: `catalog`, as `ops.<id>(...)`.
 """
 
 
 _HELD = """\
-- It must hold together: `check` and `done` slide every body inside its part and
-  every joint's moving side 1.5 mm along each axis, and `done` is refused while
-  one can come out. Seat a bought part in a pocket that closes round it or screw
-  it down through its own holes; give a joint a shaft, pin or horn through both
-  sides with a head, collar, nut or screw keeping it on. Screws and nuts come
-  from the library (`part`; `library_part(id, length_mm=...).at(...)` straight
-  into `add_body`): only a library fastener counts as held by its thread.
-  It must also come apart with the screws out, one piece at a time along an
-  axis: a servo sealed in a closed cavity fails; give it a screwed lid or half.
+- It must hold together: `check` and `done` slide every body in its part and
+  every joint's moving side 1.5 mm along each axis, and report one that comes
+  out. Seat a bought part in a pocket that closes round it or screw it down
+  through its own holes; give a joint a shaft, pin or horn with a head, collar,
+  nut or screw. Screws and nuts come from the library (`part`;
+  `library_part(id, length_mm=...).at(...)` into `add_body`): only a library
+  fastener counts as held by its thread. It must also come apart with the screws
+  out, one piece at a time along an axis: a servo sealed in a closed cavity
+  fails; give it a screwed lid.
 """
 
 
@@ -233,22 +374,30 @@ def instructions() -> str:
         return research_arms.instructions(arm).replace(_ASK, _ASK_HERE)
     held = _HELD if one_agent.held_gate() else ""
     if one_agent.authoring() == "actions":
-        return research_arms.COMPACT + _BUILD_TYPED + held
-    return research_arms.COMPACT + _BUILD_PROGRAM + held
+        return _PRODUCT + _BUILD_TYPED + held
+    return _PRODUCT + _BUILD_PROGRAM + held
 
 
-SESSION = {"type": "string",
-           "description": ("Optional. A name for YOUR work when several agents "
-                           "share this server: each session is a design and a "
-                           "run of its own. Leave it out when you are the only "
-                           "agent. Letters, digits, `_` and `-`, up to 32.")}
+DESIGN = {"type": "string",
+          "description": ("The design this call is about: a file in the project, "
+                          "as a path (`parts/base.py`) or a part's name (`base`, "
+                          "which is `parts/base.py`). The FILE is the design. "
+                          "Leave it out for a scratch design that lives only in "
+                          "this server. Several agents sharing a server each "
+                          "name their own.")}
+
+#: The older way to name your own work, before a design was a file: a name that
+#: is a scratch design and a run of its own. STILL ACCEPTED on every call (the
+#: benchmark runners, `SWARM.md` and the tests use it) but no longer offered in
+#: a tool's schema: `design` is.
+_SESSION_ALIAS = "session"
 
 _SESSION_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 MAIN = "main"
 
 #: Tools that read nothing of a design and need no kernel: answered without
 #: opening a run, and never queued behind a design's calls.
-STATELESS = ("part", "catalog", "search")
+STATELESS = ("part", "catalog", "search", "project", "init")
 
 #: Every tool's MCP `annotations`, decided from what its handler does, and
 #: pinned by `tests/test_athena_mcp.py` (every tool has an explicit entry, and
@@ -260,6 +409,9 @@ STATELESS = ("part", "catalog", "search")
 #: measurements it reuses, a picture on disk) is not the design.
 #: `destructiveHint: false` marks a writer that only adds; the rest replace.
 #:
+#:   build         no, adds   rebuilds one design from its file (the file is not touched)
+#:   project       yes        reads the folder and this server's records
+#:   init          no, adds   makes folders and a .gitignore line, never overwrites
 #:   tool          read-only  why
 #:   state         yes        reads the exact solids
 #:   measure       yes        the kernel's measurements read and never write
@@ -313,6 +465,9 @@ ANNOTATIONS = {
     "component": {"readOnlyHint": False, "destructiveHint": False},
     "git": {"readOnlyHint": False},
     "begin": {"readOnlyHint": False},
+    "build": {"readOnlyHint": False, "destructiveHint": False},
+    "project": {"readOnlyHint": True},
+    "init": {"readOnlyHint": False, "destructiveHint": False},
     "intent": {"readOnlyHint": False, "destructiveHint": False},
     "critique": {"readOnlyHint": False, "destructiveHint": False},
     # the research tools (`--dev`)
@@ -332,19 +487,32 @@ def annotations_for(name: str) -> dict:
     return dict(ANNOTATIONS.get(name) or {"readOnlyHint": False})
 
 
-def _with_session(tool: dict) -> dict:
+#: Tools that are about the project or the library, not one design.
+PROJECT_LEVEL = ("project", "init", "part", "catalog", "search")
+
+
+def _with_design(tool: dict) -> dict:
     tool = copy.deepcopy(tool)
-    tool["inputSchema"].setdefault("properties", {})["session"] = SESSION
-    tool["annotations"] = annotations_for(tool["name"])
+    name = tool["name"]
+    if name not in PROJECT_LEVEL:
+        tool["inputSchema"].setdefault("properties", {})["design"] = DESIGN
+    if name in MCP_DESCRIPTIONS:
+        tool["description"] = MCP_DESCRIPTIONS[name]
+    elif name in MCP_PREFIX:
+        tool["description"] = MCP_PREFIX[name] + tool["description"]
+    tool["annotations"] = annotations_for(name)
     return tool
 
 
 def mcp_tools(dev: bool = False) -> list[dict]:
     """`one_agent.tools()` in MCP's shape, plus `begin` and `render`, and with
-    `dev` the research tools (`athena_research.py`). Every tool takes an
-    optional `session` and carries its `annotations`."""
-    tools = [BEGIN]
+    `dev` the research tools (`athena_research.py`). Every design-level tool
+    takes an optional `design` and every tool carries its `annotations`."""
     arm = research_arms.current()
+    # `begin` (the run ceremony) is gone from the product: a run opens at the
+    # first call and is recorded per change. A research arm is measured as it
+    # was, with `begin` and without the project tools.
+    tools = [BEGIN] if arm else [PROJECT, INIT, BUILD]
     # A research arm filters the product list as it stood when the research
     # ran (the typed catalog and `script`); the product builds with `program`.
     for tool in one_agent.tools("actions" if arm else None):
@@ -359,16 +527,22 @@ def mcp_tools(dev: bool = False) -> list[dict]:
         tools = research_arms.tools(arm, tools)
     elif dev:
         tools += athena_research.TOOLS
-    return [_with_session(t) for t in tools]
+    return [_with_design(t) for t in tools]
 
 
 class _Slot:
     """One session's run: what the server used to hold once."""
 
-    def __init__(self, name: str, design_id: str, tmp: Path):
+    def __init__(self, name: str, design_id: str, tmp: Path,
+                 file: project_files.DesignFile | None = None):
         self.name = name
         self.design_id = design_id
         self.tmp = tmp
+        #: The design's file when it has one (`design` named it), else None: a
+        #: scratch design that lives only in this server.
+        self.file = file
+        #: What is said of this design in a run folder and a picture's name.
+        self.label = file.ref.slug if file is not None else name
         self.stack: contextlib.ExitStack | None = None
         self.state: one_agent._Run | None = None
         self.run = None
@@ -467,14 +641,47 @@ class AthenaServer(StdioServer):
     run = property(lambda self: self.cur.run)
     ctx = property(lambda self: self.cur.ctx)
 
-    def _slot(self, name: str) -> _Slot:
+    def _slot(self, name: str,
+              ref: project_files.DesignRef | None = None) -> _Slot:
         with self._slots_lock:
             slot = self.slots.get(name)
             if slot is None:
-                design = (self.session_id if name == MAIN
-                          else f"{self.session_id}.{name}")
-                slot = self.slots[name] = _Slot(name, design, self.tmp)
+                if ref is not None:
+                    # Kernel ids are per server process (a restarted server
+                    # never meets a stale session of its own); the FILE is the
+                    # identity that lasts.
+                    design = f"{self.session_id}.f-{project_files.sha(ref.rel)[:10]}"
+                    slot = _Slot(name, design, self.tmp, project_files.DesignFile(ref))
+                else:
+                    design = (self.session_id if name == MAIN
+                              else f"{self.session_id}.{name}")
+                    slot = _Slot(name, design, self.tmp)
+                self.slots[name] = slot
             return slot
+
+    @staticmethod
+    def _project_folder():
+        return getattr(runtime, "_project_folder", None)
+
+    def _named(self, arguments: dict, pop: bool = True):
+        """Which design a call is about: `(slot name, ref, error)`. A `design`
+        is a file in the project; the older `session` is a scratch design of
+        that name (kept so existing clients work); neither is the default
+        scratch design. With both, `design` wins."""
+        get = arguments.pop if pop else arguments.get
+        design, session = get("design", None), get(_SESSION_ALIAS, None)
+        if design not in (None, ""):
+            try:
+                ref = project_files.resolve(self._project_folder(), design)
+            except project_files.DesignError as exc:
+                return MAIN, None, str(exc)
+            return f"file:{ref.rel}", ref, ""
+        if session in (None, ""):
+            return MAIN, None, ""
+        if not isinstance(session, str) or not _SESSION_NAME.match(session):
+            return MAIN, None, ("`session` is letters, digits, `_` and `-`, up "
+                                "to 32 characters.")
+        return session, None, ""
 
     # ── kernels: one process per design being worked on ─────────────────────
 
@@ -505,9 +712,9 @@ class AthenaServer(StdioServer):
             llm.use_design(slot.design_id)
             yield lazy
 
-    def _select(self, name: str) -> _Slot:
-        """Make *name* the session this thread's call is about."""
-        self.cur = self._slot(name)
+    def _select(self, name: str, ref=None) -> _Slot:
+        """Make *name* the design this thread's call is about."""
+        self.cur = self._slot(name, ref)
         return self.cur
 
     # ── the run ─────────────────────────────────────────────────────────────
@@ -531,6 +738,7 @@ class AthenaServer(StdioServer):
         slot.stack, slot.ctx, slot.run = stack, ctx, run
         slot.state = one_agent._Run(pl, ctx, run, sess)
         slot.state.client_asks = True       # the client asks the person itself
+        slot.state.file = slot.file         # the design's file, if it has one
         # ...and decides when it is done. A research ARM is measured as it was
         # (its `done` still refuses), so only the product reports.
         slot.state.client_decides = research_arms.current() is None
@@ -557,7 +765,7 @@ class AthenaServer(StdioServer):
 
     def _write_output(self, slot: _Slot, state, ctx) -> None:
         """The finished design for a runner (`run_output.py`). Never a tool."""
-        folder = self.run_dir if slot.name == MAIN else self.run_dir / slot.name
+        folder = self.run_dir if slot.name == MAIN else self.run_dir / slot.label
         arm = research_arms.current()
         if arm:
             import json
@@ -574,23 +782,20 @@ class AthenaServer(StdioServer):
         return mcp_tools(self.dev)
 
     def lane_key(self, name: str, arguments: dict):
-        """Calls on one session queue; different sessions, and the tools that
+        """Calls on one design queue; different designs, and the tools that
         need no design, do not (see CONCURRENCY above)."""
         if name in STATELESS and not research_arms.current():
             return None
-        session = (arguments or {}).get("session")
-        if isinstance(session, str) and _SESSION_NAME.match(session):
-            return ("session", session)
-        return ("session", MAIN)
+        slot_name, _, error = self._named(dict(arguments or {}))
+        return ("design", MAIN if error else slot_name)
 
     def cancelled_call(self, name: str, arguments: dict, started: bool) -> None:
         """A cancelled call that had begun may have left a change in the kernel
         that this server never saw finish: say so with the next answer."""
         if not started or annotations_for(name).get("readOnlyHint"):
             return
-        session = (arguments or {}).get("session")
-        slot = self.slots.get(session if isinstance(session, str) and session
-                              in self.slots else MAIN)
+        slot_name, _, error = self._named(dict(arguments or {}))
+        slot = self.slots.get(MAIN if error else slot_name)
         if slot is not None:
             slot.cancel_note = (
                 f"(An earlier `{name}` on this design was cancelled while the "
@@ -616,16 +821,13 @@ class AthenaServer(StdioServer):
 
     def call_tool(self, name: str, arguments: dict):
         arguments = dict(arguments or {})
-        session = arguments.pop("session", None)
-        if session in (None, ""):
-            session = MAIN
-        if not isinstance(session, str) or not _SESSION_NAME.match(session):
-            return [text_block("`session` is letters, digits, `_` and `-`, "
-                               "up to 32 characters.")], True
+        slot_name, ref, error = self._named(arguments)
+        if error:
+            return [text_block(error)], True
         arm = research_arms.current()
         if name in STATELESS and not arm:
             return self._stateless(name, arguments)
-        slot = self._select(session)
+        slot = self._select(slot_name, ref)
         poll, note = self._poll_for(name)
         with slot.lock:
             llm.set_call_hooks(poll, note)
@@ -640,14 +842,35 @@ class AthenaServer(StdioServer):
         return blocks, bad
 
     def _stateless(self, name: str, arguments: dict):
-        """`part`, `catalog` and `search` read no design: no run, no kernel."""
+        """`part`, `catalog`, `search`, `project` and `init` need no design: no
+        run and no kernel."""
         if name == "part":
             text, bad = one_agent.part_answer(arguments)
+        elif name == "project":
+            text, bad = self._project()
+        elif name == "init":
+            text, bad = self._init(arguments)
         else:
             text, bad = agent_tools.HANDLERS[name](None, arguments)
-        text = one_agent._clip(text, agent_tools.RESULT_CHARS.get(
-            name, one_agent.RESULT_CHARS))
+        text = one_agent._clip(text, max(agent_tools.RESULT_CHARS.get(name, 0),
+                                         project_files.BIG_ANSWER_CHARS))
         return [text_block(text)], bad
+
+    def _fit(self, text: str, name: str, slot: _Slot) -> str:
+        """An answer as a reply. Claude Code cuts a result at 25,000 tokens and
+        the one agent's own limit (1,800 characters) is for a small model, so
+        over MCP a reply holds up to `BIG_ANSWER_CHARS`; a longer one is written
+        whole under `build/` in the project and the reply names the file."""
+        limit = max(agent_tools.RESULT_CHARS.get(name, 0), project_files.BIG_ANSWER_CHARS)
+        if len(text) <= limit:
+            return text
+        root = project_files.project_root(self._project_folder())
+        if root is not None:
+            return project_files.big_answer(root, f"{name}-{slot.label}.txt", text)
+        return one_agent._clip(text, limit)
+
+    # tools that read a design and say so when its file has moved on
+    _NOTES_STALE = ("state", "measure", "simulate", "check")
 
     def _call_on(self, slot: _Slot, name: str, arguments: dict, arm):
         if name == "render":
@@ -668,16 +891,26 @@ class AthenaServer(StdioServer):
             self._open("(no request given; opened by a tool call)")
         state = slot.state
         state.calls += 1
+        file = slot.file
         answer = research_arms.handle(arm, slot.arm, state, name, arguments) if arm else None
-        if answer is not None:
+        if name == "build" and not arm:
+            text, bad = self._build(slot, state)
+        elif answer is not None:
             text, bad = answer
         else:
             text, bad = state.dispatch(
                 SimpleNamespace(name=name, input=arguments))
             if arm:
                 research_arms.after_product_tool(arm, state, name, bad)
-        text = one_agent._clip(text, one_agent.agent_tools.RESULT_CHARS.get(
-            name, one_agent.RESULT_CHARS))
+            if file is not None and not bad:
+                if name in ("program", "program_edit", "undo", "rewind"):
+                    self._record_build(slot, state)
+                elif name in self._NOTES_STALE:
+                    note = file.staleness()
+                    text = f"{note}\n{text}" if note else text
+        if file is not None and name in ("check", "done") and not bad:
+            self._record_check(slot, state, name)
+        text = self._fit(text, name, slot)
         if state.finished:
             summary = state.summary
             self._close(slot)
@@ -690,6 +923,157 @@ class AthenaServer(StdioServer):
             blocks.append({"type": "image", "mimeType": kind, "data": base64.b64encode(
                 Path(picture).read_bytes()).decode("ascii")})
         return blocks, bad
+
+    # ── designs as files ────────────────────────────────────────────────────
+
+    def _record_build(self, slot: _Slot, state, seconds: float = 0.0):
+        """Note what the design's file built: in memory (it keys the next
+        build), and under `build/` for `project` and other server processes.
+        Returns (the record, the lines saying how it differs from the build
+        before, from this process's or else the last one on disk)."""
+        file = slot.file
+        text, _ = file.text()
+        table = project_files.body_table(state.ctx.state)
+        before = file.built or project_files.read_record(file.ref)
+        record = {
+            "file": file.ref.rel,
+            "sha256": project_files.sha(text) if text is not None else "",
+            "fingerprint": project_files.fingerprint(state.ctx.state),
+            "bodies": table, "volume_cm3": project_files.total_volume(table),
+            "findings": [f"{f.code}: {f.text}" for f in state.findings()],
+            "built_at": project_files.now_text(), "seconds": round(seconds, 2),
+            "pid": os.getpid()}
+        file.built = record
+        project_files.write_record(file.ref, record)
+        return record, (project_files.diff(before.get("bodies"), table)
+                        if isinstance(before, dict) else None)
+
+    def _build(self, slot: _Slot, state):
+        """`build`: run the design's file. Free when the file's hash is the one
+        this part was built from and the kernel still holds that part."""
+        file = slot.file
+        if file is None:
+            return ("`build` needs a design: pass `design` as a path in the "
+                    "project (`parts/base.py`) or a part's name (`base`).", True)
+        text, why = file.text()
+        if text is None:
+            return why, True
+        digest = project_files.sha(text)
+        rel, built = file.ref.rel, file.built
+        if built is not None and built.get("sha256") == digest:
+            state.ctx.refresh_state()
+            if project_files.fingerprint(state.ctx.state) == built.get("fingerprint"):
+                return (f"{rel} is unchanged since its last build (sha256 "
+                        f"{digest[:12]}, built {built['built_at']}): nothing was "
+                        f"rebuilt.\n" + "\n".join(project_files.table_lines(built["bodies"]))
+                        + state.acceptance_line()), False
+        started = time.monotonic()
+        answer, bad = state.program({"code": text, "why": f"build {rel}"})
+        if bad:
+            return f"{answer}\n({rel} was not changed; it is still the file you wrote.)", True
+        record, changes = self._record_build(slot, state, time.monotonic() - started)
+        lines = [f"Built {rel} (sha256 {digest[:12]}, {record['seconds']:g} s): "
+                 f"{len(record['bodies'])} bod{'y' if len(record['bodies']) == 1 else 'ies'}, "
+                 f"{record['volume_cm3']:g} cm3."]
+        lines += project_files.table_lines(record["bodies"])
+        if changes is None:
+            lines.append("First build of this file.")
+        elif changes:
+            lines.append("Changed since the last build of this file:")
+            lines += [f"  {c}" for c in changes]
+        else:
+            lines.append("No body changed since the last build of this file.")
+        lines += [f"note {f}" for f in record["findings"]]
+        return "\n".join(lines) + state.acceptance_line(), False
+
+    def _record_check(self, slot: _Slot, state, tool: str) -> None:
+        """Leave the last check's failures under `build/` (for `project`)."""
+        file = slot.file
+        try:
+            results = (state.settled if tool == "done" and state.finished
+                       else state.results(deep=True))
+        except Exception:   # noqa: BLE001 — a record is never worth the answer
+            return
+        record = {"at": project_files.now_text(), "tool": tool,
+                  "sha256": (file.built or {}).get("sha256", ""),
+                  "items": len(results),
+                  "failing": [{"id": r.id, "says": r.says, "measured": r.measured}
+                              for r in results if r.status == acceptance.FAIL],
+                  "unmeasured": [r.id for r in results if r.status == acceptance.UNMEASURED],
+                  "given_up": [r.id for r in results if r.status == acceptance.GIVEN_UP]}
+        file.last_check = record
+        project_files.write_check(file.ref, record)
+
+    def _init(self, arguments: dict):
+        try:
+            made, kept = project_files.init(self._project_folder(),
+                                            arguments.get("name"))
+        except project_files.DesignError as exc:
+            return str(exc), True
+        root = project_files.project_root(self._project_folder())
+        return (f"Project at {root}.\n"
+                + (("Made: " + ", ".join(made) + ".\n") if made else "Made nothing: it was already laid out.\n")
+                + (("Left as it was: " + ", ".join(kept) + ".\n") if kept else "")
+                + "Write designs as `parts/<name>.py` and `build` them."), False
+
+    def _project(self):
+        """The project in one answer. Reads the folder and the build records
+        under `build/`, so it is the same in every server process on the
+        folder; the scratch designs are this server's own."""
+        root = project_files.project_root(self._project_folder())
+        scratch = [f"  {slot.name}: {len((slot.ctx.state or {}).get('bodies') or [])} "
+                   f"body(ies)" for slot in list(self.slots.values())
+                   if slot.file is None and slot.state is not None]
+        if root is None:
+            return ("This server has no project folder, so designs cannot be files. "
+                    "Start it in the project's folder (Claude Code does).\n"
+                    + ("Scratch designs here:\n" + "\n".join(scratch) if scratch else "")), False
+        name = root.name
+        toml = root / "project.toml"
+        if toml.is_file():
+            found = re.search(r'^\s*name\s*=\s*"([^"\n]*)"', toml.read_text(encoding="utf-8",
+                                                                       errors="replace"), re.M)
+            name = found.group(1) if found else name
+        lines = [f"Project {name} at {root}"]
+        rules = project_rules.load_rules(str(root))
+        lines.append(f"Rules: ATHENA.md present ({len(rules.text.splitlines())} lines; the "
+                     f"person's, read on every request)." if rules.text else
+                     "Rules: no ATHENA.md.")
+        refs = project_files.parts_listing(root)
+        if not (root / project_files.PARTS).is_dir():
+            lines.append("Layout: no `parts/` folder yet: `init` lays the project out.")
+        lines.append(f"Designs ({len(refs)}):" if refs else "Designs: none yet.")
+        for ref in refs:
+            text, _ = project_files.DesignFile(ref).text()
+            record = project_files.read_record(ref)
+            if record is None:
+                status = "never built"
+            elif text is not None and project_files.sha(text) == record.get("sha256"):
+                status = f"fresh (built {record.get('built_at', '?')})"
+            else:
+                status = f"STALE (the file changed since it was built {record.get('built_at', '?')})"
+            held = self.slots.get(f"file:{ref.rel}")
+            here = " [held in this server]" if held is not None and held.file.built else ""
+            detail = ""
+            if record:
+                detail = (f"; {len(record.get('bodies') or [])} body(ies), "
+                          f"{record.get('volume_cm3', 0):g} cm3")
+            lines.append(f"  {ref.rel}: {status}{detail}{here}")
+            checked = project_files.read_check(ref)
+            if checked and checked.get("failing"):
+                lines.append("    last check failed: " + "; ".join(
+                    f"{f['id']} ({f['measured']})" for f in checked["failing"]))
+            elif checked and checked.get("unmeasured"):
+                lines.append("    last check could not measure: "
+                             + ", ".join(checked["unmeasured"]))
+            if record and record.get("findings"):
+                lines.append("    notes: " + "; ".join(record["findings"]))
+        comps = components.load_all(str(root))
+        lines.append("Components: " + (", ".join(c["name"] for c in comps) if comps else "none") + ".")
+        if scratch:
+            lines.append("Scratch designs in this server (no file):")
+            lines += scratch
+        return "\n".join(lines), False
 
     def _begin(self, arguments: dict):
         brief = str(arguments.get("brief") or "").strip()
@@ -719,7 +1103,13 @@ class AthenaServer(StdioServer):
 
     def _render(self):
         slot = self.cur
-        path = slot.tmp / f"iso-{slot.name}.png"
+        root = project_files.project_root(self._project_folder())
+        if slot.file is not None and root is not None:
+            # a design's picture is a file in the project, for the person too
+            project_files.build_dir(root).mkdir(parents=True, exist_ok=True)
+            path = project_files.build_dir(root) / f"{slot.label}-iso.png"
+        else:
+            path = slot.tmp / f"iso-{slot.label}.png"
         if path.exists():
             path.unlink()
         if slot.state is None:

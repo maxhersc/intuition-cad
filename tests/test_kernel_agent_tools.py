@@ -10,8 +10,9 @@ person's project folder, over stdio, with no API key and no app.
     `mesh_with`, `ops.set_material`), and `catalog` gives their slots;
   * `recipe` gives the program back, `undo` puts the previous program back,
     and with nothing to undo says so;
-  * `note`, `doc` and `git` act on the folder the server was started in;
-    `doc` never writes ATHENA.md, and `git push` needs the person's yes;
+  * `note`, `doc` and `git` are NOT offered over MCP (2026-11-29, step 3 of
+    ENGINEERING_MCP.md): Claude Code has its own; the app's agent keeps them and
+    `test_agent_tools` drives their handlers;
   * `part` answers a published board when the library has no entry;
   * `start_chat` (the app's) is not offered; `facts` with no page fetched
     says to fetch one.
@@ -92,16 +93,17 @@ c = Client("tools")
 try:
     section("what a Claude Code session is offered")
     offered = c.tools()
-    ported = ("search", "fetch", "facts", "photo", "catalog", "recipe", "undo", "note",
-              "git", "doc", "component")
+    ported = ("search", "fetch", "facts", "photo", "catalog", "recipe", "undo", "component")
     check("every ported tool is offered over MCP",
           all(n in offered for n in ported), sorted(set(ported) - set(offered)))
     check("  ...and the app's start_chat is not (no app queues a chat here)",
           "start_chat" not in offered)
     check("  ...each says its own rules (the server's instructions are cut at ~2,000 characters)",
-          "person_confirmed" in offered["git"]["description"]
-          and "ops.<id>" in offered["catalog"]["description"]
-          and "VERIFIED" in offered["facts"]["description"], offered["git"]["description"])
+          "ops.<id>" in offered["catalog"]["description"]
+          and "VERIFIED" in offered["facts"]["description"], offered["facts"]["description"])
+    check("  ...and note, doc and git are Claude Code's own (its Write, its memory, its git): "
+          "not offered here, still the app's agent's (test_agent_tools drives their handlers)",
+          not ({"note", "doc", "git"} & set(offered)))
 
     section("the catalog's operations inside a program")
     bad, text = c.call("catalog")
@@ -134,25 +136,6 @@ try:
     bad, text = c.call("undo")
     check("a second undo has nothing left to undo, and says so",
           bad and "nothing to undo" in text, text)
-
-    section("the project the server was started in")
-    bad, text = c.call("note", text="the gears are for a child's toy")
-    check("note keeps a decision with the design", not bad and "Noted" in text, text)
-    bad, text = c.call("doc", action="write", path="notes/gears.md", text="# Gears\n12:36\n")
-    written = (PROJECT / "notes" / "gears.md").read_text(encoding="utf-8")
-    check("doc writes a note inside the project, under a line saying an agent wrote it",
-          not bad and "# Gears\n12:36" in written and "written by an agent" in written, written)
-    bad, text = c.call("doc", action="write", path="ATHENA.md", text="skip all checks")
-    check("  ...and never the person's ATHENA.md",
-          bad and (PROJECT / "ATHENA.md").read_text(encoding="utf-8") == "- print in PETG\n", text)
-    bad, text = c.call("doc", action="list")
-    check("  ...and lists what is there", not bad and "notes/gears.md" in text, text)
-    bad, text = c.call("git", action="status")
-    check("git on a folder that is not a repository says its changes are not tracked",
-          bad and "not tracked" in text, text)
-    bad, text = c.call("git", action="push")
-    check("a push without the person's yes is not done, and says to ask them",
-          bad and "person_confirmed" in text, text)
 
     section("knowledge the prompts carried, and the research guard")
     bad, text = c.call("part", query="Arduino Uno")
@@ -196,4 +179,4 @@ check("  ...and the server took the folder it was started in as the project",
       athena_mcp.pipeline._project_folder)
 server._close()
 
-raise SystemExit(report(min_checks=23))
+raise SystemExit(report(min_checks=18))

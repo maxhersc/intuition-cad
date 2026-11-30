@@ -84,11 +84,12 @@ try:
     names = {t["name"] for t in tools}
     check("the catalog's actions and the harness's tools are listed",
           {"extrude_rectangle", "hole", "fillet_edges", "accept", "check",
-           "script", "rewind", "done", "begin", "render"} <= names, sorted(names)[:10])
+           "script", "rewind", "done", "build", "project", "render"} <= names, sorted(names)[:10])
+    check("begin, git, doc and note are not (the run ceremony and Claude Code's own tools)",
+          not ({"begin", "git", "doc", "note"} & names))
     check("ask_user is not", "ask_user" not in names)
-    bad, text, _ = c.call("begin", brief="a 60 x 40 x 8 mm plate with four holes",
-                          new_design=True)
-    check("begin opens a run on an empty part", not bad and "no bodies" in text, text)
+    bad, text, _ = c.call("state")
+    check("the first call opens a run on an empty part", not bad and "bodies: none" in text.lower(), text)
 
     section("done REPORTS the acceptance list to a client, which decides (owner, 2026-11-29)")
     bad, text, _ = c.call("accept", items=[HOLES, SIZE])
@@ -150,7 +151,7 @@ try:
           {k: v for k, v in image.items() if k != "data"})
 
     section("a client that leaves after building without done ends NOT DONE")
-    c.call("begin", brief="a cube", new_design=True)
+    c.call("state")
     c.call("accept", items=[{"id": "size", "says": "30 mm", "kind": "size",
                              "axis": "z", "mm": 30}])
     c.call("extrude_rectangle", **box("Cube", 30, 30, 30))

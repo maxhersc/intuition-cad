@@ -75,7 +75,7 @@ class Client:
 
 
 def build(c, far_mm=0.0):
-    c.call("begin", brief="a two-stage gearbox", new_design=True)
+    c.call("state")
     out_kw = dict(mesh_with="MidBig", mesh_angle_deg=0.0) if not far_mm else dict(
         center_x_mm=48 + 48 + far_mm, center_y_mm=0.0, rotation_deg=0.0)
     made = [

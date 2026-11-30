@@ -284,6 +284,15 @@ def catalog(run, args):
 
 
 def recipe(run, args):
+    if getattr(run, "file", None) is not None:
+        text, why = run.file.text()
+        if text is not None:
+            params = (run.ctx.plan or {}).get("parameters") or []
+            head = ("PARAMETERS: " + ", ".join(f"{p.get('name')} = {p.get('value_mm')}"
+                                               for p in params if isinstance(p, dict))
+                    if params else "")
+            return ((head + "\n" if head else "")
+                    + f"THE PROGRAM (the file {run.file.ref.rel}, as it is now):\n" + text), False
     entries = run.ctx.recipe or run.sess.recipe or []
     if not entries:
         return "Nothing is built yet: there is no recipe.", False

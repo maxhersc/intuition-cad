@@ -716,6 +716,11 @@ class _Run:
         #: or given up and ENDS the run; it never refuses and never keeps
         #: the run open. The app's one agent leaves it False.
         self.client_decides = False
+        #: The design's file, when the MCP server named one (`project_files.py`,
+        #: ENGINEERING_MCP.md section 4): the program is the FILE's text, and
+        #: `program`, `program_edit`, `undo` and `rewind` write it back. None
+        #: for a scratch design and for the app's one agent.
+        self.file = None
         self.history: list = []
         #: Condition T: the tree this turn is the root of (`agent_tree.py`).
         self.tree = None
@@ -996,8 +1001,14 @@ class _Run:
             return f"DID NOT BUILD: {why}", True
         self.actions += len(rewound.changed)
         self.built()
+        wrote = ""
+        if self.file is not None:
+            program = next((e["args"].get("code") for e in ctx.recipe
+                            if e.get("action") == program_recipe.ACTION), None)
+            wrote = self.write_file(program) if program else ""
         return ("Changed the part: " + "; ".join(rewound.lines[:6])
-                + ". " + llm.state_digest(ctx.state) + self.acceptance_line()), False
+                + ". " + llm.state_digest(ctx.state)
+                + (f"\n{wrote}" if wrote else "") + self.acceptance_line()), False
 
     def action(self, action_id, args):
         pl, ctx = self.pl, self.ctx
@@ -1178,20 +1189,37 @@ class _Run:
         if before_len is not None:
             ctx.rewind_points = {number: (before_len, before_params, seq)}
         out = _clip(response.get("stdout") or "ok", 600)
+        wrote = self.write_file(code)
         return (f"OK. {out}\n{llm.state_digest(ctx.state)}"
-                + self.acceptance_line()), False
+                + (f"\n{wrote}" if wrote else "") + self.acceptance_line()), False
+
+    def write_file(self, code: str) -> str:
+        """Make the design's file hold *code* (it just built). A sentence for
+        the answer, or '' when there is no file or it already says this."""
+        if self.file is None:
+            return ""
+        return self.file.save(code)
 
     def program_edit(self, args):
         """Part of the program changed: exact replacements on the program the
         recipe holds, then the whole program runs as `program` does. The agent
         sent the whole program for every change before (3.3k characters a
         call in exp5, 2026-11-28)."""
-        last = next((e for e in reversed(self.ctx.recipe or [])
-                     if e.get("action") == program_recipe.ACTION), None)
-        if last is None:
-            return ("There is no program yet to edit: build the design with "
-                    "`program` first."), True
-        code, why_not = apply_edits(str(last["args"].get("code") or ""), args.get("edits"))
+        base = None
+        if self.file is not None:
+            # The FILE is the program: the person or the client may have edited
+            # it since the last build, and the edits are made on what it says.
+            base, why_file = self.file.text()
+            if base is None and not (self.ctx.recipe or []):
+                return why_file, True
+        if base is None:
+            last = next((e for e in reversed(self.ctx.recipe or [])
+                         if e.get("action") == program_recipe.ACTION), None)
+            if last is None:
+                return ("There is no program yet to edit: build the design with "
+                        "`program` first."), True
+            base = str(last["args"].get("code") or "")
+        code, why_not = apply_edits(base, args.get("edits"))
         if code is None:
             return (f"REFUSED, and nothing ran: {why_not}. The program is the one "
                     f"`program` last built; `program` with the whole code also "

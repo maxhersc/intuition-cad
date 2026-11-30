@@ -81,7 +81,7 @@ def block(c, name, x0, y0, z0, x1, y1, z1):
 
 def build(c, link3_width):
     made = [
-        c.call("begin", brief="a desktop arm on three servos", new_design=True),
+        c.call("state"),
         block(c, "BaseBody", -60, -45, 0, 140, 45, 8),
         block(c, "ServoBase", -6, -6.1, 8, 17, 6.1, 37),
         block(c, "Link1Body", -14, -14, 37, 46, 14, 40),

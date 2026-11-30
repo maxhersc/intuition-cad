@@ -37,24 +37,47 @@ def rpc(method, params=None, msg_id=1):
 section("One source of truth for the tools")
 offered = {t["name"]: t for t in athena_mcp.mcp_tools()}
 agent = {t["name"]: t for t in one_agent.tools()}
-check("every one-agent tool but ask_user, look and the app's start_chat is offered (look is render here)",
-      set(agent) - set(offered) == {"ask_user", "look", "start_chat"}, set(agent) - set(offered))
-check("the only additions are begin and render",
-      set(offered) - set(agent) == {"begin", "render"}, set(offered) - set(agent))
-def _without_session(schema):
+GONE = {"ask_user", "look", "start_chat", "git", "doc", "note"}
+check("every one-agent tool is offered but ask_user, look (it is `render`), the app's "
+      "start_chat and Claude Code's own git, doc and note",
+      set(agent) - set(offered) == GONE, set(agent) - set(offered))
+check("the only additions are the project tools `project`, `init`, `build`, and `render`; "
+      "`begin` (the run ceremony) is gone",
+      set(offered) - set(agent) == {"project", "init", "build", "render"}
+      and "begin" not in offered, set(offered) - set(agent))
+check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
+
+
+def _without_design(schema):
     schema = json.loads(json.dumps(schema))
-    schema["properties"].pop("session", None)
+    schema["properties"].pop("design", None)
     return schema
 
 
-check("descriptions and schemas are the one agent's, verbatim (bar the optional `session`)",
-      all(offered[n]["description"] == agent[n]["description"]
-          and _without_session(offered[n]["inputSchema"]) == agent[n]["input_schema"]
+check("a tool's schema is the one agent's, verbatim, bar the optional `design`",
+      all(_without_design(offered[n]["inputSchema"]) == agent[n]["input_schema"]
           for n in offered if n in agent))
-check("every tool takes an optional `session`, and none requires it",
-      all("session" in t["inputSchema"]["properties"]
-          and "session" not in t["inputSchema"].get("required", [])
-          for t in offered.values()))
+check("a description is the one agent's unless the MCP server states it for a project: "
+      "then it is stated whole, or prefixed",
+      all(offered[n]["description"] == agent[n]["description"]
+          or n in athena_mcp.MCP_DESCRIPTIONS
+          or offered[n]["description"] == athena_mcp.MCP_PREFIX[n] + agent[n]["description"]
+          for n in offered if n in agent))
+check("every design-level tool takes an optional `design`, and none requires it",
+      all("design" in t["inputSchema"]["properties"]
+          and "design" not in t["inputSchema"].get("required", [])
+          for n, t in offered.items() if n not in athena_mcp.PROJECT_LEVEL))
+check("the project-level tools (project, init, part, catalog, search) take no `design`",
+      all("design" not in offered[n]["inputSchema"]["properties"] for n in athena_mcp.PROJECT_LEVEL))
+check("`session` is no longer in any schema (it is still accepted, below)",
+      not any("session" in t["inputSchema"]["properties"] for t in offered.values()))
+stated = set(athena_mcp.MCP_DESCRIPTIONS) | set(athena_mcp.MCP_PREFIX) | {"build", "project", "init", "render"}
+check("every tool the server describes for a project says what it acts on (a design, the "
+      "project, the library or a file) and stands alone",
+      all(any(w in offered[n]["description"].lower() for w in ("design", "project", "library", "file"))
+          for n in stated if n in offered),
+      [n for n in stated if n in offered and not any(
+          w in offered[n]["description"].lower() for w in ("design", "project", "library", "file"))])
 check("the research tools are not offered without --dev",
       not ({"score", "runs", "tests", "swarm"} & set(offered)))
 dev_names = {t["name"] for t in athena_mcp.mcp_tools(dev=True)}
@@ -70,8 +93,10 @@ refused = plain.call_tool("runs", {})
 check("a research tool called on a plain server is refused",
       refused[1] is True and "--dev" in refused[0][0]["text"], refused)
 check("  ...and so is `brief`", plain.call_tool("brief", {"name": "vase"})[1] is True)
-check("a bad session name is refused before anything runs",
+check("a bad session name (the deprecated alias) is refused before anything runs",
       plain.call_tool("state", {"session": "a b"})[1] is True and plain.state is None)
+check("a design that leaves the project is refused before anything runs",
+      plain.call_tool("state", {"design": "../x.py"})[1] is True and plain.state is None)
 check("every catalog action is a tool",
       {a.id for a in fusion_actions.available()} <= set(offered),
       {a.id for a in fusion_actions.available()} - set(offered))
@@ -79,11 +104,11 @@ check("accept, script, check, rewind and done are all there",
       {"accept", "script", "check", "rewind", "done", "state"} <= set(offered))
 check("every tool has an object input schema",
       all(t["inputSchema"].get("type") == "object" for t in offered.values()))
-check("begin asks for the brief", offered["begin"]["inputSchema"]["required"] == ["brief"])
+check("build takes no required argument: `design` names the file",
+      "required" not in offered["build"]["inputSchema"] or not offered["build"]["inputSchema"]["required"])
 listed = rpc("tools/list")["result"]["tools"]
-check("tools/list serves them in the one agent's order",
-      [t["name"] for t in listed] == ["begin"] + [n for n in agent
-                                                 if n not in ("ask_user", "look", "start_chat")]
+check("tools/list serves the project tools first, then the one agent's tools in its order, then render",
+      [t["name"] for t in listed] == ["project", "init", "build"] + [n for n in agent if n not in GONE]
       + ["render"], [t["name"] for t in listed][:8])
 
 section("Every tool says whether it only reads (annotations)")
@@ -97,13 +122,14 @@ named = {t["name"] for t in program_tools + everything} - {a.id for a in fusion_
 check("every non-action tool has its OWN entry in the table (a new tool must be decided)",
       named <= set(athena_mcp.ANNOTATIONS), sorted(named - set(athena_mcp.ANNOTATIONS)))
 by_name = {t["name"]: t["annotations"] for t in program_tools + everything}
+by_name["begin"] = athena_mcp.annotations_for("begin")     # only a research arm lists it
 check("the reads are read-only",
-      all(by_name[n]["readOnlyHint"] for n in ("state", "measure", "simulate", "render", "check",
+      all(by_name[n]["readOnlyHint"] for n in ("state", "measure", "simulate", "render", "check", "project",
                                                  "part", "catalog", "recipe", "search", "fetch", "facts")))
 check("everything that changes the design, the project or the run is not",
       not any(by_name[n]["readOnlyHint"] for n in
-              ("program", "program_edit", "script", "rewind", "undo", "accept", "done", "photo",
-               "note", "doc", "git", "component", "begin", "brief", "swarm", "tests")))
+              ("program", "program_edit", "rewind", "undo", "accept", "done", "photo",
+               "component", "build", "init", "begin", "brief", "swarm", "tests")))
 check("every catalog action is a change to the part",
       all(by_name[a.id]["readOnlyHint"] is False for a in fusion_actions.available()))
 check("accept only adds (never destructive); a replacing tool does not claim it",
@@ -112,15 +138,24 @@ check("the research reads are read-only and the writers are not",
       all(by_name[n]["readOnlyHint"] for n in ("briefs", "score", "runs", "run", "compare", "job"))
       and not by_name["brief"]["readOnlyHint"])
 check("kernel-free tools are the ones a server answers without a run",
-      set(athena_mcp.STATELESS) == {"part", "catalog", "search"}
-      and all(by_name[n]["readOnlyHint"] for n in athena_mcp.STATELESS))
+      set(athena_mcp.STATELESS) == {"part", "catalog", "search", "project", "init"}
+      and all(by_name[n]["readOnlyHint"] for n in athena_mcp.STATELESS if n != "init")
+      and by_name["init"]["destructiveHint"] is False)
 
 section("The instructions a client reads")
 text = athena_mcp.instructions()
 check("they fit under Claude Code's cap on server instructions (about 2,000 characters)",
       len(text) <= athena_mcp.MCP_LIMIT, len(text))
-check("  ...and still say how accept, check, done, script and rewind work",
+check("  ...and still say how accept, check, done, script and rewind work (typed mode)",
       all(f"`{t}`" in text for t in ("accept", "check", "done", "script", "rewind")))
+os.environ["AI_CAD_AUTHORING"] = "program"
+program_text = athena_mcp.instructions()
+os.environ["AI_CAD_AUTHORING"] = "actions"
+check("  ...in program mode they fit too, and say a design is a file, to `build` it, that "
+      "`done` only reports, and that designs run at once",
+      len(program_text) <= athena_mcp.MCP_LIMIT
+      and all(w in program_text for w in ("`build`", "`project`", "`accept`", "`check`", "`done`", "parts/<name>.py", "only REPORTS", "at once")),
+      len(program_text))
 check("  ...with nothing left that names ask_user", "ask_user" not in text, text[-600:])
 
 section("The protocol")
@@ -132,9 +167,11 @@ check("a notification gets no reply",
       server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None)
 check("an unknown tool is a protocol error (ask_user is not offered)",
       rpc("tools/call", {"name": "ask_user", "arguments": {}})["error"]["code"] == -32602)
-empty = rpc("tools/call", {"name": "begin", "arguments": {}})["result"]
-check("begin without a brief is a tool error, and opens no run",
-      empty["isError"] is True and server.state is None, empty)
+check("`begin` (the run ceremony) is gone from the product: calling it is a protocol error",
+      rpc("tools/call", {"name": "begin", "arguments": {"brief": "x"}})["error"]["code"] == -32602)
+for gone in ("git", "doc", "note"):
+    check(f"`{gone}` is Claude Code's own and is not offered",
+          rpc("tools/call", {"name": gone, "arguments": {}})["error"]["code"] == -32602)
 out = io.StringIO()
 server.serve(io.StringIO('not json\n[1]\n{"jsonrpc":"2.0","id":9,"method":"ping"}\n'), out)
 replies = [json.loads(line) for line in out.getvalue().splitlines()]

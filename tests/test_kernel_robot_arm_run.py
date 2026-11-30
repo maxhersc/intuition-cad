@@ -77,7 +77,7 @@ def box(name, l, w, h, x=0, y=0, z=0):
 
 
 def build(c):
-    c.call("begin", brief="a three-joint arm of boxes", new_design=True)
+    c.call("state")
     made = [
         c.call("extrude_rectangle", **box("BaseBody", 60, 50, 20)),
         c.call("extrude_rectangle", **box("Link1Body", 70, 20, 9.5, x=25, z=20.5)),

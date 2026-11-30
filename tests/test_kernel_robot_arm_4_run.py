@@ -78,7 +78,7 @@ def joint(c, name, one, two, origin, axis):
 
 
 def build(c, base_len=90):
-    c.call("begin", brief="a four-joint arm of boxes", new_design=True)
+    c.call("state")
     return [
         c.call("extrude_rectangle", **box("BaseBody", base_len, 50, 20)),
         c.call("extrude_rectangle", **box("Link1Body", 70, 20, 9.5, x=25, z=20.5)),

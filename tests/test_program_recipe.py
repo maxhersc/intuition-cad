@@ -172,8 +172,8 @@ section("the MCP server")
 mcp = [t["name"] for t in athena_mcp.mcp_tools()]
 check("the product server offers `program`", "program" in mcp and "script" not in mcp, mcp)
 text = athena_mcp.instructions()
-check("its instructions say program and fit the cap",
-      "`program`" in text and len(text) <= athena_mcp.MCP_LIMIT, len(text))
+check("its instructions say a design is a file to `build` (the program tool writes it) and fit the cap",
+      "`build`" in text and "FreeCAD Part program" in text and len(text) <= athena_mcp.MCP_LIMIT, len(text))
 os.environ["ATHENA_ARM"] = "typed"
 arm = [t["name"] for t in athena_mcp.mcp_tools()]
 check("a research arm still gets the typed list it was measured with",

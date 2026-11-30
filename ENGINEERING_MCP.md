@@ -3,7 +3,7 @@
 Status: **questions answered 2026-11-29** (the owner's answers in §11: parts as
 `.py` files, electrical v1 as proposed, `done` only reports, plain MCP with no
 plugin). **Built: step 1 (measured), step 2 (the concurrent server, a kernel per
-design).** Everything else here is not built.
+design), step 3 (designs as files, `project`, `init`, `build`).** Everything else here is not built.
 It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which is being carried
 out now and touches the same files (`athena_mcp.py`, `one_agent.py`), so
 nothing in this note starts until that lands.
@@ -274,6 +274,15 @@ real kernel.
    concurrent subagents; kernel memory at the cap on a small machine.
 3. **Designs as files**: `build {design}` from a `.py` path, keyed by hash;
    `program` / `program_edit` write the file; `session` replaced by `design`.
+   **BUILT 2026-11-29.** `build` reads `parts/<name>.py` and runs it as `program`
+   runs code; keyed by SHA-256 plus a state fingerprint (so a kernel that lost the
+   part rebuilds); `program` / `program_edit` / `undo` / `rewind` write the file,
+   `program_edit` edits the file as it is now; `project` and `init`; renders and
+   answers over 20,000 characters under `build/`; `begin`, `git`, `doc`, `note`
+   off the MCP list (step 8's list part); `session` kept as a deprecated alias for
+   a scratch design with no file, `design` replaces it. Not verified: a live Claude
+   Code session editing files and calling `build`; two servers (a team) on one
+   folder; `assemblies/` is laid out but nothing builds from it yet (step 4).
 4. **Assemblies**: `use(...)` in a program, nested; `simulate` and `measure`
    on the assembly.
 5. **Interfaces and envelopes** as a file, with `integrate` measuring them.

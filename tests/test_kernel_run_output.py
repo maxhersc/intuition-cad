@@ -85,7 +85,7 @@ def box(name, l, w, h, x=0, y=0, z=0):
 
 
 def build_hinged(c):
-    c.call("begin", brief="a hinged box", new_design=True)
+    c.call("state")
     c.call("extrude_rectangle", **box("BaseShell", 60, 40, 20))
     c.call("extrude_rectangle", **box("LidShell", 60, 40, 5, z=20))
     c.call("extrude_rectangle", **box("Pin", 4, 4, 4, x=0, y=-20, z=20))
@@ -150,7 +150,7 @@ section("a plate, done accepted")
 run2 = TMP / "run2"
 c = Client(run2, TMP / "ws2")
 try:
-    c.call("begin", brief="a plate", new_design=True)
+    c.call("state")
     c.call("accept", items=[{"id": "size", "says": "60 mm", "kind": "size",
                              "axis": "longest", "mm": 60, "tol_mm": 0.5}])
     c.call("extrude_rectangle", **box("Plate", 60, 40, 8))
@@ -176,7 +176,7 @@ section("an empty design records why there is no part")
 run3 = TMP / "run3"
 c = Client(run3, TMP / "ws3")
 try:
-    c.call("begin", brief="nothing", new_design=True)
+    c.call("state")
 finally:
     c.close()
 out = json.loads((run3 / "run_output.json").read_text())

@@ -74,7 +74,7 @@ class Client:
 def build(c, clearance_mm):
     """The harness's steps, the joint where the hinge action says its axis is."""
     steps = [
-        c.call("begin", brief="a small hinged box for earrings", new_design=True),
+        c.call("state"),
         c.call("extrude_rectangle", body_name="BaseBody", length_mm=80, width_mm=60,
                height_mm=30, why="the tray"),
         c.call("shell_body", body_name="BaseBody", wall_mm=2, open_face="top", why="hollow"),
