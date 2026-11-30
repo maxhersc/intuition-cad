@@ -20,6 +20,10 @@ Pure functions over source text (the `ast` module only): no kernel, no model.
 from __future__ import annotations
 
 import ast
+import contextlib
+import json
+import re
+import threading
 
 #: The recipe entry's `action`.
 ACTION = "program"
@@ -202,17 +206,114 @@ def resolve_parts(code: str, lib=None) -> dict[str, dict]:
     return out
 
 
-def script(code: str, parts: dict | None = None) -> str:
+def script(code: str, parts: dict | None = None, uses: dict | None = None) -> str:
     """The kernel script that runs *code* as the whole design, with the
-    library parts it names already resolved into numbers."""
+    library parts it names (and, for an assembly, the designs it places)
+    already resolved into numbers and files."""
+    extra = ""
     if parts:
-        return f"program_run({code!r}, parts={parts!r})"
-    return f"program_run({code!r})"
+        extra += f", parts={parts!r}"
+    if uses:
+        extra += f", uses={uses!r}"
+    return f"program_run({code!r}{extra})"
 
 
 def script_for(code: str) -> str:
-    """`script`, resolving the program's literal library parts first."""
-    return script(code, resolve_parts(code))
+    """`script`, resolving the program's literal library parts and placed
+    designs first."""
+    return script(code, resolve_parts(code), resolve_uses(code))
+
+
+# ── placing other designs: `use("parts/shoulder.py", at=...)` ───────────────
+#
+# An assembly (`assemblies/<name>.py`, ENGINEERING_MCP.md section 4) is a
+# program that places OTHER designs. Each design lives in a kernel of its own,
+# so the harness does for them what it does for a library part: before the
+# program runs it finds every design the program names, builds it or finds it
+# kept by its content hash, has its kernel write each body as an exact BREP
+# file, and hands the program those files (`uses`). Only the server that knows
+# the project can do that, so it installs a RESOLVER for the length of a call
+# (`using_designs`); with none installed (the app, the pipeline) a `use(...)`
+# is said to need a project, never guessed.
+
+_RESOLVER = threading.local()
+
+#: The call a program places a design with.
+USE_CALL = "use"
+#: What the kernel's error starts with when a program reached a design it was
+#: not given (`program.USE_NEEDED`), followed by the path as JSON.
+USE_NEEDS = "design needed: "
+
+
+@contextlib.contextmanager
+def using_designs(resolver):
+    """Inside the block `run` and `script_for` resolve a program's `use(path)`
+    through *resolver*, a function from the path as written to the design's
+    manifest `{design, tree_sha, bodies: [{name, brep, stamps}]}`. It raises
+    `ProgramError` with a sentence for a design it cannot give (missing, a
+    cycle, a build that failed)."""
+    before = getattr(_RESOLVER, "fn", None)
+    _RESOLVER.fn = resolver
+    try:
+        yield
+    finally:
+        _RESOLVER.fn = before
+
+
+def use_calls(code: str) -> list[str]:
+    """The path of every `use("...")` the program makes with a LITERAL path, in
+    order, without repeats. A computed path is left to `run`, which resolves
+    what the kernel says it reached. Raises ProgramError for text that does
+    not parse."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        raise ProgramError(f"the program does not parse: {exc.msg} (line {exc.lineno})")
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == USE_CALL):
+            continue
+        arg = node.args[0] if node.args else next(
+            (k.value for k in node.keywords if k.arg == "path"), None)
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str) \
+                and arg.value not in found:
+            found.append(arg.value)
+    return found
+
+
+def _resolve_use(path: str) -> dict:
+    resolver = getattr(_RESOLVER, "fn", None)
+    if resolver is None:
+        raise ProgramError(
+            f"the program places the design {path!r} with use(), which works only in a "
+            f"project's assembly built through the MCP server (`build` on a file under "
+            f"`assemblies/`): no project is attached here")
+    return resolver(path)
+
+
+def resolve_uses(code: str, have: dict | None = None) -> dict[str, dict]:
+    """The manifest of every design the program places by a literal path (and
+    of those in *have*), by the path as written. {} for a program that places
+    none. Raises ProgramError, in words, for one that cannot be given."""
+    out = dict(have or {})
+    for path in use_calls(code):
+        if path not in out:
+            out[path] = _resolve_use(path)
+    return out
+
+
+def needed_design(response: dict) -> str | None:
+    """The path a failed run says it needed (`program.USE_NEEDED`), else None."""
+    if response.get("status") == "success":
+        return None
+    m = re.search(re.escape(USE_NEEDS) + r'("(?:[^"\\]|\\.)*")', str(response.get("error") or ""))
+    if not m:
+        return None
+    try:
+        return str(json.loads(m.group(1)))
+    except ValueError:
+        return None
 
 
 #: What the kernel's error starts with when a program reached a library part
@@ -251,9 +352,14 @@ def run(code: str, runner, lib=None) -> dict:
     import parts_library
     lib = lib or parts_library.library()
     parts = resolve_parts(code, lib)
+    uses = resolve_uses(code)
     response = {}
     for _ in range(MAX_PASSES):
-        response = runner(script(code, parts))
+        response = runner(script(code, parts, uses))
+        design = needed_design(response)
+        if design is not None and design not in uses:
+            uses[design] = _resolve_use(design)
+            continue
         want = needed(response)
         if want is None or key(*want) in parts:
             return response

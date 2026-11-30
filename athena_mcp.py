@@ -166,7 +166,9 @@ from mcp_stdio import StdioServer, text_block  # noqa: E402
 import athena_research  # noqa: E402
 import research_arms  # noqa: E402
 import acceptance  # noqa: E402
+import assembly_files  # noqa: E402
 import components  # noqa: E402
+import program_recipe  # noqa: E402
 import project_files  # noqa: E402
 import project_rules  # noqa: E402
 import run_output  # noqa: E402
@@ -530,6 +532,17 @@ def mcp_tools(dev: bool = False) -> list[dict]:
     return [_with_design(t) for t in tools]
 
 
+class _Here(threading.local):
+    """What THIS THREAD's call is doing (several calls run at once): the design
+    it is about (`slot`), the designs placed so far by the program it is
+    building (`used`, `{rel, tree_sha, outcome, seconds}`) and the files being
+    built by it right now, outermost first (`stack`, how a cycle is seen)."""
+
+    def __init__(self):
+        self.used: list = []
+        self.stack: list = []
+
+
 class _Slot:
     """One session's run: what the server used to hold once."""
 
@@ -556,6 +569,9 @@ class _Slot:
         #: Said at the front of the next answer: a call on this session was
         #: cancelled while the kernel was working on it.
         self.cancel_note = ""
+        #: What the last `build` of this design did: "built", "unchanged",
+        #: "failed" (read by an assembly that places the design).
+        self.last_build = ""
 
     # The research tools ask their context for these.
     def scores_dir(self) -> Path:
@@ -619,7 +635,7 @@ class AthenaServer(StdioServer):
         self.slots: dict[str, _Slot] = {}
         self._slots_lock = threading.Lock()
         #: The session THIS THREAD's call is about (several calls run at once).
-        self._here = threading.local()
+        self._here = _Here()
         self._pool: kernel_pool.KernelPool | None = None
         self._pool_lock = threading.Lock()
         self.cur = self._slot(MAIN)
@@ -670,6 +686,10 @@ class AthenaServer(StdioServer):
         scratch design. With both, `design` wins."""
         get = arguments.pop if pop else arguments.get
         design, session = get("design", None), get(_SESSION_ALIAS, None)
+        # `integrate` names its design `assembly`: the same thing (a file)
+        alias = get("assembly", None)
+        if design in (None, "") and alias not in (None, ""):
+            design = alias
         if design not in (None, ""):
             try:
                 ref = project_files.resolve(self._project_folder(), design)
@@ -829,10 +849,12 @@ class AthenaServer(StdioServer):
             return self._stateless(name, arguments)
         slot = self._select(slot_name, ref)
         poll, note = self._poll_for(name)
+        self._here.used = []
+        self._here.stack = [slot.file.ref.rel] if slot.file is not None else []
         with slot.lock:
             llm.set_call_hooks(poll, note)
             try:
-                with self._aim(slot):
+                with self._aim(slot), program_recipe.using_designs(self._resolve_use):
                     blocks, bad = self._call_on(slot, name, arguments, arm)
             finally:
                 llm.set_call_hooks(None, None)
@@ -906,7 +928,7 @@ class AthenaServer(StdioServer):
                 if name in ("program", "program_edit", "undo", "rewind"):
                     self._record_build(slot, state)
                 elif name in self._NOTES_STALE:
-                    note = file.staleness()
+                    note = self._staleness(file)
                     text = f"{note}\n{text}" if note else text
         if file is not None and name in ("check", "done") and not bad:
             self._record_check(slot, state, name)
@@ -935,9 +957,15 @@ class AthenaServer(StdioServer):
         text, _ = file.text()
         table = project_files.body_table(state.ctx.state)
         before = file.built or project_files.read_record(file.ref)
+        root = project_files.project_root(self._project_folder())
+        tree = project_files.sha(text) if text is not None else ""
+        if root is not None and text is not None:
+            tree = assembly_files.tree_of(root, file.ref)[0]
+        used = {u["rel"]: u["tree_sha"] for u in self._here.used if not u.get("nested")}
         record = {
             "file": file.ref.rel,
             "sha256": project_files.sha(text) if text is not None else "",
+            "tree_sha": tree, "uses": used,
             "fingerprint": project_files.fingerprint(state.ctx.state),
             "bodies": table, "volume_cm3": project_files.total_volume(table),
             "findings": [f"{f.code}: {f.text}" for f in state.findings()],
@@ -948,10 +976,16 @@ class AthenaServer(StdioServer):
         return record, (project_files.diff(before.get("bodies"), table)
                         if isinstance(before, dict) else None)
 
+    @staticmethod
+    def _bodies_text(n: int) -> str:
+        return f"{n} bod{'y' if n == 1 else 'ies'}"
+
     def _build(self, slot: _Slot, state):
-        """`build`: run the design's file. Free when the file's hash is the one
-        this part was built from and the kernel still holds that part."""
+        """`build`: run the design's file. Free when the file's hash AND the
+        hash of every design it places are the ones this part was built from
+        and the kernel still holds that part."""
         file = slot.file
+        slot.last_build = "failed"
         if file is None:
             return ("`build` needs a design: pass `design` as a path in the "
                     "project (`parts/base.py`) or a part's name (`base`).", True)
@@ -960,22 +994,38 @@ class AthenaServer(StdioServer):
             return why, True
         digest = project_files.sha(text)
         rel, built = file.ref.rel, file.built
-        if built is not None and built.get("sha256") == digest:
+        root = project_files.project_root(self._project_folder())
+        tree, graph = (assembly_files.tree_of(root, file.ref) if root is not None
+                       else (digest, None))
+        if graph is not None and graph.cycle:
+            return (f"{rel} cannot be built: it places itself, through "
+                    f"{assembly_files.cycle_text(graph.cycle)}. Break the cycle "
+                    f"(a design may place others, never itself).", True)
+        if built is not None and built.get("sha256") == digest \
+                and built.get("tree_sha", digest) == tree:
             state.ctx.refresh_state()
             if project_files.fingerprint(state.ctx.state) == built.get("fingerprint"):
+                slot.last_build = "unchanged"
+                placed = self._placed_lines(built.get("uses") or {}, {})
                 return (f"{rel} is unchanged since its last build (sha256 "
                         f"{digest[:12]}, built {built['built_at']}): nothing was "
                         f"rebuilt.\n" + "\n".join(project_files.table_lines(built["bodies"]))
+                        + ("\n" + placed if placed else "")
                         + state.acceptance_line()), False
         started = time.monotonic()
         answer, bad = state.program({"code": text, "why": f"build {rel}"})
         if bad:
             return f"{answer}\n({rel} was not changed; it is still the file you wrote.)", True
         record, changes = self._record_build(slot, state, time.monotonic() - started)
+        slot.last_build = "built"
         lines = [f"Built {rel} (sha256 {digest[:12]}, {record['seconds']:g} s): "
-                 f"{len(record['bodies'])} bod{'y' if len(record['bodies']) == 1 else 'ies'}, "
+                 f"{self._bodies_text(len(record['bodies']))}, "
                  f"{record['volume_cm3']:g} cm3."]
         lines += project_files.table_lines(record["bodies"])
+        placed = self._placed_lines(record.get("uses") or {},
+                                    {u["rel"]: u for u in self._here.used})
+        if placed:
+            lines.append(placed)
         if changes is None:
             lines.append("First build of this file.")
         elif changes:
@@ -985,6 +1035,111 @@ class AthenaServer(StdioServer):
             lines.append("No body changed since the last build of this file.")
         lines += [f"note {f}" for f in record["findings"]]
         return "\n".join(lines) + state.acceptance_line(), False
+
+    @staticmethod
+    def _placed_lines(uses: dict, outcomes: dict) -> str:
+        """Which designs an assembly placed and which of them were rebuilt."""
+        if not uses and not outcomes:
+            return ""
+        parts = []
+        for rel in sorted(set(uses) | set(outcomes)):
+            got = outcomes.get(rel)
+            how = (f"{got['outcome']}" + (f", {got['seconds']:g} s" if got.get("seconds") else "")
+                   if got else "as last built")
+            parts.append(f"{rel} ({how})")
+        rebuilt = sorted(r for r, u in outcomes.items() if u["outcome"] == "built")
+        return ("Placed designs: " + ", ".join(parts) + ". "
+                + (f"Rebuilt: {', '.join(rebuilt)}." if rebuilt
+                   else ("Nothing it places was rebuilt." if outcomes else "")))
+
+    # ── placing other designs: the resolver behind `use(...)` ───────────────
+
+    def _resolve_use(self, path: str) -> dict:
+        """The manifest of the design a program placed with `use(path)`: its
+        bodies as BREP files. Found kept by its content hash (a part nobody has
+        edited costs nothing, even if another server process built it), else
+        built in its own slot and kernel and written out. Raises
+        `program_recipe.ProgramError` in words."""
+        root = project_files.project_root(self._project_folder())
+        if root is None:
+            raise program_recipe.ProgramError(
+                f"use({path!r}): this server has no project folder, so it cannot find "
+                f"the design. Start it in the project's folder.")
+        try:
+            ref = project_files.resolve(root, path)
+        except project_files.DesignError as exc:
+            raise program_recipe.ProgramError(f"use({path!r}): {exc}") from None
+        if not ref.exists:
+            raise program_recipe.ProgramError(
+                f"use({path!r}): {ref.rel} does not exist. Write the design there first "
+                f"(`program` with `design: \"{ref.rel}\"`, or your own file tools).")
+        stack = self._here.stack
+        if ref.rel in stack:
+            raise program_recipe.ProgramError(
+                f"use({path!r}): a cycle, {assembly_files.cycle_text(stack + [ref.rel])}: "
+                f"a design cannot place a design that places it")
+        tree, graph = assembly_files.tree_of(root, ref)
+        if graph.cycle:
+            raise program_recipe.ProgramError(
+                f"use({path!r}): {ref.rel} places itself, through "
+                f"{assembly_files.cycle_text(graph.cycle)}")
+        started = time.monotonic()
+        manifest = assembly_files.read_manifest(root, ref, tree)
+        outcome = "reused"
+        if manifest is None:
+            manifest, outcome = self._build_and_export(root, ref, tree)
+        self._here.used.append({"rel": ref.rel, "tree_sha": tree, "outcome": outcome,
+                                "seconds": round(time.monotonic() - started, 2)})
+        return {**manifest, "design": ref.rel, "tree_sha": tree}
+
+    def _build_and_export(self, root: Path, ref, tree: str):
+        """Build *ref* in its own slot (free if its kernel already holds this
+        build) and have that kernel write its bodies out; keep them by hash.
+        Returns (manifest, "built" | "kernel")."""
+        slot = self._slot(f"file:{ref.rel}", ref)
+        outer_cur, outer_used, outer_stack = self.cur, self._here.used, self._here.stack
+        self._here.used, self._here.stack = [], outer_stack + [ref.rel]
+        try:
+            with slot.lock:
+                self.cur = slot
+                with self._aim(slot):
+                    if slot.state is None:
+                        self._open("(no request given; opened by a tool call)", slot=slot)
+                    text, bad = self._build(slot, slot.state)
+                    if bad:
+                        raise program_recipe.ProgramError(
+                            f"use(): {ref.rel} did not build, so it cannot be placed: {text}")
+                    outcome = "built" if slot.last_build == "built" else "kernel"
+                    scratch = assembly_files.new_scratch(root, ref)
+                    reply = llm.send_request_to_fusion(
+                        "export_bodies", dir=str(scratch), timeout=120)
+                    if reply.get("status") != "success":
+                        raise program_recipe.ProgramError(
+                            f"use(): {ref.rel} built but its bodies could not be written "
+                            f"out: {str(reply.get('error') or '').strip().splitlines()[-1:]}")
+                    manifest = assembly_files.keep(root, ref, tree, scratch,
+                                                   reply["bodies"])
+        finally:
+            nested = self._here.used
+            self.cur, self._here.used, self._here.stack = outer_cur, outer_used, outer_stack
+            # what the design placed in turn is part of what was rebuilt, said
+            # in the outermost answer; it is not a direct use of the assembly
+            self._here.used.extend({**u, "nested": True} for u in nested)
+        return manifest, outcome
+
+    def _staleness(self, file) -> str:
+        """'' when the file and every design it places are what was built; else
+        a sentence saying which changed."""
+        note = file.staleness()
+        if note or file.built is None:
+            return note
+        root = project_files.project_root(self._project_folder())
+        reasons = (assembly_files.stale_reasons(root, file.ref, file.built)
+                   if root is not None else [])
+        if not reasons:
+            return ""
+        return (f"({file.ref.rel} is stale: {'; '.join(reasons)}. This is the part as "
+                f"last built; `build` rebuilds exactly what changed.)")
 
     def _record_check(self, slot: _Slot, state, tool: str) -> None:
         """Leave the last check's failures under `build/` (for `project`)."""
@@ -1021,8 +1176,9 @@ class AthenaServer(StdioServer):
         under `build/`, so it is the same in every server process on the
         folder; the scratch designs are this server's own."""
         root = project_files.project_root(self._project_folder())
-        scratch = [f"  {slot.name}: {len((slot.ctx.state or {}).get('bodies') or [])} "
-                   f"body(ies)" for slot in list(self.slots.values())
+        scratch = [f"  {slot.name}: "
+                   f"{self._bodies_text(len((slot.ctx.state or {}).get('bodies') or []))}"
+                   for slot in list(self.slots.values())
                    if slot.file is None and slot.state is not None]
         if root is None:
             return ("This server has no project folder, so designs cannot be files. "
@@ -1042,23 +1198,38 @@ class AthenaServer(StdioServer):
         refs = project_files.parts_listing(root)
         if not (root / project_files.PARTS).is_dir():
             lines.append("Layout: no `parts/` folder yet: `init` lays the project out.")
-        lines.append(f"Designs ({len(refs)}):" if refs else "Designs: none yet.")
+        nodes = {ref.rel: assembly_files.read_node(root, ref) for ref in refs}
+        users: dict[str, list[str]] = {}
+        for rel, node in nodes.items():
+            for dep in node.uses:
+                users.setdefault(dep, []).append(rel)
+        n_asm = sum(1 for r in refs if r.rel.startswith(project_files.ASSEMBLIES + "/"))
+        lines.append((f"Designs ({len(refs) - n_asm} parts, {n_asm} assemblies):"
+                      if n_asm else f"Designs ({len(refs)}):") if refs else "Designs: none yet.")
         for ref in refs:
-            text, _ = project_files.DesignFile(ref).text()
             record = project_files.read_record(ref)
+            reasons = assembly_files.stale_reasons(root, ref, record)
             if record is None:
                 status = "never built"
-            elif text is not None and project_files.sha(text) == record.get("sha256"):
+            elif not reasons:
                 status = f"fresh (built {record.get('built_at', '?')})"
             else:
-                status = f"STALE (the file changed since it was built {record.get('built_at', '?')})"
+                status = (f"STALE ({'; '.join(reasons)}; built "
+                          f"{record.get('built_at', '?')})")
             held = self.slots.get(f"file:{ref.rel}")
             here = " [held in this server]" if held is not None and held.file.built else ""
             detail = ""
             if record:
-                detail = (f"; {len(record.get('bodies') or [])} body(ies), "
+                detail = (f"; {self._bodies_text(len(record.get('bodies') or []))}, "
                           f"{record.get('volume_cm3', 0):g} cm3")
             lines.append(f"  {ref.rel}: {status}{detail}{here}")
+            node = nodes[ref.rel]
+            if node.uses:
+                lines.append("    places: " + ", ".join(node.uses))
+            if node.missing:
+                lines.append("    places a design that is missing: " + "; ".join(node.missing))
+            if users.get(ref.rel):
+                lines.append("    placed by: " + ", ".join(users[ref.rel]))
             checked = project_files.read_check(ref)
             if checked and checked.get("failing"):
                 lines.append("    last check failed: " + "; ".join(

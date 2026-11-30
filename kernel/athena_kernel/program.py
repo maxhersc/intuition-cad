@@ -149,6 +149,99 @@ def _stamping_add(made):
     return add_body
 
 
+#: What a program's `use(...)` of a design that was not given it raises: the
+#: harness (`program_recipe.run`) reads the key out of the error, builds or
+#: finds that design, and runs the program again, as it does for a library part.
+USE_NEEDED = "design needed: "
+
+
+def _rotation(rotate, axis, angle):
+    """The rotation a `use` asks for: `rotate=(rx, ry, rz)` degrees about the
+    world X, then Y, then Z axes, or `axis=(x, y, z), angle=` degrees about one
+    axis. Both is a mistake that is said, not guessed."""
+    if rotate is not None and axis is not None:
+        raise ProgramError("use(): give `rotate=(rx, ry, rz)` or `axis=` with `angle=`, not both")
+    if axis is not None:
+        if angle is None:
+            raise ProgramError("use(): `axis=` needs `angle=` in degrees")
+        vec = App.Vector(*[float(c) for c in axis])
+        if vec.Length < 1e-9:
+            raise ProgramError("use(): `axis` is the zero vector")
+        return App.Rotation(vec, float(angle))
+    if angle is not None:
+        raise ProgramError("use(): `angle=` goes with `axis=`")
+    if rotate is None:
+        return App.Rotation()
+    try:
+        rx, ry, rz = [float(c) for c in rotate]
+    except (TypeError, ValueError):
+        raise ProgramError("use(): `rotate` is three angles (rx, ry, rz) in degrees") from None
+    x = App.Rotation(App.Vector(1, 0, 0), rx)
+    y = App.Rotation(App.Vector(0, 1, 0), ry)
+    z = App.Rotation(App.Vector(0, 0, 1), rz)
+    return z.multiply(y).multiply(x)         # X first, then Y, then Z
+
+
+#: Body stamps a placed design keeps (a material is what gives a body mass; a
+#: library stamp is what makes a screw held by its thread). A `placed` stamp
+#: belongs to the mates of the design it was made in and is not carried.
+CARRIED_STAMPS = ("material", "library")
+
+
+def _using(manifests, record):
+    """`use(path, at=, rotate=, axis=, angle=, name=, grounded=)`: another
+    design of the project, placed here as ONE PART.
+
+    The harness has built (or found by its content hash) the design `path`
+    names and written each of its bodies as an exact BREP file; `manifests`
+    maps the path as the program spelled it to that list. Each body comes in
+    named `<name>.<body>`, moved by the rotation (about the design's own
+    origin) and then to `at`, and the bodies are filed as one part called
+    `name`, which is returned so `joint(moving=, fixed=)` can name it. The
+    design's own parts and joints are not carried: it is one rigid part here."""
+    def use(path, at=(0, 0, 0), rotate=None, axis=None, angle=None, name=None,
+            grounded=False):
+        if not isinstance(path, str) or not path.strip():
+            raise ProgramError("use() takes the design's path as a string, e.g. "
+                               "use(\"parts/shoulder.py\", at=(0, 0, 40))")
+        manifest = manifests.get(path)
+        if manifest is None:
+            raise ProgramError(USE_NEEDED + json.dumps(path))
+        stem = os.path.splitext(os.path.basename(path))[0]
+        name = str(name).strip() if name else stem
+        if not name:
+            raise ProgramError("use(): `name` is empty")
+        if model.find_body(name) is not None or plus.assembly.find_part(name) is not None:
+            raise ProgramError(f"use(): the name {name!r} is already taken in this "
+                               f"design; give this one its own `name=`")
+        try:
+            where = App.Vector(*[float(c) for c in at])
+        except (TypeError, ValueError):
+            raise ProgramError("use(): `at` is three numbers (x, y, z) in mm") from None
+        placement = App.Placement(where, _rotation(rotate, axis, angle))
+        made = []
+        for entry in manifest["bodies"]:
+            shape = Part.Shape()
+            shape.read(str(entry["brep"]))
+            if not shape.Solids:
+                raise ProgramError(f"use({path!r}): the body {entry['name']!r} holds no solid")
+            shape = shape.copy()
+            shape.Placement = placement.multiply(shape.Placement)
+            obj = model.add_body(f"{name}.{entry['name']}", shape)
+            for key in CARRIED_STAMPS:
+                if (entry.get("stamps") or {}).get(key) is not None:
+                    model.stamp(obj, key, entry["stamps"][key])
+            made.append(obj.Label)
+        if not made:
+            raise ProgramError(f"use({path!r}): that design has no body to place")
+        plus.make_part(name, made, grounded=bool(grounded))
+        record[name] = {"design": manifest.get("design", path),
+                        "tree_sha": manifest.get("tree_sha", ""),
+                        "at": [where.x, where.y, where.z], "bodies": made}
+        return name
+    return use
+
+
 def _params(code):
     """`P`'s literal numbers, as the harness reads them (program_recipe.params)."""
     try:
@@ -172,11 +265,14 @@ def _params(code):
     return {}
 
 
-def run(code, parts=None):
+def run(code, parts=None, uses=None):
     """Replace the design with what *code* builds. Raises (rolling the
     transaction back) on any error, a refusal by the fence, or no body.
     *parts* holds the library parts the program names, resolved by the harness
-    (`program_recipe.resolve_parts`): the kernel holds no library."""
+    (`program_recipe.resolve_parts`): the kernel holds no library. *uses* maps
+    each design a `use(...)` names to the BREP files of its bodies, resolved by
+    the harness the same way (`program_recipe.resolve_uses`): the kernel that
+    holds an assembly never holds the parts it places."""
     code = str(code or "")
     if not code.strip():
         raise ProgramError("the program is empty")
@@ -189,9 +285,12 @@ def run(code, parts=None):
     m = plus._meta()
     m[plus._KEY]["frames"] = {}
     m["params"] = {}
+    m["uses"] = {}
     model.set_meta(m)
     names = namespace()
     made = {}
+    placed = {}
+    names["use"] = _using(dict(uses or {}), placed)
     names["library_part"] = _library(dict(parts or {}), made)
     names["add_body"] = _stamping_add(made)
     if fenced:
@@ -204,6 +303,10 @@ def run(code, parts=None):
     if not model.bodies():
         raise ProgramError("the program put no body in the design: call "
                            "add_body(name, shape) for each body")
+    if placed:
+        m = model.meta()
+        m["uses"] = placed
+        model.set_meta(m)
     stated = _params(code)
     if stated:
         m = model.meta()

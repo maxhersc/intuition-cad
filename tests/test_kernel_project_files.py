@@ -113,7 +113,7 @@ try:
     check("  ...and the file is exactly as the client wrote it", (PROJECT / "parts" / "base.py").read_text() == BASE)
     bad, text = c.call("project")
     check("project now says fresh, with its body and volume",
-          "parts/base.py: fresh" in text and "1 body(ies), 12 cm3" in text and "[held in this server]" in text, text)
+          "parts/base.py: fresh" in text and "1 body, 12 cm3" in text and "[held in this server]" in text, text)
     record = json.loads((PROJECT / "build" / "parts__base.build.json").read_text())
     check("the build left its record under build/", record["file"] == "parts/base.py"
           and len(record["sha256"]) == 64 and record["bodies"][0]["name"] == "Base")
@@ -215,7 +215,7 @@ try:
           not bad and "Wrote" not in text and not (PROJECT / "parts" / "old.py").exists(), text[:200])
     bad, text = c.call("project")
     check("project lists the scratch design apart from the files", "Scratch designs in this server" in text
-          and "old: 1 body(ies)" in text, text[-300:])
+          and "old: 1 body" in text, text[-300:])
 finally:
     c.close()
 

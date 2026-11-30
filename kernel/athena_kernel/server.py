@@ -390,6 +390,35 @@ def handle_export(request):
             "render_updated": False, "bytes": os.path.getsize(path)}
 
 
+def handle_export_bodies(request):
+    """Write every body of the design as its own exact BREP file in
+    `request["dir"]`, in the design's coordinates, and answer what was written:
+    `bodies: [{name, brep, stamps: {material, library}}]`. This is how one
+    design's solids reach another design's kernel (an assembly's `use(...)`,
+    `program.py`): a BREP keeps the solid exactly, nothing is meshed. Reads the
+    design and changes nothing. A `placed` library part (`reference`) is left
+    out, as `export` leaves it out."""
+    folder = str(request.get("dir") or "")
+    if not folder:
+        raise model.KernelError("export_bodies needs `dir`: where to write the files")
+    os.makedirs(folder, exist_ok=True)
+    written = []
+    for index, obj in enumerate(o for o in model.bodies() if not parts.is_reference(o)):
+        shape = model.shape_of(obj)
+        path = os.path.join(folder, f"{index:03d}.brep")
+        shape.exportBrep(path)
+        stamps = {}
+        for key in program.CARRIED_STAMPS:
+            value = model.stamp_of(obj, key)
+            if value is not None:
+                stamps[key] = value
+        written.append({"name": obj.Label, "brep": path, "stamps": stamps})
+    if not written:
+        raise model.KernelError("the design has no body to export")
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "bodies": written}
+
+
 def handle_mesh(request):
     payload = mesh.scene(request.get("deflection_mm"))
     path = request.get("path")
@@ -534,6 +563,7 @@ HANDLERS = {
     "close_document": handle_close_document,
     "designs": handle_designs,
     "export": handle_export,
+    "export_bodies": handle_export_bodies,
     "mesh": handle_mesh,
     "part_mesh": handle_part_mesh,
     "measure": handle_measure,
@@ -548,7 +578,7 @@ HANDLERS = {
 #: part it reads or changes is that design's and nobody else's.
 ON_A_DESIGN = frozenset({
     "execute_script", "get_state", "revert", "save_document", "export",
-    "mesh", "measure", "render"})
+    "export_bodies", "mesh", "measure", "render"})
 
 
 def _dispatch(kind, request):

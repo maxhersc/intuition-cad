@@ -19,7 +19,7 @@ builds.
 
 HOW A DESIGN IS NAMED. A call's `design` is either a path inside the project
 (`parts/base.py`, `assemblies/arm.py`) or a bare name (`base`, which is
-`parts/base.py`). The server keeps one design per file; the file's path
+`parts/base.py`, or `assemblies/base.py` when there is no such part). The server keeps one design per file; the file's path
 relative to the project, in `/` form, is its identity (`DesignRef.rel`), so the
 same file is the same design on every call, in every server process and across
 restarts. A call that names no design acts on the server's SCRATCH design, the
@@ -115,7 +115,13 @@ def resolve(project, design) -> DesignRef:
             raise DesignError(
                 f"`{text}` is not a part name: use letters, digits, `_`, `-` "
                 f"and `.`, up to 64 characters (or a path such as `parts/base.py`).")
-        text = f"{PARTS}/{text}{SUFFIX}"
+        # a bare name is a part; if there is no such part but there is an
+        # assembly of that name, it is the assembly (`integrate arm`)
+        as_part = root / PARTS / f"{text}{SUFFIX}"
+        as_assembly = root / ASSEMBLIES / f"{text}{SUFFIX}"
+        text = (f"{ASSEMBLIES}/{text}{SUFFIX}"
+                if not as_part.exists() and as_assembly.exists()
+                else f"{PARTS}/{text}{SUFFIX}")
     if not text.endswith(SUFFIX):
         raise DesignError(f"`{text}` is not a design file: a design is a `{SUFFIX}` file.")
     raw = Path(text)

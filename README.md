@@ -140,6 +140,12 @@ its `ATHENA.md`, notes, components and git are the ones used.
   project's `build/` (gitignored). Every design-level tool takes an optional
   `design` (a path, or a name that means `parts/<name>.py`); `session` still
   works as a name for a scratch design with no file.
+- **An assembly is a file too**: `assemblies/arm.py` places other designs with
+  `use("parts/shoulder.py", at=(0, 0, 40), name="Shoulder")` and joins them with
+  `joint(...)`. `build` builds (or finds, by content hash) each part it places and
+  says which it rebuilt; edit a part's file and `project` shows every assembly
+  above it stale, and a `build` of the assembly rebuilds only that part.
+  `simulate`, `measure`, `check` and `render` take the assembly as a `design`.
 - The server answers calls **concurrently**: calls on different designs run at
   once, each in a CAD kernel process of its own (`AI_CAD_KERNEL_POOL`, default
   5); calls on one design run in order. Tools
@@ -155,10 +161,10 @@ its `ATHENA.md`, notes, components and git are the ones used.
   scorer, the run ledger, run logs and the test suite.
 - Pushing with `git` needs `person_confirmed: true`, so the client asks you.
 
-What it is growing into, a whole-project engineering environment (assemblies,
-interfaces between parts, electrical, a bill of materials), is planned in
-`ENGINEERING_MCP.md`; designs as files, the concurrent server and a kernel per
-design are built.
+What it is growing into, a whole-project engineering environment (interfaces
+between parts, electrical, a bill of materials), is planned in
+`ENGINEERING_MCP.md`; designs as files, assemblies, the concurrent server and a
+kernel per design are built.
 
 ---
 

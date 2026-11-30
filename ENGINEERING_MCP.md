@@ -3,7 +3,8 @@
 Status: **questions answered 2026-11-29** (the owner's answers in §11: parts as
 `.py` files, electrical v1 as proposed, `done` only reports, plain MCP with no
 plugin). **Built: step 1 (measured), step 2 (the concurrent server, a kernel per
-design), step 3 (designs as files, `project`, `init`, `build`).** Everything else here is not built.
+design), step 3 (designs as files, `project`, `init`, `build`), step 4 (assemblies:
+`use(...)`, nested, staleness by content hash).** Everything else here is not built.
 It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which has landed.
 **Live check, 2026-11-29** (a real `claude -p` session, Sonnet 5.5, against the
 built server in a fresh project): `project`, `init`, a part file written with
@@ -12,7 +13,7 @@ rebuilt (19.2 cm3, the change reported), rebuilt unchanged (free), then two
 subagents each wrote and built a part through the shared server, and `project`
 listed all three fresh. Nothing in it looked wrong to the client. Not
 exercised there: an agent team, more than two concurrent callers, any
-assembly. One cosmetic defect seen: `project` prints "1 body(ies)".
+assembly. One cosmetic defect seen, `project` printing "1 body(ies)", is fixed.
 
 ## 0. What the owner asked for (2026-11-29)
 
@@ -290,7 +291,19 @@ real kernel.
    Code session editing files and calling `build`; two servers (a team) on one
    folder; `assemblies/` is laid out but nothing builds from it yet (step 4).
 4. **Assemblies**: `use(...)` in a program, nested; `simulate` and `measure`
-   on the assembly.
+   on the assembly. **BUILT 2026-11-29.** `use(path, at=, rotate= | axis=, angle=,
+   name=, grounded=)` places another design as one part (bodies `<name>.<body>`);
+   the harness resolves each placed design before the program runs (built, or found
+   kept by content hash under `build/uses/`, written by the kernel's `export_bodies`
+   and read back as exact BREPs), so it works across the kernel processes; a design's
+   hash includes every design it places, so editing a part makes the assemblies above
+   it STALE in `project` and `build` of the assembly rebuilds exactly what changed
+   (the answer says which designs were placed and which rebuilt); cycles are refused
+   in words. Not carried into the assembly: a used design's own joints and gear links
+   (it is one rigid part); not verified: a live Claude Code session writing an
+   assembly, agent teams (two server processes on one folder are tested, not a
+   team), assemblies of dozens of parts (the cost is a kernel per design up to the
+   cap, then shared).
 5. **Interfaces and envelopes** as a file, with `integrate` measuring them.
 6. **Project-level check and `bom`.**
 6a. **`stress`** (`GENERATIVE.md` §5): validated against the cantilever, tube
