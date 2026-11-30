@@ -4,9 +4,15 @@ Status: **questions answered 2026-11-29** (the owner's answers in §11: parts as
 `.py` files, electrical v1 as proposed, `done` only reports, plain MCP with no
 plugin). **Built: step 1 (measured), step 2 (the concurrent server, a kernel per
 design), step 3 (designs as files, `project`, `init`, `build`).** Everything else here is not built.
-It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which is being carried
-out now and touches the same files (`athena_mcp.py`, `one_agent.py`), so
-nothing in this note starts until that lands.
+It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which has landed.
+**Live check, 2026-11-29** (a real `claude -p` session, Sonnet 5.5, against the
+built server in a fresh project): `project`, `init`, a part file written with
+Claude Code's own Write tool and built (16 cm3), edited with its Edit tool and
+rebuilt (19.2 cm3, the change reported), rebuilt unchanged (free), then two
+subagents each wrote and built a part through the shared server, and `project`
+listed all three fresh. Nothing in it looked wrong to the client. Not
+exercised there: an agent team, more than two concurrent callers, any
+assembly. One cosmetic defect seen: `project` prints "1 body(ies)".
 
 ## 0. What the owner asked for (2026-11-29)
 
