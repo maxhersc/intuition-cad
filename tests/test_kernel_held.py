@@ -182,8 +182,9 @@ got, err = held()
 check("is not held", got and got["ok"] is False, got or err)
 check("  ...the block lifts out +Z and only +Z (the walls and floor stop the rest)",
       piece(got, "Block") and piece(got, "Block")["free"] == ["+z"], got and got["pieces"])
-check("  ...and the plate drops away from it -Z", piece(got, "Plate")["free"] == ["-z"]
-      if got else False)
+check("  ...and the plate, resting on the table (z = 0), cannot drop away from it",
+      got and piece(got, "Plate")["free"] == [] and got["on_table"] == ["Plate"],
+      got and (got["pieces"], got["on_table"]))
 check("  ...the summary names it and says how to hold it",
       got and "Block in part Base can slide out +z" in got["summary"]
       and "library screw" in got["summary"], got and got["summary"])
@@ -215,8 +216,8 @@ build(HAND_SCREW)
 got, err = held()
 check("backs out +Z: no thread is modelled, so only a library screw is held by one",
       got and piece(got, "Screw")["free"] == ["+z"], got and got["loose"])
-check("  ...so it holds nothing: the plate drops away -Z as in the open pocket",
-      got and loose_ids(got) == ["Plate", "Screw"] and piece(got, "Plate")["free"] == ["-z"],
+check("  ...so it holds nothing: only the screw is loose (the plate rests on the table)",
+      got and loose_ids(got) == ["Screw"] and piece(got, "Plate")["free"] == [],
       got and got["loose"])
 check("  ...and the block, which the screw's head still bears on, is held",
       piece(got, "Block")["free"] == [] if got else False)
@@ -341,5 +342,27 @@ b, _ = held()
 check("a body moved 1 mm (out of its pocket's floor) is a different answer, not a reused one",
       a and b and piece(a, "Block")["free"] == ["+z"] and b["kept"]["measured"] > 0, (a, b))
 
+section("the table holds up what rests on it, and nothing else")
+# The same cradle lifted 20 mm off the table: the plate has nothing under it,
+# so it drops away from the block as it did before the table was taken in.
+build(CRADLE.replace("Part.makeBox(60, 40, 10)", "Part.makeBox(60, 40, 10, V(0, 0, 20))")
+      .replace("V(20, 14, 4)", "V(20, 14, 24)"))
+up, err = held()
+check("lifted off the table, the plate drops away from the block again",
+      up and piece(up, "Plate") and piece(up, "Plate")["free"] == ["-z"]
+      and up["on_table"] == [], up or err)
+# Sunk through the table (z from -5): not resting on it either, nothing holds it up.
+build(CRADLE.replace("Part.makeBox(60, 40, 10)", "Part.makeBox(60, 40, 10, V(0, 0, -5))")
+      .replace("V(20, 14, 4)", "V(20, 14, -1)"))
+sunk, err = held()
+check("a body below the table is not held up by it",
+      sunk and sunk["on_table"] == [], sunk or err)
+# A base on the table holding a servo in a pocket under a lid: held, and the
+# table is named, so the answer says why the base cannot drop.
+build(LIDDED)
+lid, err = held()
+check("a housing on the table with its servo under a screwed lid is held, and says the table holds it",
+      lid and lid["ok"] and "Housing" in lid["on_table"], lid and (lid["loose"], lid["on_table"]))
+
 KERNEL.stop()
-raise SystemExit(report(min_checks=39))
+raise SystemExit(report(min_checks=42))

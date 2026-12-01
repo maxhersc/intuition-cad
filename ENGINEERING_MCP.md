@@ -381,6 +381,17 @@ real kernel.
 9. **A live run**: Claude Code with subagents on `robot-arm-4`
    (`BENCHMARK.md` §3.2) as a project, scored on its sheet, plus one
    electrical item checked by hand.
+   **RUN 2026-12-01 (Sonnet 5.5, Claude Code with subagents, 15 minutes, $2.94 reported):**
+   the agent made `parts/` for the base, turret, upper arm, forearm and tip (four by
+   subagents), `assemblies/arm.py` with four joints, 17 requirements in `project.toml`
+   (all passed) and `electrical.json` (the only sourced number is the 5 V from the brief;
+   `power` INCOMPLETE as it should be). The independent scorer: **10 of 11** `robot-arm-4`
+   items; `wall` failed at 1.51 mm, a screw hole cut into a servo stand-in that the agent's
+   own wall requirement left out. `done` ended not done on `held:base.base` (slides out -z:
+   the table is not a body); **fixed the same day** (`held.py`, `on_table`: a body resting
+   on z = 0 cannot be slid down; the rebuilt arm now reads held). It never called `render`
+   or `look`, and used `simulate` three times and never `stress`. One run, one model, one
+   small assembly: it shows the toolset works end to end, not that it scales.
 
 ## 10. Not known, and the risks
 

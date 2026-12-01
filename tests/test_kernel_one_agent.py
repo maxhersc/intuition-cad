@@ -265,8 +265,9 @@ try:
             sess_id="k-held-give-up")
     finally:
         os.environ.pop("AI_CAD_AUTHORING", None)
-    check("giving `held` up covers each loose piece and ends the run NOT DONE",
-          sess.ended == "not done (2 acceptance items not met)"
+    check("giving `held` up covers each loose piece and ends the run NOT DONE "
+          "(the plate rests on the table, so only the block is loose)",
+          sess.ended == "not done (1 acceptance item not met)"
           and "GIVEN UP held:block" in result.text and "glued in" in result.text,
           f"{sess.ended}: {result.text}")
 

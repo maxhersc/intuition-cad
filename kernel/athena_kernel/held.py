@@ -70,6 +70,11 @@ APART_STEP_MM = 2.0
 APART_MIN_STEP_MM = 0.25
 #: How long the take-apart may run before it says it did not finish, s.
 APART_SECONDS = 120.0
+#: A body whose lowest point is within this of z = 0 (mm) rests on the table, so
+#: it cannot be slid down. Z is up and the table is the plane z = 0, as in every
+#: brief of this project; a body hovering above it or sunk below it is not
+#: supported by it.
+TABLE_TOL_MM = 0.05
 #: The library category whose bodies are held by their thread.
 FASTENER = "fastener"
 STAMP = "library"
@@ -78,6 +83,8 @@ _AXES = {"+x": (1, 0, 0), "-x": (-1, 0, 0), "+y": (0, 1, 0),
          "-y": (0, -1, 0), "+z": (0, 0, 1), "-z": (0, 0, -1)}
 
 ASSUMPTIONS = [
+    "the table is the plane z = 0 (Z up): a body resting on it (lowest point "
+    "within 0.05 mm of it) cannot be slid down; nothing else is taken as ground",
     "each piece is slid along +-X, +-Y and +-Z (and a slanted joint's own "
     "axis); a twist, a diagonal escape and several bodies leaving together "
     "are not tested",
@@ -166,6 +173,7 @@ class _Scene:
         self.move = move_mm
         self.fasteners = {o.Label for o in scene.bodies if category(o) == FASTENER}
         self._rest = {}
+        self._table = None
         # Meshes for the quick "they share nothing", and the exact answers
         # kept across queries and edits (`contact.py`).
         self.meshes = contact.Meshes()
@@ -203,12 +211,25 @@ class _Scene:
         except Exception:
             return False
 
+    def on_table(self, names=None):
+        """The bodies resting on the table plane z = 0 (the lowest point
+        within `TABLE_TOL_MM` of it, above or below)."""
+        if self._table is None:
+            self._table = sorted(
+                n for n, shape in self.shapes.items()
+                if abs(model.bbox(shape).ZMin) <= TABLE_TOL_MM)
+        return [n for n in self._table if names is None or n in names]
+
     def free(self, movers, obstacles, directions):
         """The directions in *directions* the movers can go with nothing
-        gained in their way."""
+        gained in their way. The table is in the way of anything that rests
+        on it: it cannot go down."""
         out = []
         pairs = [(m, o) for m in movers for o in obstacles]
+        down = bool(self.on_table(set(movers)))
         for label, d in directions:
+            if down and d[0] == 0 and d[1] == 0 and d[2] < 0:
+                continue
             v = App.Vector(*d) * self.move
             gained = 0.0
             moved = {}
@@ -459,7 +480,8 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
                      if n not in sc.fasteners and sc.scene.part.get(n) is None)
     others = [n for n in names if n not in sc.fasteners and n not in unfiled]
     base = {"move_mm": move, "assumptions": ASSUMPTIONS, "bonded": bonds,
-            "snap": snaps, "fasteners": sorted(sc.fasteners), "not_in_a_part": unfiled}
+            "snap": snaps, "fasteners": sorted(sc.fasteners), "not_in_a_part": unfiled,
+            "on_table": sc.on_table()}
     # Taken apart: every valid body but the fasteners, in a part or not.
     loose_bodies = [n for n in names if n not in sc.fasteners]
     bond_sets = _Sets(loose_bodies)
