@@ -121,14 +121,25 @@ plain one and pictures are a single view.
 ### Claude Code, or any MCP client
 
 ```bash
-python3 athena_mcp.py doctor      # Python, packages, the CAD kernel; says the fix for each
+python3 athena_mcp.py doctor      # Python, packages, the CAD kernel, gmsh/ccx, the project folder
 python3 athena_mcp.py install     # register it with Claude Code (--client claude-desktop | print)
+# by hand, the same thing:
+claude mcp add -s user athena -- python3 "$PWD/athena_mcp.py" serve   # from this checkout
 ```
+
+Open Claude Code in the folder of your project: **the folder the server is started in
+is the project** (its `ATHENA.md`, `parts/`, `assemblies/`, `interfaces.json`,
+`electrical.json`, `project.toml` and `build/`). Claude Desktop is registered the same
+way (`install --client claude-desktop`, or paste the `--client print` config into any
+other client); which folder it starts the server in is its own choice. `doctor` also
+says whether `gmsh` and `ccx` are present (only `simulate stress` needs them; without
+them it answers NOT MEASURED and nothing else changes) and whether the folder has `parts/`.
 
 The server is the agent's own toolset with the model taken out: the client's
 model is the intelligence, so it runs on your Claude login with **no API key**,
-and no tool calls a model. The folder the server starts in is the project, so
-its `ATHENA.md`, notes, components and git are the ones used.
+and no tool calls a model. Nothing is a workflow: the tools are primitives, each
+description says what it reads, writes and measures, and the client (its planning,
+its subagents, its own file tools and git) decides the order.
 
 - Each tool's rules are in its own description, because Claude Code cuts a
   server's instructions at about 2,000 characters.
@@ -172,6 +183,18 @@ its `ATHENA.md`, notes, components and git are the ones used.
   the safety factor and whether the reaction equals the load, and says that a peak at a
   support's edge is the mesh, not a prediction (judge the stress away from it). A force at
   a point, a guessed number or a missing solver reads NOT MEASURED with the reason.
+- **The electrical record** is a file too, `electrical.json` (a record to check: no
+  schematic, no PCB, no circuit simulation). Components (kind, library part, ratings,
+  pins, the body each is seated on), nets, power rails (voltage, supply, loads) and a
+  harness (wires, connector mates); every number carries a source (`datasheet`, `brief`,
+  `measured`, `calculated`, `guess`), and the parts library holds no electrical rating, so
+  they are yours. `electrical` edits it (safe with several agents writing), `electrical_show`
+  reads it; `power` sums each rail's loads against its supply (peak and average, margin,
+  watts, a battery's run time) and says INCOMPLETE, never a pass, for a guess, a missing
+  current or an unsourced number; `harness` gives each wire's straight-line length (a lower
+  bound on the real wire), flags a stated route that is impossibly short, compares gauge to
+  current only if you gave an ampacity, and lists connector mates; `integrate` checks each
+  component sits on its body, and `bom` lists the electrical components beside the bodies.
 - The server answers calls **concurrently**: calls on different designs run at
   once, each in a CAD kernel process of its own (`AI_CAD_KERNEL_POOL`, default
   5); calls on one design run in order. Tools
@@ -185,12 +208,15 @@ its `ATHENA.md`, notes, components and git are the ones used.
   config per worker. See `SWARM.md`.
 - `serve --dev` adds the research tools: the held briefs, the benchmark's own
   scorer, the run ledger, run logs and the test suite.
-- Pushing with `git` needs `person_confirmed: true`, so the client asks you.
+- Git, notes and documents are the client's own tools; the server offers none of them.
+- `rewind`, `undo` and `recipe` are kept for clients that work through the server rather than
+  the files; for a design that is a file they are the same as editing `P`, `git checkout` and
+  reading the file, and their descriptions say so.
 
-What it is growing into, a whole-project engineering environment (electrical),
-is planned in `ENGINEERING_MCP.md`; designs as files, assemblies, interfaces and
-`integrate`, the project-level `check` and `bom`, the concurrent server and a kernel
-per design are built.
+The whole-project design is `ENGINEERING_MCP.md`. Built: designs as files, assemblies,
+interfaces and `integrate`, the project-level `check` and `bom`, `simulate stress`, the
+electrical record, the concurrent server and a kernel per design. Not yet run: a live
+Claude Code session with subagents on a whole project.
 
 ---
 
@@ -421,10 +447,11 @@ separate process; `CAD_BACKEND.md` §2b says how the two are kept apart.
 
 ## Roadmap
 
-- [ ] Claude Code as a whole-project engineering environment: many parts,
-      assemblies, interfaces between them, electrical, a bill of materials, a
-      concurrent server (`ENGINEERING_MCP.md`)
-- [ ] A stress analysis (FEA) query beside the beam formulas
+- [ ] Claude Code as a whole-project engineering environment: built (parts,
+      assemblies, interfaces, electrical, a bill of materials, a concurrent
+      server); a live run with subagents on a whole project is not made yet
+      (`ENGINEERING_MCP.md`)
+- [x] A stress analysis (FEA) query beside the beam formulas
       (`GENERATIVE.md` §5)
 - [ ] The Mac app seen through a live one-agent run
 - [ ] Finish verifying the kernel (`CAD_BACKEND.md` §10)

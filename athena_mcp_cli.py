@@ -1,5 +1,10 @@
 """The command line of `athena_mcp.py`: `doctor`, `install` and `swarm`.
 
+The server's start folder IS the project (Claude Code starts it in the folder it
+was opened in), and it needs NO API KEY: the client's own model is the
+intelligence. `doctor` says whether this machine can serve and what the project
+folder has; `install` registers the server with a client.
+
 Kept out of `athena_mcp.py` because that file's stdout belongs to the protocol
 (`test_athena_mcp` pins that nothing in it prints), and these commands exist to
 print. `serve` is the one that speaks MCP and prints nothing.
@@ -9,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -20,8 +26,23 @@ from mcp_stdio import main_stdio
 ROOT = Path(__file__).resolve().parent
 
 
-def doctor() -> int:
-    """Say, in one line each, whether this machine can serve. Exit 0 if so."""
+def _solver(name: str, exe) -> str | None:
+    """Where `simulate("stress")` would find *name* (`gmsh`, `ccx`): the variable that names it,
+    beside the kernel's program, else on PATH. Informational: a missing one only makes `stress`
+    answer NOT MEASURED."""
+    named = os.environ.get({"gmsh": "AI_CAD_GMSH", "ccx": "AI_CAD_CCX"}[name], "").strip()
+    if named:
+        return named if os.path.isfile(named) and os.access(named, os.X_OK) else None
+    if exe:
+        beside = Path(os.path.realpath(str(exe))).parent / name
+        if beside.is_file() and os.access(beside, os.X_OK):
+            return str(beside)
+    return shutil.which(name)
+
+
+def doctor(project: str | None = None) -> int:
+    """Say, in one line each, whether this machine can serve and what the project folder
+    has. Exit 0 if it can; `note` lines are information and never a failure."""
     bad = 0
 
     def line(ok: bool, text: str, fix: str = "") -> None:
@@ -52,11 +73,36 @@ def doctor() -> int:
         except Exception as exc:   # noqa: BLE001 — say it, do not raise
             line(False, f"kernel starts and answers ({exc})",
                  "see the kernel log named above")
+    for tool in ("gmsh", "ccx"):
+        found = _solver(tool, exe)
+        print(("ok    " if found else "note  ")
+              + (f"{tool} at {found} (`simulate stress`)" if found else
+                 f"{tool} not found beside the kernel or on PATH: `simulate stress` will answer "
+                 f"NOT MEASURED; everything else works"))
+    folder = Path(project or os.getcwd()).expanduser().resolve()
+    has_parts = (folder / "parts").is_dir()
+    print(("ok    " if has_parts else "note  ")
+          + (f"project folder {folder} has parts/" if has_parts else
+             f"project folder {folder} has no parts/ yet: the server started there treats it as "
+             f"the project; the `init` tool lays it out"))
+    for name, what in (("assemblies", "assemblies/"), ("interfaces.json", "the contract"),
+                       ("electrical.json", "the electrical record"), ("project.toml", "project.toml")):
+        if (folder / name).exists():
+            print(f"ok    {folder.name}/{what} present")
+    print("note  no API key is needed: the client's own model is the intelligence and no tool "
+          "calls a model")
     claude = shutil.which("claude")
     print(("ok    " if claude else "note  ")
           + (f"Claude Code at {claude}" if claude else
              "Claude Code (`claude`) not on PATH: `install --client print` "
              "gives the config for any other client"))
+    if not bad:
+        print("\nRegister it:\n"
+              "  Claude Code     claude mcp add -s user athena -- "
+              f"{sys.executable} {ROOT / 'athena_mcp.py'} serve   (or: python3 athena_mcp.py install)\n"
+              "  Claude Desktop  python3 athena_mcp.py install --client claude-desktop\n"
+              "  any other       python3 athena_mcp.py install --client print\n"
+              "Open the client in the PROJECT folder: the server's start folder is the project.")
     print("\n" + ("Ready." if not bad else f"{bad} problem(s) above."))
     return 1 if bad else 0
 
@@ -88,8 +134,12 @@ def install(client: str, workspace_dir: str | None, dev: bool,
         done = subprocess.run([claude, "mcp", "add", "-s", "user", name, "--",
                                entry["command"], *entry["args"]])
         if done.returncode == 0:
-            print(f"Added `{name}` to Claude Code (user scope). Restart "
-                  "Claude Code, then try: \"use athena to build a 40 mm cube\".")
+            print(f"Added `{name}` to Claude Code (user scope). Open Claude Code in your "
+                  "PROJECT folder (the server's start folder is the project; no API key "
+                  "is needed), restart it, then try: \"use athena: init this project, then "
+                  "write parts/cube.py, a 40 mm cube, and build it\". By hand: "
+                  f"claude mcp add -s user {name} -- {entry['command']} "
+                  + " ".join(entry["args"]))
         return done.returncode
     if client == "claude-desktop":
         target = (Path.home() / "Library" / "Application Support" / "Claude"
@@ -104,8 +154,10 @@ def install(client: str, workspace_dir: str | None, dev: bool,
         current.setdefault("mcpServers", {})[name] = entry
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
-        print(f"Wrote `{name}` into {target} (a .bak copy beside it). "
-              "Restart Claude Desktop.")
+        print(f"Wrote `{name}` into {target} (a .bak copy beside it). Restart Claude "
+              "Desktop. Whichever folder Claude Desktop starts the server in becomes the "
+              "project (not verified here which that is); Claude Code starts it in the "
+              "folder you opened, which is the better fit.")
         return 0
     print(f"Unknown client {client!r}.")
     return 2
@@ -144,7 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--dev", action="store_true", help="add the research tools")
     serve.add_argument("--run-dir", help="write the finished part and joints here "
                                          "(for a benchmark runner; no tool exposes it)")
-    sub.add_parser("doctor", help="check this machine can serve")
+    doc = sub.add_parser("doctor", help="check this machine can serve and what the project has")
+    doc.add_argument("--project", help="the project folder to look at (default: the current one)")
     inst = sub.add_parser("install", help="register the server with a client")
     inst.add_argument("--client", default="claude-code",
                       choices=["claude-code", "claude-desktop", "print"])
@@ -160,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
         import athena_mcp
         return main_stdio(athena_mcp.AthenaServer(dev=args.dev))
     if args.command == "doctor":
-        return doctor()
+        return doctor(args.project)
     if args.command == "install":
         return install(args.client, args.workspace, args.dev)
     return swarm(args.root, args.count, args.out, not args.no_dev)

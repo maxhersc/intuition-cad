@@ -2,11 +2,13 @@
 
     python athena_mcp.py          # speaks MCP on stdin/stdout
 
-The same tools `one_agent.py` offers its model — `state`, `accept`, one typed
-tool per catalog action, `script`, `check`, `rewind`, `done` — for any MCP
-client to drive, so condition B can be run from any client and a better agent
-can use Intuition CAD's environment. KERNEL BACKEND ONLY (Fusion is frozen): the
-server sets `AI_CAD_BACKEND=kernel` itself.
+An engineering environment for any MCP client: the folder the server starts in is
+the PROJECT, a design is a file in it, and the tools build, measure, simulate,
+check and integrate it (parts, assemblies, interfaces, the electrical record, a
+bill of materials). The tools are the one agent's (`one_agent.tools()`, so
+condition B can be run from any client) plus the project tools below. NO API KEY
+and no model: the client's own model is the intelligence. KERNEL BACKEND ONLY
+(Fusion is gone): the server sets `AI_CAD_BACKEND=kernel` itself.
 
 ONE SOURCE OF TRUTH. The tool specs are `one_agent.tools()` and the handlers
 are `one_agent._Run`'s, so the harness holds the line exactly as it does for
@@ -250,11 +252,15 @@ PROJECT = {
     "name": "project",
     "description": (
         "The project in one answer: its design files (`parts/`, `assemblies/`), each "
-        "fresh or STALE (the file changed since anyone last built it) or never "
-        "built, with its bodies and volume; the person's `ATHENA.md` rules if "
-        "present; published components; the last `check`'s failures per design; and "
-        "the scratch designs this server holds. The first thing to read when you "
-        "join a project. Reads only."),
+        "fresh or STALE (the file, or a design it places, changed since anyone last "
+        "built it) or never built, with its bodies and volume and what it places or is "
+        "placed by; the person's `ATHENA.md` rules if present; the contract in "
+        "`interfaces.json` (held change requests, parts to recheck); the electrical "
+        "record in `electrical.json` (each rail's margin state, battery run time, "
+        "components not seated, open problems); published components; the last `check`'s "
+        "failures per design; and the scratch designs this server holds. The first thing "
+        "to read when you join a project; it reads the folder, so it is the same in "
+        "every server on it. Reads only."),
     "inputSchema": {"type": "object", "properties": {}},
 }
 
@@ -263,9 +269,12 @@ INIT = {
     "description": (
         "Lay out a project in the folder this server was started in: `parts/` (one "
         "`.py` design program per part), `assemblies/` (empty), `build/` (the "
-        "server's renders, build records and big answers; added to `.gitignore`), "
-        "and, when you give a `name`, a `project.toml` with it. Nothing that "
-        "exists is touched; running it twice changes nothing."),
+        "server's renders, build records, reports and big answers; added to "
+        "`.gitignore`), and, when you give a `name`, a `project.toml` with it (put the "
+        "project's requirements there as `[[requirement]]` tables; see `check`). "
+        "`interfaces.json` and `electrical.json` are written by `interfaces` / "
+        "`envelope` and `electrical` on first use. Nothing that exists is touched; "
+        "running it twice changes nothing."),
     "inputSchema": {"type": "object", "properties": {
         "name": {"type": "string", "description": "The project's name."}}},
 }
@@ -345,8 +354,13 @@ INTEGRATE = {
         "see `interfaces`). A check that cannot be made, because the kind is not one of "
         "those, the spec names no body the assembly has, a limit is not stated or the bodies "
         "hold several candidates, reads NOT MEASURED with what to add; it is never a PASS. "
-        "Never refuses on a result. The whole table is written to `build/` and the answer "
-        "is the summary and what failed. `assembly` is the design, e.g. `assemblies/arm.py`."),
+        "Also the SEATED check of the electrical record: each component in "
+        "`electrical.json` with a `seat` must name a body or part the assembly has and sit "
+        "on or in it (its `at` point, its `box`, within the seat's `tol_mm`, default 0.5): "
+        "FAIL with the distance, NOT MEASURED for a body the assembly lacks; a component "
+        "with no seat is listed as information. Never refuses on a result. The whole table "
+        "is written to `build/` and the answer is the summary and what failed. `assembly` "
+        "is the design, e.g. `assemblies/arm.py`."),
     "inputSchema": {"type": "object", "properties": {
         "assembly": {"type": "string",
                      "description": "The assembly: `assemblies/arm.py` or `arm`."},
@@ -366,9 +380,13 @@ BOM = {
         "the page it was read from; a body whose material is only in the kernel's density "
         "table is marked as having no cited datasheet; a body with no material has its "
         "mass MISSING, named, and the total reads INCOMPLETE (a lower bound), never 0. "
-        "Electrical components are not in it yet. The answer is the totals and the gaps; "
-        "the whole table is written to `build/bom.md` and `build/bom.csv`. `assembly` is "
-        "the design, e.g. `assemblies/arm.py` (a part works too)."),
+        "The electrical components of `electrical.json` have a section of their own: count, "
+        "kind, library id and revision, each rating with its source, mass (yours, else the "
+        "library entry's, else MISSING and that total INCOMPLETE) and seat; their mass is "
+        "NOT added to the total above, since a servo or board usually has a body in the "
+        "assembly too. The answer is the totals and the gaps; the whole table is written to "
+        "`build/bom.md` and `build/bom.csv`. `assembly` is the design, e.g. "
+        "`assemblies/arm.py` (a part works too)."),
     "inputSchema": {"type": "object", "properties": {
         "assembly": {"type": "string",
                      "description": "The assembly: `assemblies/arm.py` or `arm`."}}},
@@ -481,12 +499,14 @@ MCP_DESCRIPTIONS = {
              "whether two kinds of source agree. Several matches come back as a "
              "list to choose from. Use these numbers for any bought part in any "
              "design of the project. Reads only."),
-    "recipe": ("The design as the harness holds it: for a design that is a file, the "
-               "file's current text and its parameters; for a scratch design the "
-               "program that built it. Read it when you no longer have the text. "
-               "Reads only."),
-    "undo": ("Put one design back as its previous program built it (one step per "
-             "call). For a design that is a file the file is written back too."),
+    "recipe": ("The design's program as the harness holds it: for a design that is a file, the "
+               "file's current text and its parameters (the same as reading the file with "
+               "your own tools); for a scratch design the program that built it. Kept for "
+               "clients that do not read files. Reads only."),
+    "undo": ("Put one design back as its previous program built it, one step per call, "
+             "and rebuild it. This steps back through what was built in this server; for a "
+             "design that is a file the file is written back too. For text you have "
+             "committed, `git checkout -- <file>` and `build` do the same."),
     "check": ("Measure designs against what they must meet, item by item, with numbers. "
               "WITHOUT `scope`: one design's own acceptance items (declared with `accept`), "
               "answered here; an item measured before on this same design is reused. WITH "
@@ -506,6 +526,21 @@ MCP_DESCRIPTIONS = {
               "guessed mass, a refused question) is NOT MEASURED, never a pass. Not read-only: "
               "it may build, and it writes the table; it never changes a design file or "
               "`project.toml`."),
+    "done": ("End a design's run: this REPORTS and never refuses. The answer lists every "
+             "failing, unmeasured and given-up item with its number (an item you cannot meet "
+             "may be named in `give_up` with a reason); a failing item records the run as not "
+             "done. Say plainly what was built and what is not as asked. You decide whether "
+             "it is good enough. The design file is left as it is."),
+    "rewind": ("Change the numbers of one design's PARAMETERS (the top-level `P = {...}` of "
+               "its program) without sending the program again: `changes` is a list of up to "
+               "6 of `{\"change\": \"number\", \"parameter\": \"<name in P>\", \"to\": <number>}`. "
+               "The program's `P` is edited and the program rebuilt with no model; all or "
+               "nothing (a change that does not build leaves the part as it was), and for a "
+               "design that is a file the file is written back. It is the same as editing "
+               "`P` in the file with your own tools and calling `build`; use it when you want "
+               "the change refused if it does not build. The other kinds the schema shows "
+               "(`add`, `remove`, `split` on numbered catalog actions) exist only for a design "
+               "built from typed catalog actions, which a design file is not."),
     "catalog": ("The kernel's ready-made operations, callable INSIDE a design "
                 "program as `ops.<id>(slot=value, ...)`, acting on bodies by name: "
                 "involute spur gears that mesh (`spur_gear` with `mesh_with`), gear "
@@ -519,16 +554,11 @@ MCP_DESCRIPTIONS = {
 #: Added to the front of a tool's own description for a project: the one
 #: sentence that says what it is FOR here, when the original says only how.
 MCP_PREFIX = {
-    "measure": "Measure one design from its exact solids (reads and changes nothing). ",
-    "simulate": ("Test a design as a machine, when you choose (reads and changes "
-                 "nothing). "),
-    "accept": ("State a design's requirements as checkable items the harness "
-               "measures; call it before building and to add one. "),
-    "done": ("Finish a design's run: this REPORTS and ends the run, it never "
-             "refuses. The answer lists every failing, unmeasured and given-up "
-             "item with its number; a failing item records the run as not done. "
-             "You decide whether it is good enough. "),
-    "rewind": "Change one design by changing the numbers in its recipe. ",
+    "measure": "On one design, or an assembly (`design`). ",
+    "simulate": "On one design, or an assembly (`design`): when you choose to test it. ",
+    "accept": ("A design's own requirements, kept in this server: for requirements every agent "
+               "and server shares, write `[[requirement]]` tables in `project.toml` (see "
+               "`check`). "),
     "program": ("Build one design from a program. With `design` naming a file, the "
                 "program is written to that file (created if missing) once it "
                 "builds, so the file stays the truth. In a file under `assemblies/`, "
@@ -570,38 +600,35 @@ _BUILD_TYPED = """\
 
 _PRODUCT = """\
 You work in an engineering project through a CAD kernel. Millimetres, Z up.
-- A design is a FILE: `parts/<name>.py` in the project (the folder this server
-  started in). Write and edit it with your own file tools, then `build` it.
-  Tools that take `design` act on that file's part; without it, on a scratch
-  part that lives only here. `project` lists files, what is stale and what failed.
-- Take numbers from `state` and `measure`, not from a picture (`render`).
-- `accept` states requirements as checkable items; `check` measures against
-  them. `done` only REPORTS what fails or is unmeasured and ends the run: you
-  decide whether it is good enough.
-- `part` gives sourced sizes for library parts. A size not given is yours to
-  choose; say what you chose.
-- Calls on different designs run at once: several agents name their own `design`.
+- The folder this server started in is the PROJECT; a design is a FILE in it:
+  `parts/<name>.py`, assemblies under `assemblies/`. Write and edit files with
+  your own tools, then `build` them. `design` names the file a call is about
+  (none: a scratch part). `project` first: files, stale builds, contract, wiring.
+- Beyond one part: `interfaces`, `envelope`, `integrate`; `electrical`, `power`,
+  `harness`; `check` with a `scope`, `bom`. Each description says what it measures.
+- Numbers come from `state`, `measure`, `simulate`, not a picture. NOT MEASURED
+  and INCOMPLETE are never a pass. Nothing refuses a result: you decide, and
+  `done` only REPORTS what fails and ends the run. `accept` states requirements.
+- `part` gives sourced sizes. A size not given is yours to choose; say so.
+- Calls on different designs run at once: agents name their own `design`.
 """
 
 _BUILD_PROGRAM = """\
 - A design file is one FreeCAD Part program making the WHOLE design (bodies,
-  parts, joints); `build` replaces the design from it, and a program that raises
-  changes nothing. Numbers a person might change go in `P = {...}`. Build what a
-  real one has (mounting features, ribs, rounded edges), not the minimum that
-  passes. Gears, hinges, threads: `catalog`, as `ops.<id>(...)`.
+  parts, joints); a program that raises changes nothing. Numbers a person might
+  change go in `P = {...}`. Build what a real one has (mounting features, ribs,
+  rounded edges). Gears, hinges, threads: `catalog`, as `ops.<id>(...)`.
 """
 
 
 _HELD = """\
-- It must hold together: `check` and `done` slide every body in its part and
-  every joint's moving side 1.5 mm along each axis, and report one that comes
-  out. Seat a bought part in a pocket that closes round it or screw it down
-  through its own holes; give a joint a shaft, pin or horn with a head, collar,
-  nut or screw. Screws and nuts come from the library (`part`;
-  `library_part(id, length_mm=...).at(...)` into `add_body`): only a library
-  fastener counts as held by its thread. It must also come apart with the screws
-  out, one piece at a time along an axis: a servo sealed in a closed cavity
-  fails; give it a screwed lid.
+- It must hold together: `check` and `done` slide every body 1.5 mm along each
+  axis inside its part and report one that comes out. Seat a bought part in a
+  pocket that closes round it or screw it down; give a joint a shaft, pin or
+  horn with a head, collar or nut. Library screws and nuts (`part`;
+  `library_part(id, length_mm=...).at(...)`) count as held by their thread. It
+  must come apart with the screws out, one piece at a time along an axis: a
+  servo sealed in a closed cavity fails; give it a screwed lid.
 """
 
 

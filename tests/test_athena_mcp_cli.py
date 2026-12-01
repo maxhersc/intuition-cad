@@ -84,6 +84,27 @@ check("no kernel: a FAIL line with the fix, and a non-zero exit",
 check("  ...and the packages and Python are reported ok",
       "ok    package anthropic" in out and "ok    Python" in out, out)
 
+section("doctor also says what the project folder has, and whether stress can run (information only)")
+proj = TMP / "proj"
+proj.mkdir()
+env2 = {**env, "AI_CAD_GMSH": str(TMP / "no-gmsh"), "AI_CAD_CCX": str(TMP / "no-ccx")}
+code, out, _ = cli("doctor", "--project", str(proj), env=env2)
+check("a folder with no parts/ is a note, not a failure, and says `init` lays it out",
+      "note  project folder" in out and "has no parts/ yet" in out and "`init`" in out, out)
+check("gmsh and ccx missing are notes that say stress reads NOT MEASURED and the rest works (not FAIL)",
+      "note  gmsh not found" in out and "note  ccx not found" in out and "NOT MEASURED" in out
+      and "FAIL  gmsh" not in out and "FAIL  ccx" not in out, out)
+check("it says no API key is needed", "no API key is needed" in out, out)
+(proj / "parts").mkdir()
+(proj / "interfaces.json").write_text("{}")
+(proj / "electrical.json").write_text("{}")
+code, out, _ = cli("doctor", "--project", str(proj), env=env2)
+check("with parts/ it says so, and lists the contract and the electrical record when present",
+      "ok    project folder" in out and "has parts/" in out and "interfaces.json" not in out.split("project folder")[0]
+      and "the contract present" in out and "the electrical record present" in out, out)
+code, out, _ = cli("install", "--client", "print")
+check("install's print config is the one `claude mcp add` takes", json.loads(out)["mcpServers"]["athena"]["args"][1] == "serve")
+
 section("no arguments means serve (how every existing config launches it)")
 code, out, err = cli(stdin="")
 check("with stdin closed it exits cleanly and prints nothing to stdout",
@@ -93,4 +114,4 @@ check("  ...and it answers the protocol", json.loads(out)["result"] == {}, out)
 
 import shutil  # noqa: E402
 shutil.rmtree(TMP, ignore_errors=True)
-raise SystemExit(report(min_checks=16))
+raise SystemExit(report(min_checks=21))

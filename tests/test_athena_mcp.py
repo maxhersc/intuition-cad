@@ -198,6 +198,58 @@ check("  ...in program mode they fit too, and say a design is a file, to `build`
       len(program_text))
 check("  ...with nothing left that names ask_user", "ask_user" not in text, text[-600:])
 
+section("The surface is described for a PROJECT (step 8 of ENGINEERING_MCP.md)")
+REMOVED = re.compile(r"ten[- ]agent|pipeline|fusion|`begin`|\bsession\b|ask_user|`look`|leadAgent|"
+                     r"geometryAgent|the plan\b|plan step", re.I)
+os.environ["AI_CAD_AUTHORING"] = "program"
+product = athena_mcp.mcp_tools(dev=False)
+by_tool = {t["name"]: t for t in product}
+check("the product lists every project family: files, contract, electrical, checks, bom",
+      all(n in by_tool for n in ("project", "init", "build", "contract", "interfaces", "envelope",
+                                 "integrate", "electrical_show", "electrical", "power", "harness",
+                                 "check", "bom", "state", "measure", "simulate", "render", "part")),
+      sorted(by_tool))
+check("every tool has a description of a sane length (100 to 5,200 characters: it is the only "
+      "documentation a client has, and the longest is the list of acceptance kinds; the research "
+      "tools of --dev at least 40)",
+      all(100 <= len(t["description"]) <= 5200 for t in product)
+      and all(40 <= len(t["description"]) <= 5200 for t in athena_mcp.mcp_tools(dev=True)),
+      sorted((len(t["description"]), t["name"]) for t in product)[:3])
+check("no description mentions a removed concept (the ten agents, the pipeline, Fusion, `begin`, "
+      "`session`, ask_user, `look`, the plan)",
+      not [(t["name"], REMOVED.findall(t["description"])) for t in product if REMOVED.search(t["description"])],
+      [(t["name"], REMOVED.findall(t["description"])) for t in product if REMOVED.search(t["description"])])
+check("every tool carries an explicit boolean readOnlyHint, and a read-only one does not claim to change anything",
+      all(isinstance(t["annotations"].get("readOnlyHint"), bool) for t in product)
+      and all("destructiveHint" not in t["annotations"] for t in product if t["annotations"]["readOnlyHint"]))
+check("the tools that stand in front of a project say what they read or write and what they never do: "
+      "NOT MEASURED / INCOMPLETE where they measure, `Reads only` or the file they write",
+      all("NOT MEASURED" in by_tool[n]["description"] for n in ("integrate", "check", "simulate"))
+      and all("INCOMPLETE" in by_tool[n]["description"] for n in ("bom", "power"))
+      and all("Reads only" in by_tool[n]["description"] for n in ("project", "contract", "electrical_show", "power", "harness"))
+      and "build/check.md" in by_tool["check"]["description"] and "build/bom.md" in by_tool["bom"]["description"],
+      [n for n in ("integrate", "check", "simulate", "bom", "power") if "NOT MEASURED" not in by_tool[n]["description"]
+       and "INCOMPLETE" not in by_tool[n]["description"]])
+check("rewind, undo and recipe stay, and say how they relate to a design that is a file",
+      all(n in by_tool for n in ("rewind", "undo", "recipe"))
+      and "file" in by_tool["rewind"]["description"] and "`build`" in by_tool["rewind"]["description"]
+      and "git checkout" in by_tool["undo"]["description"] and "your own tools" in by_tool["recipe"]["description"])
+check("`done` says over MCP it never refuses (and the one agent's refusal text is not shown)",
+      "never refuses" in by_tool["done"]["description"] and "Refused" not in by_tool["done"]["description"])
+os.environ["AI_CAD_AUTHORING"] = "actions"
+typed = athena_mcp.mcp_tools(dev=False)
+check("the typed-catalog mode (a research arm's list) mentions no removed concept either, but the plan's step",
+      not [(t["name"]) for t in typed if re.search(REMOVED.pattern.replace("|the plan\\b", ""), t["description"], re.I)])
+for mode in ("program", "actions"):
+    os.environ["AI_CAD_AUTHORING"] = mode
+    text = athena_mcp.instructions()
+    names = {t["name"] for t in athena_mcp.mcp_tools(dev=False)}
+    mentioned = set(re.findall(r"`([a-z_]+)`", text)) - {"design", "ops", "id", "length_mm", "at", "add_body",
+                                                           "library_part", "scope", "why", "expect"}
+    check(f"{mode}: every tool the instructions name is a tool this server offers, and they fit",
+          mentioned <= names and len(text) <= athena_mcp.MCP_LIMIT, (mentioned - names, len(text)))
+os.environ["AI_CAD_AUTHORING"] = "actions"
+
 section("The protocol")
 init = rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]
 check("initialize names the server and carries the instructions",

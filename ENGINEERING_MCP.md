@@ -8,8 +8,9 @@ design), step 3 (designs as files, `project`, `init`, `build`), step 4 (assembli
 lock, `interfaces`, `envelope`, `contract`, `integrate`), step 6 (the project-level `check`
 with a `scope`, requirements in `project.toml`, `bom`), step 6a (`simulate("stress")`, a
 finite-element query validated against closed forms), step 7 (the electrical record,
-`power`, `harness`, the seated check, the BOM section).** Everything else here is not
-built.
+`power`, `harness`, the seated check, the BOM section), step 8 (every description
+rewritten to stand alone for a project, `install` and `doctor` updated).** Step 9, the live
+run with subagents on a whole project, is not made.
 It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which has landed.
 **Live check, 2026-11-29** (a real `claude -p` session, Sonnet 5.5, against the
 built server in a fresh project): `project`, `init`, a part file written with
@@ -365,9 +366,18 @@ real kernel.
    an `ampacity_a`. Not built: a schematic, a PCB, circuit simulation, derating, a routed
    length, a position that follows a design's own placement. Not verified: a live Claude Code
    session writing the record; an agent team writing it (two server processes are tested).
-8. **The surface trimmed and described**: `begin`, `git`, `doc`, `note` off
-   the MCP list; every description rewritten to stand alone for a project,
-   not a part; `install` and `doctor` updated.
+8. **The surface trimmed and described.** **BUILT 2026-11-30.** `begin`, `git`, `doc` and
+   `note` were already off the MCP list (step 3). Every tool's description was audited and
+   those that spoke of a part, a run or the app were rewritten to stand alone for a project
+   (what it reads and writes, units, NOT MEASURED / INCOMPLETE where it measures, other tools
+   only as a pointer); the instructions (1,775 characters) say the folder is the project and
+   name each family; `done` says it never refuses; `rewind`, `undo` and `recipe` are KEPT
+   (the rule above: no live run has shown nobody needs them) and say how they relate to a
+   design that is a file. `install` prints the `claude mcp add` line and says to open the client
+   in the project; `doctor` says whether `gmsh` and `ccx` are present (information) and
+   whether the folder has `parts/`. `tests/test_athena_mcp.py` pins the descriptions, the
+   annotations and the instructions. Not verified: how a live Claude Code session reads the
+   new texts; whether Claude Desktop's start folder is a project.
 9. **A live run**: Claude Code with subagents on `robot-arm-4`
    (`BENCHMARK.md` §3.2) as a project, scored on its sheet, plus one
    electrical item checked by hand.
