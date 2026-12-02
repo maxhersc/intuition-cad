@@ -306,7 +306,29 @@ try:
     bad, text = c.call("simulate", design="arm", query="sweep", args={"joints": ["elbow"]})
     check("the elbow sweeps (the forearm turns about the servo's shaft, with the arm still)",
           not bad, text[:300])
+    section("the bill of materials by kind, through the server")
+    (PROJECT / "electrical.json").write_text(json.dumps({"components": {
+        "servo": {"kind": "servo", "part": "towerpro-sg90", "count": 2, "body": "Upper.Servo",
+                  "mass_g": {"value": 9, "source": "datasheet"}},
+        "psu": {"kind": "regulator", "mass_g": {"value": 30, "source": "guess"}}}}), encoding="utf-8")
+    bad, text = c.call("bom", design="arm")
+    table = (PROJECT / "build" / "bom.md").read_text(encoding="utf-8")
+    check("bom answers with what to make and what to buy",
+          not bad and "To make " in text and ", buy 2 (1 line)" in text, text[:500])
+    check("  ...the two servos (one design placed twice) are ONE line to buy, count 2, 9 g each, "
+          "stated with its source, and a stand-in for the library's SG90",
+          "2 x Upper.Servo [towerpro-sg90] (bought" in text and "### Buy\n" in table
+          and "datasheet: SG90 page" in table and "(stand-in)" in table, text[:900])
+    check("  ...the links nobody gave a kind are read as made and NAMED",
+          "Kind not stated, so read as MADE:" in text and "Upper.Link" in text and "Fore.Bar" in text,
+          text[:900])
+    check("  ...the electrical component that names its body is counted once, there, "
+          "and the one that does not is counted in the electrical section only",
+          "counted in Upper.Servo (bought)" in table and "would count it twice" not in table
+          and "Electrical components: 3 in 2 lines" in text, text[:1200])
+    check("  ...and the electrical total is the psu's 30 g alone, a guess, not the servos twice",
+          "Total mass of these 30.00 g" in table, table[-900:])
 finally:
     c.close()
 
-raise SystemExit(report(min_checks=29))
+raise SystemExit(report(min_checks=34))

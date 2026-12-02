@@ -1966,7 +1966,17 @@ class AthenaServer(StdioServer):
         data = bom_lines.build(bodies, mass, parts, lambda lid: library.entries.get(lid),
                                library.sources)
         rec, eproblem = electrical.load(root) if root else (electrical.Record(), "")
-        elines = electrical.bom_lines(rec, lambda lid: library.entries.get(lid))
+        # a component that names its `body` is counted where that body is, once
+        where_counted = {}
+        for ln in data.lines:
+            each = ln.mass_g
+            for member in ln.members:
+                where_counted[member] = {"line": f"{ln.name} ({ln.part_kind})", "mass_g": each}
+        for part_row in parts:
+            for member in part_row.get("bodies") or []:
+                if member in where_counted:
+                    where_counted.setdefault(part_row["name"], where_counted[member])
+        elines = electrical.bom_lines(rec, lambda lid: library.entries.get(lid), where_counted)
         at = project_files.now_text()
         where = ""
         if root is not None:
@@ -1979,7 +1989,8 @@ class AthenaServer(StdioServer):
                 where = "The whole table is in build/bom.md and build/bom.csv."
             except OSError as exc:
                 where = f"(the table could not be written under build/: {exc})"
-        head = [f"Bill of materials of {file.ref.rel}: {bom_lines.totals_line(data)}."]
+        head = [f"Bill of materials of {file.ref.rel}: {bom_lines.totals_line(data)}. "
+                f"To {bom_lines.kinds_line(data)}."]
         note = self._staleness(file)
         if note:
             head.insert(0, note)
@@ -1990,7 +2001,8 @@ class AthenaServer(StdioServer):
                         f"{'' if len(elines) == 1 else 's'}; mass "
                         + (f"{etotal:.2f} g" if not emissing else
                            f"INCOMPLETE: at least {etotal:.2f} g (no mass for {', '.join(emissing)})")
-                        + " (not added to the total above: a part with a body is counted there)")
+                        + " (a component that names its `body` is counted once, in the tables "
+                        "below, and left out of this)")
             head += [f"  {x.count} x {x.id} [{x.kind}{', ' + x.part if x.part else ''}]: "
                      + ("mass MISSING" if x.mass_total_g is None else f"{x.mass_total_g:g} g")
                      + f"; {x.seat}" for x in elines[:25]]
@@ -1998,7 +2010,8 @@ class AthenaServer(StdioServer):
             head.append(f"Electrical: {eproblem}; its section is not in the table.")
         head += [f"  {ln.count} x {ln.name}"
                  + (f" [{ln.library_id}]" if ln.library_id else "")
-                 + f": {ln.material or 'no material'}, "
+                 + f" ({ln.part_kind}{'' if ln.kind_stated else ', assumed'}): "
+                 + f"{ln.material or 'no material'}, "
                  + ("mass MISSING" if ln.mass_g is None else f"{ln.mass_total_g:g} g")
                  for ln in data.lines[:25]]
         if len(data.lines) > 25:

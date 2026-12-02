@@ -239,7 +239,7 @@ try:
     bad, text = c.call("bom", assembly="assemblies/rig.py")
     check("the answer carries the electrical lines and its own INCOMPLETE total, not added to the mechanical one",
           not bad and "Electrical components: 9 in 8 lines; mass INCOMPLETE" in text
-          and "not added to the total above" in text, text)
+          and "names its `body` is counted once, in the tables below, and left out of this" in text, text)
     md = (PROJECT / "build" / "bom.md").read_text()
     # cell: library mass_typ 45 g x 2 = 90 g; servo 9 g x 1; the rest MISSING
     check("the markdown lists count, library revision, rating sources and the entry's mass for the battery",
