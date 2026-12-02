@@ -1,10 +1,24 @@
 # Made parts and bought parts — design note
 
-Status: **proposal, 2026-12-01. Nothing here is built.** Written for the owner
-to answer (section 9) before any code. It changes what the harness knows about
+Status: **step 1 built (the kind on a body); steps 2-5 not yet; step 6, the
+live run, is not done and is not part of this work.** (Proposal 2026-12-01;
+answered the same day, below.) It changes what the harness knows about
 a body, so it touches `state`, `check`, `bom`, `held`, `measure`, `integrate`
 and the electrical record. It builds on `PARTS_LIBRARY.md` (the library) and
 `ENGINEERING_MCP.md` (projects, assemblies, `bom`, `electrical.json`).
+
+**Answered 2026-12-01.** The owner said "do everything", and section 9 is
+answered with the note's own recommendations: (1) five kinds, `hardware`
+separate from `bought`; `made`, `bought` and `hardware` are built fully, `stock`
+and `reference` only as a stamp and a listing in `state` and `bom` (no
+`stock(...)` or `reference(...)` program call). (2) A bought or hardware body
+is its own part, joined to its carrier by a `mount` that is a rigid joint plus
+what holds it, and the joint of a servo is declared between the servo and the
+link on its horn. (3) A modified bought body is informed with numbers
+(`shape_drift`), never refused: the project rule is that the harness informs.
+(4) No kind stated means `made`, existing designs are unchanged, and `bom`
+lists every body with no stated kind as "assumed made". (5) The scorer's wall
+rule is a separate piece of work and is not touched here.
 
 ## 0. The question
 

@@ -14,7 +14,7 @@ import math
 
 import Part
 
-from . import model, parts
+from . import kinds, model, parts
 
 #: Coplanarity slack in mm, the same 0.1 mm the Fusion export used.
 _TOL = 0.1
@@ -200,7 +200,33 @@ def body_info(obj):
            if placed else {}),
         **({"library": library} if (library := model.stamp_of(obj, "library"))
            else {}),
+        **kind_fields(obj, shape),
     }
+
+
+def kind_fields(obj, shape):
+    """What a body IS (`kinds.py`): `kind` (made, bought, hardware, stock or
+    reference; `made` when nothing says), `kind_stated` (false for the
+    default, so a person can see what was assumed) and, when a kind was
+    stated, `kind_info`: the library part it is or stands for, the mass stated
+    for it with its source, and `shape_drift`."""
+    kind, stated = kinds.kind_of(obj)
+    out = {"kind": kind, "kind_stated": stated}
+    record = kinds.record_of(obj)
+    if record:
+        info = {k: record[k] for k in ("stands_for", "unresolved",
+                                       "mass_g", "mass_tag", "mass_source")
+                if record.get(k) is not None}
+        if record.get("reference"):
+            box = model.bbox(shape)
+            name = obj.Label
+            drift = kinds.drift(record["reference"],
+                                (box.XLength, box.YLength, box.ZLength), shape.Volume,
+                                name=name, entry=f"the library part {record.get('stands_for')}")
+            if drift is not None:
+                info["shape_drift"] = drift
+        out["kind_info"] = info
+    return out
 
 
 def _part_info(part, grounded):

@@ -34,7 +34,7 @@ import os
 import FreeCAD as App
 import Part
 
-from . import helpers, model, pick
+from . import helpers, kinds, model, pick
 from .helpers import V, need_solid
 from .model import KernelError
 
@@ -338,14 +338,37 @@ def stamp_library(obj, spec):
     states the density its source computes masses at, the body takes it as
     its material with that source, so its mass counts (a library screw had
     none, and every mass, balance and torque item of an exp5 arm with
-    screws read INCOMPLETE). A body that already has a material keeps it."""
-    model.stamp(obj, "library", {"id": spec.get("id"), "category": spec.get("category")})
+    screws read INCOMPLETE). A body that already has a material keeps it.
+
+    The stamp carries the entry's KIND (PART_KINDS.md: a fastener is
+    `hardware`; a servo, board, bearing, cell or connector is `bought`; the
+    entry may say otherwise), and the body gets the same kind as a stamp of
+    its own, with the library part's size so a later change to it can be told
+    (`kinds.drift`) and the maker's mass when the entry states one."""
+    kind = spec.get("kind") or kinds.for_category(spec.get("category"))
+    model.stamp(obj, "library", {"id": spec.get("id"), "category": spec.get("category"),
+                                 "kind": kind})
     density = spec.get("density") or {}
     if density.get("g_cm3") and not model.stamp_of(obj, "material"):
         model.stamp(obj, "material", {"name": f"{spec.get('id')} (library)",
                                       "key": "library",
                                       "density_g_cm3": float(density["g_cm3"]),
                                       "source": density.get("source")})
+    kinds.set_kind(obj, kind, stands_for=spec.get("id"), revision=spec.get("revision"),
+                   ref=reference_of(spec),
+                   mass_g=(spec.get("mass") or {}).get("g"),
+                   mass_source=(spec.get("mass") or {}).get("source"))
+
+
+def reference_of(spec):
+    """The library part's own size and volume (`kinds.reference`), or None when
+    its solid cannot be built from *spec*."""
+    try:
+        shape = build(spec)
+        box = model.bbox(shape)
+        return kinds.reference((box.XLength, box.YLength, box.ZLength), shape.Volume)
+    except Exception:
+        return None
 
 
 def place_part(part_id, revision, result_name, mates, role="reference",

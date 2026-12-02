@@ -50,6 +50,16 @@ SOURCES_FILE = "sources.json"
 
 CATEGORIES = ("board", "device", "connector", "fastener", "motion", "power",
               "interface", "structure")
+#: How a thing comes to exist (PART_KINDS.md): what an entry IS to a design.
+#: An entry may state `kind`; without it the category decides. The kernel's
+#: `kinds.CATEGORY_KIND` is this table (a test pins that they agree), because
+#: the kernel holds no library: the harness puts `kind` in every resolved spec.
+PART_KINDS = ("made", "bought", "hardware", "stock", "reference")
+KIND_OF_CATEGORY = {
+    "fastener": "hardware", "interface": "hardware",
+    "motion": "bought", "device": "bought", "board": "bought", "power": "bought",
+    "connector": "bought", "structure": "stock",
+}
 #: A value's status. `proposed` is not one of them: it is an ENTRY status
 #: (below) for a part known by name whose numbers have not been read yet.
 STATUSES = ("verified", "single-source", "measured", "outcome-corrected")
@@ -69,7 +79,7 @@ INTERFACE_KINDS = ("hole", "port", "button", "shaft", "bore", "face", "seat")
 #: than the weakest value it is computed from.
 _RANK = {"single-source": 1, "verified": 2, "measured": 2, "outcome-corrected": 2}
 
-_ENTRY_KEYS = {"id", "name", "aliases", "category", "revision", "variants",
+_ENTRY_KEYS = {"id", "name", "aliases", "category", "kind", "revision", "variants",
                "status", "frame", "body", "params", "interfaces", "keepouts",
                "sources", "notes"}
 _ID = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
@@ -381,6 +391,8 @@ def validate_entry(entry, sources: dict) -> list[str]:
         out.append(f"{eid}: aliases is a list of non-empty strings")
     if entry.get("category") not in CATEGORIES:
         out.append(f"{eid}: category {entry.get('category')!r} is not one of {', '.join(CATEGORIES)}")
+    if "kind" in entry and entry["kind"] not in PART_KINDS:
+        out.append(f"{eid}: kind {entry['kind']!r} is not one of {', '.join(PART_KINDS)}")
     if not _text(entry.get("revision")):
         out.append(f"{eid}: no revision (a Pi 5 is not a Pi 4: say which one this is)")
     variants = entry.get("variants", [])
@@ -786,6 +798,25 @@ def uses_length(entry: dict) -> bool:
                for k, v in step.items() if k not in ("op", "shape"))
 
 
+def kind_of(entry: dict) -> str:
+    """What the entry IS to a design: its own `kind`, else its category's."""
+    return entry.get("kind") or KIND_OF_CATEGORY.get(entry.get("category"), "bought")
+
+
+def entry_mass(entry: dict, lib: "Library") -> dict | None:
+    """The maker's mass the entry states (`mass_typ`, else `mass_max`, in g),
+    as `{g, key, source}` with the pages it was read from, or None. Nothing is
+    looked up: an entry that states none has none."""
+    for key, word in (("mass_typ", "typical"), ("mass_max", "maximum")):
+        p = (entry.get("params") or {}).get(key)
+        if isinstance(p, dict) and _number(p.get("value")) and p.get("unit", "g") == "g":
+            cited = ", ".join(_source_words(s, lib) for s in p.get("source") or [])
+            return {"g": float(p["value"]), "key": key,
+                    "source": f"datasheet: parts library {entry['id']} {key} ({word}; "
+                              f"{p.get('status', '')}): {cited}"}
+    return None
+
+
 def solid_spec(part_id: str, revision: str, length_mm: float | None = None,
                lib: Library | None = None) -> dict:
     """The entry *part_id* at *revision* as plain numbers a solid is built from.
@@ -847,8 +878,12 @@ def solid_spec(part_id: str, revision: str, length_mm: float | None = None,
                 row[key] = _quantity(item[key], values)
         interfaces.append(row)
     out = {"id": entry["id"], "revision": entry["revision"], "name": entry["name"],
-           "category": entry.get("category"), "steps": steps, "interfaces": interfaces,
+           "category": entry.get("category"), "kind": kind_of(entry),
+           "steps": steps, "interfaces": interfaces,
            "length_mm": float(length_mm) if needs else None}
+    mass = entry_mass(entry, lib)
+    if mass is not None:
+        out["mass"] = mass          # the maker's number: `mass` counts it, sourced
     density = entry["params"].get("density")
     if density is not None and density.get("unit") == "g/cm3":
         # The part's mass then counts: `mass` reads it with this source.

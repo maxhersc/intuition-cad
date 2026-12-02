@@ -183,6 +183,40 @@ def library_calls(code: str) -> list[tuple[str, float | None]]:
     return found
 
 
+def library_refs(code: str) -> list[tuple[str, float | None]]:
+    """Every `add_body(name, shape, library="id", length_mm=...)` the program
+    makes with a LITERAL id (and length), as (id, length): a stand-in for a
+    library part (PART_KINDS.md). Resolved like a library part, except that a
+    part the library cannot give is KEPT and said (the body has nothing to
+    drift from), never a refusal."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    found: list[tuple[str, float | None]] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "add_body"):
+            continue
+        ident, length, computed = None, None, False
+        for kw in node.keywords:
+            if kw.arg == "library":
+                if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    ident = kw.value.value.strip()
+                else:
+                    computed = True
+            elif kw.arg == "length_mm":
+                length = _number(kw.value)
+                computed = computed or length is None
+        if ident and not computed and (ident, length) not in found:
+            found.append((ident, length))
+    return found
+
+
+def _unresolved(part_id: str, why: str) -> dict:
+    return {"id": part_id, "unresolved": why}
+
+
 def key(part_id: str, length_mm: float | None) -> str:
     return part_id if length_mm is None else f"{part_id}@{length_mm:g}"
 
@@ -203,6 +237,11 @@ def resolve_parts(code: str, lib=None) -> dict[str, dict]:
                 part_id, entry["revision"], length, lib=lib)
         except parts_library.PartError as exc:
             raise ProgramError(str(exc))
+    for part_id, length in library_refs(code):
+        k = key(part_id, length)
+        if k in out:
+            continue
+        out[k] = _standin_spec(lib, part_id, length)
     return out
 
 
@@ -339,6 +378,40 @@ def needed(response: dict):
     return str(part_id), (None if length is None else float(length))
 
 
+#: What the kernel's error starts with when a program's `add_body(library=)`
+#: names a part it was not given (`program.STANDIN_NEEDED`), then [id, length].
+NEEDS_STANDIN = "library stand-in needed: "
+
+
+def needed_standin(response: dict):
+    """(id, length) the kernel asked for as a stand-in's part, else None."""
+    import json
+    import re
+    if response.get("status") == "success":
+        return None
+    m = re.search(re.escape(NEEDS_STANDIN) + r"(\[[^\]]*\])", str(response.get("error") or ""))
+    if not m:
+        return None
+    try:
+        part_id, length = json.loads(m.group(1))
+    except ValueError:
+        return None
+    return str(part_id), (None if length is None else float(length))
+
+
+def _standin_spec(lib, part_id: str, length) -> dict:
+    """The library's numbers for a stand-in's part, or `{unresolved: why}`."""
+    import parts_library
+    entry = lib.entries.get(part_id)
+    if entry is None:
+        return _unresolved(part_id, f"the parts library has no {part_id!r}; look the "
+                                    f"part up with `part` and use the id it gives")
+    try:
+        return parts_library.solid_spec(part_id, entry["revision"], length, lib=lib)
+    except parts_library.PartError as exc:
+        return _unresolved(part_id, str(exc))
+
+
 def run(code: str, runner, lib=None) -> dict:
     """Run *code* as the whole design through *runner* (a script -> response
     function), resolving library parts as the program reaches them.
@@ -359,6 +432,12 @@ def run(code: str, runner, lib=None) -> dict:
         design = needed_design(response)
         if design is not None and design not in uses:
             uses[design] = _resolve_use(design)
+            continue
+        standin = needed_standin(response)
+        if standin is not None and key(*standin) not in parts:
+            # a stand-in for a library part the program computes: resolved, and
+            # a part the library cannot give is KEPT with why, never refused
+            parts[key(*standin)] = _standin_spec(lib, *standin)
             continue
         want = needed(response)
         if want is None or key(*want) in parts:
