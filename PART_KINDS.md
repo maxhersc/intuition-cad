@@ -1,6 +1,6 @@
 # Made parts and bought parts — design note
 
-Status: **steps 1-4 built (the kind on a body; the checks read it; its own part and `mount`; the bill of materials by kind); step 5 not yet; step 6, the
+Status: **steps 1-5 built (the kind on a body; the checks read it; its own part and `mount`; the bill of materials by kind; the agent is told); step 6, the
 live run, is not done and is not part of this work.** (Proposal 2026-12-01;
 answered the same day, below.) It changes what the harness knows about
 a body, so it touches `state`, `check`, `bom`, `held`, `measure`, `integrate`
@@ -237,3 +237,34 @@ described here so the first four kinds don't have to be renamed.
 5. **The scorer's wall rule** for stand-ins: should a sheet be able to say
    "bought bodies are exempt", so a benchmark can score a design the way the
    harness now judges it?
+
+## 10. Built, 2026-12-01 (steps 1-5), and the choices made
+
+Where the note was silent or the code made it wrong, the smallest sensible choice
+was made and is written here. Nothing in this section has been run by a live agent.
+
+- **Library categories.** `fastener` and `interface` (o-rings) are `hardware`;
+  `motion`, `device`, `board`, `power` and `connector` are `bought`; `structure`
+  is `stock`. An entry may state `kind` (validated). The 410 / 73 / 15 split of
+  today's library is hardware / bought / stock. The library's own constant is
+  `PART_KINDS` (`KINDS` was already the source kinds).
+- **`stock` and `reference`** are a stamp and a listing (state, `bom`, held by
+  nothing) only: there is no `stock(...)` or `reference(...)` program call, and a
+  `reference` body has no mass unless stated and is in no total.
+- **`shape_drift`** compares the three SORTED extents (so a stand-in lying the other
+  way round compares) and the volume; it is a non-blocking finding of `check` and a
+  gap in `bom`, tolerance 0.5 mm. It is computed from the library part's own
+  solid read when the program runs.
+- **A bought mass** is the maker's number: `add_body(mass_g=, mass_source=)`, else the
+  library entry's `mass_typ` / `mass_max` with its pages, else MISSING; never the
+  density table. A stated mass with no source tag is kept as a `guess`. The SG90
+  entry states none, so a servo from the library has no mass until one is stated.
+- **`mount` on a body.** In a design file (loose bodies) `on` is a body: the mount is
+  kept with the design and made by `use(...)`, which names the servo's part
+  `<name>.<body>` and returns it in `.mounted`. Where parts exist, `on` is a part.
+- **A printed-wall rule** skips `bought`, `hardware` and `reference` (and any
+  library-stamped body, as before) and names them; a body named on purpose is still
+  measured. No other process check reads the kind, because none exists.
+- **Not done:** the scorer's wall rule (question 5), step 6, any live run, a
+  `stock(...)` / `reference(...)` call, and a check that the carrier of a mount is
+  the link the servo's case sits in.

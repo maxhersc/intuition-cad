@@ -373,19 +373,20 @@ BOM = {
     "name": "bom",
     "description": (
         "The bill of materials of a BUILT assembly (reads and changes nothing but its "
-        "report, as `integrate` does): every body, identical ones grouped and counted "
-        "(one design placed three times is one line, count 3), with material, volume, "
-        "mass and where each number came from. A library part (screw, nut, servo) names "
-        "its library id and revision and, for a mass, the density the entry states with "
-        "the page it was read from; a body whose material is only in the kernel's density "
-        "table is marked as having no cited datasheet; a body with no material has its "
-        "mass MISSING, named, and the total reads INCOMPLETE (a lower bound), never 0. "
-        "The electrical components of `electrical.json` have a section of their own: count, "
-        "kind, library id and revision, each rating with its source, mass (yours, else the "
-        "library entry's, else MISSING and that total INCOMPLETE) and seat; their mass is "
-        "NOT added to the total above, since a servo or board usually has a body in the "
-        "assembly too. The answer is the totals and the gaps; the whole table is written to "
-        "`build/bom.md` and `build/bom.csv`. `assembly` is the design, e.g. "
+        "report, as `integrate` does), in sections by what each body IS: MAKE (made: "
+        "material, volume, mass), BUY (bought and hardware: library id and revision, the "
+        "maker's mass with its source; 12 screws of one size are one line, \"12 x ISO 4762 "
+        "M2 x 6\"), BUY AND CUT (stock) and REFERENCE (in no total). Identical ones are "
+        "grouped and counted. A body nobody gave a kind is read as made and NAMED \"assumed "
+        "made\", so you can see what was not stated. A bought body's mass is the maker's "
+        "number or MISSING, never a density-table guess; a made body whose material is only "
+        "in the kernel's table is marked as having no cited datasheet; a body with no mass "
+        "is MISSING, named, and the total reads INCOMPLETE (a lower bound), never 0. A "
+        "component of `electrical.json` that names its `body` is counted ONCE, in BUY, and "
+        "its electrical line keeps only its ratings; the rest have a section of their own "
+        "(count, kind, library id, ratings with sources, mass, seat) that is in no "
+        "mechanical total. The answer is the totals and the gaps; the whole table is "
+        "written to `build/bom.md` and `build/bom.csv`. `assembly` is the design, e.g. "
         "`assemblies/arm.py` (a part works too)."),
     "inputSchema": {"type": "object", "properties": {
         "assembly": {"type": "string",
@@ -397,8 +398,8 @@ ELECTRICAL_SHOW = {
     "name": "electrical_show",
     "description": (
         "Read the project's ELECTRICAL RECORD, `electrical.json` in the project root: the "
-        "components (kind, library part, ratings each with a source, pins, the body each is "
-        "seated on), the nets, the power rails (voltage, supply, loads), the wires and the "
+        "components (kind, library part, ratings each with a source, pins, the `body` each is, "
+        "the body each is seated on), the nets, the power rails (voltage, supply, loads), the wires and the "
         "connector mates, then every open problem (an unknown pin, a net with one pin, a rating "
         "with no source) in words. The file is plain JSON: you may also read or edit it directly "
         "with your own file tools. Reads only."),
@@ -489,16 +490,23 @@ HARNESS = {
 #: compares verbatim.
 MCP_DESCRIPTIONS = {
     "state": ("Read one design as measured right now: its bodies with sizes and "
-              "volumes, faces, parameters and parts. Numbers come from here and "
-              "from `measure`, not from a picture. Reads only; a big answer is "
-              "written under `build/` and its path named."),
+              "volumes, faces, parameters and parts. Each body says what it IS: `kind` "
+              "(made, bought, hardware, stock or reference; made when nobody said, with "
+              "`kind_stated` false) and, for a bought stand-in, `shape_drift` from its "
+              "library part. A bought body is its own part, joined to what carries it by "
+              "a `mount`. Numbers come from here and from `measure`, not from a picture. "
+              "Reads only; a big answer is written under `build/` and its path named."),
     "part": ("Look a real part up in the parts library: a screw, nut, washer, "
              "bearing, servo or hole size, by name and size (\"M3 socket head cap "
              "screw\", \"M4 hex nut\", \"M3 clearance hole\"). Returns its "
              "dimensions as numbers with tolerances, where each was read, and "
              "whether two kinds of source agree. Several matches come back as a "
-             "list to choose from. Use these numbers for any bought part in any "
-             "design of the project. Reads only."),
+             "list to choose from. Each entry says its KIND: a servo, motor, bearing, "
+             "board, cell or connector is BOUGHT, a screw, nut or washer is HARDWARE. "
+             "Place a bought part with `library_part(id).at(...)` in a design program, "
+             "not a block of your own; a stand-in says `kind=\"bought\", library=id`. "
+             "Use these numbers for any bought part in any design of the project. "
+             "Reads only."),
     "recipe": ("The design's program as the harness holds it: for a design that is a file, the "
                "file's current text and its parameters (the same as reading the file with "
                "your own tools); for a scratch design the program that built it. Kept for "
@@ -618,17 +626,18 @@ _BUILD_PROGRAM = """\
   parts, joints); a program that raises changes nothing. Numbers a person might
   change go in `P = {...}`. Build what a real one has (mounting features, ribs,
   rounded edges). Gears, hinges, threads: `catalog`, as `ops.<id>(...)`.
+- `add_body(.., kind=)`: made (default), bought or hardware. A servo is bought:
+  `library_part(id)` or a stand-in (`library=`, `mass_g=`);
+  `mount(body, on=, by=[screws])` carries it.
 """
 
 
 _HELD = """\
-- It must hold together: `check` and `done` slide every body 1.5 mm along each
-  axis inside its part and report one that comes out. Seat a bought part in a
-  pocket that closes round it or screw it down; give a joint a shaft, pin or
-  horn with a head, collar or nut. Library screws and nuts (`part`;
-  `library_part(id, length_mm=...).at(...)`) count as held by their thread. It
-  must come apart with the screws out, one piece at a time along an axis: a
-  servo sealed in a closed cavity fails; give it a screwed lid.
+- It must hold together: `check` and `done` slide each body 1.5 mm along every
+  axis and report one that comes out. Close a pocket round a bought part or screw
+  it down; give a joint a shaft, pin or horn with a head, collar or nut. Library
+  screws and nuts (`library_part(id, length_mm=..)`) hold by their thread. It must come apart with the screws out, a piece at a time: a servo
+  sealed in a closed cavity fails; give it a screwed lid.
 """
 
 

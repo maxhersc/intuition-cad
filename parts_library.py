@@ -680,8 +680,18 @@ def _param_line(name: str, p: dict) -> str:
 def render_entry(lib: Library, eid: str) -> str:
     """One entry as the numbers and where each came from."""
     e = lib.entries[eid]
-    lines = [f"{e['name']}  [{eid}]  category {e['category']}",
+    kind = kind_of(e)
+    lines = [f"{e['name']}  [{eid}]  category {e['category']}, kind {kind}",
              f"Revision: {e['revision']}"]
+    if kind == "bought":
+        lines.append("BOUGHT: one purchased unit. Place it with `library_part(\"" + eid + "\").at(...)` "
+                     "in a design program, not a block of your own; a stand-in the brief asks for "
+                     "says `add_body(name, shape, kind=\"bought\", library=\"" + eid + "\", mass_g=, "
+                     "mass_source=)`. Its walls and mass are the maker's, not a printed part's; "
+                     "`mount(body, on=, by=[screws])` says what carries it.")
+    elif kind == "hardware":
+        lines.append("HARDWARE: bought by standard and size, in quantity. Place it with "
+                     "`library_part(\"" + eid + "\", ...).at(...)`; held by its thread.")
     if e.get("variants"):
         lines.append("Variants sharing this body: " + ", ".join(e["variants"]))
     if e.get("frame"):
