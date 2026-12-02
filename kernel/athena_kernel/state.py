@@ -176,8 +176,7 @@ def body_info(obj):
     return {
         "name": obj.Label,
         "material": material.get("name"),
-        "mass_g": (round(shape.Volume / 1000.0 * material["density_g_cm3"], 2)
-                   if material.get("density_g_cm3") else None),
+        "mass_g": _mass_g(obj, shape, material),
         "volume_cm3": round(shape.Volume / 1000.0, 4),
         "is_solid": bool(shape.Solids) and shape.isValid(),
         "face_count": len(shape.Faces),
@@ -202,6 +201,15 @@ def body_info(obj):
            else {}),
         **kind_fields(obj, shape),
     }
+
+
+def _mass_g(obj, shape, material):
+    """The body's mass by its kind (`kinds.mass_of`): a made body's is its
+    material's density times its volume; a bought body's is the one stated
+    for it or its library entry's, else None (never the density table)."""
+    kind, _ = kinds.kind_of(obj)
+    grams = kinds.mass_of(kind, kinds.record_of(obj), material, shape.Volume)[0]
+    return None if grams is None else round(grams, 2)
 
 
 def kind_fields(obj, shape):

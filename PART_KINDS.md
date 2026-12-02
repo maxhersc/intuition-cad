@@ -1,6 +1,6 @@
 # Made parts and bought parts — design note
 
-Status: **step 1 built (the kind on a body); steps 2-5 not yet; step 6, the
+Status: **steps 1-2 built (the kind on a body; the checks read it); steps 3-5 not yet; step 6, the
 live run, is not done and is not part of this work.** (Proposal 2026-12-01;
 answered the same day, below.) It changes what the harness knows about
 a body, so it touches `state`, `check`, `bom`, `held`, `measure`, `integrate`

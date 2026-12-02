@@ -760,6 +760,10 @@ def _deep_item(item, state, measure) -> Result:
             note = f" on {got['body']}{note}; each body: {', '.join(each)}"
             if got.get("skipped_library"):
                 note += f"; library parts left out: {', '.join(got['skipped_library'])}"
+        others = [f"{s['body']} ({s['kind']})" for s in got.get("skipped_kind") or []
+                  if s["body"] not in (got.get("skipped_library") or [])]
+        if others:
+            note += f"; not made here, so left out: {', '.join(others)}"
         if thin < item["lo"] - _EPS["mm"]:
             return out(FAIL, f"thinnest wall {float(thin):.3f} mm{note}")
         # A sample reads a wall thicker than it is, never thinner, so a cut
@@ -769,7 +773,14 @@ def _deep_item(item, state, measure) -> Result:
             return out(UNMEASURED, f"thinnest wall {float(thin):.3f} mm so far"
                        f"{note}: what it did not reach may be thinner; name "
                        f"the body")
-        return out(PASS, f"thinnest wall {float(thin):.3f} mm")
+        named = got.get("not_made") or {}
+        said = ""
+        if others:
+            said += f"; not made here, so left out: {', '.join(others)}"
+        if named:
+            said += ("; " + ", ".join(f"{n} is {k}" for n, k in named.items())
+                     + ": its walls are the maker's, not the design's")
+        return out(PASS, f"thinnest wall {float(thin):.3f} mm{said}")
     except Unavailable as exc:
         return out(UNMEASURED, str(exc) or "cannot be measured here")
     except Exception as exc:    # noqa: BLE001 — the kernel's refusal is the result

@@ -39,6 +39,11 @@ CATEGORY_KIND = {
     "connector": "bought", "structure": "stock",
 }
 
+#: The kinds whose walls, overhangs and processes are NOT the design's: a bought
+#: servo's case is the maker's, a screw's head is its standard's, a reference is
+#: not a thing. `wall_thickness` passes over them and names them.
+NOT_MEASURED = ("bought", "hardware", "reference")
+
 #: A bought body whose size is more than this (mm, any axis) from the library
 #: part it stands for has DRIFTED: it is told so, never refused.
 DRIFT_TOL_MM = 0.5

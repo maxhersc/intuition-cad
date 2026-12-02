@@ -1224,6 +1224,19 @@ def format_state_for_prompt(state: dict | None) -> str:
                 extra += (f"  material {material}"
                           + (f" ({mass:g} g)" if isinstance(mass, (int, float))
                              and not isinstance(mass, bool) else ""))
+            # HOW IT COMES TO EXIST (PART_KINDS.md): a bought servo or a standard
+            # screw is not a part to print, so it is said in the line. A made body
+            # nobody described prints nothing: that is every body there ever was.
+            kind = b.get("kind")
+            if isinstance(kind, str) and kind and kind != "made":
+                kind_info = b.get("kind_info") or {}
+                extra += f"  {kind.upper()}"
+                if kind_info.get("stands_for"):
+                    extra += f" (the library's {kind_info['stands_for']})"
+                if (kind_info.get("shape_drift") or {}).get("drifted"):
+                    extra += (" DIFFERS from it by "
+                              + ", ".join(f"{d:+g}" for d in kind_info["shape_drift"]["delta_mm"])
+                              + " mm (sorted extents)")
             tangent = b.get("tangent_edges")
             if isinstance(tangent, int) and not isinstance(tangent, bool):
                 if tangent > 0:

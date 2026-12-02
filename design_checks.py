@@ -115,6 +115,22 @@ def physical_findings(state: dict | None) -> list[Finding]:
                 f"'{body.get('name', '?')}' is one body in {lumps} disconnected "
                 f"pieces: they share no material.",
                 blocking=False))
+        info = body.get("kind_info") or {}
+        drift = info.get("shape_drift") or {}
+        if body.get("kind") == "bought" and drift.get("drifted"):
+            findings.append(Finding(
+                "shape_drift",
+                f"'{body.get('name', '?')}' is a bought part and differs from the library "
+                f"part it stands for: {drift.get('text', '')}. A stand-in the brief asked "
+                f"for is fine; a bought part's real shape is the library's.",
+                blocking=False))
+        if body.get("kind") == "bought" and info.get("unresolved"):
+            findings.append(Finding(
+                "shape_drift",
+                f"'{body.get('name', '?')}' is a bought part stood in for "
+                f"{info.get('stands_for')!r}, which could not be read: "
+                f"{info['unresolved']}. Its shape is not compared with anything.",
+                blocking=False))
     return findings
 
 def blocking_texts(findings: list[Finding]) -> list[str]:
