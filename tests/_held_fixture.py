@@ -42,6 +42,13 @@ def tabbed_block():
     return b.cut(cyl(1.7, 4, (17.5, 20, 9)))
 
 
+def lift(shape, dz):
+    """A copy of *shape* moved dz along Z (the table is the plane z = 0)."""
+    s = shape.copy()
+    s.translate(V(0, 0, dz))
+    return s
+
+
 def write(name, bodies, joints=(), grounded=None):
     """*bodies*: (label, shape, part, library-or-None)."""
     folder = os.path.join(OUT, name)
@@ -129,3 +136,23 @@ write("lidded", [("Housing", box(40, 30, 24).cut(box(23, 12.5, 24, (8, 8, 1.5)))
                  ("Lid", lid, "Base", None),
                  ("Screw0", screw(4, 15, 27), "Base", FASTENER),
                  ("Screw1", screw(36, 15, 27), "Base", FASTENER)])
+
+# The table (z = 0): the cradle above rests on it (Plate's lowest point is 0).
+# The same two bodies lifted off it and sunk below it are not held up by it.
+write("lifted", [("Plate", lift(plate_and_pocket(), 5), "Base", None),
+                 ("Block", lift(box(20, 12, 6, (20, 14, 4)), 5), "Base", None)])
+write("sunk", [("Plate", lift(plate_and_pocket(), -5), "Base", None),
+               ("Block", lift(box(20, 12, 6, (20, 14, 4)), -5), "Base", None)])
+# a hair off the table (0.04 mm: still resting) and 0.2 mm off it (not)
+write("hair", [("Plate", lift(plate_and_pocket(), 0.04), "Base", None),
+               ("Block", lift(box(20, 12, 6, (20, 14, 4)), 0.04), "Base", None)])
+write("hover", [("Plate", lift(plate_and_pocket(), 0.2), "Base", None),
+                ("Block", lift(box(20, 12, 6, (20, 14, 4)), 0.2), "Base", None)])
+# the joint's MOVING side rests on the table, the fixed link sits on top of it
+write("stacked_flip", [("A", box(50, 10, 4, (0, 0, 4)), "PA", None),
+                       ("B", box(50, 10, 4), "PB", None)],
+      [joint("pivot", "PB", "PA")])
+# an insert in a cavity that opens DOWN, flush with the table: held (the table
+# is under it), and `apart` still takes it out (down), the table not being a wall
+write("cavity_down", [("Housing", box(40, 30, 24).cut(box(23, 12.5, 20, (8, 8, 0))), "Base", None),
+                      ("Insert", box(23, 12.5, 20, (8, 8, 0)), "Base", None)])

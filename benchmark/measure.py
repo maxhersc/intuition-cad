@@ -2603,10 +2603,17 @@ class Machine:
 # gain an overlap with something. Written apart from the kernel's `held` (it
 # shares nothing with Intuition CAD's judgement); a fastener is a body the state marks
 # as a library `fastener`, taken as held by its thread.
+#
+# The table is the plane z = 0 (Z up, as in every brief): a body or group whose
+# lowest point is within HELD_TABLE_MM of it, above or below, rests on it and
+# cannot be slid down (-z). Nothing else is ground. Without this a base standing
+# on the table read as able to slide out -z (the step 9 robot-arm-4 run). Applied
+# in `m_held_parts`; deliberately NOT in `m_apart`, see the comment there.
 
 HELD_MOVE_MM = 1.5
 HELD_HIT_MM3 = 0.5
 HELD_NEAR_MM = 0.6
+HELD_TABLE_MM = 0.05
 HELD_DIRS = (("+x", (1, 0, 0)), ("-x", (-1, 0, 0)), ("+y", (0, 1, 0)),
              ("-y", (0, -1, 0)), ("+z", (0, 0, 1)), ("-z", (0, 0, -1)))
 
@@ -2668,7 +2675,11 @@ class _Held:
             else:
                 stay += g
         out = []
+        down = any(abs(self.solid[a].optimalBoundingBox().ZMin) <= HELD_TABLE_MM
+                   for a in go)
         for label, d in dirs:
+            if down and d[0] == 0 and d[1] == 0 and d[2] < 0:
+                continue                  # the table is under it
             v = vec(*d) * self.move
             hit = False
             for a in go:
@@ -2703,7 +2714,10 @@ def m_held_parts(item, ctx):
     # a body in no part is an object of its own: neither tested nor in the way
     others = {n for n in mapping if n not in fasteners and n in part_of}
     h = _Held(mapping, fasteners, others, move)
-    loose, report = [], {"bodies": {}, "joints": {}, "fasteners": sorted(fasteners)}
+    loose, report = [], {"bodies": {}, "joints": {}, "fasteners": sorted(fasteners),
+                         "on_table": sorted(
+                             n for n, s in mapping.items()
+                             if abs(s.optimalBoundingBox().ZMin) <= HELD_TABLE_MM)}
     groups = {}
     for b in sorted(others):
         groups.setdefault(part_of[b], []).append(b)
@@ -2754,6 +2768,15 @@ def m_held_parts(item, ctx):
 # +-X, +-Y or +-Z is taken out, repeatedly. Taking one out never traps another,
 # so a design that leaves solids none of which can go has no such order at all.
 # No snap or glue is credited: the scorer reads only the solids.
+#
+# The table (z = 0) is NOT a wall here, on purpose. `held` asks whether the
+# finished machine stays together where it stands, so a body resting on the
+# table cannot drop. `apart` asks whether an assembly ORDER exists, and a solid
+# that rests on the table can still be lifted off it, turned over or built up
+# from the other side; letting the table block -z would call a base, or an insert
+# whose only way out is down, sealed in when nothing is sealed. A design whose
+# only exit is -z therefore still passes: that is the looser reading, chosen
+# because the item is a necessary condition for being buildable, never a proof.
 
 APART_STEP_MM = 2.0
 APART_FLOOR_MM = 0.25

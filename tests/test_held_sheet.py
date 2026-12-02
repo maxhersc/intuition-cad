@@ -9,7 +9,8 @@ kernel's `held` (the scorer shares nothing with Intuition CAD's judgement).
 
 The hand-made folders of `_held_fixture.py` have answers known by hand:
 
-    cradle            a block in an open pocket: fails, it lifts out +z
+    cradle            a block in an open pocket: fails, it lifts out +z (the
+                      plate rests on the table z = 0, so it cannot drop -z)
     screwed           the block screwed down by a library-marked M3: passes
     hand_screw        the same screw, unmarked: fails, the screw backs out
     stacked           a joint whose links only touch: fails
@@ -18,6 +19,14 @@ The hand-made folders of `_held_fixture.py` have answers known by hand:
     bolted_unmarked   the same, unmarked: fails on the bolt and nut
     rail              a carriage round its rail (slider): passes
     perched           a carriage sitting on the rail: fails, +y -y +z
+
+and the table, the plane z = 0 (Z up): a body or group whose lowest point is
+within 0.05 mm of it rests on it and cannot be slid down (the step 9 arm's base
+read as able to slide out -z, 2026-12-01). `lifted` (5 mm above it), `sunk`
+(5 mm below it) and `hover` (0.2 mm above it) are not held up by it, `hair`
+(0.04 mm above it) is; a joint's moving side resting on it cannot drop either
+(`stacked_flip`). `apart` does NOT treat the table as a wall (`cavity_down`,
+see `measure.py`).
 
 and its second item, `interference/apart` (`measure.m_apart`), whether it
 can be put together at all, fasteners out, one solid at a time:
@@ -77,7 +86,7 @@ done = subprocess.run([str(FREECAD), str(ROOT / "tests" / "_held_fixture.py")],
                       env=env, capture_output=True, text=True, timeout=600, cwd=str(TMP))
 RUNS = {p.name: p for p in FIX.iterdir() if (p / "part.step").is_file()}
 section("The fixtures were built")
-check("eleven run folders", len(RUNS) == 11, (sorted(RUNS), done.stdout[-400:], done.stderr[-400:]))
+check("seventeen run folders", len(RUNS) == 17, (sorted(RUNS), done.stdout[-400:], done.stderr[-400:]))
 
 
 def score(name, item="held"):
@@ -87,8 +96,10 @@ def score(name, item="held"):
 
 section("Bodies in a part")
 r = score("cradle")
-check("a block in an open pocket fails: it lifts out +z, the plate drops -z",
-      r["result"] == "fail" and r["measured"]["bodies"] == {"Plate": ["-z"], "Block": ["+z"]}, r)
+check("a block in an open pocket fails: it lifts out +z; the plate rests on the table",
+      r["result"] == "fail" and r["measured"]["bodies"] == {"Plate": [], "Block": ["+z"]}, r)
+check("  ...and the answer lists the plate as on the table, not the block",
+      r["measured"]["on_table"] == ["Plate"], r)
 r = score("screwed")
 check("screwed down by a library-marked screw it passes, the screw a fastener",
       r["result"] == "pass" and r["measured"]["fasteners"] == ["Screw"]
@@ -96,11 +107,37 @@ check("screwed down by a library-marked screw it passes, the screw a fastener",
 r = score("hand_screw")
 check("the same screw unmarked backs out +z, and holds nothing",
       r["result"] == "fail" and r["measured"]["bodies"]["Screw"] == ["+z"]
-      and r["measured"]["bodies"]["Plate"] == ["-z"], r)
+      and r["measured"]["bodies"]["Plate"] == [], r)
+
+section("The table, the plane z = 0")
+r = score("lifted")
+check("the same two bodies lifted 5 mm off the table: the plate drops -z, nothing is on the table",
+      r["result"] == "fail" and r["measured"]["bodies"] == {"Plate": ["-z"], "Block": ["+z"]}
+      and r["measured"]["on_table"] == [], r)
+r = score("sunk")
+check("sunk 5 mm below it the table holds nothing up either: the plate is flagged -z",
+      r["result"] == "fail" and r["measured"]["bodies"] == {"Plate": ["-z"], "Block": ["+z"]}
+      and r["measured"]["on_table"] == [], r)
+r = score("hair")
+check("0.04 mm off the table still rests on it (within 0.05 mm): the plate is not flagged",
+      r["measured"]["bodies"]["Plate"] == [] and r["measured"]["on_table"] == ["Plate"], r)
+r = score("hover")
+check("0.2 mm off it does not: the plate is flagged -z",
+      r["measured"]["bodies"]["Plate"] == ["-z"] and r["measured"]["on_table"] == [], r)
+r = score("stacked_flip")
+check("a joint's moving side resting on the table cannot drop -z, and +z is the fixed link",
+      sorted(r["measured"]["joints"]["pivot"]) == sorted(["+x", "-x", "+y", "-y"])
+      and r["measured"]["on_table"] == ["B"], r)
+r, a = score("cavity_down"), score("cavity_down", "apart")
+check("an insert in a cavity open downwards, on the table: it cannot drop; the housing lifts off it",
+      r["measured"]["on_table"] == ["Housing", "Insert"]
+      and r["measured"]["bodies"] == {"Housing": ["+z"], "Insert": []}, r)
+check("  ...and apart still takes it out downwards: the table is no wall for putting it together",
+      a["result"] == "pass" and a["measured"]["taken_out"] == ["Insert -z"], a)
 
 section("Joints")
 r = score("stacked")
-check("links that only touch come apart every way but into each other",
+check("links that only touch come apart every way but into each other (A rests on the table)",
       r["result"] == "fail"
       and sorted(r["measured"]["joints"]["pivot"]) == sorted(["+x", "-x", "+y", "-y", "+z"]), r)
 r = score("pinned")
@@ -179,4 +216,4 @@ check("the exp3 and exp4 findings are in the sheet's note",
       "exp3" in json.loads(SHEET.read_text())["note"]
       and "exp4" in json.loads(SHEET.read_text())["note"])
 
-raise SystemExit(report(min_checks=25))
+raise SystemExit(report(min_checks=33))
