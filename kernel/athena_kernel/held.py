@@ -53,7 +53,7 @@ import math
 
 import FreeCAD as App
 
-from . import contact, measure, mechanics, model
+from . import contact, kinds, measure, mechanics, model
 from .model import KernelError
 
 #: How far a piece is slid, mm. A fit's clearance is well under this; a piece
@@ -401,6 +401,36 @@ class _Apart:
         return {"ok": not sealed, "order": order, "sealed": sealed, "text": text}
 
 
+def _mount_row(record, sc, fast, movers, fixed, free):
+    """What a `mount` (PART_KINDS.md section 6) says about a bought body, read
+    against what was measured: the body, what carries it, the screws named in
+    `by` and which of them reach both sides (through the one and into the other,
+    or through the one and bearing on the other), and the sentence for it."""
+    body, by = record.get("body"), list(record.get("by") or [])
+    carrier = record.get("part_two")
+    reaching = sorted({f for c in fast.clusters
+                       if (c["in"] | c["near"]) & movers and (c["in"] | c["near"]) & fixed
+                       for f in c["fasteners"]})
+    known = [b for b in by if b in sc.shapes]
+    holding = [b for b in known if b in reaching]
+    row = {"body": body, "on": carrier, "by": by, "holding": holding,
+           "not_holding": [b for b in by if b not in holding]}
+    if not by:
+        row["says"] = (f"{body} is mounted on {carrier} with nothing named to hold it "
+                       f"(`by` is empty): it is held only as a made body is, by its pocket")
+    elif not holding:
+        row["says"] = (f"{body} is mounted on {carrier} by {', '.join(by)}, but none of them "
+                       f"reaches both: a screw must pass through the one and into the other")
+    elif row["not_holding"]:
+        row["says"] = (f"{body} is held to {carrier} by {', '.join(holding)}; "
+                       f"{', '.join(row['not_holding'])} named in `by` does not reach both sides")
+    else:
+        row["says"] = f"{body} is held to {carrier} by {', '.join(holding)}"
+    if free:
+        row["says"] += f"; it can still come away {_phrase(free)}"
+    return row
+
+
 def _directions(extra_axis=None, skip_axis=None):
     dirs = list(_AXES.items())
     if skip_axis is not None:
@@ -535,6 +565,7 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
                                       f"{_phrase(free)}"})
 
     joints = []
+    mounted_bodies = set()
     outboard = mechanics._outboard(sc.scene)
     for record in sc.scene.meta.get("joints") or []:
         if record.get("is_suppressed"):
@@ -557,7 +588,17 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
                        "slides_along_axis": slides,
                        "screwed": [c["fasteners"] for c in both],
                        "bonded": bonded_across})
-        if free:
+        if record.get("mount"):
+            mrow = _mount_row(record, sc, fast, m, f, free)
+            joints[-1]["mount"] = mrow
+            mounted_bodies.add(record.get("body"))
+            if free:
+                loose.append({"id": name, "what": "joint", "mount": True,
+                              "text": f"{mrow['says']}. Hold it with library screws "
+                                      f"through it into {record.get('part_two')} and name "
+                                      f"them in `mount(..., by=[...])`, or close the pocket "
+                                      f"round it"})
+        elif free:
             loose.append({"id": name, "what": "joint",
                           "text": f"joint {name} can come apart: "
                                   f"{', '.join(sorted(parts_m))} slides off "
@@ -586,6 +627,15 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
         summary += (". It comes apart with the fasteners out: "
                     + ", ".join(f"{'+'.join(o['bodies'])} {o['out']}"
                                 for o in apart["order"]))
+    # A bought body that nothing mounts: it holds as a made body does (its
+    # pocket), and the answer says it has no mount. Informs; never a failure.
+    unmounted = sorted(o.Label for o in sc.scene.bodies
+                       if kinds.kind_of(o)[0] == "bought" and o.Label in names
+                       and o.Label not in mounted_bodies)
+    if unmounted:
+        summary += (f". Bought and with no `mount`, so held only as a made body is, by "
+                    f"its pocket: {', '.join(unmounted)} (`mount(body, on=, by=[screws])` "
+                    f"says what carries it and what holds it)")
     if unfiled and joints:
         summary += (f". In no part, so not tested: {', '.join(unfiled)} (file a "
                     f"body with `make_part` to say what it is fixed to)")
@@ -596,7 +646,7 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
         summary += (". STATED snap, not measured: " + "; ".join(
             f"{b['a']} past {b['b']} ({b['why']})" for b in snaps))
     return {**base, "ok": not loose, "pieces": pieces, "joints": joints,
-            "loose": loose, "summary": summary}
+            "loose": loose, "summary": summary, "unmounted_bought": unmounted}
 
 
 def held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):

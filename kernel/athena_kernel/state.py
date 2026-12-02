@@ -246,7 +246,16 @@ def _part_info(part, grounded):
         "body_count": len(members),
         "origin_mm": [round(base.x, 3), round(base.y, 3), round(base.z, 3)],
         "is_grounded": part.Label in grounded,
+        "kind": _part_kind(members),
+        "bodies": [o.Label for o in members],
     }
+
+
+def _part_kind(members):
+    """What a part is: the kind its bodies share (a bought servo's part is
+    `bought`), `made` for none, `mixed` for several."""
+    found = {kinds.kind_of(o)[0] for o in members}
+    return found.pop() if len(found) == 1 else ("mixed" if found else "made")
 
 
 def _fillet_radii(timeline):
@@ -286,7 +295,9 @@ def export():
         {"name": j.get("name"), "motion": j.get("motion"),
          "occurrence_one": j.get("part_one"),
          "occurrence_two": j.get("part_two"),
-         "is_suppressed": bool(j.get("is_suppressed", False))}
+         "is_suppressed": bool(j.get("is_suppressed", False)),
+         **({"mount": {"body": j.get("body"), "by": j.get("by") or [],
+                       "why": j.get("why") or ""}} if j.get("mount") else {})}
         for j in meta["joints"]]
     state["motion_links"] = [
         {"name": k.get("name"), "joint_one": k.get("joint_one"),

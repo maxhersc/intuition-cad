@@ -1,0 +1,312 @@
+"""A bought body is its own part, mounted on what carries it (PART_KINDS.md,
+step 3), on the real kernel and through the real MCP server.
+
+The step 9 arm built a servo as a fourth body of the link that carries it
+(`add_body("Servo3", ...)` beside `UpperArm` and its lids), so `state`, `bom` and
+`integrate` could not tell a thing to print from a thing to buy. Here:
+
+    mount(servo, on=link, by=[screws])     a rigid joint, `mount_<servo>`, that also
+                                           says what holds it; the servo is its own
+                                           part, and moves with its carrier
+    held                                   reads it: screws in `by` that reach both
+                                           sides hold the servo; a mount that names
+                                           none says it is held only by its pocket;
+                                           screws named that reach nothing are said;
+                                           a bought body with no mount is named
+    a design's own mount                   (loose bodies, `on` a body) is kept with
+                                           the design and made when an assembly
+                                           places it: `<name>.<servo>` is a part
+                                           of its own, `use(...)` gives it back in
+                                           `.mounted`, and the joint a servo drives
+                                           is declared on that part
+
+SKIPS when no kernel is installed.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from _harness import ROOT, check, report, section
+
+import kernel_client
+
+if kernel_client.find_kernel() is None:
+    print("SKIP  no CAD kernel installed — " + kernel_client.install_hint())
+    raise SystemExit(0)
+
+os.environ["AI_CAD_BACKEND"] = "kernel"
+os.environ.pop("AI_CAD_KERNEL_UNFENCED", None)
+
+import llm  # noqa: E402
+import program_recipe as pr  # noqa: E402
+
+TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-kinds-mount-"))
+KERNEL = kernel_client.Kernel(autosave=TMP / "design.FCStd", log_path=TMP / "kernel.log",
+                              home=TMP / "home", store=TMP / "store")
+kernel_client.shared = lambda: KERNEL
+
+
+def build(code):
+    r = pr.run(code, llm.run_script_in_fusion)
+    if r["status"] != "success":
+        print("BUILD FAILED:", (r.get("error") or "")[-500:])
+    return r
+
+
+def held(**args):
+    try:
+        return llm.measure("held", **args), ""
+    except llm.PipelineError as exc:
+        return None, str(exc)
+
+
+def part(state, name):
+    return next((c for c in state.get("components", []) if c["name"] == name), None)
+
+
+def joint(state, name):
+    return next((j for j in state.get("joints", []) if j["name"] == name), None)
+
+
+# A plate with a pocket, a bought block in it with ears, an M3 through the ear
+# into the plate (the geometry of test_kernel_held's TABBED).
+PLATE = '''
+plate = Part.makeBox(60, 40, 10).cut(Part.makeBox(20, 12, 6, V(20, 14, 4)))
+add_body("Plate", plate)
+'''
+EARS = '''
+block = Part.makeBox(20, 12, 6, V(20, 14, 4)).fuse(Part.makeBox(30, 12, 2, V(15, 14, 10)))
+block = block.cut(Part.makeCylinder(1.7, 4, V(17.5, 20, 9)))
+add_body("Block", block, kind="bought", library="towerpro-sg90")
+'''
+POCKET = '''
+add_body("Block", Part.makeBox(20, 12, 6, V(20, 14, 4)), kind="bought", library="towerpro-sg90")
+'''
+SCREW = '''
+add_body("Screw", library_part("iso-4762-m3", length_mm=10).at((17.5, 20, 12)))
+'''
+HAND = '''
+s = Part.makeCylinder(1.5, 10, V(17.5, 20, 2)).fuse(Part.makeCylinder(2.75, 3, V(17.5, 20, 12)))
+add_body("Screw", s)
+'''
+BASE = '''
+make_part("Base", ["Plate"], grounded=True)
+'''
+
+section("a servo mounted by a screw that reaches both sides")
+r = build(PLATE + EARS + SCREW + BASE + 'mount("Block", on="Base", by=["Screw"])\n')
+st = r.get("state") or {}
+check("a program mounts a bought block on a part, by a library screw", r["status"] == "success",
+      (r.get("error") or "")[-400:])
+check("the block is its own part, a bought one, named for it",
+      (part(st, "Block") or {}).get("bodies") == ["Block"]
+      and (part(st, "Block") or {}).get("kind") == "bought", part(st, "Block"))
+check("  ...beside the base, which is made (nobody said otherwise)",
+      (part(st, "Base") or {}).get("kind") == "made", part(st, "Base"))
+j = joint(st, "mount_Block") or {}
+check("a rigid joint says it is carried by the base, and by what",
+      j.get("motion") == "rigid" and j.get("occurrence_one") == "Block"
+      and j.get("occurrence_two") == "Base"
+      and j.get("mount") == {"body": "Block", "by": ["Screw"], "why": ""}, j)
+got, err = held()
+check("held: the screw reaches the block and the plate, so the mount is held",
+      got and got["ok"], got and got["loose"] or err)
+row = ((joint_row := next((x for x in (got or {}).get("joints", [])
+                           if x["joint"] == "mount_Block"), None)) or {}).get("mount") or {}
+check("  ...and the answer says it, in its own words",
+      row.get("holding") == ["Screw"] and not row.get("not_holding")
+      and "is held to Base by Screw" in row.get("says", ""), row)
+check("  ...a bought body with a mount is not named as unmounted",
+      (got or {}).get("unmounted_bought") == [], got and got.get("unmounted_bought"))
+
+section("a servo that only sits in its pocket")
+r = build(PLATE + POCKET + BASE + 'mount("Block", on="Base")\n')
+got, err = held()
+check("a mount that names nothing is a finding: the block lifts out +z",
+      got and got["ok"] is False and [x["id"] for x in got["loose"]] == ["mount_Block"], got or err)
+text = got["loose"][0]["text"] if got else ""
+check("  ...which says nothing was named to hold it, and what to do",
+      "nothing named to hold it" in text and "library screws" in text and "by=[" in text, text)
+check("  ...and that it can come away +z",
+      "+z" in text, text)
+
+section("screws named that reach nothing, and a screw drawn by hand")
+r = build(PLATE + POCKET + HAND.replace("17.5, 20", "50, 35") + BASE
+          + 'mount("Block", on="Base", by=["Screw"])\n')
+got, err = held()
+text = got["loose"][0]["text"] if got and got["loose"] else ""
+check("a screw named in `by` that does not reach both sides is said, and the block is loose",
+      got and got["ok"] is False and "none of them reaches both" in text, text or err)
+r = build(PLATE + EARS + HAND + BASE + 'mount("Block", on="Base", by=["Screw"])\n')
+got, err = held()
+text = got["loose"][0]["text"] if got and got["loose"] else ""
+check("a screw drawn by hand holds nothing here, as it never did: no thread is modelled",
+      got and got["ok"] is False and "none of them reaches both" in text, text or err)
+
+section("a bought body nobody mounted is named, and held as before")
+build(PLATE + POCKET + BASE.replace('["Plate"]', '["Plate", "Block"]'))
+got, err = held()
+check("the block in the base's own part is held as a made body is: lifts out +z",
+      got and got["ok"] is False and got["unmounted_bought"] == ["Block"], got or err)
+check("  ...and the summary says it has no mount, with the call to make one",
+      "Bought and with no `mount`" in got["summary"] and "Block" in got["summary"]
+      and "mount(body, on=" in got["summary"], got["summary"])
+
+section("what a mount moves with: the carrier, through the pose chain")
+r = build('''
+add_body("Base", Part.makeBox(40, 40, 5, V(-20, -20, -5)))
+add_body("Bar", Part.makeBox(60, 10, 4, V(0, -5, 0)))
+add_body("Servo", Part.makeBox(10, 8, 6, V(40, -4, 4)), kind="bought", library="towerpro-sg90",
+         mass_g=9, mass_source="datasheet: SG90 page")
+make_part("Ground", ["Base"], grounded=True)
+make_part("Link", ["Bar"])
+joint("swing", moving="Link", fixed="Ground", kind="revolute", origin=(0, 0, 0), axis="z",
+      range=(-90, 90))
+mount("Servo", on="Link")
+''')
+check("a mounted servo on a swinging link builds", r["status"] == "success",
+      (r.get("error") or "")[-400:])
+at0 = {b["name"]: b["com_mm"] for b in llm.measure("mass")["bodies"]}
+at90 = {b["name"]: b["com_mm"] for b in llm.measure("mass", pose={"swing": 90})["bodies"]}
+check("at rest the servo's centre is where it was built: (45, 0, 7)",
+      all(abs(a - b) < 1e-3 for a, b in zip(at0["Servo"], (45, 0, 7))), at0["Servo"])
+check("turn the link 90 degrees and the servo goes with it: (0, 45, 7), the bar's own end too",
+      all(abs(a - b) < 1e-3 for a, b in zip(at90["Servo"], (0, 45, 7)))
+      and abs(at90["Bar"][1] - 30) < 1e-3, (at90["Servo"], at90["Bar"]))
+r = build('''
+add_body("Base", Part.makeBox(40, 40, 5, V(-20, -20, -5)))
+add_body("Bar", Part.makeBox(60, 10, 4, V(0, -5, 0)))
+add_body("Servo", Part.makeBox(10, 8, 6, V(40, -4, 4)), kind="bought")
+make_part("Ground", ["Base"], grounded=True)
+make_part("Link", ["Bar", "Servo"])
+joint("swing", moving="Link", fixed="Ground", kind="revolute", origin=(0, 0, 0), axis="z")
+mount("Servo", on="Link")
+''')
+st = r.get("state") or {}
+check("a body that shares a part with others and is mounted is taken out of it, in place",
+      r["status"] == "success" and (part(st, "Link") or {}).get("bodies") == ["Bar"]
+      and (part(st, "Servo") or {}).get("bodies") == ["Servo"]
+      and (joint(st, "mount_Servo") or {}).get("occurrence_two") == "Link",
+      (r.get("error") or "")[-300:])
+said = ""
+r = build('add_body("A", Part.makeBox(1, 1, 1))\nmount("A", on="Nowhere")\n')
+check("a mount on something that is neither a part nor a body is a mistake, said with what exists",
+      r["status"] != "success" and "the part or body that carries it" in (r.get("error") or ""),
+      (r.get("error") or "")[-300:])
+r = build('add_body("A", Part.makeBox(1, 1, 1))\nadd_body("B", Part.makeBox(1, 1, 1, V(2, 0, 0)))\n'
+          'mount("A", on="B", by=["Ghost"])\n')
+check("  ...and so is a screw that is no body", r["status"] != "success"
+      and "'Ghost'" in (r.get("error") or ""), (r.get("error") or "")[-300:])
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Through the real server: a design mounts a body, an assembly places the design.
+# ═════════════════════════════════════════════════════════════════════════════
+PROJECT = TMP / "robot"
+(PROJECT / "parts").mkdir(parents=True)
+(PROJECT / "assemblies").mkdir()
+
+UPPER = '''P = {"L": 70}
+add_body("Link", Part.makeBox(P["L"], 20, 10).cut(Part.makeBox(24, 13, 6, V(10, 3.5, 4))))
+add_body("Servo", Part.makeBox(23, 12.2, 6, V(10, 3.9, 4)), kind="bought", library="towerpro-sg90",
+         mass_g=9, mass_source="datasheet: SG90 page")
+mount("Servo", on="Link")
+ops.set_material("pla", ["Link"])
+'''
+FORE = '''add_body("Bar", Part.makeBox(50, 10, 6))
+ops.set_material("pla", ["Bar"])
+'''
+ASM = '''up = use("parts/upper.py", name="Upper", grounded=True)
+fore = use("parts/fore.py", at=(80, 5, 2), name="Fore")
+assert up.mounted == {"Servo": "Upper.Servo"}, up.mounted
+up2 = use("parts/upper.py", at=(0, 60, 0), name="Upper2")
+assert up2.mounted == {"Servo": "Upper2.Servo"}, up2.mounted
+joint("elbow", moving=fore, fixed=up.mounted["Servo"], kind="revolute", origin=(80, 10, 7),
+      axis="z", range=(-45, 45))
+'''
+
+
+class Client:
+    def __init__(self, workspace):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("ATHENA_ARM", "AI_CAD_AUTHORING", "ATHENA_BRIEF")}
+        self.proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "athena_mcp.py"), "serve",
+             "--workspace", str(TMP / workspace)], cwd=str(PROJECT),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, env=env)
+        self.n = 0
+        self.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                 "clientInfo": {"name": "test", "version": "0"}})
+
+    def send(self, method, params=None):
+        self.n += 1
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method,
+                                          "params": params or {}}) + "\n")
+        self.proc.stdin.flush()
+        return json.loads(self.proc.stdout.readline())
+
+    def call(self, tool, **arguments):
+        reply = self.send("tools/call", {"name": tool, "arguments": arguments})
+        if "error" in reply:
+            return True, reply["error"]["message"]
+        result = reply["result"]
+        return result["isError"], "\n".join(b.get("text", "") for b in result["content"])
+
+    def close(self):
+        self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+
+
+def write(rel, text):
+    path = PROJECT / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+write("parts/upper.py", UPPER)
+write("parts/fore.py", FORE)
+write("assemblies/arm.py", ASM)
+started = time.monotonic()
+c = Client("ws-m")
+try:
+    section("a design mounts a body; an assembly places it")
+    bad, text = c.call("build", design="parts/upper.py")
+    check("the design builds with the mount recorded (its bodies are loose: `on` is a body)",
+          not bad and "Built parts/upper.py" in text, text[:300])
+    bad, text = c.call("build", design="assemblies/arm.py")
+    check("the assembly builds: the servo is `Upper.Servo`, a part of its own",
+          not bad and "Built assemblies/arm.py" in text, text[:600])
+    bad, text = c.call("state", design="arm")
+    check("state: the placed design is a part, the servo is a bought part beside it, the forearm a third (and a second copy of the design with its own)",
+          not bad and "Parts (5)" in text and "Upper.Servo" in text and "Upper:" in text
+          and "Fore:" in text, text[-900:])
+    check("  ...and the same design placed twice mounts its servo twice, each its own part",
+          "Upper2.Servo" in text and "mount_Upper2.Servo" in text and "mount_Upper.Servo" in text,
+          text[-900:])
+    check("  ...joined by the mount (rigid, to Upper) and by the elbow the servo drives",
+          "mount_Upper.Servo" in text and "Upper.Servo <-rigid-> Upper" in text.replace("  ", " ")
+          or "mount_Upper.Servo: Upper.Servo <-rigid-> Upper" in text, text[-600:])
+    check("  ...and the elbow is declared on the servo, not on the link beside it",
+          "elbow: Fore <-revolute-> Upper.Servo" in text, text[-600:])
+    bad, text = c.call("simulate", design="arm", query="mass")
+    check("the servo's mass is the 9 g it was stated with, counted once, as a datasheet's",
+          not bad and "9" in text and "datasheet: SG90 page" in text, text[:600])
+    c.call("accept", design="arm", items=[{"id": "reach", "says": "the arm is 130 mm long",
+                                           "kind": "size", "axis": "longest", "mm": 130, "tol_mm": 1}])
+    bad, text = c.call("check", design="arm")
+    check("held reads the mount: the servo has none holding it, and says so by name",
+          not bad and "nothing named to hold it" in text and "mount_Upper.Servo" in text, text[:900])
+    bad, text = c.call("simulate", design="arm", query="sweep", args={"joints": ["elbow"]})
+    check("the elbow sweeps (the forearm turns about the servo's shaft, with the arm still)",
+          not bad, text[:300])
+finally:
+    c.close()
+
+raise SystemExit(report(min_checks=29))

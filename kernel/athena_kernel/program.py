@@ -47,7 +47,7 @@ _KINDS = (("makeFillet", "FilletFeature"), ("round_edges", "FilletFeature"),
           (".fuse", "JoinFeature"), (".cut", "CutFeature"), ("hole(", "CutFeature"),
           ("counterbore(", "CutFeature"))
 
-_PLUS = ("frame", "get_frame", "direction", "make_part", "joint", "link", "bbox", "volume",
+_PLUS = ("frame", "get_frame", "direction", "make_part", "joint", "mount", "link", "bbox", "volume",
          "overlap", "clearance", "diametral", "farthest", "angle_from", "wall", "sweep",
          "strap_passes")
 
@@ -270,6 +270,40 @@ def _rotation(rotate, axis, angle):
 CARRIED_STAMPS = ("material", "library", "kind")
 
 
+class Placed(str):
+    """What `use(...)` gives back: the placed design's part name (a string, so
+    `joint(moving=part, ...)` takes it), and `.mounted`, the design's own
+    mounted bodies (`mount(...)`) as {body: the part each became}, so a joint a
+    servo drives can be declared on the servo's part."""
+    mounted: dict
+
+    def __new__(cls, name, mounted=None):
+        self = super().__new__(cls, name)
+        self.mounted = dict(mounted or {})
+        return self
+
+
+def _mounted_parts(mounts, by_body):
+    """The design's mounts that can be made when it is placed: both ends are
+    bodies of it, and following `on` from a mounted body reaches one that is
+    not mounted (a loop of mounts is left alone and the bodies stay in the
+    placed part). {body: mount}."""
+    wanted = {}
+    for mt in mounts:
+        if (isinstance(mt, dict) and mt.get("body") in by_body and mt.get("on") in by_body
+                and mt["body"] != mt["on"] and mt["body"] not in wanted):
+            wanted[mt["body"]] = mt
+    ok = {}
+    for body in wanted:
+        seen, at = {body}, wanted[body]["on"]
+        while at in wanted and at not in seen:
+            seen.add(at)
+            at = wanted[at]["on"]
+        if at not in wanted:
+            ok[body] = wanted[body]
+    return ok
+
+
 def _using(manifests, record):
     """`use(path, at=, rotate=, axis=, angle=, name=, grounded=)`: another
     design of the project, placed here as ONE PART.
@@ -301,7 +335,7 @@ def _using(manifests, record):
         except (TypeError, ValueError):
             raise ProgramError("use(): `at` is three numbers (x, y, z) in mm") from None
         placement = App.Placement(where, _rotation(rotate, axis, angle))
-        made = []
+        made, by_body = [], {}
         for entry in manifest["bodies"]:
             shape = Part.Shape()
             shape.read(str(entry["brep"]))
@@ -314,13 +348,29 @@ def _using(manifests, record):
                 if (entry.get("stamps") or {}).get(key) is not None:
                     model.stamp(obj, key, entry["stamps"][key])
             made.append(obj.Label)
+            by_body[entry["name"]] = obj.Label
         if not made:
             raise ProgramError(f"use({path!r}): that design has no body to place")
-        plus.make_part(name, made, grounded=bool(grounded))
+        # A bought body the design mounted (`mount(servo, on=link, by=[...])`)
+        # is its own part, joined rigidly to the part it is carried by.
+        mounts = _mounted_parts(manifest.get("mounts") or [], by_body)
+        plus.make_part(name, [lab for n, lab in by_body.items() if n not in mounts],
+                       grounded=bool(grounded))
+        part_of = {n: name for n in by_body if n not in mounts}
+        mounted, pending = {}, dict(mounts)
+        while pending:
+            for n, mt in list(pending.items()):
+                if mt["on"] in part_of:
+                    obj = model.find_body(by_body[n])
+                    held_by = [by_body[b] for b in mt.get("by") or [] if b in by_body]
+                    mounted[n] = part_of[n] = plus.join_mount(
+                        obj, part_of[mt["on"]], held_by, mt.get("why"))
+                    del pending[n]
         record[name] = {"design": manifest.get("design", path),
                         "tree_sha": manifest.get("tree_sha", ""),
-                        "at": [where.x, where.y, where.z], "bodies": made}
-        return name
+                        "at": [where.x, where.y, where.z], "bodies": made,
+                        **({"mounted": mounted} if mounted else {})}
+        return Placed(name, mounted)
     return use
 
 
@@ -368,6 +418,7 @@ def run(code, parts=None, uses=None):
     m[plus._KEY]["frames"] = {}
     m["params"] = {}
     m["uses"] = {}
+    m["mounts"] = []
     model.set_meta(m)
     names = namespace()
     made = {}

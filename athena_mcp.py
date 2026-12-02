@@ -1454,7 +1454,7 @@ class AthenaServer(StdioServer):
                             f"use(): {ref.rel} built but its bodies could not be written "
                             f"out: {str(reply.get('error') or '').strip().splitlines()[-1:]}")
                     manifest = assembly_files.keep(root, ref, tree, scratch,
-                                                   reply["bodies"])
+                                                   reply["bodies"], reply.get("mounts"))
         finally:
             nested = self._here.used
             self.cur, self._here.used, self._here.stack = outer_cur, outer_used, outer_stack

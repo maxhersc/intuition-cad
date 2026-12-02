@@ -30,7 +30,7 @@ import math
 import FreeCAD as App
 import Part
 
-from . import assembly, measure, model
+from . import assembly, kinds, measure, model
 
 V = App.Vector
 _AX = {"x": V(1, 0, 0), "y": V(0, 1, 0), "z": V(0, 0, 1)}
@@ -158,6 +158,97 @@ def joint(name, moving, fixed, kind, origin, axis, range=None):
         elif kind == "slider":
             assembly.joint_limit(name, min_travel_mm=lo, max_travel_mm=hi)
     return name
+
+
+def _names(value, what):
+    """*value* (one name or a list) as a list of body names that exist."""
+    names = [value] if isinstance(value, str) else list(value or [])
+    for n in names:
+        if model.find_body(n) is None:
+            raise PlusError(f"mount(): {what} names {n!r}, which is not a body. "
+                            f"The bodies are {model.body_names()}")
+    return names
+
+
+def mount(body, on, by=(), why=None):
+    """`body` is carried by `on`: a rigid joint (it moves with what carries it)
+    that also says what holds it (PART_KINDS.md section 6).
+
+    A servo is bought and a link is made: the servo is its own part, mounted on
+    the link that carries its case, held by the screws in `by` (library screws
+    through its ears into the link); the joint a servo drives is then declared
+    between the servo and the link on its horn, `joint(moving=forearm,
+    fixed="<servo part>")`. `by` is a body name or a list of them; `why` a
+    sentence for what holds it when it is not a screw (a press fit).
+
+    `on` is a PART, or a BODY. In a design that files no parts (the usual
+    design file: loose bodies), `on` is the body that carries it, and the mount
+    is KEPT with the design: when an assembly places the design with `use(...)`,
+    the mounted body becomes its own part `<name>.<body>`, joined rigidly to
+    the part `<name>`. Where parts exist (an assembly, or a design that files
+    its own), the body is filed as a part of its own now (taken out of its
+    part if it shares one) and the joint `mount_<body>` is made. `held` reads
+    it: screws in `by` that reach both sides hold it; a mount with none says
+    that it is held only as a made body is."""
+    obj = model.find_body(body) if isinstance(body, str) else None
+    if obj is None:
+        raise PlusError(f"mount({body!r}, ...): no such body. The bodies are {model.body_names()}")
+    held_by = _names(by, "`by`")
+    on_part = assembly.find_part(on) if isinstance(on, str) else None
+    on_body = None if on_part is not None else (model.find_body(on) if isinstance(on, str) else None)
+    if on_part is None and on_body is None:
+        raise PlusError(f"mount({body!r}, on={on!r}): `on` is the part or body that carries "
+                        f"it. The parts are {assembly.part_names() or 'none yet'}; the bodies "
+                        f"are {model.body_names()}")
+    if on == body:
+        raise PlusError(f"mount({body!r}, on={on!r}): a body cannot be mounted on itself")
+    if on_part is None and model.part_of(on_body) is not None:
+        on_part = model.part_of(on_body)
+    if on_part is None:
+        m = model.meta()
+        m["mounts"] = [x for x in m.get("mounts") or [] if x.get("body") != body] + [
+            {"body": body, "on": on, "by": held_by, "why": " ".join(str(why or "").split())}]
+        model.set_meta(m)
+        return body
+    return join_mount(obj, on_part.Label, held_by, why)
+
+
+def join_mount(obj, on_part_name, held_by, why=None):
+    """File *obj* as a part of its own (unless it is one already) and join it
+    rigidly to the part *on_part_name*, recording what holds it. Returns the
+    mounted part's name."""
+    name = obj.Label
+    own = model.part_of(obj)
+    if own is not None and own.Label == on_part_name and len(assembly.members(own)) == 1:
+        raise PlusError(f"mount({name!r}): it is the only body of {on_part_name!r}, which is "
+                        f"the part it is meant to be mounted on")
+    if own is not None and len(assembly.members(own)) == 1:
+        part_name = own.Label
+    else:
+        if own is not None:
+            placement = obj.getGlobalPlacement()
+            own.removeObject(obj)
+            obj.Placement = placement
+        assembly.make_component(name, name)
+        part_name = name
+    centre = model.bbox(model.shape_of(obj)).Center
+    joint_name = f"mount_{name}"
+    k = 1
+    while assembly.find_joint(joint_name) is not None:
+        k += 1
+        joint_name = f"mount_{name}_{k}"
+    assembly.joint(joint_name, part_name, on_part_name, "rigid", origin_x_mm=centre.x,
+                   origin_y_mm=centre.y, origin_z_mm=centre.z, axis="z")
+    m = model.meta()
+    record = assembly.find_joint(joint_name, m)
+    record.update(mount=True, body=name, by=list(held_by),
+                  why=" ".join(str(why or "").split()))
+    model.set_meta(m)
+    kind, stated = kinds.kind_of(obj)
+    print(f"mount: {name!r} ({kind}{'' if stated else ', not stated'}) is its own part "
+          f"{part_name!r}, carried by {on_part_name!r}"
+          + (f" and held by {', '.join(held_by)}" if held_by else ", with nothing named to hold it"))
+    return part_name
 
 
 def link(name, driver, driven, ratio):
@@ -388,7 +479,7 @@ def report():
 
 API = {
     "frame": frame, "get_frame": get_frame, "direction": direction,
-    "make_part": make_part, "joint": joint, "link": link, "require": require,
+    "make_part": make_part, "joint": joint, "mount": mount, "link": link, "require": require,
     "drop_requirement": drop_requirement, **{k: v for k, v in MEASURES.items()
                                               if k not in ("abs", "min", "max", "all", "any",
                                                            "len", "round", "sum", "float")},
