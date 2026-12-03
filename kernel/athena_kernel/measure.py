@@ -762,7 +762,9 @@ def wall_thickness(body=None, region=None, min_mm=None):
         # The fewest faces first, so a time limit leaves the largest bodies
         # (a gear of a thousand faces) unmeasured rather than the housing.
         names.sort(key=lambda n: len(model.shape_of(n).Faces))
-    if not names:
+    if not names and not not_made:
+        # (with every solid passed over for what it is, the answer below says
+        # which: there is no printed wall here, which is not a failure)
         raise model.KernelError("the design holds no solid bodies to measure")
     deadline = time.monotonic() + WALL_SECONDS
     per_body = [_wall_kept(name, region, deadline) for name in names]
