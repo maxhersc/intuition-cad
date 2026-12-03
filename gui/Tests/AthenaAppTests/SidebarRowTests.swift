@@ -89,7 +89,14 @@ struct SidebarRowTests {
     @Test func selectionIsNeutralTitlesAlignAndFolderButtonsAreTheirOwn() throws {
         let sidebar = try Self.source("SidebarView.swift")
         #expect(!sidebar.contains("List(selection:"), "no system selection highlight")
-        #expect(sidebar.contains(".onTapGesture { model.selection = design.id }"))
+        // The row's own tap selects it, unless the design is in a window of its
+        // own, which is then brought up instead.
+        let rowStart = try #require(sidebar.range(of: "private func row(_ design: Design)"))
+        let designRow = String(sidebar[rowStart.upperBound...].prefix(900))
+        let rowTap = try #require(designRow.range(of: ".onTapGesture {"))
+        let tapBody = String(designRow[rowTap.upperBound...].prefix(300))
+        #expect(tapBody.contains("if model.detached.contains(design.id) { openWindow(id: \"design-chat\", value: design.id) }"))
+        #expect(tapBody.contains("else { model.selection = design.id }"))
         #expect(!sidebar.contains(".tag(design.id)"))
         #expect(sidebar.contains("row($0).padding(.leading, DesignRowMetrics.nameInset)"), "titles in line with the folder names")
         // Folder (18) + gap (8), less the design row's own 4.
