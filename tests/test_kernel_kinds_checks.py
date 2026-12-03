@@ -203,6 +203,23 @@ by = {b["name"]: b for b in llm.measure("mass")["bodies"]}
 check("a library screw still weighs its entry's cited density (1.06 g), as before",
       abs(by["Screw"]["mass_g"] - 1.06) < 0.01 and by["Screw"]["part_kind"] == "hardware", by["Screw"])
 
+section("a stand-in for an entry with numbers but no solid keeps the entry's mass")
+r = build(HOUSING + 'add_body("Battery", Part.makeBox(48.5, 26.5, 17.5, V(60, 0, 0)),\n'
+          '         library="iec-6lr61-9v")\n'
+          'add_body("Spare", Part.makeBox(48.5, 26.5, 17.5, V(60, 40, 0)),\n'
+          '         library="iec-6lr61-9v", mass_g=47, mass_source="measured: scale")\n')
+check("it builds", r["status"] == "success", (r.get("error") or "")[-300:])
+by = {b["name"]: b for b in llm.measure("mass")["bodies"]}
+check("the 9 V block weighs what its entry states (45 g), with that entry as the source",
+      by["Battery"]["mass_g"] == 45.0 and "iec-6lr61-9v" in by["Battery"].get("source", "")
+      and by["Battery"].get("source", "").startswith("datasheet"), by["Battery"])
+check("  ...and is bought, as the entry is", by["Battery"].get("part_kind") == "bought", by["Battery"])
+check("  ...a mass the program states still wins", by["Spare"]["mass_g"] == 47.0
+      and by["Spare"].get("source") == "measured: scale", by["Spare"])
+unres = [f for f in design_checks.physical_findings(r["state"]) if f.code == "shape_drift"]
+check("  ...it is still told that no size could be compared, for each",
+      len(unres) == 2 and all("no solid" in f.text for f in unres), [f.text for f in unres])
+
 section("shape_drift is a finding, said with numbers, and refuses nothing")
 r = build(AS_BOUGHT)
 findings = design_checks.physical_findings(r["state"])
@@ -224,4 +241,4 @@ r = build(HOUSING + 'add_body("Printed", Part.makeBox(5, 5, 5, V(60, 0, 0)))\n')
 check("a made body has no drift to be told of",
       not [f for f in design_checks.physical_findings(r["state"]) if f.code == "shape_drift"])
 
-raise SystemExit(report(min_checks=37))
+raise SystemExit(report(min_checks=42))

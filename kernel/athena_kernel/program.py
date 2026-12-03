@@ -214,9 +214,14 @@ def _stamping_add(made, specs=None):
                     mass_source=(mass_source if mass_g is not None
                                  else (spec.get("mass") or {}).get("source")))
             elif ref_id is not None:
-                kinds.set_kind(obj, stated or "bought", stands_for=ref_id,
-                               unresolved=(spec or {}).get("unresolved"),
-                               mass_g=mass_g, mass_source=mass_source)
+                known = spec or {}          # no size to compare; the rest the entry says
+                mass = known.get("mass") or {}
+                kinds.set_kind(obj, stated or known.get("kind") or "bought",
+                               stands_for=ref_id, revision=known.get("revision"),
+                               unresolved=known.get("unresolved"),
+                               mass_g=mass_g if mass_g is not None else mass.get("g"),
+                               mass_source=(mass_source if mass_g is not None
+                                            else mass.get("source")))
             else:
                 kinds.set_kind(
                     obj, stated or have.get("kind") or kinds.DEFAULT,
