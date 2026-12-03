@@ -318,7 +318,7 @@ check("held says the block is mounted on the base, not the base on the block",
       and row.get("says", "").startswith("Block is mounted on Base"), row or err)
 check("  ...asks whether the BLOCK comes away: it lifts out +z, though the plate rests on the table",
       got and got["ok"] is False and "it can still come away +z" in row.get("says", "")
-      and "through it into Base" in got["loose"][0]["text"],
+      and "Block is mounted on Base" in got["loose"][0]["text"],
       got and got["summary"] or err)
 r = build(PLATE + EARS + SCREW + GROUNDED + 'mount("Block", on="Base", by=["Screw"])\n')
 got, err = held()
