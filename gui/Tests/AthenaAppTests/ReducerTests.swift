@@ -76,7 +76,7 @@ struct ReducerTests {
     }
 
     @Test func aQuestionWithChoicesKeepsThemAndOneChoiceIsNone() {
-        let model = AppModel()
+        let model = AppModel(live: false)
         let id = UUID()
         model.designs = [Design(id: id, name: "Hi", status: .running)]
         model.busySession = id
