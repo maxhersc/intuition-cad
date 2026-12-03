@@ -1402,10 +1402,16 @@ class BomLine:
     seat: str
     gaps: list = field(default_factory=list)
     counted_as: str = ""      # the mechanical line that counts this component's mass, if it has a body
+    counted: int = 0          # how many of `count` that line counts; the rest are counted here
 
     @property
     def mass_total_g(self):
         return None if self.mass_each_g is None else round(self.mass_each_g * self.count, 4)
+
+    @property
+    def here(self):
+        """How many units no mechanical line counts."""
+        return self.count - self.counted
 
 
 def _library_mass(entry):
@@ -1421,11 +1427,14 @@ def _library_mass(entry):
 def bom_lines(rec: Record, lookup, bodies: dict | None = None) -> list[BomLine]:
     """The electrical components as bill-of-materials lines. *lookup*: library id -> entry or None.
 
-    *bodies* maps the name of a body (or part) of the built assembly to
-    `{"line": the mechanical line that counts it, "mass_g": its mass each or None}`. A
-    component that names its `body` is that body: its mass is counted THERE, once, so the
-    line here keeps its ratings and is left out of this section's total. A body the
-    assembly does not have is a gap, and the component is then counted here."""
+    *bodies* (`bom.counted_bodies`) maps the name of a body (or part) of the built assembly
+    to `{"line": the mechanical line that counts it, "mass_g": its mass each or None,
+    "kind", "body", "members": the bodies that line counts}`, or `{"several": bodies}` for
+    a part of more than one. A component that names its `body` is that body: its mass is
+    counted THERE, once, so the line here keeps its ratings and is left out of this
+    section's total. Every unit the mechanical lines do NOT count stays here and the
+    component says why: no such body, a part of several, a body that is not a bought one
+    or has no mass, a body another component is counted in, more units than bodies."""
     out = []
     for c in rec.components.values():
         entry = lookup(c["part"]) if c["part"] else None
@@ -1448,35 +1457,87 @@ def bom_lines(rec: Record, lookup, bodies: dict | None = None) -> list[BomLine]:
                 gaps.append("no mass: none stated, and "
                             + (f"library entry {c['part']} states none" if entry
                                else "no library part is named"))
-        counted_as = ""
-        if bodies is not None and c.get("body"):
-            there = bodies.get(c["body"])
-            if there is None:
-                gaps.append(f"body {c['body']!r} is not in this assembly, so its mass is counted here")
-            else:
-                counted_as = there["line"]
-                if mass is not None and there.get("mass_g") is not None \
-                        and abs(mass - there["mass_g"]) > 0.01 * max(mass, there["mass_g"]):
-                    gaps.append(f"mass {mass:g} g stated here, {there['mass_g']:g} g for the body "
-                                f"{c['body']}: the body's is the one counted")
         ratings = [f"{name} = {_fmt(r)}" for name, r in c["ratings"].items()]
         for name, r in c["ratings"].items():
             if untrusted(r):
                 gaps.append(f"rating {name}: {untrusted(r)}")
         seat = c["seat"]
         out.append(BomLine(c["id"], c["count"], c["kind"], c["part"], revision, mass, source, ratings,
-                           (f"on {seat['body']}" if seat and seat["body"] else "not seated"), gaps,
-                           counted_as))
+                           (f"on {seat['body']}" if seat and seat["body"] else "not seated"), gaps))
         if not seat:
             out[-1].gaps.append("not seated on any body")
+    if bodies is not None:
+        _count_in_bodies(out, {cid: c.get("body") for cid, c in rec.components.items()}, bodies)
     return out
+
+
+def _count_in_bodies(lines: list[BomLine], named: dict, bodies: dict) -> None:
+    """Take out of the electrical total the units a mechanical line counts: first the body
+    each component names, then, for a component of several, the other bodies of that line
+    nobody else claimed. A body is claimed once."""
+    claimed: dict[str, str] = {}
+    first = []
+    for x in lines:
+        name = named.get(x.id)
+        if not name:
+            continue
+        there = bodies.get(name)
+        if there is None:
+            x.gaps.append(f"body {name!r} is not in this assembly, so its mass is counted here")
+            continue
+        if "several" in there:
+            x.gaps.append(f"body {name!r} is a part of {len(there['several'])} bodies "
+                          f"({', '.join(there['several'])}), not one body, so its mass is counted "
+                          f"here: name the one body that is this component")
+            continue
+        body, kind = there.get("body") or name, there.get("kind") or "bought"
+        if kind == "reference":
+            x.gaps.append(f"body {name!r} is a reference, which is in no total, so this mass is "
+                          f"counted here")
+        elif kind not in ("bought", "hardware"):
+            x.gaps.append(f"body {name!r} is {kind}, not bought: this mass is counted here, and "
+                          f"the body's own in its line above")
+        elif x.mass_each_g is not None and there.get("mass_g") is None:
+            x.gaps.append(f"body {name!r} has no mass in the tables above, so this one is "
+                          f"counted here")
+        elif body in claimed:
+            x.gaps.append(f"body {name!r} is already counted for component {claimed[body]}, so "
+                          f"this one is counted here")
+        else:
+            claimed[body] = x.id
+            x.counted_as, x.counted = there["line"], 1
+            first.append((x, there, name))
+            mass, was = x.mass_each_g, there.get("mass_g")
+            if mass is not None and was is not None and abs(mass - was) > 0.01 * max(mass, was):
+                x.gaps.append(f"mass {mass:g} g stated here, {was:g} g for the body "
+                              f"{name}: the body's is the one counted")
+    for x, there, name in first:
+        if "members" not in there:               # nothing says how many the line counts
+            x.counted = x.count
+            continue
+        for member in there["members"]:
+            if x.counted < x.count and member not in claimed:
+                claimed[member] = x.id
+                x.counted += 1
+        if x.here:
+            x.gaps.append(f"{x.count} here and {x.counted} counted in {x.counted_as}: the other "
+                          f"{x.here} are counted here")
 
 
 def bom_totals(lines: list[BomLine]) -> tuple[float, list[str]]:
     """(the mass of what has one, the ids with none): the total is a LOWER BOUND when any is missing."""
-    own = [x for x in lines if not x.counted_as]
-    total = sum(x.mass_total_g for x in own if x.mass_total_g is not None)
+    own = [x for x in lines if x.here]
+    total = sum(x.mass_each_g * x.here for x in own if x.mass_each_g is not None)
     return round(total, 4), [x.id for x in own if x.mass_each_g is None]
+
+
+def _where_from(x: BomLine) -> str:
+    """The "where the mass came from" cell: the source, or the line above that counts it."""
+    if not x.counted_as:
+        return x.mass_source
+    if not x.here:
+        return "counted in " + x.counted_as
+    return f"{x.counted} of {x.count} counted in {x.counted_as}; the other {x.here}: {x.mass_source}"
 
 
 def bom_md(lines: list[BomLine]) -> list[str]:
@@ -1494,7 +1555,7 @@ def bom_md(lines: list[BomLine]) -> list[str]:
         out.append(f"| {x.count} | {x.id} | {x.kind} | {x.part or '-'} | {_c(x.revision) or '-'} "
                    f"| {'MISSING' if x.mass_each_g is None else f'{x.mass_each_g:.2f}'} "
                    f"| {'MISSING' if x.mass_total_g is None else f'{x.mass_total_g:.2f}'} "
-                   f"| {_c('counted in ' + x.counted_as if x.counted_as else x.mass_source)} "
+                   f"| {_c(_where_from(x))} "
                    f"| {x.seat} | {_c('; '.join(x.ratings)) or '-'} |")
     gaps = [f"- {x.id}: {g}" for x in lines for g in x.gaps]
     if gaps:
@@ -1513,7 +1574,7 @@ def bom_csv_rows(lines: list[BomLine]) -> list[list]:
         rows.append([x.count, x.id, x.id, "", "", "electrical:" + x.kind, x.part,
                      x.revision, "", "", "MISSING" if x.mass_each_g is None else round(x.mass_each_g, 4),
                      "MISSING" if x.mass_total_g is None else x.mass_total_g,
-                     ("counted in " + x.counted_as) if x.counted_as else x.mass_source,
+                     _where_from(x),
                      "; ".join(x.ratings + x.gaps + [x.seat]), "bought"])
     if lines:
         total, missing = bom_totals(lines)

@@ -1976,16 +1976,8 @@ class AthenaServer(StdioServer):
                                library.sources)
         rec, eproblem = electrical.load(root) if root else (electrical.Record(), "")
         # a component that names its `body` is counted where that body is, once
-        where_counted = {}
-        for ln in data.lines:
-            each = ln.mass_g
-            for member in ln.members:
-                where_counted[member] = {"line": f"{ln.name} ({ln.part_kind})", "mass_g": each}
-        for part_row in parts:
-            for member in part_row.get("bodies") or []:
-                if member in where_counted:
-                    where_counted.setdefault(part_row["name"], where_counted[member])
-        elines = electrical.bom_lines(rec, lambda lid: library.entries.get(lid), where_counted)
+        elines = electrical.bom_lines(rec, lambda lid: library.entries.get(lid),
+                                      bom_lines.counted_bodies(data, parts))
         at = project_files.now_text()
         where = ""
         if root is not None:
@@ -2014,6 +2006,8 @@ class AthenaServer(StdioServer):
                         "below, and left out of this)")
             head += [f"  {x.count} x {x.id} [{x.kind}{', ' + x.part if x.part else ''}]: "
                      + ("mass MISSING" if x.mass_total_g is None else f"{x.mass_total_g:g} g")
+                     + (f"; {x.counted} of them counted in the tables below"
+                        if x.counted and x.here else "")
                      + f"; {x.seat}" for x in elines[:25]]
         elif eproblem:
             head.append(f"Electrical: {eproblem}; its section is not in the table.")

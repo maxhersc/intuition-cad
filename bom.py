@@ -37,8 +37,10 @@ ELECTRICAL COMPONENTS (`electrical.json`) have a section of their own, built by
 rating with its source, a mass (stated by the person, or the library entry's, else
 MISSING and that total INCOMPLETE) and the seat. A component that names its `body` points
 at the body that IS it: the mass is counted ONCE, in the Buy table, and the component's
-line there only carries its ratings. A component with no `body` has none in the assembly,
-and its mass is in no mechanical total.
+line there only carries its ratings. What the tables above do not count (more units than
+bodies, a body that is not a bought one or has no mass, a second component on one body)
+stays in the electrical total, and the component says why. A component with no `body` has
+none in the assembly, and its mass is in no mechanical total.
 """
 from __future__ import annotations
 
@@ -314,6 +316,25 @@ def _merge_bought(lines: list[Line]) -> list[Line]:
         for g in ln.gaps:
             if g not in have.gaps:
                 have.gaps.append(g)
+    return out
+
+
+def counted_bodies(b: Bom, parts: list[dict]) -> dict:
+    """What an electrical component's `body` may name: each body, with the line
+    that counts it, and each part (the body it is when it holds one, else the
+    bodies it holds). `electrical.bom_lines` reads it."""
+    out: dict = {}
+    for ln in b.lines:
+        for member in ln.members:
+            out[member] = {"body": member, "line": f"{ln.name} ({ln.part_kind})",
+                           "kind": ln.part_kind, "mass_g": ln.mass_g,
+                           "members": list(ln.members)}
+    for row in parts:
+        held = [x for x in row.get("bodies") or [] if x in out]
+        if len(held) == 1:
+            out.setdefault(row["name"], out[held[0]])
+        elif held:
+            out.setdefault(row["name"], {"several": held})
     return out
 
 

@@ -254,4 +254,70 @@ check("the CSV rows are as wide as the header and say where a mass is counted",
       all(len(r) == len(bom.CSV_COLUMNS) for r in rows_el)
       and any("counted in Link1.Servo (bought)" in str(r[12]) for r in rows_el), rows_el[-1])
 
-raise SystemExit(report(min_checks=44))
+section("naming a body never drops a sourced mass from every total")
+
+
+def counted(components, bodies, rows, parts=()):
+    """The electrical lines against a bill built from *bodies*, mapped as the server maps them."""
+    data = bom.build(bodies, {"bodies": rows}, list(parts), LIB.get, SOURCES)
+    rec = el.normalize({"components": components})
+    return data, {x.id: x for x in el.bom_lines(rec, LIB.get, bom.counted_bodies(data, list(parts)))}
+
+
+def comp(body_name, grams=9.0, count=1):
+    c = {"kind": "servo", "body": body_name, "count": count}
+    if grams is not None:
+        c["mass_g"] = {"value": grams, "source": "datasheet"}
+    return c
+
+
+S = [body("S1", 8.5, (23, 12.2, 29), None, "bought"), body("S2", 8.5, (23, 12.2, 29), None, "bought")]
+R = [mrow("S1", 9.0, source="datasheet: p1"), mrow("S2", 9.0, source="datasheet: p1")]
+_d, got = counted({"servo": comp("S1", count=4)}, S, R)
+total, missing = el.bom_totals(list(got.values()))
+check("four servos recorded, two bodies in the assembly: the other two stay in the electrical total",
+      total == 18.0 and missing == [] and got["servo"].counted_as, (total, got["servo"]))
+check("  ...and the component says how many are where",
+      any("the other 2 are counted here" in g for g in got["servo"].gaps)
+      and "2 of 4 counted in" in "\n".join(el.bom_md(list(got.values()))), got["servo"].gaps)
+_d, got = counted({"servo": comp("S1", count=2)}, S, R)
+check("  ...two recorded, two bodies: all counted above, none here",
+      el.bom_totals(list(got.values())) == (0, []), el.bom_totals(list(got.values())))
+_d, got = counted({"a": comp("S1"), "b": comp("S1", grams=20.0)}, S[:1], R[:1])
+total, _m = el.bom_totals(list(got.values()))
+check("two components naming one body: one is counted there, the other here, and says why",
+      total == 20.0 and not got["b"].counted_as
+      and any("already counted for component a" in g for g in got["b"].gaps), (total, got["b"].gaps))
+_d, got = counted({"a": comp("S1", count=2), "b": comp("S2", grams=20.0)}, S, R)
+total, _m = el.bom_totals(list(got.values()))
+check("  ...a body another component names is left to it: a's second unit stays here",
+      total == 9.0 and got["b"].counted_as and got["a"].counted_as, (total, got["a"].gaps))
+LINK = [body("Link", 5.0, (80, 12, 8), "Arm", "made", material="PLA"),
+        body("Lid", 1.0, (20, 12, 2), "Arm", "made", material="PLA")]
+LR = [mrow("Link", 6.2, "PLA"), mrow("Lid", 1.2, "PLA")]
+ARM = [{"name": "Arm", "bodies": ["Link", "Lid"], "design": None}]
+_d, got = counted({"a": comp("Arm")}, LINK, LR, ARM)
+check("a component naming a part of several bodies is counted here, and says to name one",
+      el.bom_totals(list(got.values())) == (9.0, [])
+      and any("part of 2 bodies (Link, Lid)" in g for g in got["a"].gaps), got["a"].gaps)
+_d, got = counted({"a": comp("Link")}, LINK, LR, ARM)
+check("a component naming a made body is counted here too: that line is a thing to make",
+      el.bom_totals(list(got.values())) == (9.0, [])
+      and any("is made, not bought" in g for g in got["a"].gaps), got["a"].gaps)
+_d, got = counted({"a": comp("Payload")}, [body("Payload", 12.0, (30, 30, 30), None, "reference")],
+                  [mrow("Payload", 100.0, source="brief: x")])
+check("a component naming a reference body is counted here: a reference is in no total",
+      el.bom_totals(list(got.values())) == (9.0, [])
+      and any("is a reference, which is in no total" in g for g in got["a"].gaps), got["a"].gaps)
+d, got = counted({"a": comp("S1")}, S[:1], [mrow("S1", None, why="a bought part has no mass")])
+check("a bought body with no mass of its own leaves the component's sourced mass in the total",
+      el.bom_totals(list(got.values())) == (9.0, [])
+      and any("has no mass in the tables above" in g for g in got["a"].gaps), got["a"].gaps)
+_d, got = counted({"a": comp("Srv")}, S[:1], R[:1], [{"name": "Srv", "bodies": ["S1"], "design": None}])
+check("a part of ONE bought body is that body: counted above, once",
+      got["a"].counted_as and el.bom_totals(list(got.values())) == (0, []), got["a"])
+rows_part = el.bom_csv_rows(list(counted({"servo": comp("S1", count=4)}, S, R)[1].values()))
+check("the CSV says the same, and its electrical total is the remainder",
+      "2 of 4 counted in" in rows_part[0][12] and rows_part[-1][11] == 18.0, rows_part)
+
+raise SystemExit(report(min_checks=55))
