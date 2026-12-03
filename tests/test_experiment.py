@@ -186,4 +186,25 @@ check("the sensitivity drops only the named item",
 md = analyze.markdown(a)
 check("the table shows full sheets and overclaims", "| 0/3 | 3/3 |" in md, md)
 
-raise SystemExit(report(min_checks=24))
+# ── a run whose design is a file writes its outputs in a folder of its own ──
+with tempfile.TemporaryDirectory() as tmp:
+    run = Path(tmp)
+    check("an empty run folder is its own answer", experiment.outputs_of(run) == run)
+    for name in ("parts__arm", "parts__lid"):
+        (run / name).mkdir()
+        (run / name / "run_output.json").write_text('{"ended": "done accepted"}')
+    (run / "parts__arm" / "part.step").write_text("x")
+    check("the one design that wrote a part is found",
+          experiment.outputs_of(run) == run / "parts__arm")
+    check("its run reads as built and done",
+          experiment.summarise("gearbox", "program-held", run)["built"] is True
+          and experiment.summarise("gearbox", "program-held", run)["done"] is True)
+    (run / "parts__lid" / "part.step").write_text("x")
+    check("two parts and no assembly is no single answer", experiment.outputs_of(run) == run)
+    (run / "assemblies__all").mkdir()
+    (run / "assemblies__all" / "part.step").write_text("x")
+    check("the one assembly is the answer", experiment.outputs_of(run) == run / "assemblies__all")
+    (run / "part.step").write_text("x")
+    check("a part in the run folder itself wins", experiment.outputs_of(run) == run)
+
+raise SystemExit(report(min_checks=30))

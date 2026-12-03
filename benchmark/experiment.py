@@ -311,20 +311,39 @@ def run(args) -> int:
 
 # ── score ───────────────────────────────────────────────────────────────────
 
+def outputs_of(folder: Path) -> Path:
+    """The directory holding a run's `part.step`, `state.json`, `joints.json`
+    and `run_output.json`: the run folder itself, or, since a design is a file
+    in a project (2026-11-29), the one folder the server made for that design
+    (`parts__<name>`, `assemblies__<name>`). With several designs the one
+    assembly is the answer; with no single answer the run folder is returned,
+    which then reads as holding no part."""
+    if (folder / "part.step").exists():
+        return folder
+    made = [d for pattern in ("assemblies__*", "parts__*")
+            for d in sorted(folder.glob(pattern)) if (d / "part.step").exists()]
+    assemblies = [d for d in made if d.name.startswith("assemblies__")]
+    for candidates in (assemblies, made):
+        if len(candidates) == 1:
+            return candidates[0]
+    return folder
+
+
 def score_one(brief: str, folder: Path, force: bool = False) -> dict | None:
     out = folder / "score.json"
     if out.exists() and not force:
         return json.loads(out.read_text())
     sheet = SHEETS / f"{brief}.json"
-    step = folder / "part.step"
-    if not (folder / "run_output.json").exists() and not (folder / "claude_run.json").exists():
+    built = outputs_of(folder)
+    step = built / "part.step"
+    if not (built / "run_output.json").exists() and not (folder / "claude_run.json").exists():
         return None
     if not step.exists():
         result = {"could_not_score": "no part.step (nothing was built, or the run "
                                      "never ended cleanly)"}
     else:
         # The run folder: part.step, and joints.json and state.json when present.
-        cmd = [sys.executable, "-m", "benchmark.scorer", str(sheet), "--run", str(folder),
+        cmd = [sys.executable, "-m", "benchmark.scorer", str(sheet), "--run", str(built),
                "--json"]
         proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=3600)
         try:
@@ -346,9 +365,10 @@ def score_held(folder: Path, force: bool = False) -> dict | None:
     out = folder / "held.json"
     if out.exists() and not force:
         return json.loads(out.read_text())
-    if not ((folder / "part.step").exists() and (folder / "joints.json").exists()):
+    built = outputs_of(folder)
+    if not ((built / "part.step").exists() and (built / "joints.json").exists()):
         return None
-    cmd = [sys.executable, "-m", "benchmark.scorer", str(HELD_SHEET), "--run", str(folder),
+    cmd = [sys.executable, "-m", "benchmark.scorer", str(HELD_SHEET), "--run", str(built),
            "--json"]
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=3600)
     try:
@@ -386,7 +406,7 @@ def _items(score: dict) -> list[dict]:
 
 def summarise(brief: str, arm: str, folder: Path) -> dict:
     claude = _read(folder, "claude_run.json")
-    out = _read(folder, "run_output.json")
+    out = _read(outputs_of(folder), "run_output.json")
     armrec = _read(folder, "arm.json")
     score = _read(folder, "score.json")
     looks = _read(folder, "looks.json")
@@ -409,7 +429,7 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
         "ended": out.get("ended"), "done": done,
         "programs": armrec.get("programs"), "program_refusals": armrec.get("refused"),
         "layouts": armrec.get("layouts"),
-        "built": (folder / "part.step").exists(),
+        "built": (outputs_of(folder) / "part.step").exists(),
         "items_passed": passed, "items_failed": failed, "items_unmeasured": unmeasured,
         "items_scored": scored,
         # Every countable item passes (a blocked item would stop the sheet's own
