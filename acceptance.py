@@ -743,7 +743,9 @@ def _deep_item(item, state, measure) -> Result:
         got = measure("wall_thickness", **args)
         thin = got.get("min_mm")
         if thin is None:
-            return out(UNMEASURED, "the kernel found no wall to measure")
+            left = [f"{s['body']} ({s['kind']})" for s in got.get("skipped_kind") or []]
+            said = f"; not made here, so left out: {', '.join(left)}" if left else ""
+            return out(UNMEASURED, f"the kernel found no wall to measure{said}")
         cut = not got.get("complete", True)
         note = " (cut short by its time limit)" if cut else ""
         if cut and got.get("cut_short"):

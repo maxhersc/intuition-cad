@@ -400,7 +400,8 @@ def needed_standin(response: dict):
 
 
 def _standin_spec(lib, part_id: str, length) -> dict:
-    """The library's numbers for a stand-in's part, or `{unresolved: why}`."""
+    """The library's numbers for a stand-in's part, or `{unresolved: why}` with
+    whatever the entry still says of it (its kind, revision and mass)."""
     import parts_library
     entry = lib.entries.get(part_id)
     if entry is None:
@@ -409,7 +410,13 @@ def _standin_spec(lib, part_id: str, length) -> dict:
     try:
         return parts_library.solid_spec(part_id, entry["revision"], length, lib=lib)
     except parts_library.PartError as exc:
-        return _unresolved(part_id, str(exc))
+        # no solid to read a size from; the entry's other numbers still stand
+        out = _unresolved(part_id, str(exc))
+        out.update(kind=parts_library.kind_of(entry), revision=entry.get("revision"))
+        mass = parts_library.entry_mass(entry, lib)
+        if mass is not None:
+            out["mass"] = mass
+        return out
 
 
 def run(code: str, runner, lib=None) -> dict:

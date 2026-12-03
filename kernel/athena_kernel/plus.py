@@ -141,6 +141,11 @@ def joint(name, moving, fixed, kind, origin, axis, range=None):
         raise PlusError("kind is 'revolute', 'slider', 'rigid', 'cylindrical' or 'ball'")
     o = V(*origin) if not isinstance(origin, App.Vector) else origin
     letter = _axis_letter(axis)
+    # A part that is still only a pending mount (the joint a servo drives is
+    # declared on the servo) is made now.
+    for end in (moving, fixed):
+        if assembly.find_part(end) is None:
+            resolve_mounts(only=end)
     m = model.meta()
     grounded = set(m.get("grounded") or [])
     if moving in grounded:
@@ -181,15 +186,16 @@ def mount(body, on, by=(), why=None):
     fixed="<servo part>")`. `by` is a body name or a list of them; `why` a
     sentence for what holds it when it is not a screw (a press fit).
 
-    `on` is a PART, or a BODY. In a design that files no parts (the usual
-    design file: loose bodies), `on` is the body that carries it, and the mount
-    is KEPT with the design: when an assembly places the design with `use(...)`,
-    the mounted body becomes its own part `<name>.<body>`, joined rigidly to
-    the part `<name>`. Where parts exist (an assembly, or a design that files
-    its own), the body is filed as a part of its own now (taken out of its
-    part if it shares one) and the joint `mount_<body>` is made. `held` reads
-    it: screws in `by` that reach both sides hold it; a mount with none says
-    that it is held only as a made body is."""
+    `on` is a PART, or a BODY. While no part carries the body `on` names (the
+    usual design file: loose bodies), the mount is KEPT with the design, and
+    made as soon as the program files that body in a part (`resolve_mounts`);
+    when an assembly places the design with `use(...)`, the mounted body
+    becomes its own part `<name>.<body>`, joined rigidly to the part
+    `<name>`. Where parts exist (an assembly, or a design that files its own),
+    the body is filed as a part of its own now (taken out of its part if it
+    shares one) and the joint `mount_<body>` is made. `held` reads it: screws
+    in `by` that reach both sides hold it; a mount with none says that it is
+    held only as a made body is."""
     obj = model.find_body(body) if isinstance(body, str) else None
     if obj is None:
         raise PlusError(f"mount({body!r}, ...): no such body. The bodies are {model.body_names()}")
@@ -205,12 +211,25 @@ def mount(body, on, by=(), why=None):
     if on_part is None and model.part_of(on_body) is not None:
         on_part = model.part_of(on_body)
     if on_part is None:
+        _drop_mount(body)
         m = model.meta()
         m["mounts"] = [x for x in m.get("mounts") or [] if x.get("body") != body] + [
             {"body": body, "on": on, "by": held_by, "why": " ".join(str(why or "").split())}]
         model.set_meta(m)
         return body
     return join_mount(obj, on_part.Label, held_by, why)
+
+
+def _drop_mount(body):
+    """A body is mounted once: take out the joint an earlier mount of it made."""
+    m = model.meta()
+    gone = [j for j in m["joints"] if j.get("mount") and j.get("body") == body]
+    if not gone:
+        return
+    m["joints"] = [j for j in m["joints"] if j not in gone]
+    model.set_meta(m)
+    for j in gone:
+        print(f"mount: replaces the mount of {body!r} on {j.get('carrier') or j['part_two']!r}")
 
 
 def join_mount(obj, on_part_name, held_by, why=None):
@@ -231,6 +250,7 @@ def join_mount(obj, on_part_name, held_by, why=None):
             obj.Placement = placement
         assembly.make_component(name, name)
         part_name = name
+    _drop_mount(name)
     centre = model.bbox(model.shape_of(obj)).Center
     joint_name = f"mount_{name}"
     k = 1
@@ -241,14 +261,71 @@ def join_mount(obj, on_part_name, held_by, why=None):
                    origin_y_mm=centre.y, origin_z_mm=centre.z, axis="z")
     m = model.meta()
     record = assembly.find_joint(joint_name, m)
-    record.update(mount=True, body=name, by=list(held_by),
+    # `carrier` is kept: the kernel records the joint the other way round when
+    # the mounted body's own part is the grounded one.
+    record.update(mount=True, body=name, carrier=on_part_name, by=list(held_by),
                   why=" ".join(str(why or "").split()))
+    if m.get("mounts"):
+        m["mounts"] = [x for x in m["mounts"] if x.get("body") != name]
     model.set_meta(m)
     kind, stated = kinds.kind_of(obj)
     print(f"mount: {name!r} ({kind}{'' if stated else ', not stated'}) is its own part "
           f"{part_name!r}, carried by {on_part_name!r}"
           + (f" and held by {', '.join(held_by)}" if held_by else ", with nothing named to hold it"))
     return part_name
+
+
+def _waits(mt, pending):
+    """Why a pending mount cannot be made yet, or None when it can."""
+    body, on = mt.get("body"), mt.get("on")
+    obj, carrier = model.find_body(body), model.find_body(on)
+    if obj is None or carrier is None:
+        return f"{body if obj is None else on!r} is no body of the design any more"
+    seen, at = {body}, on
+    while at in pending and at not in seen:
+        seen.add(at)
+        at = pending[at]["on"]
+    if at == body:
+        return "the mounts go round in a loop"
+    part = model.part_of(carrier)
+    if part is None:
+        return f"no part carries {on!r}"
+    # the carrier's own mount comes first: it decides which part it ends up in
+    if on in pending and len(assembly.members(part)) > 1:
+        return f"{on!r} is itself waiting to be mounted"
+    own = model.part_of(obj)
+    if (own is None or len(assembly.members(own)) > 1) and assembly.find_part(body) is not None:
+        return f"another part is already called {body!r}"
+    return None
+
+
+def resolve_mounts(only=None):
+    """Make the mounts kept as pending whose carrier is now in a part. *only*
+    names one mounted body: it and the mounts it waits on, no others. Returns
+    what is still pending, as [(mount, why)]."""
+    def read():
+        return {x["body"]: x for x in model.meta().get("mounts") or []}
+    wanted = None
+    if only is not None:
+        pending, wanted, at = read(), set(), only
+        while at in pending and at not in wanted:
+            wanted.add(at)
+            at = pending[at]["on"]
+    progress = True
+    while progress:
+        progress = False
+        pending = read()
+        for body, mt in pending.items():
+            if (wanted is not None and body not in wanted) or _waits(mt, pending):
+                continue
+            join_mount(model.find_body(body),
+                       model.part_of(model.find_body(mt["on"])).Label,
+                       [b for b in mt.get("by") or [] if model.find_body(b) is not None],
+                       mt.get("why"))
+            progress = True
+            break
+    pending = read()
+    return [(mt, _waits(mt, pending)) for mt in pending.values()]
 
 
 def link(name, driver, driven, ratio):

@@ -214,9 +214,14 @@ def _stamping_add(made, specs=None):
                     mass_source=(mass_source if mass_g is not None
                                  else (spec.get("mass") or {}).get("source")))
             elif ref_id is not None:
-                kinds.set_kind(obj, stated or "bought", stands_for=ref_id,
-                               unresolved=(spec or {}).get("unresolved"),
-                               mass_g=mass_g, mass_source=mass_source)
+                known = spec or {}          # no size to compare; the rest the entry says
+                mass = known.get("mass") or {}
+                kinds.set_kind(obj, stated or known.get("kind") or "bought",
+                               stands_for=ref_id, revision=known.get("revision"),
+                               unresolved=known.get("unresolved"),
+                               mass_g=mass_g if mass_g is not None else mass.get("g"),
+                               mass_source=(mass_source if mass_g is not None
+                                            else mass.get("source")))
             else:
                 kinds.set_kind(
                     obj, stated or have.get("kind") or kinds.DEFAULT,
@@ -302,6 +307,28 @@ def _mounted_parts(mounts, by_body):
         if at not in wanted:
             ok[body] = wanted[body]
     return ok
+
+
+def exported_mounts():
+    """The design's mounts for an assembly that places it: those still kept, and
+    those already made as joints (a design that files its own parts, or one that
+    placed another), with `on` named by a body of the part that carries it."""
+    m = model.meta()
+    out = list(m.get("mounts") or [])
+    made = [j for j in m["joints"] if j.get("mount") and not j.get("is_suppressed")]
+    mounted = {x.get("body") for x in out} | {j.get("body") for j in made}
+    for j in made:
+        carrier = plus.assembly.find_part(j.get("carrier") or j["part_two"])
+        if carrier is None:
+            continue
+        inside = [o.Label for o in plus.assembly.members(carrier)
+                  if not parts.is_reference(o) and o.Label != j.get("body")]
+        # a body that stays with the part, else (a chain) the mounted body it is
+        on = next((n for n in inside if n not in mounted), inside[0] if inside else None)
+        if on is not None:
+            out.append({"body": j.get("body"), "on": on, "by": j.get("by") or [],
+                        "why": j.get("why") or ""})
+    return out
 
 
 def _using(manifests, record):
@@ -436,6 +463,12 @@ def run(code, parts=None, uses=None):
     if not model.bodies():
         raise ProgramError("the program put no body in the design: call "
                            "add_body(name, shape) for each body")
+    # A `mount` declared before its carrier was filed is made now; one that
+    # still cannot be is kept for `use(...)` and said.
+    for mt, why in plus.resolve_mounts():
+        print(f"mount: {mt['body']!r} on {mt['on']!r} is not made here ({why}): it is kept "
+              f"with the design for an assembly's `use(...)`; there is no joint and "
+              f"`held` does not test it")
     if placed:
         m = model.meta()
         m["uses"] = placed

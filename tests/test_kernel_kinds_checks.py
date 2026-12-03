@@ -122,6 +122,26 @@ res = A.evaluate([item(id="wall-s", says="the servo's wall", kind="wall", min_mm
 check("  ...an item that names it still reads the number, and says whose walls they are",
       res.status == A.FAIL, res.as_dict())
 
+section("a design of nothing but bought parts and hardware has no printed wall to measure")
+r = build(STANDIN + 'add_body("Servo", sv, kind="bought")\n'
+          'add_body("Screw", library_part("iso-4762-m3", length_mm=10).at([20, 15, 20]))\n')
+check("it builds", r["status"] == "success", (r.get("error") or "")[-300:])
+res = A.evaluate([item(id="wall", says="no wall under 2 mm", kind="wall", min_mm=2.0)],
+                 r["state"], measure=llm.measure)[0]
+check("the acceptance item is NOT MEASURED, never failed: nothing here is printed",
+      res.status == A.UNMEASURED, res.as_dict())
+check("  ...and it names what was left out, each with its kind",
+      "Servo (bought)" in res.measured and "Screw (hardware)" in res.measured, res.as_dict())
+try:
+    got = wall(min_mm=2.0)
+except Exception as exc:    # noqa: BLE001 - the refusal is what is being tested
+    got = {"summary": f"raised: {exc}"}
+check("the measurement answers instead of refusing: no wall, and no verdict either way",
+      "min_mm" in got and got["min_mm"] is None and "meets" not in got, got.get("summary"))
+check("  ...and says which bodies it passed over",
+      "Servo (bought)" in got["summary"] and "Screw" in got["summary"]
+      and {s["body"] for s in got.get("skipped_kind", [])} == {"Servo", "Screw"}, got["summary"])
+
 section("a library screw and a hand-stamped fastener are passed over by kind, and named once")
 r = build(AS_BOUGHT + 'add_body("Screw", library_part("iso-4762-m3", length_mm=10).at([20, 15, 20]))\n')
 got = wall()
@@ -183,6 +203,23 @@ by = {b["name"]: b for b in llm.measure("mass")["bodies"]}
 check("a library screw still weighs its entry's cited density (1.06 g), as before",
       abs(by["Screw"]["mass_g"] - 1.06) < 0.01 and by["Screw"]["part_kind"] == "hardware", by["Screw"])
 
+section("a stand-in for an entry with numbers but no solid keeps the entry's mass")
+r = build(HOUSING + 'add_body("Battery", Part.makeBox(48.5, 26.5, 17.5, V(60, 0, 0)),\n'
+          '         library="iec-6lr61-9v")\n'
+          'add_body("Spare", Part.makeBox(48.5, 26.5, 17.5, V(60, 40, 0)),\n'
+          '         library="iec-6lr61-9v", mass_g=47, mass_source="measured: scale")\n')
+check("it builds", r["status"] == "success", (r.get("error") or "")[-300:])
+by = {b["name"]: b for b in llm.measure("mass")["bodies"]}
+check("the 9 V block weighs what its entry states (45 g), with that entry as the source",
+      by["Battery"]["mass_g"] == 45.0 and "iec-6lr61-9v" in by["Battery"].get("source", "")
+      and by["Battery"].get("source", "").startswith("datasheet"), by["Battery"])
+check("  ...and is bought, as the entry is", by["Battery"].get("part_kind") == "bought", by["Battery"])
+check("  ...a mass the program states still wins", by["Spare"]["mass_g"] == 47.0
+      and by["Spare"].get("source") == "measured: scale", by["Spare"])
+unres = [f for f in design_checks.physical_findings(r["state"]) if f.code == "shape_drift"]
+check("  ...it is still told that no size could be compared, for each",
+      len(unres) == 2 and all("no solid" in f.text for f in unres), [f.text for f in unres])
+
 section("shape_drift is a finding, said with numbers, and refuses nothing")
 r = build(AS_BOUGHT)
 findings = design_checks.physical_findings(r["state"])
@@ -204,4 +241,4 @@ r = build(HOUSING + 'add_body("Printed", Part.makeBox(5, 5, 5, V(60, 0, 0)))\n')
 check("a made body has no drift to be told of",
       not [f for f in design_checks.physical_findings(r["state"]) if f.code == "shape_drift"])
 
-raise SystemExit(report(min_checks=32))
+raise SystemExit(report(min_checks=42))

@@ -165,4 +165,70 @@ check("export_bodies carries a stated kind in the body's stamps",
 check("  ...and carries none for a body nobody described",
       "kind" not in by.get("Plain", {}).get("stamps", {}), by.get("Plain", {}).get("stamps"))
 
-raise SystemExit(report(min_checks=32))
+section("a copy of a body is what the original is")
+SERVO = ('add_body("Servo", Part.makeBox(10, 8, 6, V(30, 30, 0)), kind="bought",\n'
+         '         library="towerpro-sg90", mass_g=9, mass_source="datasheet: p1")\n')
+
+
+def facts(state, names):
+    rows = [named(state, n) or {} for n in names]
+    return [(b.get("name"), b.get("kind"), b.get("kind_stated"),
+             (b.get("kind_info") or {}).get("stands_for"), b.get("mass_g")) for b in rows]
+
+
+def bought(state, names, grams):
+    return facts(state, names) == [(n, "bought", True, "towerpro-sg90", grams) for n in names]
+
+
+for label, call, names in (
+        ("a circular pattern", 'ops.pattern_circular("Servo", 4)', ["Servo_2", "Servo_3", "Servo_4"]),
+        ("a rectangular pattern", 'ops.pattern_rectangular("Servo", 3, 20)', ["Servo_2", "Servo_3"]),
+        ("a pattern along a path", 'ops.pattern_along("Servo", [(35, 34, 3), (95, 34, 3)], 3)',
+         ["Servo_2", "Servo_3"]),
+        ("a mirrored copy", 'ops.mirror("Servo", plane="yz", result_name="Other")', ["Other"]),
+        ("a moved copy", 'ops.transform("Servo", dx_mm=40, copy_as="Other")', ["Other"])):
+    r = build(SERVO + call + "\n")
+    check(f"{label} of a bought body is bought, with the maker's mass",
+          r["status"] == "success" and bought(r.get("state"), names, 9.0),
+          (r.get("error") or "")[-300:] or facts(r.get("state"), names))
+for label, call in (("a scaled copy", 'ops.scale_body("Servo", factor=2, about_x_mm=0, copy_as="Other")'),
+                    ("the other piece of a split",
+                     'ops.split("Servo", plane="xy", offset_mm=3, keep="both", other_name="Other")')):
+    r = build(SERVO + call + "\n")
+    check(f"{label} is bought too, but the whole one's mass is not claimed for it",
+          r["status"] == "success" and bought(r.get("state"), ["Other"], None),
+          (r.get("error") or "")[-300:] or facts(r.get("state"), ["Other"]))
+r = build('add_body("Screw", library_part("iso-4762-m3", length_mm=10).at((0, 0, 10)))\n'
+          'ops.transform("Screw", dx_mm=20, copy_as="Screw2")\n'
+          'add_body("Plate", Part.makeBox(10, 10, 3, V(40, 0, 0)))\n'
+          'ops.set_material("steel", ["Plate"])\n'
+          'ops.transform("Plate", dx_mm=20, copy_as="Plate2")\n')
+st = r.get("state") or {}
+one, two = (named(st, n) or {} for n in ("Screw", "Screw2"))
+check("a copy of a library screw is hardware and weighs what the screw does, by the entry's density",
+      two.get("kind") == "hardware" and two.get("mass_g") == one.get("mass_g") is not None,
+      (r.get("error") or "")[-300:] or (one.get("mass_g"), two.get("mass_g"), two.get("kind")))
+check("  ...and a copy of a made body keeps its material, still assumed made",
+      (named(st, "Plate2") or {}).get("material") == (named(st, "Plate") or {}).get("material")
+      is not None and (named(st, "Plate2") or {}).get("kind_stated") is False,
+      named(st, "Plate2"))
+
+section("a material given to every body leaves a library part its cited density")
+SCREWED = ('add_body("Plate", Part.makeBox(10, 10, 3, V(20, 0, 0)))\n'
+           'add_body("Screw", library_part("iso-4762-m3", length_mm=10).at((0, 0, 10)))\n')
+alone = named(build(SCREWED).get("state"), "Screw") or {}
+for label, call in (("set_material over all bodies", 'ops.set_material("steel")'),
+                    ("  ...or naming the screw", 'ops.set_material("stainless", ["Screw", "Plate"])')):
+    r = build(SCREWED + call + "\n")
+    st = r.get("state") or {}
+    screw, plate = (named(st, n) or {} for n in ("Screw", "Plate"))
+    check(f"{label}: the screw keeps the library's density and so its mass",
+          screw.get("mass_g") == alone.get("mass_g") is not None
+          and screw.get("material") == alone.get("material"),
+          (r.get("error") or "")[-300:] or (screw.get("mass_g"), screw.get("material")))
+    check("  ...the made plate takes the material, and the build says what the screw kept",
+          plate.get("material") in ("steel", "stainless") and plate.get("mass_g")
+          and "Screw: keeps the library's density" in (r.get("stdout") or ""),
+          (plate.get("material"), (r.get("stdout") or "")[-300:]))
+
+raise SystemExit(report(min_checks=45))

@@ -417,7 +417,7 @@ def handle_export_bodies(request):
         raise model.KernelError("the design has no body to export")
     return {"status": "success", "stdout": "", "error": None, "state": {},
             "render_updated": False, "bodies": written,
-            "mounts": model.meta().get("mounts") or []}
+            "mounts": program.exported_mounts()}
 
 
 def handle_mesh(request):
