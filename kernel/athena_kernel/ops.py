@@ -2197,6 +2197,15 @@ def set_material(material, body_names=None):
         raise KernelError("there is no body to give a material to")
     for name in names:
         obj = model.get_body(name)
+        have = model.stamp_of(obj, "material") or {}
+        part_kind = kinds.kind_of(obj)[0]
+        if have.get("key") == "library" and part_kind in ("bought", "hardware", "reference"):
+            # such a body is never weighed from the table (`kinds.mass_of`), so
+            # replacing the density its entry cites would only lose its mass
+            print(f"{name}: keeps the library's density ({have.get('density_g_cm3'):g} g/cm3): "
+                  f"a {part_kind} body is not weighed from the material table, so {material} "
+                  f"is not applied to it")
+            continue
         model.stamp(obj, "material", {"name": str(material), "key": key,
                                       "density_g_cm3": density,
                                       "colour": list(colour)})

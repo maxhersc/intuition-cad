@@ -213,4 +213,22 @@ check("  ...and a copy of a made body keeps its material, still assumed made",
       is not None and (named(st, "Plate2") or {}).get("kind_stated") is False,
       named(st, "Plate2"))
 
-raise SystemExit(report(min_checks=41))
+section("a material given to every body leaves a library part its cited density")
+SCREWED = ('add_body("Plate", Part.makeBox(10, 10, 3, V(20, 0, 0)))\n'
+           'add_body("Screw", library_part("iso-4762-m3", length_mm=10).at((0, 0, 10)))\n')
+alone = named(build(SCREWED).get("state"), "Screw") or {}
+for label, call in (("set_material over all bodies", 'ops.set_material("steel")'),
+                    ("  ...or naming the screw", 'ops.set_material("stainless", ["Screw", "Plate"])')):
+    r = build(SCREWED + call + "\n")
+    st = r.get("state") or {}
+    screw, plate = (named(st, n) or {} for n in ("Screw", "Plate"))
+    check(f"{label}: the screw keeps the library's density and so its mass",
+          screw.get("mass_g") == alone.get("mass_g") is not None
+          and screw.get("material") == alone.get("material"),
+          (r.get("error") or "")[-300:] or (screw.get("mass_g"), screw.get("material")))
+    check("  ...the made plate takes the material, and the build says what the screw kept",
+          plate.get("material") in ("steel", "stainless") and plate.get("mass_g")
+          and "Screw: keeps the library's density" in (r.get("stdout") or ""),
+          (plate.get("material"), (r.get("stdout") or "")[-300:]))
+
+raise SystemExit(report(min_checks=45))
