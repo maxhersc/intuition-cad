@@ -180,6 +180,44 @@ check("a stand-in for a part the library does not have is kept and says so",
       any("not in the library" in g for g in gone.lines[0].gaps)
       and "not in the library" in gone.lines[0].library_note, (gone.lines[0].library_note, gone.lines[0].gaps))
 
+section("only bodies that agree on mass, its source and volume are one line")
+
+
+def servos(*specs, lib=None):
+    """One bought body per (name, grams, source, volume), loose, the same box."""
+    return bom.build([body(n, vol, (23, 12.2, 29), None, "bought", stands=lib) for n, _g, _s, vol in specs],
+                     {"bodies": [mrow(n, g, source=s) if g is not None else mrow(n, None, why="no mass")
+                                 for n, g, s, _v in specs]}, [], LIB.get, SOURCES)
+
+
+half = servos(("S1", 9.0, "datasheet: p1", 8.5), ("S2", None, None, 8.5))
+check("two equal bought boxes, only one given a mass: the other is MISSING and the total INCOMPLETE",
+      len(half.lines) == 2 and half.missing == ["S2"] and not half.complete
+      and half.total_mass_g == 9.0, (half.total_mass_g, half.missing, [ln.members for ln in half.lines]))
+two = servos(("S1", 9.0, "datasheet: p1", 8.5), ("S2", 55.0, "datasheet: p2", 8.5))
+check("  ...two different masses are two lines, 9 + 55 g",
+      len(two.lines) == 2 and two.total_mass_g == 64.0, [(ln.members, ln.mass_g) for ln in two.lines])
+src = servos(("S1", 9.0, "datasheet: p1", 8.5), ("S2", 9.0, "guess: eyeballed", 8.5))
+check("  ...the same mass from different sources is two lines, so the guess is seen",
+      sorted(ln.mass_source for ln in src.lines) == ["datasheet: p1", "guess: eyeballed"],
+      [(ln.members, ln.mass_source) for ln in src.lines])
+placed = bom.build([body("A.S", 8.5, (23, 12.2, 29), "A", "bought"), body("B.S", 8.5, (23, 12.2, 29), "B", "bought")],
+                   {"bodies": [mrow("A.S", 9.0, source="datasheet: p1"), mrow("B.S", None, why="no mass")]},
+                   [{"name": "A", "bodies": ["A.S"], "design": "parts/s.py"},
+                    {"name": "B", "bodies": ["B.S"], "design": "parts/s.py"}], LIB.get, SOURCES)
+check("  ...and so for two parts of one design: B's is MISSING, not counted as A's",
+      placed.missing == ["B.S"] and placed.total_mass_g == 9.0, (placed.total_mass_g, placed.missing))
+for label, other in (("volume", ("S2", 9.0, "datasheet: p1", 30.4)),
+                     ("source", ("S2", 9.0, "guess: eyeballed", 8.5))):
+    got = servos(("S1", 9.0, "datasheet: p1", 8.5), other, lib=SG90)
+    check(f"bought bodies naming one library part but differing in {label} stay two lines",
+          len(got.lines) == 2 and abs(got.total_volume_cm3 - (8.5 + other[3])) < 1e-9
+          and sorted(ln.mass_source for ln in got.lines) == sorted(["datasheet: p1", other[2]]),
+          (got.total_volume_cm3, [(ln.members, ln.volume_cm3, ln.mass_source) for ln in got.lines]))
+same = servos(("S1", 9.0, "datasheet: p1", 8.5), ("S2", 9.0, "datasheet: p1", 8.5), lib=SG90)
+check("  ...and two that agree on all of it are still one line, count 2",
+      len(same.lines) == 1 and same.lines[0].count == 2 and same.total_mass_g == 18.0, same.lines)
+
 section("a component that names its body is counted once")
 E = el.normalize({"components": {
     "servo1": {"kind": "servo", "part": SG90, "count": 4, "body": "Link1.Servo",
@@ -216,4 +254,4 @@ check("the CSV rows are as wide as the header and say where a mass is counted",
       all(len(r) == len(bom.CSV_COLUMNS) for r in rows_el)
       and any("counted in Link1.Servo (bought)" in str(r[12]) for r in rows_el), rows_el[-1])
 
-raise SystemExit(report(min_checks=37))
+raise SystemExit(report(min_checks=44))

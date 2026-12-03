@@ -5,8 +5,9 @@ measured (`mass`, the state's bodies, `part_pairs`' parts) and the parts library
 and this says what the assembly is made of, with the source of every number.
 
 WHAT A LINE IS. Identical things are grouped and counted: a part placed twice from
-one design, with bodies that agree on library id, material, volume and size, is one
-line with count 2; bodies in no part are grouped the same way. A line carries its
+one design, with bodies that agree on library id, material, volume, size, mass and
+where the mass came from, is one line with count 2; bodies in no part are grouped the
+same way. A line carries its
 material, its volume and mass EACH, the total of the line, and where each number
 came from:
 
@@ -121,8 +122,11 @@ def _sig_body(b: dict, mass: dict) -> tuple:
         dims = ()
     lib = (b.get("library") or {}).get("id") or ""
     stands = (b.get("kind_info") or {}).get("stands_for") or ""
+    grams = mass.get("mass_g")
+    # the mass as text, so a missing one ("") still sorts beside a number
     return (lib, str(mass.get("material") or b.get("material") or ""),
-            round(float(b.get("volume_cm3") or 0), 4), dims, kind_of(b)[0], stands)
+            round(float(b.get("volume_cm3") or 0), 4), dims, kind_of(b)[0], stands,
+            "" if grams is None else f"{float(grams):.3f}", str(mass.get("source") or ""))
 
 
 def library_facts(entry: dict | None, sources: dict) -> dict:
@@ -287,8 +291,9 @@ def build(bodies: list[dict], mass: dict, parts: list[dict], lookup,
 
 def _merge_bought(lines: list[Line]) -> list[Line]:
     """Hardware of one library part, size and mass is ONE line however many parts it
-    sits in; bought bodies that name the same library part (or stand in for it) and
-    state the same mass are one line too. Nothing else is merged."""
+    sits in; bought bodies that name the same library part (or stand in for it), are
+    the same volume and state the same mass from the same source are one line too.
+    Nothing else is merged."""
     out: list[Line] = []
     seen: dict[tuple, Line] = {}
     for ln in lines:
@@ -296,7 +301,7 @@ def _merge_bought(lines: list[Line]) -> list[Line]:
             out.append(ln)
             continue
         key = (ln.part_kind, ln.library_id, ln.kind == "standin", ln.material,
-               ln.volume_cm3 if ln.part_kind == "hardware" else None, ln.mass_g)
+               ln.volume_cm3, ln.mass_g, ln.mass_source)
         have = seen.get(key)
         if have is None:
             seen[key] = ln
