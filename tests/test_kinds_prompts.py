@@ -27,15 +27,15 @@ text = athena_mcp.instructions()
 section("the MCP instructions")
 check("they still fit under Claude Code's cap", len(text) <= athena_mcp.MCP_LIMIT,
       (len(text), athena_mcp.MCP_LIMIT))
-check("they say what a body IS, the three kinds a design states, and that a servo is bought",
+check("they say what a body IS and the three kinds a design states, naming no particular object",
       "kind=" in text and "made" in text and "bought" in text and "hardware" in text
-      and "servo" in text, text[-700:])
+      and "servo" not in text, text[-700:])
 check("  ...that a bought part is a library part (or a stand-in that says what it stands for), "
       "and how to carry it",
       "library_part(id)" in text and "library=" in text and "mass_g=" in text
       and "mount(body, on=, by=[screws])" in text, text[-700:])
 check("  ...and what they said before is still there (held, build, project, at once)",
-      all(w in text for w in ("`build`", "`project`", "must come apart", "at once")))
+      all(w in text for w in ("`build`", "`project`", "sealed in", "at once")))
 check("every keyword it names is one the harness has: kind, library, mass_g, length_mm and mount "
       "are arguments or names of the program",
       all(w in one_agent.PROGRAM_HELP for w in ("kind=", "library=", "mass_g", "mount(")))
@@ -45,29 +45,30 @@ help_text = one_agent.PROGRAM_HELP
 check("it says the five kinds and what each means for a body",
       all(w in help_text for w in ("`made`", "`bought`", "`hardware`", "`stock`", "`reference`")),
       help_text[-900:])
-check("  ...that a servo is bought and comes from `library_part`, not a block",
-      "A servo is bought: use `library_part(id)`, not a block" in help_text)
+check("  ...that `library_part` is a real part from the library, with interfaces",
+      "`library_part(id)` is a real part from the library" in help_text
+      and "`.interfaces`" in help_text)
 check("  ...how a stand-in says what it stands for, with the mass and where it came from",
-      'kind="bought", library="towerpro-sg90", mass_g=9' in help_text
+      'kind="bought", library=id, mass_g=' in help_text
       and "mass_source" in help_text and "told how far its size is from the part" in help_text)
 check("  ...that a bought mass with no mass_g is MISSING and never a density guess",
       "MISSING, never a density guess" in help_text)
-check("  ...and `mount`: its own part, `.mounted`, what `held` reads, the joint on the servo's part",
+check("  ...and `mount`: its own part, `.mounted`, what `held` reads, which part a joint names",
       all(w in help_text for w in ("`mount(body, on=, by=[screws])`", "`.mounted`", "`held` reads the screws",
-                                   "on the servo's part")))
-check("the tool a client sees carries it too", "A servo is bought" in offered["program"]["description"]
+                                   "a joint a mounted body drives names that body's part")))
+check("the tool a client sees carries it too", "SAY WHAT EACH BODY IS" in offered["program"]["description"]
       and "mount(body, on=" in offered["program"]["description"])
 check("the typed `mass` query says a bought body weighs what its maker says",
       "A bought body weighs what its maker says" in one_agent.SIMULATE_HELP)
 
 section("part, the library's own text, state, bom and electrical")
 check("`part` says a servo, motor, bearing, board, cell and connector are bought and a screw is "
-      "hardware, to place it with library_part, and that a stand-in says what it stands for",
+      "hardware, what library_part builds, and that a stand-in says what it stands for",
       all(w in offered["part"]["description"] for w in ("BOUGHT", "HARDWARE", "library_part(id)", "stand-in")),
       offered["part"]["description"])
 lib = parts_library.library()
 sg90 = parts_library.render_entry(lib, "towerpro-sg90")
-check("the library's text for an SG90 says it is bought, to use library_part, and the stand-in form",
+check("the library's text for an SG90 says it is bought, what library_part builds, and the stand-in form",
       "kind bought" in sg90 and "BOUGHT: one purchased unit" in sg90
       and 'library_part("towerpro-sg90").at(' in sg90 and 'kind="bought", library="towerpro-sg90"' in sg90
       and "mass_source" in sg90, sg90[:700])

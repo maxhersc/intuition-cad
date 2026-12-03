@@ -155,8 +155,10 @@ spec = one_agent.program_tool()
 check("the program tool names the finishing helpers and P",
       all(w in spec["description"] for w in ("round_edges", "boss", "rib", "counterbore", "P = {")))
 prompt = one_agent.system_text()
-check("the program prompt says to build with `program` and asks for real features",
-      "Build with `program`" in prompt and "mounting and" in prompt
+check("the program prompt says to build with `program` and asks for more than the minimum, "
+      "listing no features",
+      "Build with `program`" in prompt and "not the minimum that passes" in prompt
+      and "bearing seats" not in prompt
       and "Build with the action tools" not in prompt and "`script` runs" not in prompt)
 os.environ[one_agent.AUTHORING_ENV] = "actions"
 names = [t["name"] for t in one_agent.tools()]

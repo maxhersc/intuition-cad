@@ -249,9 +249,9 @@ try:
     check("a block in an open pocket meets its list and still cannot be called done",
           len(refused) == 1 and "FAIL held:block" in refused[0]
           and "slide out +z" in refused[0], str(refused))
-    check("  ...the refusal says how to hold it, naming the library screw",
-          refused and "library screw" in refused[0] and "iso-4762-m3" in refused[0],
-          str(refused))
+    check("  ...the refusal says what counts as holding: a library fastener, `bonded`, `snap`",
+          refused and "library fastener" in refused[0] and "library_part(id" in refused[0]
+          and "`bonded`" in refused[0] and "`snap`" in refused[0], str(refused))
     check("screwed down with a library M3 the same done completes, held passing",
           sess.ended == "completed" and "PASS held" in result.text,
           f"{sess.ended}: {result.text}")

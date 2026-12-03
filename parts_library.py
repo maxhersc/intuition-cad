@@ -684,11 +684,12 @@ def render_entry(lib: Library, eid: str) -> str:
     lines = [f"{e['name']}  [{eid}]  category {e['category']}, kind {kind}",
              f"Revision: {e['revision']}"]
     if kind == "bought":
-        lines.append("BOUGHT: one purchased unit. Place it with `library_part(\"" + eid + "\").at(...)` "
-                     "in a design program, not a block of your own; a stand-in the brief asks for "
+        lines.append("BOUGHT: one purchased unit. In a design program `library_part(\"" + eid + "\").at(...)` "
+                     "builds it where the entry has a solid, with its interfaces; a stand-in for it "
                      "says `add_body(name, shape, kind=\"bought\", library=\"" + eid + "\", mass_g=, "
-                     "mass_source=)`. Its walls and mass are the maker's, not a printed part's; "
-                     "`mount(body, on=, by=[screws])` says what carries it.")
+                     "mass_source=)`. Its walls and mass are the maker's, not a printed part's. "
+                     "`mount(body, on=, by=[screws])` says what carries it and makes it its own "
+                     "part, so a joint it drives names that part.")
     elif kind == "hardware":
         lines.append("HARDWARE: bought by standard and size, in quantity. Place it with "
                      "`library_part(\"" + eid + "\", ...).at(...)`; held by its thread.")

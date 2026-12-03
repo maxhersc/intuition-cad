@@ -185,9 +185,11 @@ check("  ...the block lifts out +Z and only +Z (the walls and floor stop the res
 check("  ...and the plate, resting on the table (z = 0), cannot drop away from it",
       got and piece(got, "Plate")["free"] == [] and got["on_table"] == ["Plate"],
       got and (got["pieces"], got["on_table"]))
-check("  ...the summary names it and says how to hold it",
+check("  ...the summary names it and says what counts as holding, without saying how to",
       got and "Block in part Base can slide out +z" in got["summary"]
-      and "library screw" in got["summary"], got and got["summary"])
+      and "library fastener" in got["summary"] and "`bonded`" in got["summary"]
+      and "To fix" not in got["summary"] and "pocket" not in got["summary"],
+      got and got["summary"])
 check("  ...and says what it cannot test",
       got and any("twist" in a for a in got["assumptions"]))
 
@@ -264,8 +266,10 @@ check("  ...but it is SEALED IN: neither comes out, so it cannot be put together
       got and got["ok"] is False and got["apart"]["ok"] is False
       and got["apart"]["sealed"] == ["Housing", "Servo"]
       and [(x["id"], x["what"]) for x in got["loose"]] == [("apart", "apart")], got or err)
-check("  ...the summary says so and how to give it a way in",
-      got and "SEALED IN" in got["summary"] and "lid or a split housing" in got["summary"],
+check("  ...the summary says so, and how a clip that flexes is stated, without designing a way in",
+      got and "SEALED IN" in got["summary"] and "cannot be taken apart" in got["summary"]
+      and "`snap`" in got["summary"] and "a lid" not in got["summary"]
+      and "split housing" not in got["summary"],
       got and got["summary"])
 got, err = held(snap=[["Servo", "Housing", "the side wall flexes open to let the servo in"]])
 check("stated as a snap it comes apart, and the answer says it was stated",

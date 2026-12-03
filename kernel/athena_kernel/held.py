@@ -98,10 +98,12 @@ ASSUMPTIONS = [
     "leaving together are not tried",
 ]
 
-HOW = ("hold it with a library screw through it into the other side "
-       "(`library_part`, or `place_part`), a shaft or pin through both with a "
-       "head, collar or nut on each end, or a pocket or lip that closes round "
-       "it in that direction")
+#: What the test counts as holding, said after anything that is loose: facts
+#: about what it sees, never how to hold a piece, which is the designer's.
+COUNTS = ("A library fastener (`library_part`, or `place_part`) is counted as "
+          "held by its thread; friction, glue and a press fit are not seen "
+          "unless stated in `bonded`, nor a clip that flexes unless stated in "
+          "`snap`")
 
 
 def _refuse(fn):
@@ -395,9 +397,7 @@ class _Apart:
                     f"apart: none of them slides clear of the others along X, Y or Z, "
                     f"so it cannot be put together either"
                     + (f" (taken out first: {first})" if first else "")
-                    + ". Give each a way in: a lid or a split housing held by "
-                      "library screws, or a slot it slides into along one axis and "
-                      "is screwed or capped in; state a clip that flexes in `snap`")
+                    + ". A clip that flexes is not seen unless stated in `snap`")
         return {"ok": not sealed, "order": order, "sealed": sealed, "text": text}
 
 
@@ -417,10 +417,12 @@ def _mount_row(record, sc, fast, movers, fixed, free):
            "not_holding": [b for b in by if b not in holding]}
     if not by:
         row["says"] = (f"{body} is mounted on {carrier} with nothing named to hold it "
-                       f"(`by` is empty): it is held only as a made body is, by its pocket")
+                       f"(`by` is empty): it is tested only as a made body is, against "
+                       f"what is round it")
     elif not holding:
         row["says"] = (f"{body} is mounted on {carrier} by {', '.join(by)}, but none of them "
-                       f"reaches both: a screw must pass through the one and into the other")
+                       f"reaches both (a screw reaches both when it goes through one and "
+                       f"into or against the other)")
     elif row["not_holding"]:
         row["says"] = (f"{body} is held to {carrier} by {', '.join(holding)}; "
                        f"{', '.join(row['not_holding'])} named in `by` does not reach both sides")
@@ -594,10 +596,9 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
             mounted_bodies.add(record.get("body"))
             if free:
                 loose.append({"id": name, "what": "joint", "mount": True,
-                              "text": f"{mrow['says']}. Hold it with library screws "
-                                      f"through it into {record.get('part_two')} and name "
-                                      f"them in `mount(..., by=[...])`, or close the pocket "
-                                      f"round it"})
+                              "text": f"{mrow['says']}. A library fastener is counted as "
+                                      f"held by its thread; `mount(..., by=[...])` names "
+                                      f"the screws that hold a mounted body"})
         elif free:
             loose.append({"id": name, "what": "joint",
                           "text": f"joint {name} can come apart: "
@@ -614,7 +615,7 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
                    f" can slide out of {'its' if n_all == 1 else 'their'} part or are "
                    f"broken, and {n_joint} of {len(joints)} joint(s) can come apart, moved "
                    f"{move:g} mm. " + "; ".join(x["text"] for x in slid[:8])
-                   + f". To fix: {HOW}")
+                   + f". {COUNTS}")
     else:
         summary = (f"held: {len(pieces)} bod{'y' if len(pieces) == 1 else 'ies'} in "
                    f"multi-body parts and {len(joints)} joint(s), none can slide "
@@ -633,8 +634,8 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
                        if kinds.kind_of(o)[0] == "bought" and o.Label in names
                        and o.Label not in mounted_bodies)
     if unmounted:
-        summary += (f". Bought and with no `mount`, so held only as a made body is, by "
-                    f"its pocket: {', '.join(unmounted)} (`mount(body, on=, by=[screws])` "
+        summary += (f". Bought and with no `mount`, so tested only as a made body is: "
+                    f"{', '.join(unmounted)} (`mount(body, on=, by=[screws])` "
                     f"says what carries it and what holds it)")
     if unfiled and joints:
         summary += (f". In no part, so not tested: {', '.join(unfiled)} (file a "

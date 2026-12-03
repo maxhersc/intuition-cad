@@ -129,8 +129,9 @@ got, err = held()
 check("a mount that names nothing is a finding: the block lifts out +z",
       got and got["ok"] is False and [x["id"] for x in got["loose"]] == ["mount_Block"], got or err)
 text = got["loose"][0]["text"] if got else ""
-check("  ...which says nothing was named to hold it, and what to do",
-      "nothing named to hold it" in text and "library screws" in text and "by=[" in text, text)
+check("  ...which says nothing was named to hold it, what counts, and how screws are named",
+      "nothing named to hold it" in text and "library fastener" in text and "by=[" in text
+      and "pocket" not in text, text)
 check("  ...and that it can come away +z",
       "+z" in text, text)
 

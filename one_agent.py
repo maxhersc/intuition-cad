@@ -130,23 +130,17 @@ HOW YOU WORK
 - A screw, nut, washer or hole size is read with `part`, which gives sourced
   numbers; never write such a dimension from memory. If `part` finds nothing,
   ask the person for the figure or say that yours is an assumption.
-- It must HOLD TOGETHER as a real one would. `check` and `done` slide every
-  body inside its part, and every joint's moving side, 1.5 mm along each axis,
-  and `done` is refused while one can come out (`held`). A bought part (a
-  servo, a motor, a board) sits in a seat that closes round it or is screwed
-  down through its own mounting holes; a joint has a shaft, pin or horn through
-  both sides, kept on by a head, collar, nut or screw. Build the bought part
-  from the library (`part` finds it; the SG90 has its tabs, holes and output
-  shaft) rather than a plain block unless the person asked for a block, and
-  add each screw and nut from the library as a body of the part it holds:
-  only a library fastener counts as held by its thread. Glue or a press fit the
-  kernel cannot see is stated in an item of kind `held` with `bonded`.
-  It must also COME APART, or it cannot be put together: with the screws out,
-  `held` takes the pieces out one at a time, each slid clear along an axis, and
-  a piece none of whose ways out is open is SEALED IN and refuses `done`. A
-  servo goes in a housing with a lid or a split half screwed shut, or in a slot
-  it slides into and is capped, never in a cavity closed round it; a clip that
-  flexes is stated in `snap`.
+- `check` and `done` also measure whether the design HOLDS TOGETHER (`held`):
+  every body is slid 1.5 mm along each axis inside its part, and every joint's
+  moving side against the rest; then, with the fasteners out, bodies are taken
+  out one at a time, each slid clear along an axis, and those with no way out
+  are SEALED IN, so it could not be put together. `done` is refused while it
+  fails. A library screw or nut (built with `library_part(id, length_mm=)` and
+  given straight to `add_body`, or placed with `place_part`) is counted as held
+  by its thread; one you draw yourself is a body like any other. Glue, a press
+  fit or a clip that flexes cannot be seen: state it in an item of kind `held`
+  with `bonded` or `snap`. How you hold the parts is yours. `part` finds real
+  parts in the library, with their interfaces.
 - Before you build, call `accept` with the ACCEPTANCE LIST: the items that
   turn the request into numbers the harness can measure (a size, a volume, a body
   count, a gap, a wall). Use the person's numbers; where they gave none, choose
@@ -216,9 +210,9 @@ INTENT_TOOL = {
     "name": "intent",
     "description": (
         "Before building, list what a REAL version of this object has, the way a "
-        "mechanical designer would see it: its mounting and fastening (bosses, "
-        "screw seats, horns, bearing seats), how parts join and move, proportions, "
-        "printable details, finish. 3 to 12 features, each with why. These are "
+        "mechanical designer would see it: its mounting and fastening, how parts "
+        "join and move, proportions, printable details, finish. 3 to 12 features, "
+        "each with why. These are "
         "what your `critique` is checked against. Call again to revise the list."),
     "input_schema": {"type": "object", "properties": {
         "features": {"type": "array", "items": {"type": "object", "properties": {
@@ -268,10 +262,7 @@ _BUILD_PROGRAM = """- Build with `program`: ONE FreeCAD `Part` program that make
   the design as it was, and the error says why. Put the numbers a person might
   change in one top-level dict, `P = {"wall": 2.0, ...}`, and use `P[...]`
   everywhere: those are the design's parameters. Give `why` in one line.
-- Build what a real one has, not the minimum that passes: the mounting and
-  fastening features (bosses, screw seats, horns, bearing seats), sensible
-  proportions, ribs where a web is thin, rounded outside edges. The finishing
-  helpers make each one call.
+- Build what a real one has, not the minimum that passes.
 """
 
 _NO_ACTION = """- When NO action fits (a feature the catalog does not have), `script` runs
@@ -576,20 +567,18 @@ PROGRAM_HELP = (
     "SAY WHAT EACH BODY IS: `add_body(name, shape, kind=)`: `made` (the default: you "
     "design it and it is manufactured), `bought` (a servo, motor, board, bearing: one "
     "purchased unit; its walls are the maker's, its mass the maker's number), `hardware` "
-    "(a standard screw, nut, washer), `stock` or `reference`. A servo is bought: use "
-    "`library_part(id)`, not a block. A stand-in the brief asks for says what it stands "
-    "for, `add_body(name, shape, kind=\"bought\", library=\"towerpro-sg90\", mass_g=9, "
-    "mass_source=\"datasheet: ...\")`, and is told how far its size is from the part; a "
-    "bought mass with no `mass_g` is MISSING, never a density guess. `mount(body, on=, "
-    "by=[screws])` says what carries a bought body and what holds it: it is its own part "
-    "(an assembly's `use` gives it back in `.mounted`), moves with its carrier, and "
-    "`held` reads the screws; declare the joint a servo drives on the servo's part. "
-    "`library_part(\"towerpro-sg90\")` is a REAL part from the library (find its "
-    "id with `part`): `.shape` in its own frame, `.interfaces` (shaft, seat...: "
+    "(a standard screw, nut, washer), `stock` or `reference`. A stand-in for a library "
+    "part says what it stands for, `add_body(name, shape, kind=\"bought\", library=id, "
+    "mass_g=, mass_source=\"datasheet: ...\")`, and is told how far its size is from "
+    "the part; a bought mass with no `mass_g` is MISSING, never a density guess. "
+    "`mount(body, on=, by=[screws])` says what carries a bought body and what holds it: "
+    "it is its own part (an assembly's `use` gives it back in `.mounted`), moves with "
+    "its carrier, and `held` reads the screws, so a joint a mounted body drives names "
+    "that body's part. `library_part(id)` is a real part from the library (find its "
+    "id with `part`): `.shape` in its own frame, `.interfaces` (such as shaft or seat: "
     "origin, axis), `.at(origin, x='+X', z='+Z')` the solid placed there, "
-    "`.point(name, ...)` / `.axis(name, ...)` an interface after the same move. "
-    "Design around it: pockets, bores and mounts sized from it. Screws and nuts "
-    "too: `library_part(\"iso-4762-m2\", length_mm=8).at(...)` given straight to "
+    "`.point(name, ...)` / `.axis(name, ...)` an interface after the same move. Screws "
+    "and nuts too: `library_part(\"iso-4762-m2\", length_mm=8).at(...)` given straight to "
     "`add_body` is a library fastener, which `held` takes as held by its thread "
     "(a copy, fuse or cut of it is not). The kernel's ready-made operations "
     "(involute gears that mesh, gear trains, hinges, threads, shells, patterns, "

@@ -58,16 +58,14 @@ CHECK_ID = "check"
 #: that lift out and links that only touch (REPORT, 2026-11-28).
 HELD_ID = "held"
 
-#: How to hold a piece, said once when `done` is refused for one.
-HELD_HOW = ("hold each with a library screw through it into the other side "
-            "(`library_part(\"iso-4762-m3\", length_mm=...)`, or `place_part`), "
-            "a shaft or pin through both with a head, collar or nut on each "
-            "end, or a pocket or lip that closes round it. A piece SEALED IN "
-            "needs a way in: a lid or a split housing screwed shut, or a slot "
-            "it slides into along one axis. What the kernel cannot see (glue, "
-            "a press fit) goes in an item of kind `held` with `bonded` [[body, "
-            "body, why]], a clip that flexes with `snap` [[body, body, why]], "
-            "both reported as stated")
+#: What `held` counts as holding and how to state what it cannot see, said once
+#: when `done` is refused for a piece. How to hold it is the designer's.
+HELD_COUNTS = ("a library fastener (`library_part(id, length_mm=...)` given to "
+               "`add_body`, or `place_part`) is counted as held by its thread. "
+               "What the kernel cannot see (glue, a press fit) goes in an item "
+               "of kind `held` with `bonded` [[body, body, why]], a clip that "
+               "flexes with `snap` [[body, body, why]], both reported as "
+               "stated. How the pieces are held is yours")
 
 #: A reason shorter than this is not a reason.
 MIN_WHY_CHARS = 12
@@ -1122,7 +1120,7 @@ def refusal(results: list[Result], give_up: list[dict]) -> str:
                    "met, name it in `give_up` with the reason; the run then "
                    "ends as not done and says so.")
         if any(r.kind == "held" for r in failing):
-            head += "\nA piece that can slide out or apart: " + HELD_HOW + "."
+            head += "\nWhat `held` counts: " + HELD_COUNTS + "."
     if lines:
         head += ("\n" if failing else "") + "; ".join(lines) + "."
     return head

@@ -503,10 +503,9 @@ MCP_DESCRIPTIONS = {
              "whether two kinds of source agree. Several matches come back as a "
              "list to choose from. Each entry says its KIND: a servo, motor, bearing, "
              "board, cell or connector is BOUGHT, a screw, nut or washer is HARDWARE. "
-             "Place a bought part with `library_part(id).at(...)` in a design program, "
-             "not a block of your own; a stand-in says `kind=\"bought\", library=id`. "
-             "Use these numbers for any bought part in any design of the project. "
-             "Reads only."),
+             "In a design program `library_part(id).at(...)` builds an entry that has "
+             "a solid, with its interfaces; a stand-in for it says "
+             "`kind=\"bought\", library=id`. Reads only."),
     "recipe": ("The design's program as the harness holds it: for a design that is a file, the "
                "file's current text and its parameters (the same as reading the file with "
                "your own tools); for a scratch design the program that built it. Kept for "
@@ -624,20 +623,21 @@ You work in an engineering project through a CAD kernel. Millimetres, Z up.
 _BUILD_PROGRAM = """\
 - A design file is one FreeCAD Part program making the WHOLE design (bodies,
   parts, joints); a program that raises changes nothing. Numbers a person might
-  change go in `P = {...}`. Build what a real one has (mounting features, ribs,
-  rounded edges). Gears, hinges, threads: `catalog`, as `ops.<id>(...)`.
-- `add_body(.., kind=)`: made (default), bought or hardware. A servo is bought:
-  `library_part(id)` or a stand-in (`library=`, `mass_g=`);
-  `mount(body, on=, by=[screws])` carries it.
+  change go in `P = {...}`. Build what a real one has, not the minimum that
+  passes. Gears, hinges, threads: `catalog`, as `ops.<id>(...)`.
+- `add_body(.., kind=)`: made (default), bought or hardware. `library_part(id)`
+  is a real library part with interfaces; a stand-in says `library=`, `mass_g=`.
+  `mount(body, on=, by=[screws])` makes a bought body its own part, so a joint
+  it drives names that part.
 """
 
 
 _HELD = """\
-- It must hold together: `check` and `done` slide each body 1.5 mm along every
-  axis and report one that comes out. Close a pocket round a bought part or screw
-  it down; give a joint a shaft, pin or horn with a head, collar or nut. Library
-  screws and nuts (`library_part(id, length_mm=..)`) hold by their thread. It must come apart with the screws out, a piece at a time: a servo
-  sealed in a closed cavity fails; give it a screwed lid.
+- `check` reports which bodies slide out (each slid 1.5 mm along every axis in
+  its part, each joint's moving side too) and, screws out, which are sealed in.
+  How you hold them is yours. Library screws and nuts (`library_part(id,
+  length_mm=..)`) hold by thread; glue, press fits and snaps it cannot see are
+  stated in an `accept` item of kind held (bonded, snap).
 """
 
 

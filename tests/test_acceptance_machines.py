@@ -375,9 +375,9 @@ check("  ...each loose piece is its own FAIL with the kernel's sentence",
       and r[0].measured == "Servo_base in part Base can slide out +z"
       and r[1].says == "joint elbow holds together", [x.as_dict() for x in r])
 why = A.refusal(r, [])
-check("  ...done is refused naming both, and says how to hold a piece",
+check("  ...done is refused naming both, and says what counts as holding, not how to hold",
       "FAIL held:servo_base" in why and "FAIL held:elbow" in why
-      and "library screw" in why and "bonded" in why, why)
+      and "library fastener" in why and "bonded" in why and "pocket" not in why, why)
 gave = [{"id": "held:elbow", "why": "the elbow is a press fit the kernel cannot see"}]
 check("giving up one piece by its id leaves the other refusing",
       "held:servo_base" in A.refusal(r, gave) and "held:elbow" not in A.refusal(r, gave))
@@ -426,8 +426,8 @@ check("a design sealed in fails as its own piece, held:apart, with the kernel's 
       and "put together" in r[0].says and "Housing, Servo" in r[0].measured,
       [x.as_dict() for x in r])
 why = A.refusal(r, [])
-check("  ...done is refused, and says how to give it a way in and how to state a snap",
-      "FAIL held:apart" in why and "lid or a split housing" in why and "`snap`" in why, why)
+check("  ...done is refused, says how to state a snap, and designs no way in",
+      "FAIL held:apart" in why and "split housing" not in why and "`snap`" in why, why)
 cut = A.evaluate([], {"bodies": []}, measure=held_measure(
     {"ok": True, "summary": "held", "apart": {"ok": None, "text": "did not finish in 120 s"}}),
     held=True)
