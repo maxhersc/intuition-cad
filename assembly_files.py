@@ -44,6 +44,11 @@ MANIFEST = "manifest.json"
 #: A kept build of a design nobody has touched for this long is removed when a
 #: newer one is written (a teammate may still be reading a recent one).
 KEEP_SECONDS = 900
+#: What a kept build holds. The hash that names it is of the design's TEXT, so
+#: raise this whenever the kernel writes out something it did not before: an
+#: older kept build is then built again instead of being read without it.
+#: 2: bodies carry their kind stamp, and the manifest the design's mounts.
+FORMAT = 2
 
 
 class AssemblyError(ValueError):
@@ -200,14 +205,15 @@ def cache_dir(project: Path, ref: DesignRef, tree: str) -> Path:
 
 def read_manifest(project: Path, ref: DesignRef, tree: str) -> dict | None:
     """The kept build of *ref* at content hash *tree*: `{design, tree_sha,
-    bodies: [{name, brep (absolute), stamps}]}`, or None when none is kept or a
-    file of it is missing."""
+    bodies: [{name, brep (absolute), stamps}]}`, or None when none is kept, a
+    file of it is missing, or it was written in another `FORMAT`."""
     folder = cache_dir(project, ref, tree)
     try:
         data = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("tree_sha") != tree:
+    if (not isinstance(data, dict) or data.get("tree_sha") != tree
+            or data.get("format") != FORMAT):
         return None
     bodies = []
     for entry in data.get("bodies") or []:
@@ -245,8 +251,8 @@ def keep(project: Path, ref: DesignRef, tree: str, scratch: Path,
     for entry in written:
         entries.append({"name": entry["name"], "file": Path(entry["brep"]).name,
                         "stamps": entry.get("stamps") or {}})
-    data = {"design": ref.rel, "tree_sha": tree, "built_at": project_files.now_text(),
-            "bodies": entries}
+    data = {"format": FORMAT, "design": ref.rel, "tree_sha": tree,
+            "built_at": project_files.now_text(), "bodies": entries}
     if mounts:
         # what the design says carries what (`mount(servo, on=link, by=[...])`): the
         # assembly that places it makes each bought body a part of its own

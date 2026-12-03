@@ -227,6 +227,24 @@ check("a design whose name merely starts with this one's is never tidied",
       (lambda: (write("parts/a-b.py", PART_B), af.keep(PROJECT, pf.resolve(PROJECT, "a-b"), tree,
                 *kernel_wrote(1)), af.cache_dir(PROJECT, pf.resolve(PROJECT, "a-b"), tree).exists())[2])())
 
+section("a build kept by an older version of the code is built again")
+# the hash is of the design's text, so only the manifest can say that what was
+# written out lacks what bodies carry now (their kind stamp, their mounts)
+older = "d" * 64
+af.keep(PROJECT, a, older, *kernel_wrote(1))
+kept_file = af.cache_dir(PROJECT, a, older) / af.MANIFEST
+data = json.loads(kept_file.read_text())
+check("a kept build says which format it was written in", data.get("format") == getattr(af, "FORMAT", "?"), data)
+data.pop("format", None)
+kept_file.write_text(json.dumps(data))
+check("one written before formats (no kinds stamped) is not found",
+      af.read_manifest(PROJECT, a, older) is None, af.read_manifest(PROJECT, a, older))
+kept_file.write_text(json.dumps({**data, "format": 1}))
+check("  ...nor is one of an earlier format", af.read_manifest(PROJECT, a, older) is None)
+again = af.keep(PROJECT, a, older, *kernel_wrote(2))
+check("  ...and building it again replaces it",
+      len(again["bodies"]) == 2 and af.read_manifest(PROJECT, a, older) is not None, again)
+
 section("program_recipe resolves the designs a program places")
 seen = []
 
@@ -299,4 +317,4 @@ check("needed_design reads the kernel's error and ignores others",
 check("the manifest is JSON-clean so it can be written into a script",
       json.loads(json.dumps(resolver("p"))) == resolver("p"))
 
-raise SystemExit(report(min_checks=60))
+raise SystemExit(report(min_checks=65))
