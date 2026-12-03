@@ -23,7 +23,7 @@ import re
 
 import Part
 
-from . import helpers, model, pick, surface
+from . import helpers, kinds, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
 from .core import (helix, primitive, scale_body,  # noqa: F401
@@ -2021,8 +2021,9 @@ def _one_pattern(a, b):
 def _copies(body_name, shapes):
     """Add each shape as a new body named after the original."""
     names = [f"{body_name}_{n}" for n in range(2, len(shapes) + 2)]
+    original = model.get_body(body_name)
     for name, shape in zip(names, shapes):      # a taken name is refused here
-        model.add_body(name, shape)
+        kinds.carry(original, model.add_body(name, shape))
     _PATTERN_COPIES[(model.doc().Name, body_name)] = list(names)
     return names
 

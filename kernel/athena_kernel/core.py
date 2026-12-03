@@ -28,7 +28,7 @@ import math
 import FreeCAD as App
 import Part
 
-from . import helpers, model, pick, surface
+from . import helpers, kinds, model, pick, surface
 from .helpers import V, need_solid
 from .model import KernelError
 
@@ -765,7 +765,7 @@ def mirror(body_name, plane="yz", offset_mm=0.0, on_face=None,
                 f"the mirrored copy would overlap {body_name!r} by "
                 f"{overlap:.1f} mm3: the plane passes through it. Mirror in "
                 f"a plane beside the body, or use join")
-        model.add_body(result_name, image)
+        kinds.carry(obj, model.add_body(result_name, image))
         model.log("MirrorFeature", base="Mirror", body=result_name,
                   source=body_name, operation=operation)
         return
@@ -838,7 +838,7 @@ def transform(body_name, dx_mm=0.0, dy_mm=0.0, dz_mm=0.0, rotate_deg=0.0,
                 f"the copy would sit on {body_name!r}: it overlaps it by "
                 f"{shape.common(out).Volume:.1f} mm3. Move it further, or "
                 f"move the body itself (leave out copy_as)")
-        model.add_body(copy_as, out)
+        kinds.carry(obj, model.add_body(copy_as, out))
         model.log("MoveFeature", base="Move", body=copy_as, source=body_name,
                   via="transform")
         return
@@ -909,7 +909,7 @@ def split(body_name, plane="xy", offset_mm=0.0, on_face=None,
         if model.find_body(other_name) is not None:
             raise KernelError(f"a body named {other_name!r} already exists")
         model.set_shape(obj, below)
-        model.add_body(other_name, above)
+        kinds.carry(obj, model.add_body(other_name, above), mass=False)
         model.log("SplitFeature", base="Split", body=body_name,
                   other=other_name)
         return
@@ -1400,7 +1400,7 @@ def scale_body(body_name, factor=None, factor_x=None, factor_y=None,
     if copy_as:
         if model.find_body(copy_as) is not None:
             raise KernelError(f"a body named {copy_as!r} already exists")
-        model.add_body(copy_as, out)
+        kinds.carry(obj, model.add_body(copy_as, out), mass=False)
         model.log("ScaleFeature", base="Scale", body=copy_as, source=body_name)
         return out
     model.set_shape(obj, out)

@@ -185,6 +185,21 @@ def record_of(obj):
     return record if isinstance(record, dict) else {}
 
 
+def carry(original, copy, mass=True):
+    """A copy of a body is what the original is: its kind stamp and material go
+    with it. *mass* False where the copy is not the whole thing again (a scaled
+    copy, a piece of a split): a mass stated for the original is not its mass."""
+    from . import model
+    record = model.stamp_of(original, STAMP)
+    if isinstance(record, dict):
+        if not mass:
+            record = {**record, "mass_g": None, "mass_tag": None, "mass_source": None}
+        model.stamp(copy, STAMP, record)
+    material = model.stamp_of(original, "material")
+    if material is not None:
+        model.stamp(copy, "material", material)
+
+
 def set_kind(obj, kind, stands_for=None, revision=None, ref=None, unresolved=None,
              mass_g=None, mass_source=None):
     """Stamp *obj* with its kind. `stands_for` is the library id the body is or
