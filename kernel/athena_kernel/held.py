@@ -509,9 +509,15 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
     unfiled = sorted(n for n in names
                      if n not in sc.fasteners and sc.scene.part.get(n) is None)
     others = [n for n in names if n not in sc.fasteners and n not in unfiled]
+    # A mount no part carries yet has no joint, so nothing here tests it.
+    pending = [x for x in sc.scene.meta.get("mounts") or [] if x.get("body") in names]
+    paper = ("" if not pending else
+             ". Mounted, but with no joint here (the mount is kept for `use(...)`), so "
+             "the mount is not tested: "
+             + ", ".join(f"{x['body']} on {x['on']}" for x in pending))
     base = {"move_mm": move, "assumptions": ASSUMPTIONS, "bonded": bonds,
             "snap": snaps, "fasteners": sorted(sc.fasteners), "not_in_a_part": unfiled,
-            "on_table": sc.on_table()}
+            "on_table": sc.on_table(), "pending_mounts": pending}
     # Taken apart: every valid body but the fasteners, in a part or not.
     loose_bodies = [n for n in names if n not in sc.fasteners]
     bond_sets = _Sets(loose_bodies)
@@ -529,7 +535,8 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
                            "to be held together"
                            + (f" ({', '.join(unfiled)} in no part, each an object "
                               f"of its own)" if len(unfiled) > 1 else "")
-                           + (f". {apart['text']}" if apart["ok"] is None else "")}
+                           + (f". {apart['text']}" if apart["ok"] is None else "")
+                           + paper}
     sets = _Sets(others)
     for b in bonds:
         if b["a"] in sets.up and b["b"] in sets.up:
@@ -631,11 +638,13 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
     # pocket), and the answer says it has no mount. Informs; never a failure.
     unmounted = sorted(o.Label for o in sc.scene.bodies
                        if kinds.kind_of(o)[0] == "bought" and o.Label in names
-                       and o.Label not in mounted_bodies)
+                       and o.Label not in mounted_bodies
+                       and o.Label not in {x["body"] for x in pending})
     if unmounted:
         summary += (f". Bought and with no `mount`, so held only as a made body is, by "
                     f"its pocket: {', '.join(unmounted)} (`mount(body, on=, by=[screws])` "
                     f"says what carries it and what holds it)")
+    summary += paper
     if unfiled and joints:
         summary += (f". In no part, so not tested: {', '.join(unfiled)} (file a "
                     f"body with `make_part` to say what it is fixed to)")

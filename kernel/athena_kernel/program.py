@@ -436,6 +436,12 @@ def run(code, parts=None, uses=None):
     if not model.bodies():
         raise ProgramError("the program put no body in the design: call "
                            "add_body(name, shape) for each body")
+    # A `mount` declared before its carrier was filed is made now; one that
+    # still cannot be is kept for `use(...)` and said.
+    for mt, why in plus.resolve_mounts():
+        print(f"mount: {mt['body']!r} on {mt['on']!r} is not made here ({why}): it is kept "
+              f"with the design for an assembly's `use(...)`; there is no joint and "
+              f"`held` does not test it")
     if placed:
         m = model.meta()
         m["uses"] = placed

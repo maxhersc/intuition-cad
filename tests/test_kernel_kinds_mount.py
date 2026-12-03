@@ -202,6 +202,69 @@ r = build('add_body("A", Part.makeBox(1, 1, 1))\nadd_body("B", Part.makeBox(1, 1
 check("  ...and so is a screw that is no body", r["status"] != "success"
       and "'Ghost'" in (r.get("error") or ""), (r.get("error") or "")[-300:])
 
+section("a mount declared before its carrier is filed is made in the same design")
+r = build(PLATE + POCKET + 'mount("Block", on="Plate")\n' + BASE)
+st = r.get("state") or {}
+check("the carrier filed after the mount: the block is its own part, joined to the carrier's",
+      (part(st, "Block") or {}).get("bodies") == ["Block"]
+      and (joint(st, "mount_Block") or {}).get("occurrence_two") == "Base",
+      (r.get("error") or "")[-300:] or st.get("joints"))
+got, err = held()
+check("  ...so held tests it, and the block floating in its pocket is not passed",
+      got and got["ok"] is False and [x["id"] for x in got["loose"]] == ["mount_Block"],
+      got and got["summary"] or err)
+r = build(PLATE + POCKET + 'mount("Block", on="Plate")\n'
+          + BASE.replace('["Plate"]', '["Plate", "Block"]'))
+st = r.get("state") or {}
+check("both filed together after the mount: the block is taken out into its own part",
+      (part(st, "Base") or {}).get("bodies") == ["Plate"]
+      and (part(st, "Block") or {}).get("bodies") == ["Block"]
+      and (joint(st, "mount_Block") or {}).get("occurrence_two") == "Base",
+      (r.get("error") or "")[-300:] or st.get("components"))
+r = build(PLATE + POCKET + 'add_body("Arm", Part.makeBox(30, 4, 2, V(24, 18, 10)))\n'
+          + 'mount("Block", on="Plate")\n' + BASE + 'make_part("Arm", ["Arm"])\n'
+          + 'joint("horn", moving="Arm", fixed="Block", kind="revolute", origin=(24, 20, 10), '
+            'axis="z")\n')
+st = r.get("state") or {}
+check("the joint the mounted body drives can be declared on it, later in the same program",
+      r["status"] == "success" and (joint(st, "horn") or {}).get("occurrence_two") == "Block"
+      and (joint(st, "mount_Block") or {}).get("occurrence_two") == "Base",
+      (r.get("error") or "")[-300:])
+THREE = ('add_body("C", Part.makeBox(10, 10, 10))\n'
+         'add_body("B", Part.makeBox(10, 10, 10, V(10, 0, 0)))\n'
+         'add_body("A", Part.makeBox(10, 10, 10, V(20, 0, 0)))\n')
+r = build(THREE + 'mount("A", on="B")\nmount("B", on="C")\n'
+          'make_part("Base", ["C", "B", "A"], grounded=True)\n')
+st = r.get("state") or {}
+check("a chain of mounts is made carrier first: A on B's own part, B on the base",
+      (joint(st, "mount_A") or {}).get("occurrence_two") == "B"
+      and (joint(st, "mount_B") or {}).get("occurrence_two") == "Base",
+      (r.get("error") or "")[-300:] or st.get("joints"))
+r = build(THREE + 'mount("A", on="B")\nmount("B", on="A")\n'
+          'make_part("Base", ["C", "B", "A"], grounded=True)\n')
+check("a loop of mounts is left alone, the program still builds, and it is said",
+      r["status"] == "success" and not (r.get("state") or {}).get("joints")
+      and "round in a loop" in (r.get("stdout") or ""),
+      (r.get("error") or r.get("stdout") or "")[-300:])
+r = build(PLATE + POCKET + 'make_part("Servo", ["Block"], grounded=True)\n'
+          + 'mount("Block", on="Plate")\n')
+check("a mount no part can carry yet is kept, and the build says so",
+      r["status"] == "success" and "'Block' on 'Plate' is not made here" in (r.get("stdout") or ""),
+      (r.get("stdout") or r.get("error") or "")[-300:])
+got, err = held()
+check("  ...and so does held, which does not claim the block has no mount",
+      got and "the mount is not tested: Block on Plate" in got["summary"]
+      and got.get("unmounted_bought", []) == []
+      and "Bought and with no `mount`" not in got["summary"], got and got["summary"] or err)
+r = build(PLATE + POCKET + 'add_body("Lid", Part.makeBox(5, 5, 5, V(100, 0, 0)))\n'
+          + 'mount("Block", on="Lid")\n' + BASE + 'mount("Block", on="Base")\n'
+          + 'make_part("Cover", ["Lid"])\n')
+st = r.get("state") or {}
+check("a mount made later replaces the pending one: the old one is not made over it",
+      r["status"] == "success" and [j["name"] for j in st.get("joints") or []] == ["mount_Block"]
+      and (joint(st, "mount_Block") or {}).get("occurrence_two") == "Base",
+      (r.get("error") or "")[-300:] or st.get("joints"))
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Through the real server: a design mounts a body, an assembly places the design.
 # ═════════════════════════════════════════════════════════════════════════════
@@ -331,4 +394,4 @@ try:
 finally:
     c.close()
 
-raise SystemExit(report(min_checks=34))
+raise SystemExit(report(min_checks=43))
