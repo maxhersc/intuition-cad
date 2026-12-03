@@ -408,6 +408,29 @@ try:
     bad, text = c.call("simulate", design="arm", query="sweep", args={"joints": ["elbow"]})
     check("the elbow sweeps (the forearm turns about the servo's shaft, with the arm still)",
           not bad, text[:300])
+    section("a mount that is already a joint is carried through use(), at any depth")
+    write("parts/filed.py", '''add_body("Link", Part.makeBox(70, 20, 10))
+add_body("Servo", Part.makeBox(23, 12.2, 6, V(10, 3.9, 10)), kind="bought")
+make_part("Base", ["Link"], grounded=True)
+mount("Servo", on="Base", why="a press fit")
+''')
+    write("assemblies/one.py", 'f = use("parts/filed.py", name="F", grounded=True)\n'
+          'assert f.mounted == {"Servo": "F.Servo"}, f.mounted\n')
+    bad, text = c.call("build", design="assemblies/one.py")
+    check("a design that filed its own parts (the mount is a joint there) mounts its servo "
+          "when it is placed", not bad and "Built assemblies/one.py" in text
+          and "(part F.Servo)" in text, text[:600])
+    write("assemblies/mid.py", 'u = use("parts/upper.py", name="U", grounded=True)\n')
+    write("assemblies/top.py", 'm = use("assemblies/mid.py", name="Mid", grounded=True)\n'
+          'assert m.mounted == {"U.Servo": "Mid.U.Servo"}, m.mounted\n')
+    bad, text = c.call("build", design="assemblies/top.py")
+    check("  ...and so does an assembly that places an assembly that placed the design",
+          not bad and "Built assemblies/top.py" in text and "(part Mid.U.Servo)" in text,
+          text[:600])
+    bad, text = c.call("state", design="top")
+    check("  ...joined to the part that carries it there",
+          not bad and "mount_Mid.U.Servo: Mid.U.Servo <-rigid-> Mid" in text, text[-600:])
+
     section("the bill of materials by kind, through the server")
     (PROJECT / "electrical.json").write_text(json.dumps({"components": {
         "servo": {"kind": "servo", "part": "towerpro-sg90", "count": 2, "body": "Upper.Servo",
@@ -433,4 +456,4 @@ try:
 finally:
     c.close()
 
-raise SystemExit(report(min_checks=49))
+raise SystemExit(report(min_checks=52))

@@ -304,6 +304,28 @@ def _mounted_parts(mounts, by_body):
     return ok
 
 
+def exported_mounts():
+    """The design's mounts for an assembly that places it: those still kept, and
+    those already made as joints (a design that files its own parts, or one that
+    placed another), with `on` named by a body of the part that carries it."""
+    m = model.meta()
+    out = list(m.get("mounts") or [])
+    made = [j for j in m["joints"] if j.get("mount") and not j.get("is_suppressed")]
+    mounted = {x.get("body") for x in out} | {j.get("body") for j in made}
+    for j in made:
+        carrier = plus.assembly.find_part(j.get("carrier") or j["part_two"])
+        if carrier is None:
+            continue
+        inside = [o.Label for o in plus.assembly.members(carrier)
+                  if not parts.is_reference(o) and o.Label != j.get("body")]
+        # a body that stays with the part, else (a chain) the mounted body it is
+        on = next((n for n in inside if n not in mounted), inside[0] if inside else None)
+        if on is not None:
+            out.append({"body": j.get("body"), "on": on, "by": j.get("by") or [],
+                        "why": j.get("why") or ""})
+    return out
+
+
 def _using(manifests, record):
     """`use(path, at=, rotate=, axis=, angle=, name=, grounded=)`: another
     design of the project, placed here as ONE PART.
