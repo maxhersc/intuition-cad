@@ -147,6 +147,28 @@ text = got["loose"][0]["text"] if got and got["loose"] else ""
 check("a screw drawn by hand holds nothing here, as it never did: no thread is modelled",
       got and got["ok"] is False and "none of them reaches both" in text, text or err)
 
+section("a screw that reaches only what hangs from the mounted body is not holding it")
+# a block lying on a flat plate; an arm jointed to the block reaches past it and
+# is screwed into the plate, 5 mm clear of the block
+HANGING = '''
+add_body("Plate", Part.makeBox(60, 40, 10).cut(Part.makeCylinder(1.25, 10, V(50, 20, 0))))
+add_body("Block", Part.makeBox(20, 12, 6, V(20, 14, 10)), kind="bought", library="towerpro-sg90")
+arm = Part.makeBox(35, 12, 2, V(20, 14, 16)).fuse(Part.makeBox(10, 12, 6, V(45, 14, 10)))
+add_body("Arm", arm.cut(Part.makeCylinder(1.7, 8, V(50, 20, 10))))
+add_body("Screw", library_part("iso-4762-m3", length_mm=10).at((50, 20, 18)))
+make_part("Base", ["Plate"], grounded=True)
+make_part("Link", ["Arm"])
+mount("Block", on="Base", by=["Screw"])
+joint("elbow", moving="Link", fixed="Block", kind="revolute", origin=(30, 20, 16), axis="z")
+'''
+r = build(HANGING)
+got, err = held()
+row = next((x.get("mount") for x in (got or {}).get("joints", [])
+            if x["joint"] == "mount_Block"), None) or {}
+check("the screw through the arm is not said to hold the block it never touches",
+      r["status"] == "success" and row.get("holding") == [] and row.get("not_holding") == ["Screw"]
+      and "none of them reaches both" in row.get("says", ""), row or err)
+
 section("a bought body nobody mounted is named, and held as before")
 build(PLATE + POCKET + BASE.replace('["Plate"]', '["Plate", "Block"]'))
 got, err = held()
@@ -456,4 +478,4 @@ mount("Servo", on="Base", why="a press fit")
 finally:
     c.close()
 
-raise SystemExit(report(min_checks=52))
+raise SystemExit(report(min_checks=53))

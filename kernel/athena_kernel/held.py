@@ -408,8 +408,11 @@ def _mount_row(record, sc, fast, movers, fixed, free):
     or through the one and bearing on the other), and the sentence for it."""
     body, by = record.get("body"), list(record.get("by") or [])
     carrier = record.get("carrier") or record.get("part_two")
+    # "both" is the mounted body and what carries it: a screw that reaches only
+    # what hangs from the body (an arm on its shaft) does not hold the body
+    own = {b for b in movers if sc.scene.part.get(b) == sc.scene.part.get(body)}
     reaching = sorted({f for c in fast.clusters
-                       if (c["in"] | c["near"]) & movers and (c["in"] | c["near"]) & fixed
+                       if (c["in"] | c["near"]) & own and (c["in"] | c["near"]) & fixed
                        for f in c["fasteners"]})
     known = [b for b in by if b in sc.shapes]
     holding = [b for b in known if b in reaching]
