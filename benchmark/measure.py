@@ -2463,11 +2463,73 @@ def sweep_angles(limit_deg, step_deg):
     return [limit_deg * k / n for k in range(1, n + 1)]
 
 
+def merge_rigid(doc):
+    """*doc* (a run's `joints.json`) with every `rigid` joint taken out and the
+    two parts it joins made one. A rigid joint moves nothing: a bought servo
+    mounted on a link (a part of its own, joined to the link rigidly) is that
+    link for every question a sheet asks about a mechanism. The merged part
+    keeps the grounded member's name, else the name of a member that no rigid
+    joint hangs from another, and `merged` records what went into it. Anything
+    that is not a document with such a joint comes back as it was."""
+    if not isinstance(doc, dict):
+        return doc
+    joints = doc.get("joints") or []
+    rigid = [j for j in joints
+             if j.get("motion") == "rigid" and not j.get("is_suppressed")]
+    if not rigid:
+        return doc
+    parent = {}
+
+    def top(n):
+        while parent.setdefault(n, n) != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    for j in rigid:
+        parent[top(j["part_one"])] = top(j["part_two"])
+    groups = {}
+    for n in list(parent):
+        groups.setdefault(top(n), []).append(n)
+    parts = {p["name"]: p for p in doc.get("parts") or []}
+    hung = {j["part_one"] for j in rigid}
+    name_of, made = {}, {}
+    for members in groups.values():
+        members.sort()
+        keep = next((m for m in members if parts.get(m, {}).get("is_grounded")),
+                    next((m for m in members if m not in hung), members[0]))
+        order = [keep] + [m for m in members if m != keep]
+        bodies = []
+        for m in order:
+            bodies += parts[m].get("bodies") or [] if m in parts else [m]
+        record = dict(parts.get(keep) or {"name": keep})
+        record.update(name=keep, bodies=bodies, body_count=len(bodies),
+                      is_grounded=any(parts.get(m, {}).get("is_grounded") for m in order),
+                      merged=order[1:])
+        made[keep] = record
+        name_of.update({m: keep for m in members})
+    out_parts = [made.pop(p["name"], p) for p in doc.get("parts") or []
+                 if name_of.get(p["name"], p["name"]) == p["name"]]
+    out_parts += list(made.values())
+    out_joints = []
+    for j in joints:
+        if j in rigid:
+            continue
+        j = dict(j)
+        for end in ("part_one", "part_two"):
+            if end in j:
+                j[end] = name_of.get(j[end], j[end])
+        out_joints.append(j)
+    return {**doc, "joints": out_joints, "parts": out_parts,
+            "loose_bodies": [b for b in doc.get("loose_bodies") or [] if b not in name_of]}
+
+
 class Machine:
     """The parts of a run folder's `joints.json`, found among the STEP's solids."""
 
     def __init__(self, sheet, joints_doc, state, solids):
-        self.sheet, self.doc, self.state, self.solids = sheet, joints_doc, state, solids
+        self.sheet, self.state, self.solids = sheet, state, solids
+        self.doc = merge_rigid(joints_doc)
         self._map = None
         self._rest = {}
 
