@@ -211,12 +211,25 @@ def mount(body, on, by=(), why=None):
     if on_part is None and model.part_of(on_body) is not None:
         on_part = model.part_of(on_body)
     if on_part is None:
+        _drop_mount(body)
         m = model.meta()
         m["mounts"] = [x for x in m.get("mounts") or [] if x.get("body") != body] + [
             {"body": body, "on": on, "by": held_by, "why": " ".join(str(why or "").split())}]
         model.set_meta(m)
         return body
     return join_mount(obj, on_part.Label, held_by, why)
+
+
+def _drop_mount(body):
+    """A body is mounted once: take out the joint an earlier mount of it made."""
+    m = model.meta()
+    gone = [j for j in m["joints"] if j.get("mount") and j.get("body") == body]
+    if not gone:
+        return
+    m["joints"] = [j for j in m["joints"] if j not in gone]
+    model.set_meta(m)
+    for j in gone:
+        print(f"mount: replaces the mount of {body!r} on {j.get('carrier') or j['part_two']!r}")
 
 
 def join_mount(obj, on_part_name, held_by, why=None):
@@ -237,6 +250,7 @@ def join_mount(obj, on_part_name, held_by, why=None):
             obj.Placement = placement
         assembly.make_component(name, name)
         part_name = name
+    _drop_mount(name)
     centre = model.bbox(model.shape_of(obj)).Center
     joint_name = f"mount_{name}"
     k = 1
@@ -247,7 +261,9 @@ def join_mount(obj, on_part_name, held_by, why=None):
                    origin_y_mm=centre.y, origin_z_mm=centre.z, axis="z")
     m = model.meta()
     record = assembly.find_joint(joint_name, m)
-    record.update(mount=True, body=name, by=list(held_by),
+    # `carrier` is kept: the kernel records the joint the other way round when
+    # the mounted body's own part is the grounded one.
+    record.update(mount=True, body=name, carrier=on_part_name, by=list(held_by),
                   why=" ".join(str(why or "").split()))
     if m.get("mounts"):
         m["mounts"] = [x for x in m["mounts"] if x.get("body") != name]

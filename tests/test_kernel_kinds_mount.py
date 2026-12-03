@@ -265,6 +265,45 @@ check("a mount made later replaces the pending one: the old one is not made over
       and (joint(st, "mount_Block") or {}).get("occurrence_two") == "Base",
       (r.get("error") or "")[-300:] or st.get("joints"))
 
+section("mounting a body again replaces the earlier mount")
+OTHER = 'add_body("Other", Part.makeBox(5, 5, 5, V(100, 0, 0)))\n'
+r = build(PLATE + POCKET + OTHER + BASE + 'make_part("Cover", ["Other"])\n'
+          'mount("Block", on="Base")\nmount("Block", on="Cover")\n')
+st = r.get("state") or {}
+check("one mount joint, to the part named last",
+      [(j["name"], j["occurrence_two"]) for j in st.get("joints") or []]
+      == [("mount_Block", "Cover")], (r.get("error") or "")[-300:] or st.get("joints"))
+check("  ...and the build says the earlier one was replaced",
+      "replaces the mount of 'Block' on 'Base'" in (r.get("stdout") or ""),
+      (r.get("stdout") or "")[-400:])
+r = build(PLATE + POCKET + OTHER + BASE + 'mount("Block", on="Base")\n'
+          'mount("Block", on="Other")\n')
+st = r.get("state") or {}
+check("a later mount that has to wait still replaces the earlier one",
+      r["status"] == "success" and not st.get("joints")
+      and "'Block' on 'Other' is not made here" in (r.get("stdout") or ""),
+      (r.get("error") or "")[-300:] or st.get("joints"))
+
+section("a mounted body whose own part is grounded is still reported as the mounted one")
+GROUNDED = ('make_part("Block", ["Block"], grounded=True)\n'
+            'make_part("Base", ["Plate"])\n')
+r = build(PLATE + POCKET + GROUNDED + 'mount("Block", on="Base")\n')
+got, err = held()
+row = next((j["mount"] for j in (got or {}).get("joints", []) if j.get("mount")), {})
+check("held says the block is mounted on the base, not the base on the block",
+      row.get("body") == "Block" and row.get("on") == "Base"
+      and row.get("says", "").startswith("Block is mounted on Base"), row or err)
+check("  ...asks whether the BLOCK comes away: it lifts out +z, though the plate rests on the table",
+      got and got["ok"] is False and "it can still come away +z" in row.get("says", "")
+      and "through it into Base" in got["loose"][0]["text"],
+      got and got["summary"] or err)
+r = build(PLATE + EARS + SCREW + GROUNDED + 'mount("Block", on="Base", by=["Screw"])\n')
+got, err = held()
+row = next((j["mount"] for j in (got or {}).get("joints", []) if j.get("mount")), {})
+check("  ...and screwed down, it is held to the base by the screw",
+      got and got["ok"] and row.get("says") == "Block is held to Base by Screw",
+      got and got["summary"] or err)
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Through the real server: a design mounts a body, an assembly places the design.
 # ═════════════════════════════════════════════════════════════════════════════
@@ -394,4 +433,4 @@ try:
 finally:
     c.close()
 
-raise SystemExit(report(min_checks=43))
+raise SystemExit(report(min_checks=49))

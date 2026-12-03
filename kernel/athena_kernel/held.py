@@ -407,7 +407,7 @@ def _mount_row(record, sc, fast, movers, fixed, free):
     `by` and which of them reach both sides (through the one and into the other,
     or through the one and bearing on the other), and the sentence for it."""
     body, by = record.get("body"), list(record.get("by") or [])
-    carrier = record.get("part_two")
+    carrier = record.get("carrier") or record.get("part_two")
     reaching = sorted({f for c in fast.clusters
                        if (c["in"] | c["near"]) & movers and (c["in"] | c["near"]) & fixed
                        for f in c["fasteners"]})
@@ -429,6 +429,20 @@ def _mount_row(record, sc, fast, movers, fixed, free):
     if free:
         row["says"] += f"; it can still come away {_phrase(free)}"
     return row
+
+
+def _mounted_side(scene, mount):
+    """The parts on the mounted body's side of a mount recorded with the carrier
+    as the moving part: the mounted body's own part and what other joints hang
+    from it."""
+    live = [j for j in scene.meta.get("joints") or []
+            if not j.get("is_suppressed") and j["name"] != mount["name"]]
+    side = {mount["part_two"]}
+    while True:
+        more = {j["part_one"] for j in live if j["part_two"] in side} - side
+        if not more:
+            return side
+        side |= more
 
 
 def _directions(extra_axis=None, skip_axis=None):
@@ -579,6 +593,10 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
             continue
         name = record["name"]
         parts_m = outboard.get(name, set())
+        if record.get("mount") and record.get("carrier") == record.get("part_one"):
+            # recorded the other way round (the mounted body's part is grounded):
+            # the question is still whether the mounted side comes away
+            parts_m = _mounted_side(sc.scene, record)
         m = {b for b in others if sc.scene.part.get(b) in parts_m}
         f = set(others) - m
         if not m or not f:
@@ -602,7 +620,7 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
             if free:
                 loose.append({"id": name, "what": "joint", "mount": True,
                               "text": f"{mrow['says']}. Hold it with library screws "
-                                      f"through it into {record.get('part_two')} and name "
+                                      f"through it into {mrow['on']} and name "
                                       f"them in `mount(..., by=[...])`, or close the pocket "
                                       f"round it"})
         elif free:
