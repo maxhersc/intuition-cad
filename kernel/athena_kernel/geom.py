@@ -461,6 +461,7 @@ def _clear():
         doc.removeObject(p.Name)
     m = model.meta()
     m["joints"], m["links"], m["grounded"] = [], [], []
+    m["mounts"] = []
     m.pop("rest", None)
     model.set_meta(m)
 

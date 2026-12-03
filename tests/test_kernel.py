@@ -1967,7 +1967,7 @@ reply = ok("ops.make_component(component_name='BasePart', body_names='Box', "
 check("filing a body makes a part that holds it",
       reply["state"]["components"] == [{
           "name": "BasePart", "component_name": "BasePart", "body_count": 1,
-          "origin_mm": [0.0, 0.0, 0.0], "is_grounded": True}],
+          "origin_mm": [0.0, 0.0, 0.0], "is_grounded": True, "kind": "made", "bodies": ["Box"]}],
       reply["state"]["components"])
 check("the body says which part it is in, and the other is still loose",
       body(reply["state"], "Box")["component"] == "BasePart"

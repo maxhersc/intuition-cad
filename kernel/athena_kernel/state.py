@@ -14,7 +14,7 @@ import math
 
 import Part
 
-from . import model, parts
+from . import kinds, model, parts
 
 #: Coplanarity slack in mm, the same 0.1 mm the Fusion export used.
 _TOL = 0.1
@@ -176,8 +176,7 @@ def body_info(obj):
     return {
         "name": obj.Label,
         "material": material.get("name"),
-        "mass_g": (round(shape.Volume / 1000.0 * material["density_g_cm3"], 2)
-                   if material.get("density_g_cm3") else None),
+        "mass_g": _mass_g(obj, shape, material),
         "volume_cm3": round(shape.Volume / 1000.0, 4),
         "is_solid": bool(shape.Solids) and shape.isValid(),
         "face_count": len(shape.Faces),
@@ -200,7 +199,42 @@ def body_info(obj):
            if placed else {}),
         **({"library": library} if (library := model.stamp_of(obj, "library"))
            else {}),
+        **kind_fields(obj, shape),
     }
+
+
+def _mass_g(obj, shape, material):
+    """The body's mass by its kind (`kinds.mass_of`): a made body's is its
+    material's density times its volume; a bought body's is the one stated
+    for it or its library entry's, else None (never the density table)."""
+    kind, _ = kinds.kind_of(obj)
+    grams = kinds.mass_of(kind, kinds.record_of(obj), material, shape.Volume)[0]
+    return None if grams is None else round(grams, 2)
+
+
+def kind_fields(obj, shape):
+    """What a body IS (`kinds.py`): `kind` (made, bought, hardware, stock or
+    reference; `made` when nothing says), `kind_stated` (false for the
+    default, so a person can see what was assumed) and, when a kind was
+    stated, `kind_info`: the library part it is or stands for, the mass stated
+    for it with its source, and `shape_drift`."""
+    kind, stated = kinds.kind_of(obj)
+    out = {"kind": kind, "kind_stated": stated}
+    record = kinds.record_of(obj)
+    if record:
+        info = {k: record[k] for k in ("stands_for", "unresolved",
+                                       "mass_g", "mass_tag", "mass_source")
+                if record.get(k) is not None}
+        if record.get("reference"):
+            box = model.bbox(shape)
+            name = obj.Label
+            drift = kinds.drift(record["reference"],
+                                (box.XLength, box.YLength, box.ZLength), shape.Volume,
+                                name=name, entry=f"the library part {record.get('stands_for')}")
+            if drift is not None:
+                info["shape_drift"] = drift
+        out["kind_info"] = info
+    return out
 
 
 def _part_info(part, grounded):
@@ -212,7 +246,16 @@ def _part_info(part, grounded):
         "body_count": len(members),
         "origin_mm": [round(base.x, 3), round(base.y, 3), round(base.z, 3)],
         "is_grounded": part.Label in grounded,
+        "kind": _part_kind(members),
+        "bodies": [o.Label for o in members],
     }
+
+
+def _part_kind(members):
+    """What a part is: the kind its bodies share (a bought servo's part is
+    `bought`), `made` for none, `mixed` for several."""
+    found = {kinds.kind_of(o)[0] for o in members}
+    return found.pop() if len(found) == 1 else ("mixed" if found else "made")
 
 
 def _fillet_radii(timeline):
@@ -252,7 +295,9 @@ def export():
         {"name": j.get("name"), "motion": j.get("motion"),
          "occurrence_one": j.get("part_one"),
          "occurrence_two": j.get("part_two"),
-         "is_suppressed": bool(j.get("is_suppressed", False))}
+         "is_suppressed": bool(j.get("is_suppressed", False)),
+         **({"mount": {"body": j.get("body"), "by": j.get("by") or [],
+                       "why": j.get("why") or ""}} if j.get("mount") else {})}
         for j in meta["joints"]]
     state["motion_links"] = [
         {"name": k.get("name"), "joint_one": k.get("joint_one"),

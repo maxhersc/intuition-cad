@@ -205,7 +205,7 @@ r = build(SCREWED)
 st = r.get("state") or {}
 scr = next((b for b in st.get("bodies", []) if b["name"] == "Screw"), {})
 check("the program's screw is stamped as a library fastener in the state",
-      scr.get("library") == {"id": "iso-4762-m3", "category": "fastener"}, scr)
+      scr.get("library") == {"id": "iso-4762-m3", "category": "fastener", "kind": "hardware"}, scr)
 got, err = held()
 check("the block and the plate are held", got and got["ok"], got or err)
 check("  ...the screw is a fastener, not a piece that could back out",

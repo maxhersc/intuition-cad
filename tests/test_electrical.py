@@ -562,8 +562,8 @@ check("an unseated component is a gap, a seated one names its body",
 total, missing = el.bom_totals(lines)
 check("the total is a lower bound (117.3 g) and names the missing one", math.isclose(total, 90 + 27 + 0.3) and missing == ["mcu"], (total, missing))
 md = bom.md(bom.build([], {}, [], lambda x: None), "assemblies/arm.py", "t", el.bom_md(lines))
-check("the markdown says INCOMPLETE and that it is not added to the mechanical total",
-      "INCOMPLETE: at least 117.30 g" in md and "NOT added to the table above" in md and "| 2 | cell |" in md, md[-900:])
+check("the markdown says INCOMPLETE and that it is not added to the mechanical tables (a servo is counted once, where its body is)",
+      "INCOMPLETE: at least 117.30 g" in md and "NOT added to the tables above" in md and "would count it twice" not in md and "| 2 | cell |" in md, md[-900:])
 rows = el.bom_csv_rows(lines)
 check("the CSV rows are in the BOM's columns, kind `electrical:...`, with MISSING and an INCOMPLETE total",
       all(len(r) == len(bom.CSV_COLUMNS) for r in rows) and rows[0][5] == "electrical:battery"

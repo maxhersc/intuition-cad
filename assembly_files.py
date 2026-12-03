@@ -237,7 +237,7 @@ def new_scratch(project: Path, ref: DesignRef) -> Path:
 
 
 def keep(project: Path, ref: DesignRef, tree: str, scratch: Path,
-         written: list[dict]) -> dict:
+         written: list[dict], mounts: list[dict] | None = None) -> dict:
     """Make what the kernel wrote into *scratch* the kept build of *ref* at
     *tree*. If another process kept the same one first, theirs stands. Returns
     the manifest as `read_manifest` does."""
@@ -247,6 +247,10 @@ def keep(project: Path, ref: DesignRef, tree: str, scratch: Path,
                         "stamps": entry.get("stamps") or {}})
     data = {"design": ref.rel, "tree_sha": tree, "built_at": project_files.now_text(),
             "bodies": entries}
+    if mounts:
+        # what the design says carries what (`mount(servo, on=link, by=[...])`): the
+        # assembly that places it makes each bought body a part of its own
+        data["mounts"] = [m for m in mounts if isinstance(m, dict)]
     (scratch / MANIFEST).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     final = cache_dir(project, ref, tree)
     if read_manifest(project, ref, tree) is not None:      # someone kept it first

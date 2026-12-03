@@ -30,7 +30,7 @@ import types
 import FreeCAD as App
 import Part
 
-from . import finish, geom, model, parts, plus, sandbox
+from . import finish, geom, kinds, model, parts, plus, sandbox
 
 
 class ProgramError(model.KernelError):
@@ -47,7 +47,7 @@ _KINDS = (("makeFillet", "FilletFeature"), ("round_edges", "FilletFeature"),
           (".fuse", "JoinFeature"), (".cut", "CutFeature"), ("hole(", "CutFeature"),
           ("counterbore(", "CutFeature"))
 
-_PLUS = ("frame", "get_frame", "direction", "make_part", "joint", "link", "bbox", "volume",
+_PLUS = ("frame", "get_frame", "direction", "make_part", "joint", "mount", "link", "bbox", "volume",
          "overlap", "clearance", "diametral", "farthest", "angle_from", "wall", "sweep",
          "strap_passes")
 
@@ -125,26 +125,108 @@ def _library(specs, made):
             except (TypeError, ValueError):
                 raise ProgramError(f"library_part({part_id!r}, length_mm=) is a number, "
                                    f"not {length_mm!r}") from None
-        k = part_id if length_mm is None else f"{part_id}@{length_mm:g}"
+        k = _key(part_id, length_mm)
         if k not in specs:
             # The harness resolves it and runs the program again
             # (`program_recipe.run`): the kernel holds no library.
             raise ProgramError("library part needed: "
                                + json.dumps([part_id, length_mm]))
+        if specs[k].get("unresolved"):
+            raise ProgramError(specs[k]["unresolved"])
         return LibraryPart(specs[k], made)
     return library_part
 
 
-def _stamping_add(made):
-    """`add_body` that remembers a body is a library part when its shape is
-    one `LibraryPart.shape` or `.at()` handed out, unchanged: `held` takes a
-    library fastener as held by its thread. A shape fused, cut or copied is
-    the program's own and is not stamped."""
-    def add_body(name, shape):
+#: What a program's `add_body(library=)` of a part it was not given raises: the
+#: harness resolves it (a part the library cannot give is KEPT and said, never
+#: a refusal, unlike `library_part`) and runs the program again.
+STANDIN_NEEDED = "library stand-in needed: "
+
+
+def _key(part_id, length_mm=None):
+    """The key the harness files a resolved library part under
+    (`program_recipe.key`)."""
+    return part_id if length_mm is None else f"{part_id}@{length_mm:g}"
+
+
+def _stamping_add(made, specs=None):
+    """`add_body(name, shape, kind=, library=, length_mm=, mass_g=, mass_source=)`.
+
+    A body is remembered as a library part when its shape is one
+    `LibraryPart.shape` or `.at()` handed out, unchanged: `held` takes a library
+    fastener as held by its thread, and the body takes the entry's KIND
+    (PART_KINDS.md). A shape fused, cut or copied is the program's own and is
+    not stamped as the library part.
+
+    The rest says what the body IS, and none of it is required:
+
+      kind         made (the default), bought, hardware, stock or reference;
+      library      the library part this body is, or stands in for: its kind
+                   is the entry's unless `kind` says otherwise, and the body's
+                   size is read against the entry's (`shape_drift`);
+      length_mm    the length of a library part that has one;
+      mass_g,      the maker's mass of a bought body, and where it came from
+      mass_source  (`"datasheet: SG90 page"`; a mass with no source is kept
+                   and flagged as a guess).
+
+    A kind that is not one is a mistake and is said; a library part that is
+    not in the library, or whose size cannot be read, is KEPT and said: the
+    body is stamped, with no reference to drift from."""
+    specs = specs or {}
+
+    def add_body(name, shape, kind=None, library=None, length_mm=None,
+                 mass_g=None, mass_source=None):
+        try:
+            stated = None if kind is None else kinds.check(kind)
+        except ValueError as exc:
+            raise ProgramError(str(exc)) from None
+        ref_id = None
+        if library is not None:
+            if not isinstance(library, str) or not library.strip():
+                raise ProgramError("add_body(library=) is a library part's id, as a "
+                                   f"string, not {library!r}")
+            ref_id = library.strip()
+        if length_mm is not None:
+            try:
+                length_mm = float(length_mm)
+            except (TypeError, ValueError):
+                raise ProgramError(f"add_body(length_mm=) is a number, not {length_mm!r}") from None
+        spec = None
+        if ref_id is not None:
+            spec = specs.get(_key(ref_id, length_mm))
+            if spec is None:
+                # the harness resolves it and runs again, as for `library_part`
+                raise ProgramError(STANDIN_NEEDED + json.dumps([ref_id, length_mm]))
         obj = model.add_body(name, shape)
         seen = made.get(id(shape))
         if seen is not None and seen[0] is shape:
             parts.stamp_library(obj, seen[3])
+        if stated is None and ref_id is None and mass_g is None:
+            return obj
+        have = kinds.record_of(obj)
+        try:
+            if ref_id is not None and spec is not None and not spec.get("unresolved"):
+                kinds.set_kind(
+                    obj, stated or spec.get("kind") or kinds.for_category(spec.get("category")),
+                    stands_for=ref_id, revision=spec.get("revision"),
+                    ref=parts.reference_of(spec),
+                    mass_g=mass_g if mass_g is not None else (spec.get("mass") or {}).get("g"),
+                    mass_source=(mass_source if mass_g is not None
+                                 else (spec.get("mass") or {}).get("source")))
+            elif ref_id is not None:
+                kinds.set_kind(obj, stated or "bought", stands_for=ref_id,
+                               unresolved=(spec or {}).get("unresolved"),
+                               mass_g=mass_g, mass_source=mass_source)
+            else:
+                kinds.set_kind(
+                    obj, stated or have.get("kind") or kinds.DEFAULT,
+                    stands_for=have.get("stands_for"), revision=have.get("revision"),
+                    ref=have.get("reference"),
+                    mass_g=mass_g if mass_g is not None else have.get("mass_g"),
+                    mass_source=(mass_source if mass_g is not None
+                                 else have.get("mass_source")))
+        except ValueError as exc:
+            raise ProgramError(str(exc)) from None
         return obj
     return add_body
 
@@ -185,7 +267,41 @@ def _rotation(rotate, axis, angle):
 #: Body stamps a placed design keeps (a material is what gives a body mass; a
 #: library stamp is what makes a screw held by its thread). A `placed` stamp
 #: belongs to the mates of the design it was made in and is not carried.
-CARRIED_STAMPS = ("material", "library")
+CARRIED_STAMPS = ("material", "library", "kind")
+
+
+class Placed(str):
+    """What `use(...)` gives back: the placed design's part name (a string, so
+    `joint(moving=part, ...)` takes it), and `.mounted`, the design's own
+    mounted bodies (`mount(...)`) as {body: the part each became}, so a joint a
+    servo drives can be declared on the servo's part."""
+    mounted: dict
+
+    def __new__(cls, name, mounted=None):
+        self = super().__new__(cls, name)
+        self.mounted = dict(mounted or {})
+        return self
+
+
+def _mounted_parts(mounts, by_body):
+    """The design's mounts that can be made when it is placed: both ends are
+    bodies of it, and following `on` from a mounted body reaches one that is
+    not mounted (a loop of mounts is left alone and the bodies stay in the
+    placed part). {body: mount}."""
+    wanted = {}
+    for mt in mounts:
+        if (isinstance(mt, dict) and mt.get("body") in by_body and mt.get("on") in by_body
+                and mt["body"] != mt["on"] and mt["body"] not in wanted):
+            wanted[mt["body"]] = mt
+    ok = {}
+    for body in wanted:
+        seen, at = {body}, wanted[body]["on"]
+        while at in wanted and at not in seen:
+            seen.add(at)
+            at = wanted[at]["on"]
+        if at not in wanted:
+            ok[body] = wanted[body]
+    return ok
 
 
 def _using(manifests, record):
@@ -219,7 +335,7 @@ def _using(manifests, record):
         except (TypeError, ValueError):
             raise ProgramError("use(): `at` is three numbers (x, y, z) in mm") from None
         placement = App.Placement(where, _rotation(rotate, axis, angle))
-        made = []
+        made, by_body = [], {}
         for entry in manifest["bodies"]:
             shape = Part.Shape()
             shape.read(str(entry["brep"]))
@@ -232,13 +348,29 @@ def _using(manifests, record):
                 if (entry.get("stamps") or {}).get(key) is not None:
                     model.stamp(obj, key, entry["stamps"][key])
             made.append(obj.Label)
+            by_body[entry["name"]] = obj.Label
         if not made:
             raise ProgramError(f"use({path!r}): that design has no body to place")
-        plus.make_part(name, made, grounded=bool(grounded))
+        # A bought body the design mounted (`mount(servo, on=link, by=[...])`)
+        # is its own part, joined rigidly to the part it is carried by.
+        mounts = _mounted_parts(manifest.get("mounts") or [], by_body)
+        plus.make_part(name, [lab for n, lab in by_body.items() if n not in mounts],
+                       grounded=bool(grounded))
+        part_of = {n: name for n in by_body if n not in mounts}
+        mounted, pending = {}, dict(mounts)
+        while pending:
+            for n, mt in list(pending.items()):
+                if mt["on"] in part_of:
+                    obj = model.find_body(by_body[n])
+                    held_by = [by_body[b] for b in mt.get("by") or [] if b in by_body]
+                    mounted[n] = part_of[n] = plus.join_mount(
+                        obj, part_of[mt["on"]], held_by, mt.get("why"))
+                    del pending[n]
         record[name] = {"design": manifest.get("design", path),
                         "tree_sha": manifest.get("tree_sha", ""),
-                        "at": [where.x, where.y, where.z], "bodies": made}
-        return name
+                        "at": [where.x, where.y, where.z], "bodies": made,
+                        **({"mounted": mounted} if mounted else {})}
+        return Placed(name, mounted)
     return use
 
 
@@ -286,13 +418,14 @@ def run(code, parts=None, uses=None):
     m[plus._KEY]["frames"] = {}
     m["params"] = {}
     m["uses"] = {}
+    m["mounts"] = []
     model.set_meta(m)
     names = namespace()
     made = {}
     placed = {}
     names["use"] = _using(dict(uses or {}), placed)
     names["library_part"] = _library(dict(parts or {}), made)
-    names["add_body"] = _stamping_add(made)
+    names["add_body"] = _stamping_add(made, dict(parts or {}))
     if fenced:
         names = sandbox.sandboxed(names)
     else:

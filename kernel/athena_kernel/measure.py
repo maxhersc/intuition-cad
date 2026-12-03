@@ -47,7 +47,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import model
+from . import kinds, model
 
 V = App.Vector
 
@@ -740,7 +740,7 @@ def wall_thickness(body=None, region=None, min_mm=None):
     if min_mm is not None:
         min_mm = _number(min_mm, "min_mm")
     names = _body_names(body, "body")
-    skipped, library = [], []
+    skipped, library, not_made = [], [], {}
     if body is None:
         # Asked about the whole design, a sheet or a wire in it is not a
         # reason to refuse: it has no wall, so it is passed over and named.
@@ -750,7 +750,15 @@ def wall_thickness(body=None, region=None, min_mm=None):
         # passed over and named, and measured only when named.
         library = [o.Label for o in model.bodies()
                    if o.Label in names and model.stamp_of(o, "library")]
-        names = [n for n in names if n not in skipped and n not in library]
+        # And a body that is not MADE here (PART_KINDS.md): a bought servo's
+        # case is the maker's, so a printed-wall rule does not describe it. It
+        # is passed over and named with its kind, whoever drew it.
+        for o in model.bodies():
+            if o.Label in names:
+                kind, _ = kinds.kind_of(o)
+                if kind in kinds.NOT_MEASURED or o.Label in library:
+                    not_made[o.Label] = kind
+        names = [n for n in names if n not in skipped and n not in not_made]
         # The fewest faces first, so a time limit leaves the largest bodies
         # (a gear of a thousand faces) unmeasured rather than the housing.
         names.sort(key=lambda n: len(model.shape_of(n).Faces))
@@ -777,6 +785,18 @@ def wall_thickness(body=None, region=None, min_mm=None):
         out["skipped_not_solid"] = skipped
     if library:
         out["skipped_library"] = library
+    if not_made:
+        # ONE list of everything passed over for what it is, with its kind
+        out["skipped_kind"] = [{"body": n, "kind": k} for n, k in sorted(not_made.items())]
+    if body is not None:
+        named = {}
+        for n in names:
+            obj = model.find_body(n)
+            kind = kinds.kind_of(obj)[0] if obj is not None else "made"
+            if kind in kinds.NOT_MEASURED:
+                named[n] = kind
+        if named:
+            out["not_made"] = named
     if out["min_mm"] is None:
         out["summary"] = ("no wall found: no face has material behind it "
                           "inside the region" if region else
@@ -794,6 +814,14 @@ def wall_thickness(body=None, region=None, min_mm=None):
                            + ", ".join(out["cut_short"]))
     if library:
         out["summary"] += "; library parts not measured: " + ", ".join(library)
+    others = [f"{n} ({k})" for n, k in sorted(not_made.items()) if n not in library]
+    if others:
+        out["summary"] += ("; not made here, so no printed wall is measured on them: "
+                           + ", ".join(others))
+    if out.get("not_made"):
+        out["summary"] += ("; measured because named, though "
+                           + ", ".join(f"{n} is {k}" for n, k in out["not_made"].items())
+                           + ": its walls are the maker's, not the design's")
     return out
 
 

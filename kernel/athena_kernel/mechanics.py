@@ -40,7 +40,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import assembly, contact, measure, model, structural
+from . import assembly, contact, kinds, measure, model, structural
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -259,25 +259,37 @@ def mass_model(pose, masses=None, extra=None):
         volume, com = _solid_com(shapes[name])
         material = model.stamp_of(obj, "material") or {}
         density = material.get("density_g_cm3")
+        part_kind, _ = kinds.kind_of(obj)
         item = {"name": name, "part": scene.part[name], "volume_mm3": volume,
                 "material": material.get("name"), "density": density,
                 "com": com, "mass_g": None, "tag": None, "source": None,
-                "kind": "body"}
+                "kind": "body", "part_kind": part_kind}
         if name in stated:
             grams, tag, text = stated[name]
             item.update(mass_g=grams, tag=tag, source=text, kind="stated")
             if com is None:
                 bb = model.bbox(shapes[name])
                 item["com"] = (bb.Center.x, bb.Center.y, bb.Center.z)
-        elif density and com is not None:
-            item["mass_g"] = volume / 1000.0 * float(density)
-            if material.get("source"):
-                # a library part's density, with the page it was read from
-                item.update(tag="datasheet", source=material["source"])
+        elif com is not None:
+            # By KIND (PART_KINDS.md): a made body weighs its material's density
+            # times its volume; a bought body weighs what its maker says (stated
+            # with a source, or the library entry's) and is MISSING otherwise,
+            # never a density-table guess; a library part's own cited density is
+            # allowed (`kinds.mass_of`).
+            grams, tag, text, why, ignored = kinds.mass_of(
+                part_kind, kinds.record_of(obj), material, volume)
+            if grams is not None:
+                item["mass_g"] = grams
+                if tag:
+                    item.update(tag=tag, source=text)
+            else:
+                item["why_missing"] = why
+                if ignored:
+                    item["ignored_material"] = ignored
+                missing.append(name)
         else:
-            why = ("it is not a solid" if com is None and density
-                   else "it has no material")
-            item["why_missing"] = why
+            item["why_missing"] = ("it is not a solid" if density
+                                   else "it has no material")
             missing.append(name)
         items.append(item)
     for e in extras:
@@ -314,6 +326,10 @@ def _item_out(i):
         out["source"] = i["source"]
     if i.get("why_missing"):
         out["why_missing"] = i["why_missing"]
+    if i.get("part_kind") and i["part_kind"] != "made":
+        out["part_kind"] = i["part_kind"]
+    if i.get("ignored_material"):
+        out["ignored_material"] = i["ignored_material"]
     return out
 
 
@@ -361,8 +377,10 @@ def mass(pose=None, masses=None, extra=None):
            "guessed": guessed,
            "assumptions": [DENSITY_NOTE,
                            f"pose: {_pose_words(p)}",
-                           "mass = solid volume x density; the centre of mass "
-                           "is the exact solid's, at that pose"]}
+                           "mass = solid volume x density for a made body; a bought "
+                           "body's mass is the one stated for it (or its library "
+                           "entry's), never a density; the centre of mass is the "
+                           "exact solid's, at that pose"]}
     if any(i["kind"] == "stated" for i in items):
         out["assumptions"].append("a stated mass replaces the density mass of "
                                   "that body, with the source the caller gave")
