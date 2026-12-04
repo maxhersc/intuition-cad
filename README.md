@@ -306,6 +306,8 @@ set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
 | `AI_CAD_DESIGN_REVIEW` | — | `1`: the agent states what a real version of the object has, and `done` waits for a critique made after looking at the latest build. Off by default. |
 | `AI_CAD_DELEGATE` | — | `1`: a `delegate` tool hands bounded jobs to cheap workers on copies of the part (condition B2). |
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the most workers that run at once; the MCP server gives each design one, and designs past the cap share a kernel. |
+| `AI_CAD_REVIEWER` | — | `1`: the one agent gets a `review` tool, a reader that did not build the design looking at a copy of it (`DESIGN_REVIEW.md`). The MCP server's `review`, which only prepares the packet, is listed unless this is `0`. |
+| `AI_CAD_REVIEW_MODEL` | the model in force | The model the app's reviewer runs on. |
 | `AI_CAD_TREE_DEPTH` | `3` | The tree's levels, the root counted as one. |
 | `AI_CAD_TREE_AGENTS` | `8` | The most agents the tree has live at once. |
 | `AI_CAD_TREE_TOKENS` | `2000000` | The tree's token budget when none is set; a child's is carved out of its parent's. |

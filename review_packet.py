@@ -32,14 +32,12 @@ import llm
 import project_check
 from render_args import SECTION_FLAT
 
-#: `1` offers the review everywhere, `0` nowhere; unset, the MCP server lists it
-#: in the product (it costs nothing until called) and the app's one agent does
-#: not (it spends the person's tokens and nothing measured says it pays).
-SWITCH = "AI_CAD_REVIEWER"
-
-
 def switched(default: bool) -> bool:
-    value = os.environ.get(SWITCH, "").strip()
+    """`AI_CAD_REVIEWER`: `1` offers the review everywhere, `0` nowhere; unset,
+    *default*. The MCP server lists it in the product (it costs nothing until
+    called) and the app's one agent does not (it spends the person's tokens and
+    nothing measured says it pays)."""
+    value = os.environ.get("AI_CAD_REVIEWER", "").strip()
     return value == "1" if value in ("0", "1") else default
 
 
