@@ -505,7 +505,9 @@ def core_tools() -> list[dict]:
              "required": ["code", "expect"]}},
         {"name": "check",
          "description": "Measure the part as it stands and list the findings "
-                        "with numbers, then the acceptance list item by item.",
+                        "with numbers, then the acceptance list item by item, "
+                        "then what it measured unasked: bodies that share volume "
+                        "as built and each made body's thinnest wall, with where.",
          "input_schema": _object()},
         {"name": "rewind",
          "description": "Change the part built so far by changing its recipe "
@@ -925,7 +927,25 @@ class _Run:
         else:
             out += ("\nThere is no acceptance list yet: declare it with "
                     "`accept` before `done`.")
+        facts = self.unasked_facts()
+        if facts:
+            out += ("\nMEASURED WITHOUT BEING ASKED (facts, no verdict):\n"
+                    + "\n".join(f"- {line}" for line in facts))
         return out, False
+
+    def unasked_facts(self) -> list[str]:
+        """`design_checks.measured_facts` for the design as it stands, kept
+        against that design so a second `check` with nothing built between
+        measures nothing again (`AI_CAD_FACTS`, `design_checks.facts_on`)."""
+        if not design_checks.facts_on() or not (self.ctx.state or {}).get("bodies"):
+            return []
+        design = hashlib.sha256(json.dumps(self.ctx.state, sort_keys=True,
+                                           default=str).encode()).hexdigest()
+        key = (design, "unasked facts")
+        if key not in self._kept:
+            llm.note_progress("check: shared volume and the thinnest walls", 0, 1)
+            self._kept[key] = design_checks.measured_facts(self.ctx.state, _measure)
+        return self._kept[key]
 
     def accept(self, args):
         merged, _, notes = acceptance.merge(self.items, args.get("items"))

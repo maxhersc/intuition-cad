@@ -302,6 +302,7 @@ set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
 | `AI_CAD_AGENT` | `one` | The one agent, or `tree` for it as the root of a tree of agents (`VISION_AGENT_TREE.md`; not tried against a live model). `pipeline` answers that the ten-agent pipeline was removed (`PIPELINE_REMOVAL.md`). |
 | `AI_CAD_AUTHORING` | `program` | `program`: one Part program is the design. `actions`: the typed catalog tools and a guarded `script` instead. |
 | `AI_CAD_HELD` | on (off in a research arm) | `0` stops `check` and `done` asking whether the design holds together and comes apart. |
+| `AI_CAD_FACTS` | on (off in a research arm) | `0` stops `check` saying what it measured unasked: bodies sharing volume as built and each made body's thinnest wall, with where. |
 | `AI_CAD_DESIGN_REVIEW` | — | `1`: the agent states what a real version of the object has, and `done` waits for a critique made after looking at the latest build. Off by default. |
 | `AI_CAD_DELEGATE` | — | `1`: a `delegate` tool hands bounded jobs to cheap workers on copies of the part (condition B2). |
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the most workers that run at once; the MCP server gives each design one, and designs past the cap share a kernel. |
