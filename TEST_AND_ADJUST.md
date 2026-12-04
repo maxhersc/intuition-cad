@@ -1,7 +1,7 @@
 # Test and adjust: iterating on a design from what the tests say
 
-Status (2026-12-04): design note; the two pieces in sections 2 and 3 are built
-in the commits after it.
+Status (2026-12-04): the two pieces in sections 2 and 3 are built; what is not
+verified is in section 6.
 
 ## 0. The question and the short answer
 
@@ -89,4 +89,42 @@ agent, so the app and any MCP client have it; ranges work in `accept` items,
 
 - Parameters of typed-action designs; more than two parameters; variants run in
   parallel; a plot; searching for the value where a verdict flips; ranges in
-  `power` or `electrical`; any automatic change to the design.
+  `power` or `electrical`; ranges on a `held` item or a `measure` call outside a
+  study; any automatic change to the design; `study` in a research arm.
+
+## 6. Not verified
+
+- No live model has been given either tool: nothing says an agent will use them,
+  or use them well. No design has been iterated this way end to end.
+- The Mac app has not been seen running a study.
+- A study of an assembly (a design that places others with `use()`) has not been
+  run; nor one with library parts the program computes.
+- A study of a large design: variants run one after another, each a whole replay,
+  and the only timings are for a one-body bar. Cancelling a long study from an
+  MCP client has not been tried.
+- A study of a design built from typed actions that was changed by hand after its
+  program (a program plus later entries) has not been run.
+- A range over a finite-element (`stress`) solve has not been run on the real
+  solver; each end is a whole solve.
+- Only the ends of a range are run. A result that is not monotonic in the number
+  can be worse between them.
+
+## 7. Draft entry for `CLAUDE.md` (Layout), not yet added
+
+> - `study.py` / `ranges.py` — TEST_AND_ADJUST.md (2026-12-04): testing a design
+>   and adjusting it from the results, instead of comparing it with stored limits
+>   (a sourced-data library was started and not pursued). `study` (a tool of the
+>   one agent and of MCP, read-only, no model) rebuilds a program design with one
+>   or two numbers of `P` set to the values asked, each variant in a kernel
+>   process of its own (`study.pool`), and runs acceptance items or `measure` /
+>   `simulate` queries on it; the answer is one table (value, volume, each test,
+>   seconds) and the values at which every judging test passed. At most 40
+>   variants; what `time_limit_s` (300, at most 900) leaves out is listed as not
+>   run. Any number in an acceptance item, a `simulate` query or a study test may
+>   be `{"range": [low, high]}`: the test runs at every combination of the ends
+>   (at most four ranges); an item passes only if all pass, fails only if all
+>   fail, else NOT MEASURED naming the ends; a `guess` that speaks only for
+>   ranged numbers does not void the verdict. Not verified: any live use by a
+>   model, the Mac app, a study of an assembly or a large design, a range over a
+>   finite-element solve. `tests/test_study.py`, `test_ranges.py`,
+>   `test_kernel_study.py`.
