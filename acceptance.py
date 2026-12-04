@@ -807,7 +807,13 @@ def _machine_result(item, state, measure) -> Result:
     try:
         if kind == "motion":
             got = measure("sweep", **sim)
-            first = str(got.get("summary", "")).splitlines()[0]
+            # Every line the kernel wrote, on the item's one line: the overlap
+            # that was there before the sweep, COARSE and CUT SHORT come after
+            # the first line, and keeping only the first showed a clean PASS
+            # over a shaft sunk 143.8 mm3 into its boss (exp7 gearbox r4).
+            lines = [ln.strip() for ln in str(got.get("summary", "")).splitlines()
+                     if ln.strip()]
+            first = "; ".join(lines) if lines else ""
             if got.get("ok") is True:
                 return out(PASS, first)
             if got.get("ok") is False:
