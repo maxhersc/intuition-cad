@@ -1,0 +1,119 @@
+{
+  "id": "pololu-2267",
+  "name": "Pololu 2267 stepper motor (SOYO, 42.3 x 38 mm, 200 steps per revolution)",
+  "aliases": [
+    "Pololu 2267",
+    "Pololu item 2267"
+  ],
+  "category": "motion",
+  "status": "active",
+  "revision": "Pololu item 2267 as its specs page read on 2026-12-04 (motor by SOYO)",
+  "sources": {
+    "pololu-2267-specs": {
+      "kind": "distributor-table",
+      "publisher": "Pololu Corporation",
+      "title": "Pololu product 2267, specs tab",
+      "url": "https://www.pololu.com/product/2267/specs",
+      "retrieved": "2026-12-04",
+      "pages": "general specifications list",
+      "redistribution": "facts",
+      "licence": "A published product specification, recorded as facts with this citation; none of the page is reproduced."
+    }
+  },
+  "params": {
+    "holding_torque": {
+      "value": 3.7,
+      "unit": "kgf*cm",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source",
+      "note": "Printed '3.7 kg-cm (51 oz-in)'. The holding figure: the page states no torque while stepping or at speed."
+    },
+    "rated_current": {
+      "value": 1.68,
+      "unit": "A",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source",
+      "note": "Current rating '1680 mA per coil' (the header says 1.7 A/phase)."
+    },
+    "rated_voltage": {
+      "value": 2.8,
+      "unit": "V",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source"
+    },
+    "phase_resistance": {
+      "value": 1.65,
+      "unit": "ohm",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source"
+    },
+    "steps_per_rev": {
+      "value": 200,
+      "unit": "count",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source",
+      "note": "1.8 degrees a step."
+    },
+    "body_side": {
+      "value": 42.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source",
+      "note": "The square of the size line, 42.3 x 42.3 x 38 mm."
+    },
+    "body_length": {
+      "value": 38,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source"
+    },
+    "shaft_dia": {
+      "value": 5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source",
+      "note": "A 'D' shaft; the flat's depth is not stated."
+    },
+    "mass_typ": {
+      "value": 285,
+      "unit": "g",
+      "tol": null,
+      "source": [
+        "pololu-2267-specs"
+      ],
+      "status": "single-source"
+    }
+  },
+  "ratings": {
+    "torque": {
+      "param": "holding_torque",
+      "kind": "holding",
+      "at": "rated_current"
+    }
+  },
+  "notes": "One motor's ratings, to be read with the NEMA 17 frame entry (nema17-42-frame), which holds the mounting face and the solid; this entry has numbers only and no solid. A NEMA 17 frame says nothing about torque: other motors of the same frame differ."
+}

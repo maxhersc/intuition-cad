@@ -61,6 +61,26 @@
       "pages": "p. 1, top view (22.8, 32.0, 12.4)",
       "redistribution": "facts",
       "licence": "A distributor's datasheet; its terms say only that the specification is subject to change. Recorded as facts with this citation; none of the sheet is reproduced."
+    },
+    "tp-ratings": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Tower Pro Pte Ltd",
+      "title": "TowerPro SG90 Digital product page: 'Stall torque: 1.8kg/cm(4.8v)', 'Operating speed: 0.1sec/60degree(4.8v)', 'Operating voltage: 4.8v'",
+      "url": "https://towerpro.com.tw/product/sg90-7/",
+      "retrieved": "2026-12-04",
+      "pages": "Specifications list",
+      "redistribution": "facts",
+      "licence": "A published product specification, recorded as facts with this citation; none of the page is reproduced."
+    },
+    "rp-ratings": {
+      "kind": "distributor-table",
+      "publisher": "Rapid Electronics",
+      "title": "Tower Pro SG90 Mini Servo, 37-1330 data sheet (Version 1 October 2013): stall torque 1.8kg/cm (4.8V), speed 0.1s/60 degrees, voltage 4.8V",
+      "url": "https://static.rapidonline.com/pdf/37-1330t.pdf",
+      "retrieved": "2026-12-04",
+      "pages": "p. 1",
+      "redistribution": "facts",
+      "licence": "A published product specification, recorded as facts with this citation; none of the page is reproduced."
     }
   },
   "params": {
@@ -391,6 +411,39 @@
       "status": "single-source",
       "formula": "tab_thickness + 1",
       "note": "Cutter end above the tab."
+    },
+    "stall_torque": {
+      "value": 1.8,
+      "unit": "kgf*cm",
+      "tol": null,
+      "source": [
+        "tp-ratings",
+        "rp-ratings"
+      ],
+      "status": "verified",
+      "note": "Both print it as '1.8kg/cm'; read as kgf*cm, the unit a servo's torque is listed in. At 4.8 V. The stall figure: neither states a torque the servo holds continuously."
+    },
+    "rated_voltage": {
+      "value": 4.8,
+      "unit": "V",
+      "tol": null,
+      "source": [
+        "tp-ratings",
+        "rp-ratings"
+      ],
+      "status": "verified",
+      "note": "The voltage the torque and speed are stated at; neither states a range."
+    },
+    "time_per_60deg": {
+      "value": 0.1,
+      "unit": "s",
+      "tol": null,
+      "source": [
+        "tp-ratings",
+        "rp-ratings"
+      ],
+      "status": "verified",
+      "note": "Seconds to turn 60 degrees at 4.8 V."
     }
   },
   "notes": "ENTERED 2026-11-27 from drawings read by eye (rendered); no value is from memory. TowerPro's table A-F (30.3, 22.7, 27, 12.2, 32.3, 17) was matched to its drawing: A shaft top, B case length, C boss top, D width, E tab tip to tip, F case bottom to tab underside, all from the case bottom. TowerPro states nothing else, so the tab thickness, spline diameter, hole diameter and the case top come from SparkFun's drawing (a different make of 9 g servo, 23.114 long), and the shaft's place (5.8 from one end) and the hole centres (1.5 from the tab ends) are SCALED off drawings, not printed: treat them as +-0.3 mm. Every value is single-source; the makers disagree by up to 1 mm (Rapid 22.2/11.8/32.2/31/16, Luxorparts 22.8/12.4/32.0/26.7/15.6, SparkFun 31.75 tab span) and listings elsewhere differ again, so the solid is ONE servo's envelope, never the SG90 of every maker. NOT MODELLED: the second gear housing beside the boss, the sloped case top, the tab slots, the cable and its exit, the spline's teeth. NOT FOUND in any source read: the tab holes' spacing as a printed number, the shaft's position as a printed number, the boss diameter (assumed flush with the case end), the spline's tooth count (21 and 23 both seen). The product page is for 'SG90 Digital'; Rapid's sheet is the analogue SG90. Horns: see sg90-horn-set.",
@@ -560,5 +613,12 @@
       "z0": -1,
       "z1": "hole_z_high"
     }
-  ]
+  ],
+  "ratings": {
+    "torque": {
+      "param": "stall_torque",
+      "kind": "stall",
+      "at": "rated_voltage"
+    }
+  }
 }
