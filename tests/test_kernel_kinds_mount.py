@@ -288,6 +288,32 @@ check("a mount made later replaces the pending one: the old one is not made over
       and (joint(st, "mount_Block") or {}).get("occurrence_two") == "Base",
       (r.get("error") or "")[-300:] or st.get("joints"))
 
+section("a mount that names no screws, blocked only by a part hanging from the block")
+# the block lies in a pocket and would lift out +z; an arm jointed to it lies on
+# the plate and a roof over its tip stops the whole group, so the group cannot move
+ROOFED = '''
+plate = Part.makeBox(60, 40, 10).cut(Part.makeBox(20, 12, 6, V(20, 14, 4)))
+plate = plate.fuse(Part.makeBox(5, 20, 10, V(55, 10, 10))).fuse(Part.makeBox(20, 20, 8, V(45, 10, 12)))
+plate = plate.cut(Part.makeBox(1, 1, 1, V(0, 0, 0)))
+add_body("Plate", plate)
+add_body("Block", Part.makeBox(20, 12, 6, V(20, 14, 4)), kind="bought", library="towerpro-sg90")
+add_body("Arm", Part.makeBox(29, 12, 2, V(25, 14, 10)))
+make_part("Base", ["Plate"], grounded=True)
+make_part("Link", ["Arm"])
+mount("Block", on="Base")
+joint("elbow", moving="Link", fixed="Block", kind="revolute", origin=(30, 20, 10), axis="z")
+'''
+r = build(ROOFED)
+got, err = held()
+row = next((x.get("mount") for x in (got or {}).get("joints", [])
+            if x["joint"] == "mount_Block"), None) or {}
+check("held does not call the mount held: nothing named holds it, only the arm is in the way",
+      r["status"] == "success" and got and got["ok"] is False
+      and any(x["id"] == "mount_Block" for x in got["loose"]), (r.get("error") or "")[-300:] or got or err)
+check("  ...and says the block alone lifts out +z and that the arm is what stops the group",
+      "nothing named to hold it" in row.get("says", "") and "Block alone" in row.get("says", "")
+      and "+z" in row.get("says", "") and "Arm" in row.get("says", ""), row)
+
 section("mounting a body again replaces the earlier mount")
 OTHER = 'add_body("Other", Part.makeBox(5, 5, 5, V(100, 0, 0)))\n'
 r = build(PLATE + POCKET + OTHER + BASE + 'make_part("Cover", ["Other"])\n'

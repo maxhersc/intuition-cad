@@ -401,7 +401,7 @@ class _Apart:
         return {"ok": not sealed, "order": order, "sealed": sealed, "text": text}
 
 
-def _mount_row(record, sc, fast, movers, fixed, free):
+def _mount_row(record, sc, fast, movers, fixed, free, alone=None):
     """What a `mount` (PART_KINDS.md section 6) says about a bought body, read
     against what was measured: the body, what carries it, the screws named in
     `by` and which of them reach both sides (through the one and into the other,
@@ -433,6 +433,15 @@ def _mount_row(record, sc, fast, movers, fixed, free):
         row["says"] = f"{body} is held to {carrier} by {', '.join(holding)}"
     if free:
         row["says"] += f"; it can still come away {_phrase(free)}"
+    elif alone and not holding:
+        # Nothing named holds the body; what stops the group is a part that
+        # hangs from it, so say that as well as the body alone.
+        hanging = sorted(movers - own)
+        row["only_by_hanging"] = True
+        row["alone_free"] = list(alone)
+        row["says"] += (f"; {body} alone can come away {_phrase(alone)} against what is "
+                        f"round it, and the mounted group cannot move only because of "
+                        f"{', '.join(hanging)}, which hangs from it")
     return row
 
 
@@ -619,10 +628,16 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
                        "screwed": [c["fasteners"] for c in both],
                        "bonded": bonded_across})
         if record.get("mount"):
-            mrow = _mount_row(record, sc, fast, m, f, free)
+            alone = None
+            if not free and not bonded_across and not both:
+                # the mounted body's own bodies, without what hangs from it
+                own = {b for b in m if sc.scene.part.get(b) == sc.scene.part.get(record.get("body"))}
+                if own and own != m:
+                    alone = sc.free(sorted(own), sorted(f), dirs)
+            mrow = _mount_row(record, sc, fast, m, f, free, alone)
             joints[-1]["mount"] = mrow
             mounted_bodies.add(record.get("body"))
-            if free:
+            if free or mrow.get("only_by_hanging"):
                 loose.append({"id": name, "what": "joint", "mount": True,
                               "text": f"{mrow['says']}. A library fastener is counted as "
                                       f"held by its thread; `mount(..., by=[...])` names "
