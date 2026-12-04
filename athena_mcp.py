@@ -187,7 +187,10 @@ import project_check  # noqa: E402
 import project_contract  # noqa: E402
 import project_files  # noqa: E402
 import project_rules  # noqa: E402
+import review_packet  # noqa: E402
 import run_output  # noqa: E402
+from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  # noqa: E402,F401
+                         drawn_words, render_request)
 
 #: The tools the model has in `one_agent` that a client cannot offer, or that
 #: this server offers in MCP's own shape (`look` is `render` here: an MCP
@@ -213,98 +216,44 @@ BEGIN = {
         "required": ["brief"]},
 }
 
-#: The views `render` draws (`kernel/athena_kernel/render.py`, `DIRECTIONS`;
-#: pinned equal by test_athena_mcp).
-RENDER_VIEWS = ("iso", "front", "back", "left", "right", "top", "bottom",
-                "iso_front_left", "iso_back_right", "iso_back_left", "iso_below")
-#: Per section axis, the flat view that looks at the cut face the default
-#: `keep` leaves facing an iso camera (x and z keep '-', y keeps '+').
-SECTION_FLAT = {"x": "right", "y": "front", "z": "top"}
-#: At most this many pictures in one call.
-RENDER_MAX_VIEWS = 4
-
-RENDER = {
-    "name": "render",
+REVIEW = {
+    "name": "review",
     "description": (
-        "Pictures of one design as it stands, shaded with its edges drawn, each a PNG "
-        "(kept under `build/` in the project). With no arguments: one isometric view "
-        "from the upper front right. `view`: one name or a list of up to 4 of iso, "
-        "front, back, left, right, top, bottom, iso_front_left, iso_back_right, "
-        "iso_back_left, iso_below (front looks along +Y, right along -X, top down -Z). "
-        "`section`: {axis: x | y | z, at: mm (default the middle), keep: '+' | '-'} "
-        "cuts everything drawn by that plane and keeps one side; the faces the plane "
-        "cut are drawn in red, so walls, pockets and what is inside a closed part "
-        "show; with no `view` it gives the iso and the flat view onto the cut. "
-        "`pose`: {joint: deg or mm} draws a machine in that pose, every other joint "
-        "at 0, computed on copies. `bodies` / `hide`: draw only, or leave out, those "
-        "bodies. `labels: true` writes each body's name on it. Reads only: the "
-        "design, its state and its file are unchanged. A name that is not there is "
-        "refused with the names there are. Numbers come from `state` and `measure`."),
+        "A REVIEW PACKET of one design as it stands, for a reader who did not build it. "
+        "This server has no model: it judges nothing and prepares what such a reader "
+        "needs. An agent that did not build the design can call this for itself (a "
+        "context of its own, the same tools), or read the folder. Writes "
+        "`build/review/<design>/packet.md` and PNG pictures (a scratch design's go to a "
+        "temporary folder) and answers with the text and the pictures. In it: the "
+        "request as `brief` gives it, `ATHENA.md`, the design's acceptance items and "
+        "`project.toml` requirements measured again; bodies, parts and joint records "
+        "(axis, origin, limits); what `check` finds, shared volumes and thinnest walls; "
+        "`held` with nothing stated as bonded or snapped, and what the items state shown "
+        "as statements; mass and bill of materials by kind; with joints, each swept over "
+        "its range, balance and statics as built; pictures from six sides, sections of "
+        "the whole design on x, y and z, through each bought body and through each made "
+        "part (in the plane of its thinnest sampled wall), and joints posed at their "
+        "limits (capped; what was not drawn is named). It holds none of the program, its "
+        "parameters or any reason given while building. It asks its reader for findings, "
+        "each with a place, a measurement and what it rests on, and no score; nothing "
+        "here gates `done`. A measurement that could not be made reads NOT MEASURED. "
+        "`pictures: false` answers with the text and the file names only. Takes seconds "
+        "to minutes (what holds, sweeps, walls). A design file must have been built in "
+        "this server. Reads only: the design, its state and its file are unchanged."),
     "inputSchema": {"type": "object", "properties": {
-        "view": {"description": "A view name, or a list of up to 4.",
-                 "anyOf": [{"type": "string"},
-                           {"type": "array", "items": {"type": "string"}}]},
-        "section": {"type": "object", "description": (
-            "{axis: x | y | z, at: mm, keep: '+' | '-'}; `at` defaults to the "
-            "middle of what is drawn, `keep` to the side whose cut faces the first view.")},
-        "pose": {"type": "object", "description": "{joint name: degrees or mm}."},
-        "bodies": {"type": "array", "items": {"type": "string"},
-                   "description": "Draw only these bodies."},
-        "hide": {"type": "array", "items": {"type": "string"},
-                 "description": "Leave these bodies out."},
-        "labels": {"type": "boolean",
-                   "description": "Write each body's name at the middle of its box."}}},
+        "brief": {"type": "string",
+                  "description": ("The request the design answers, in the person's own "
+                                  "words. Left out, the packet says none was given.")},
+        "pictures": {"type": "boolean",
+                     "description": "Send the pictures in the answer (default true)."}}},
 }
 
 
-def render_request(args: dict | None) -> tuple[list[str], dict | None, str]:
-    """`render`'s arguments as (views, options for the kernel, problem). No
-    options (None) is the plain picture the tool always drew; a problem is a
-    sentence and nothing is drawn. Pure, so every shape of request is tested
-    without a kernel."""
-    args = dict(args or {})
-    view = args.get("view")
-    views = [view] if isinstance(view, str) else list(view or [])
-    if any(not isinstance(v, str) for v in views):
-        return [], None, "`view` is a view name or a list of names"
-    views = [v.strip().lower() for v in views]
-    unknown = [v for v in views if v not in RENDER_VIEWS]
-    if unknown:
-        return [], None, (f"no view named {unknown[0]!r}; the views are "
-                          f"{', '.join(RENDER_VIEWS)}")
-    if len(views) > RENDER_MAX_VIEWS:
-        return [], None, f"at most {RENDER_MAX_VIEWS} views in one call"
-    options: dict = {}
-    section = args.get("section")
-    if section is not None:
-        if isinstance(section, str):
-            # "y" or "y=12": the same as {axis, at}
-            axis, _, at = section.partition("=")
-            section = {"axis": axis.strip()}
-            if at.strip():
-                section["at"] = at.strip()
-        if not isinstance(section, dict) or str(section.get("axis", "")).lower() \
-                not in SECTION_FLAT:
-            return [], None, "`section` is {axis: x | y | z, at: mm, keep: '+' | '-'}"
-        options["section"] = {k: section[k] for k in ("axis", "at", "keep") if k in section}
-        options["section"]["axis"] = str(section["axis"]).lower()
-        if not views:
-            views = ["iso", SECTION_FLAT[options["section"]["axis"]]]
-    pose = args.get("pose")
-    if pose:
-        if not isinstance(pose, dict):
-            return [], None, "`pose` is {joint name: degrees or mm}"
-        options["pose"] = pose
-    for key in ("bodies", "hide"):
-        got = args.get(key)
-        if got:
-            got = [got] if isinstance(got, str) else got
-            if not isinstance(got, list) or any(not isinstance(n, str) for n in got):
-                return [], None, f"`{key}` is a list of body names"
-            options[key] = got
-    if args.get("labels"):
-        options["labels"] = True
-    return views or ["iso"], (options or None), ""
+def review_listed() -> bool:
+    """`review` is the product's, never a research arm's (`AI_CAD_REVIEWER=0`
+    hides it)."""
+    return research_arms.current() is None and review_packet.switched(True)
+
 
 BUILD = {
     "name": "build",
@@ -738,9 +687,13 @@ def instructions() -> str:
     if arm:
         return research_arms.instructions(arm).replace(_ASK, _ASK_HERE)
     held = _HELD if one_agent.held_gate() else ""
+    product = _PRODUCT
+    if review_listed():
+        product = product.replace("`check` with a `scope`, `bom`.",
+                                  "`check` with a `scope`, `bom`, `review`.")
     if one_agent.authoring() == "actions":
-        return _PRODUCT + _BUILD_TYPED + held
-    return _PRODUCT + _BUILD_PROGRAM + held
+        return product + _BUILD_TYPED + held
+    return product + _BUILD_PROGRAM + held
 
 
 DESIGN = {"type": "string",
@@ -800,6 +753,8 @@ STATELESS = ("part", "catalog", "search", "project", "init",
 #:                            Code runs its own parallel `check` calls one at a time)
 #:   bom           yes        measures a built assembly; writes only build/bom.md and
 #:                            build/bom.csv, as `integrate` writes its report
+#:   review        yes        measures and draws one design; writes only its packet
+#:                            under build/review/ (or a temporary folder)
 #:   part          yes        library lookup
 #:   catalog       yes        text
 #:   recipe        yes        returns the program
@@ -839,6 +794,7 @@ ANNOTATIONS = {
     "measure": {"readOnlyHint": True},
     "simulate": {"readOnlyHint": True},
     "render": {"readOnlyHint": True},
+    "review": {"readOnlyHint": True},
     "check": {"readOnlyHint": False, "destructiveHint": False},
     "bom": {"readOnlyHint": True},
     "part": {"readOnlyHint": True},
@@ -929,6 +885,8 @@ def mcp_tools(dev: bool = False) -> list[dict]:
         tools.append({"name": tool["name"], "description": tool["description"],
                       "inputSchema": schema})
     tools.append(RENDER)
+    if review_listed():
+        tools.append(REVIEW)
     if arm:
         # A research arm (CAD_RESEARCH.md): the harness tools plus the arm's
         # own way to build. Never with the research tools.
@@ -1334,6 +1292,8 @@ class AthenaServer(StdioServer):
             return self._harness(slot, arguments)
         if name == "bom":
             return self._bom(slot)
+        if name == "review" and review_listed():
+            return self._review(slot, arguments)
         if name == "begin":
             return self._begin(arguments)
         if name == "brief":
@@ -2183,22 +2143,78 @@ class AthenaServer(StdioServer):
                   for v in drawn]
         if not options and drawn == ["iso"]:
             return images, False           # the plain picture, as it always was
-        said = (reply.get("drawn") or {})
-        words = [", ".join(drawn) + (" (in that order)" if len(drawn) > 1 else "")]
-        sec = said.get("section")
-        if sec:
-            side = ">=" if sec["keep"] == "+" else "<="
-            words.append(f"section at {sec['axis']} = {sec['at']:g} mm, keeping "
-                         f"{sec['axis']} {side} {sec['at']:g}; the faces the plane cut "
-                         f"are red")
-        if said.get("pose"):
-            words.append("pose " + ", ".join(f"{k} = {v:g}" for k, v in said["pose"].items()))
-        if options and (options.get("bodies") or options.get("hide")):
-            words.append("drawn: " + ", ".join(said.get("bodies") or []))
+        words = drawn_words(drawn, options, reply.get("drawn"))
         if root is not None and slot.file is not None:
             words.append("kept as " + ", ".join(
                 str(p.relative_to(root)) for v, p in paths.items() if v in drawn))
         return [text_block("; ".join(words) + ".")] + images, False
+
+    def _review(self, slot: _Slot, arguments: dict):
+        """`review`: the packet of one design for a reader who did not build it
+        (`review_packet.py`). Reads; writes only the packet."""
+        file = slot.file
+        if file is not None and file.built is None:
+            return [text_block(f"{file.ref.rel} has not been built in this server yet: "
+                               f"`build` it, then `review`.")], True
+        if slot.state is None:
+            self._open("(no request given; opened by a tool call)")
+        state = slot.state
+        state.ctx.refresh_state()
+        if not (state.ctx.state or {}).get("bodies"):
+            return [text_block("There is nothing to review: the design has no body.")], True
+        folder = self._project_folder()
+        root = project_files.project_root(folder)
+        asked = review_packet.Asked(
+            request=str(arguments.get("brief") or ""), items=list(state.items),
+            rules=project_rules.block(folder) if folder else "")
+        if file is not None:
+            asked.requirements = self._requirements_of(root, file.ref)
+            note = self._staleness(file)
+            if note:
+                asked.notes.append(note)
+
+        if root is not None and file is not None:
+            where = project_files.build_dir(root) / "review" / slot.label
+        else:
+            where = slot.tmp / f"review-{slot.label}"
+        library = parts_library.library(str(root) if root else None)
+        try:
+            packet = review_packet.build(
+                where, file.ref.rel if file is not None else "a scratch design",
+                state.ctx.state, asked, llm.measure, review_packet.kernel_render,
+                lookup=lambda lid: library.entries.get(lid), sources=library.sources)
+        except OSError as exc:
+            return [text_block(f"The packet could not be written: {exc}")], True
+        shown = packet.folder
+        if root is not None and shown.is_relative_to(root):
+            shown = shown.relative_to(root)
+        text = packet.text
+        if len(text) > project_files.BIG_ANSWER_CHARS:
+            text = text[:project_files.BIG_ANSWER_CHARS] + "\n... (cut here)"
+        text += (f"\nWritten to {shown}/: packet.md and {len(packet.pictures)} "
+                 f"picture(s).")
+        blocks = [text_block(text)]
+        if arguments.get("pictures") is not False:
+            for picture in packet.pictures:
+                blocks.append(text_block(f"{picture.file}: {picture.caption}"))
+                blocks.append({"type": "image", "mimeType": "image/png",
+                               "data": base64.b64encode(picture.path.read_bytes()
+                                                        ).decode("ascii")})
+        return blocks, False
+
+    @staticmethod
+    def _requirements_of(root, ref) -> list:
+        """`project.toml`'s requirements on the design *ref*, as the packet
+        takes them: (item, says, what is wrong with it)."""
+        out = []
+        for req in project_check.load_requirements(root).requirements:
+            try:
+                found = project_files.resolve(root, req.design) if req.design else None
+            except project_files.DesignError:
+                continue
+            if found is not None and found.rel == ref.rel:
+                out.append((req.item, req.says, req.problem))
+        return out
 
     def tool_error(self, exc: Exception):
         if isinstance(exc, llm.PipelineError):

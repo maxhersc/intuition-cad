@@ -332,11 +332,29 @@ class _Worker:
                                      "required": ["summary"]}})
         return out
 
-    def start(self, pool) -> str:
-        """Fork the copy for a kernel kind; the text the job opens with."""
-        opening = f"JOB ({self.task.kind}): {self.task.instruction}\n{JOBS[self.task.kind]}"
-        if self.task.kind not in KERNEL_KINDS:
-            return opening
+    # what the loop asks of a worker; the design reviewer (`reviewer.py`)
+    # answers some of these differently ---------------------------------------
+
+    def limits(self) -> tuple[int, float]:
+        """(model calls, seconds of wall clock) the job may take."""
+        return MAX_TURNS, SECONDS
+
+    def instructions(self) -> str:
+        return WORKER_SYSTEM
+
+    def tool_result(self, call, text: str, bad: bool) -> dict:
+        return AC.tool_result(call.id, _clip(text), bad)
+
+    def nudge(self, turns_left: int) -> str:
+        """Words added after a turn's results, or ""."""
+        return ""
+
+    def silent(self, said) -> None:
+        """The model answered with no tool call, before `report`."""
+        raise _Stop("it ended without a report")
+
+    def fork(self, pool) -> None:
+        """A copy of the part, in a pool kernel of this worker's own."""
         try:
             self.member = pool.fork(self.source, wait=FORK_WAIT)
         except kernel_pool.PoolFull:
@@ -344,6 +362,14 @@ class _Worker:
         except Exception as exc:    # noqa: BLE001 — a failed fork is the job's failure
             raise _Stop(f"could not copy the part: {_oneline(exc)}") from None
         self.name = self.source or "fork"
+
+    def start(self, pool) -> str | list:
+        """Fork the copy for a kernel kind; what the job opens with: its text,
+        or content blocks."""
+        opening = f"JOB ({self.task.kind}): {self.task.instruction}\n{JOBS[self.task.kind]}"
+        if self.task.kind not in KERNEL_KINDS:
+            return opening
+        self.fork(pool)
         state = self.read_state()
         return (opening + "\n\nTHE PART (your copy):\n"
                 + llm.format_state_for_prompt(state))
@@ -476,20 +502,22 @@ def _clip(text, n: int = 1800) -> str:
     return text if len(text) <= n else "…" + text[-(n - 1):]
 
 
-def _converse(worker: _Worker, opening: str, client, pl) -> None:
+def _converse(worker: _Worker, opening, client, pl) -> None:
     """The worker's model/tool loop, to its `report` or to a `_Stop`."""
     task, res = worker.task, worker.result
     tools = worker.tools()
-    messages: list = [{"role": "user", "content": [{"type": "text", "text": opening}]}]
-    for turn in range(1, MAX_TURNS + 1):
+    first = opening if isinstance(opening, list) else [{"type": "text", "text": opening}]
+    messages: list = [{"role": "user", "content": first}]
+    turns, seconds = worker.limits()
+    for turn in range(1, turns + 1):
         if time.monotonic() >= worker.deadline:
-            raise _Stop(f"timed out after {SECONDS:.0f} s")
+            raise _Stop(f"timed out after {seconds:.0f} s")
         llm.raise_if_cancelled()
         runtime._check_budget(f"worker:{task.kind}")
         res.turns = turn
         with llm.usage_scope(f"{ledger.WORKER_AGENT_PREFIX}{task.kind}"):
             message = llm.call_with_gateway_retry(
-                lambda: TB.create(client, worker.model, WORKER_SYSTEM, tools,
+                lambda: TB.create(client, worker.model, worker.instructions(), tools,
                                   messages, WORKER_MAX_TOKENS),
                 what="worker call")
             llm.note_usage(message)
@@ -500,7 +528,8 @@ def _converse(worker: _Worker, opening: str, client, pl) -> None:
                          "content": AC.block_dicts(said.content)}))
         messages.append({"role": "assistant", "content": said.content})
         if not said.calls:
-            raise _Stop("it ended without a report")
+            worker.silent(said)
+            return
         results = []
         for call in said.calls:
             if said.stop_reason == "max_tokens":
@@ -511,19 +540,24 @@ def _converse(worker: _Worker, opening: str, client, pl) -> None:
                 text, bad = worker.handle(call)
                 res.log.append(({"worker": task.n, "tool": call.name,
                                  "input": call.input}, {"result": _clip(text, 600)}))
-            results.append(AC.tool_result(call.id, _clip(text), bad))
+            results.append(worker.tool_result(call, text, bad))
+        note = worker.nudge(turns - turn)
+        if note:
+            results.append({"type": "text", "text": note})
         messages.append({"role": "user", "content": results})
         if worker.reported is not None:
             return
-    raise _Stop(f"no report after {MAX_TURNS} turns")
+    raise _Stop(f"no report after {turns} turns")
 
 
-def run_worker(task: Task, run, pl, client, model: str, pool) -> Result:
+def run_worker(task: Task, run, pl, client, model: str, pool, make=None) -> Result:
     """One job to its `Result`. Never raises for the worker's own failure; a
-    stop or a spent budget is the only thing that propagates."""
+    stop or a spent budget is the only thing that propagates. *make* builds the
+    worker (`_Worker`'s arguments); the design reviewer passes its own."""
     started = time.monotonic()
     source = task.design or llm.active_design()
-    worker = _Worker(task, run, model, started + SECONDS, source)
+    worker = (make or _Worker)(task, run, model, started, source)
+    worker.deadline = started + worker.limits()[1]
     res = worker.result
     try:
         opening = worker.start(pool)

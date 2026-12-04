@@ -18,6 +18,7 @@ protocol.
                         joints can slide apart (`held.py`)
     print               what a layer-by-layer printer would make of each made
                         body at the stated settings (`print_check.py`)
+    joint_records()     each joint's axis, origin and limits, and the links
 
 THEY READ AND NEVER WRITE. A pose is COMPUTED (`assembly.pose_state`) and
 applied to private copies of the shapes, never to the document: no joint value,
@@ -1535,6 +1536,33 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
         probes=probes, time_limit_s=time_limit_s)
 
 
+def joint_records():
+    """Every joint as it is stored, with its axis, origin and limits (the
+    state carries neither), and the motion links: what a pose is stated in."""
+    meta = model.meta()
+    joints = []
+    for j in meta["joints"]:
+        record = {"name": j.get("name"), "motion": j.get("motion"),
+                  "moving": j.get("part_one"), "fixed": j.get("part_two"),
+                  "axis": j.get("axis"),
+                  "origin_mm": [_r(v) for v in j.get("origin") or []],
+                  "min": j.get("min"), "max": j.get("max"),
+                  "suppressed": bool(j.get("is_suppressed"))}
+        if j.get("mount"):
+            record["mount"] = {"body": j.get("body"), "by": list(j.get("by") or [])}
+        joints.append(record)
+    links = []
+    for k in meta["links"]:
+        if k.get("is_suppressed"):
+            continue
+        ratio = (float(k["value_two"]) / float(k["value_one"])
+                 * (-1.0 if k.get("is_reversed") else 1.0))
+        links.append({"name": k.get("name"), "joint_one": k.get("joint_one"),
+                      "joint_two": k.get("joint_two"), "ratio": _r(ratio, 6)})
+    summary = (f"{len(joints)} joint(s), {len(links)} link(s)")
+    return {"joints": joints, "links": links, "summary": summary}
+
+
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
-           "print": print_check.print_check}
+           "print": print_check.print_check, "joint_records": joint_records}

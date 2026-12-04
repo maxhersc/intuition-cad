@@ -73,6 +73,7 @@ import print_settings
 import program_recipe
 import parts_library
 import providers
+import reviewer
 import rewind_edit
 import recipe_runs
 import runtime
@@ -709,6 +710,39 @@ def part_answer(args) -> tuple[str, bool]:
     return text, False
 
 
+def measure_answer(args) -> tuple[str, bool]:
+    """`measure`'s answer. It needs no run: the design reviewer asks it too."""
+    query = str(args.get("query") or "").strip()
+    given = args.get("args") or {}
+    if not isinstance(given, dict):
+        return "`args` is an object of the query's arguments.", True
+    try:
+        answer = llm.measure(query, **given)
+    except llm.PipelineCancelled:
+        raise
+    except llm.PipelineError as exc:
+        return f"Could not measure: {exc}", True
+    return json.dumps(answer, default=str), False
+
+
+def simulate_answer(args) -> tuple[str, bool]:
+    """`simulate`'s answer, likewise."""
+    query = str(args.get("query") or "").strip()
+    if query not in SIMULATE_QUERIES:
+        return f"`query` is one of {', '.join(SIMULATE_QUERIES)}.", True
+    given = args.get("args") or {}
+    if not isinstance(given, dict):
+        return "`args` is an object of the query's arguments.", True
+    llm.note_progress(f"simulate {query}: running in the CAD kernel")
+    try:
+        answer = llm.measure(query, **given)
+    except llm.PipelineCancelled:
+        raise
+    except llm.PipelineError as exc:
+        return f"Could not simulate: {exc}", True
+    return simulate_text(answer), False
+
+
 class _Run:
     """What one turn holds: the pipeline module, the context and the counters."""
 
@@ -765,33 +799,10 @@ class _Run:
         return self.ctx.state_text, False
 
     def measure(self, args):
-        query = str(args.get("query") or "").strip()
-        given = args.get("args") or {}
-        if not isinstance(given, dict):
-            return "`args` is an object of the query's arguments.", True
-        try:
-            answer = llm.measure(query, **given)
-        except llm.PipelineCancelled:
-            raise
-        except llm.PipelineError as exc:
-            return f"Could not measure: {exc}", True
-        return json.dumps(answer, default=str), False
+        return measure_answer(args)
 
     def simulate(self, args):
-        query = str(args.get("query") or "").strip()
-        if query not in SIMULATE_QUERIES:
-            return f"`query` is one of {', '.join(SIMULATE_QUERIES)}.", True
-        given = args.get("args") or {}
-        if not isinstance(given, dict):
-            return "`args` is an object of the query's arguments.", True
-        llm.note_progress(f"simulate {query}: running in the CAD kernel")
-        try:
-            answer = llm.measure(query, **given)
-        except llm.PipelineCancelled:
-            raise
-        except llm.PipelineError as exc:
-            return f"Could not simulate: {exc}", True
-        return simulate_text(answer), False
+        return simulate_answer(args)
 
     def look(self, args):
         view = str(args.get("view") or "iso").strip().lower()
@@ -1285,6 +1296,11 @@ class _Run:
         """Condition B2: bounded jobs to cheap workers on copies (`delegate.py`)."""
         return delegate.handle(self, args)
 
+    def review(self, args):
+        """A reader that did not build the design looks at a copy of it
+        (`reviewer.py`)."""
+        return reviewer.handle(self, args)
+
     def dispatch(self, call):
         if call.name in agent_tree.TOOL_NAMES and self.tree is not None:
             try:
@@ -1299,7 +1315,7 @@ class _Run:
                    "script": self.script, "program": self.program,
                    PROGRAM_EDIT: self.program_edit,
                    "intent": self.intent_, "critique": self.critique,
-                   "delegate": self.delegate,
+                   "delegate": self.delegate, reviewer.TOOL: self.review,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
         try:
@@ -1573,7 +1589,9 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
     b2 = delegate.enabled()
     # Condition T adds the tree tools and a paragraph; neither B nor B2 sees them.
     tree = state.tree is not None
+    # The design review (`AI_CAD_REVIEWER=1`) adds one tool and no paragraph.
     tool_list = (tools() + ([delegate.tool()] if b2 else [])
+                 + ([reviewer.tool()] if reviewer.enabled() else [])
                  + (agent_tree.tools(agent_tree.ROOT) if tree else []))
     system = (system_text() + (delegate.LEAD_NOTE if b2 else "")
               + (agent_tree.ROOT_NOTE if tree else ""))
@@ -1622,6 +1640,7 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
                 text, bad = state.dispatch(call)
             results.append(AC.tool_result(call.id, _clip(
                 text, delegate.RESULT_CHARS if call.name == "delegate"
+                else reviewer.RESULT_CHARS if call.name == reviewer.TOOL
                 else agent_tree.RESULT_CHARS if call.name in agent_tree.TOOL_NAMES
                 else agent_tools.RESULT_CHARS.get(call.name, RESULT_CHARS)), bad,
                 image_path=state.take_picture() if call.name in ("look", "photo") else None))
