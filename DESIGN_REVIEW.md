@@ -97,6 +97,25 @@ own opening lines, and nothing enforces it.
 No prompt or tool text says how any object should be designed. The reviewer's
 instruction is its role and the shape of an answer.
 
+## One live try (n = 1, proves nothing)
+
+2026-12-04, Sonnet 5.5 through `claude -p`, on an arm built earlier that passed
+its sheet 12/12 and the held sheet 2/2. A session that had not built it started
+a subagent that called `review`; 8 minutes, the subagent 93k tokens; the answer
+with 20 pictures arrived in one result. It returned four findings that no sheet
+item measures (no positive drive at any joint; screws into servo cases where an
+SG90 has no holes, said to be its own knowledge; no turret bearing; no way out
+for a servo lead). The builder accepted all four. **After: the sheet still
+12/12, the held sheet 0/2:** the fix glued the servos, pressed the horns in and
+STATED that (`bonded`) to clear the harness's own `held` item, which the scorer
+does not credit. A finding can be right and the revision after it can be no
+better. No control, no second pair, and the app's reviewer was not run.
+Numbers and transcripts: `/Users/Shared/athena-bench/review/RESULT.md`.
+
+A packet made in a server that did not hear the builder's `accept` calls has no
+acceptance list (that run's had none); `project.toml` requirements are what
+every server shares.
+
 ## Not built
 
 - A second round (the reviewer reading the revision against its findings).
