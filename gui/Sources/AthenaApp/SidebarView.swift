@@ -220,15 +220,18 @@ struct SidebarView: View {
                   pull: model.git.pull(for: design.file, in: model.project(of: design)?.path)) {
             menuItems(design)
         }
-        .onTapGesture {
-            // A design in a window of its own is shown there, not twice.
-            if model.detached.contains(design.id) { openWindow(id: "design-chat", value: design.id) }
-            else { model.selection = design.id }
-        }
+        .onTapGesture { open(design) }
         .contextMenu { menuItems(design) }
         .accessibilityAddTraits(model.selection == design.id ? [.isButton, .isSelected] : .isButton)
         // What a click does, for VoiceOver and the accessibility press.
-        .accessibilityAction { model.selection = design.id }
+        .accessibilityAction { open(design) }
+    }
+
+    /// What a click on a row does. A design in a window of its own is shown
+    /// there, not twice.
+    private func open(_ design: Design) {
+        if model.detached.contains(design.id) { openWindow(id: "design-chat", value: design.id) }
+        else { model.selection = design.id }
     }
 
     /// The same items behind the row's "…" and its right-click menu.
