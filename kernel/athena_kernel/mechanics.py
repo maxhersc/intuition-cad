@@ -16,6 +16,8 @@ protocol.
                         for the weight of everything outboard of it and a payload
     held()              which bodies can slide out of their part and which
                         joints can slide apart (`held.py`)
+    print               what a layer-by-layer printer would make of each made
+                        body at the stated settings (`print_check.py`)
 
 THEY READ AND NEVER WRITE. A pose is COMPUTED (`assembly.pose_state`) and
 applied to private copies of the shapes, never to the document: no joint value,
@@ -40,7 +42,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import assembly, contact, kinds, measure, model, structural
+from . import assembly, contact, kinds, measure, model, print_check, structural
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1517,4 +1519,5 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
 
 
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
-           "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress}
+           "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
+           "print": print_check.print_check}
