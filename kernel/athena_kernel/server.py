@@ -228,6 +228,13 @@ def handle_execute_script(request):
             namespace = sandbox.sandboxed(namespace)
         with contextlib.redirect_stdout(out):
             exec(code, namespace)
+            if request.get("bare") and request.get("with_plus"):
+                # `mount(...)` declared before its carrier is in a part waits; a
+                # program run makes it at its end, and a script of this arm does
+                # the same at the end of each script, saying what still waits.
+                for mt, why in plus.resolve_mounts():
+                    print(f"mount: {mt['body']!r} on {mt['on']!r} is not made yet ({why}): "
+                          f"there is no joint until a later script files the carrier in a part")
         if sandbox.REFUSED:
             # the script caught a refusal and carried on: it still fails
             raise sandbox.SandboxError(sandbox.REFUSED[0] + " " + sandbox.ALLOWED_SAY)

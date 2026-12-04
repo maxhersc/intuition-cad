@@ -210,14 +210,49 @@ def mount(body, on, by=(), why=None):
         raise PlusError(f"mount({body!r}, on={on!r}): a body cannot be mounted on itself")
     if on_part is None and model.part_of(on_body) is not None:
         on_part = model.part_of(on_body)
-    if on_part is None:
+    loop = on_part is not None and closes_loop(obj, on_part.Label)
+    if on_part is None or loop:
         _drop_mount(body)
+        if loop:
+            print(f"mount: {body!r} on {on!r} would close a loop of joints (the carrier "
+                  f"{on_part.Label!r} is already joined to {body!r}, directly or through "
+                  f"other parts), so it is not made: a pose needs a tree of parts. It is "
+                  f"kept as stated, and the bodies stay where they are")
         m = model.meta()
         m["mounts"] = [x for x in m.get("mounts") or [] if x.get("body") != body] + [
             {"body": body, "on": on, "by": held_by, "why": " ".join(str(why or "").split())}]
         model.set_meta(m)
         return body
     return join_mount(obj, on_part.Label, held_by, why)
+
+
+def _mount_ends(obj, on_part_name):
+    """The two parts a mount of *obj* on *on_part_name* would join: the part the
+    body is (or becomes) and the carrier."""
+    own = model.part_of(obj)
+    mine = own.Label if own is not None and len(assembly.members(own)) == 1 else obj.Label
+    return mine, on_part_name
+
+
+def closes_loop(obj, on_part_name):
+    """True when joining *obj* to *on_part_name* would close a loop of joints:
+    the two parts are already connected, so a pose could not be computed (it
+    needs a tree of parts). An earlier mount of the same body is not counted,
+    since the new one replaces it."""
+    mine, carrier = _mount_ends(obj, on_part_name)
+    if mine == carrier:
+        return True
+    live = [j for j in model.meta()["joints"] if not j.get("is_suppressed")
+            and not (j.get("mount") and j.get("body") == obj.Label)]
+    seen, todo = {mine}, [mine]
+    while todo:
+        at = todo.pop()
+        for j in live:
+            for a, b in ((j["part_one"], j["part_two"]), (j["part_two"], j["part_one"])):
+                if a == at and b not in seen:
+                    seen.add(b)
+                    todo.append(b)
+    return carrier in seen
 
 
 def _drop_mount(body):
@@ -237,6 +272,9 @@ def join_mount(obj, on_part_name, held_by, why=None):
     rigidly to the part *on_part_name*, recording what holds it. Returns the
     mounted part's name."""
     name = obj.Label
+    if closes_loop(obj, on_part_name):
+        raise PlusError(f"mount({name!r}): joining it to {on_part_name!r} would close a loop "
+                        f"of joints; a pose needs a tree of parts")
     own = model.part_of(obj)
     if own is not None and own.Label == on_part_name and len(assembly.members(own)) == 1:
         raise PlusError(f"mount({name!r}): it is the only body of {on_part_name!r}, which is "
@@ -279,19 +317,22 @@ def _waits(mt, pending):
     """Why a pending mount cannot be made yet, or None when it can."""
     body, on = mt.get("body"), mt.get("on")
     obj, carrier = model.find_body(body), model.find_body(on)
-    if obj is None or carrier is None:
-        return f"{body if obj is None else on!r} is no body of the design any more"
+    on_part = assembly.find_part(on) if carrier is None else None
+    if obj is None or (carrier is None and on_part is None):
+        return f"{body if obj is None else on!r} is no body or part of the design any more"
     seen, at = {body}, on
     while at in pending and at not in seen:
         seen.add(at)
         at = pending[at]["on"]
     if at == body:
         return "the mounts go round in a loop"
-    part = model.part_of(carrier)
+    part = on_part if carrier is None else model.part_of(carrier)
     if part is None:
         return f"no part carries {on!r}"
+    if closes_loop(obj, part.Label):
+        return "it would close a loop of joints"
     # the carrier's own mount comes first: it decides which part it ends up in
-    if on in pending and len(assembly.members(part)) > 1:
+    if on in pending and carrier is not None and len(assembly.members(part)) > 1:
         return f"{on!r} is itself waiting to be mounted"
     own = model.part_of(obj)
     if (own is None or len(assembly.members(own)) > 1) and assembly.find_part(body) is not None:
@@ -318,8 +359,10 @@ def resolve_mounts(only=None):
         for body, mt in pending.items():
             if (wanted is not None and body not in wanted) or _waits(mt, pending):
                 continue
+            carrier = model.find_body(mt["on"])
             join_mount(model.find_body(body),
-                       model.part_of(model.find_body(mt["on"])).Label,
+                       (model.part_of(carrier) if carrier is not None
+                        else assembly.find_part(mt["on"])).Label,
                        [b for b in mt.get("by") or [] if model.find_body(b) is not None],
                        mt.get("why"))
             progress = True

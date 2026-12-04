@@ -159,6 +159,22 @@ try:
 finally:
     c.close()
 
+section("freecad-plus: a mount declared before its carrier is filed is made by a later script")
+c = Client("freecad-plus", "plusmount")
+try:
+    bad, text = c.call("script", code=(
+        "add_body('Plate', Part.makeBox(60, 40, 10))\n"
+        "add_body('Block', Part.makeBox(20, 12, 6, App.Vector(20, 14, 10)))\n"
+        "mount('Block', on='Plate', by=[], why='test')\n"))
+    check("a mount whose carrier is in no part yet is accepted, and the script says it waits",
+          not bad and "not made yet" in text, text[-400:])
+    bad, text = c.call("script", code="make_part('Base', ['Plate'], grounded=True)\n")
+    check("the script that files the carrier makes the mount: a rigid joint, the block a part",
+          not bad and "mount_Block" in text and "carried by 'Base'" in text, text[-600:])
+    bad, text = c.call("script", code="print([j for j in [1]])\n")
+finally:
+    c.close()
+
 section("freecad-gate: done waits on every brief term")
 c = Client("freecad-gate", "gate")
 try:
