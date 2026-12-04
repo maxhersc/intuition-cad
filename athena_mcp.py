@@ -2173,11 +2173,6 @@ class AthenaServer(StdioServer):
             if note:
                 asked.notes.append(note)
 
-        def draw(paths, options):
-            return llm.send_request_to_fusion(
-                "render", render={v: str(p) for v, p in paths.items()}, timeout=120,
-                options=options)
-
         if root is not None and file is not None:
             where = project_files.build_dir(root) / "review" / slot.label
         else:
@@ -2186,7 +2181,7 @@ class AthenaServer(StdioServer):
         try:
             packet = review_packet.build(
                 where, file.ref.rel if file is not None else "a scratch design",
-                state.ctx.state, asked, llm.measure, draw,
+                state.ctx.state, asked, llm.measure, review_packet.kernel_render,
                 lookup=lambda lid: library.entries.get(lid), sources=library.sources)
         except OSError as exc:
             return [text_block(f"The packet could not be written: {exc}")], True

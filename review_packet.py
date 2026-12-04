@@ -292,6 +292,19 @@ def _design_block(state: dict, ask: _Ask) -> tuple[list[str], list[dict]]:
     return out, joints
 
 
+def check_lines(state: dict, measure) -> list[str]:
+    """What `check` finds and what holds, asked of *measure* now: the reviewer's
+    `check`, in the packet's own words."""
+    return _checks_block(state or {}, _Ask(measure))
+
+
+def kernel_render(paths: dict, options: dict) -> dict:
+    """`build`'s *render* on the CAD kernel the bridge is pointed at."""
+    return llm.send_request_to_fusion(
+        "render", render={v: str(p) for v, p in paths.items()}, timeout=120,
+        options=options)
+
+
 def _checks_block(state: dict, ask: _Ask) -> list[str]:
     out = ["## What `check` finds"]
     found = design_checks.physical_findings(state)
