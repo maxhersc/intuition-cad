@@ -249,6 +249,14 @@ check("the section no longer says a servo would be counted twice: it says who is
       and "counted in Link1.Servo (bought)" in md, md[:700])
 check("no body map given (an older caller): nothing is left out, as before",
       all(not x.counted_as for x in el.bom_lines(E, LIB.get)))
+E2 = el.normalize({"components": {
+    "pan": {"kind": "servo", "seat": {"body": "PanServo", "at": [0, 0, 0]}},
+    "nobody": {"kind": "servo", "seat": {"body": "Nowhere", "at": [0, 0, 0]}}}})
+els2 = {x.id: x for x in el.bom_lines(E2, LIB.get, {"PanServo": {"line": "PanServo (bought)", "mass_g": 18.0}})}
+check("a component with no mass and no `body` whose seat body is weighed above says so (live 2026-12-04)",
+      "PanServo" in els2["pan"].seat_hint and "18 g" in els2["pan"].seat_hint
+      and "`body`" in els2["pan"].seat_hint and not els2["pan"].counted_as, els2["pan"].seat_hint)
+check("  ...and one seated on a body the assembly lacks says nothing", els2["nobody"].seat_hint == "")
 rows_el = el.bom_csv_rows(list(els.values()))
 check("the CSV rows are as wide as the header and say where a mass is counted",
       all(len(r) == len(bom.CSV_COLUMNS) for r in rows_el)

@@ -717,7 +717,7 @@ class _Reader:
             elif kw.arg in table:
                 steps.append((kw.arg, self.value(kw.value, kw.arg)))
             else:
-                legal = "; ".join(f"{k}: {v}" for k, v in table.items())
+                legal = ", ".join(table)
                 raise KernelError(
                     f"{kind}(...) has no filter {kw.arg!r}. Its filters "
                     f"are — {legal}. Options: "

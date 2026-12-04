@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import json
+import linecache
 import math
 import os
 import types
@@ -457,6 +458,8 @@ def run(code, parts=None, uses=None):
         names = sandbox.sandboxed(names)
     else:
         names["__builtins__"] = geom.safe_builtins()
+    # so a traceback can show the line of the program that raised
+    linecache.cache["<design program>"] = (len(code), None, code.splitlines(True), "<design program>")
     exec(compile(code, "<design program>", "exec"), names)
     if fenced and sandbox.REFUSED:
         raise sandbox.SandboxError(sandbox.REFUSED[0] + " " + sandbox.ALLOWED_SAY)
