@@ -41,6 +41,10 @@ os.environ.pop("AI_CAD_DELEGATE", None)     # B, not B2
 # real geometry in test_kernel_held and the loop of test_kernel_one_agent; the
 # fake CAD here has none, so the gate is off and only its switch is checked.
 os.environ["AI_CAD_HELD"] = "0"
+# What `check` measures unasked (overlap, walls) is the kernel's too, tested in
+# test_measured_facts and test_kernel_measured_facts; off here so the counts of
+# kernel calls below are the acceptance list's alone.
+os.environ["AI_CAD_FACTS"] = "0"
 
 
 STATE0 = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],

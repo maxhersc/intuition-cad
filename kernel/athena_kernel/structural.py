@@ -116,6 +116,33 @@ def joint_load(motion, origin, axis, loads):
     return total
 
 
+def joint_carried(origin, axis, loads):
+    """Everything *loads* put on a joint, split along and across its axis: the
+    resultant force (N) and its moment about the joint's ORIGIN (N*m). For a
+    revolute joint the moment along the axis is what drives it (`joint_load`);
+    the force and the moment across the axis are what its shaft, bearing or
+    guide carries instead. The moment across depends on where the origin is
+    put along the axis; that is the point it is taken about."""
+    force = [0.0, 0.0, 0.0]
+    moment = [0.0, 0.0, 0.0]
+    for p, f in loads:
+        m = cross(sub(p, origin), f)
+        for k in range(3):
+            force[k] += f[k]
+            moment[k] += m[k] / 1000.0                # mm * N -> N*m
+
+    def split(v):
+        along = dot(axis, v)
+        across = [v[k] - along * axis[k] for k in range(3)]
+        return along, sum(a * a for a in across) ** 0.5
+
+    f_along, f_across = split(force)
+    m_along, m_across = split(moment)
+    return {"force_n": tuple(force), "force_along_n": f_along,
+            "force_across_n": f_across, "moment_nm": tuple(moment),
+            "moment_along_nm": m_along, "moment_across_nm": m_across}
+
+
 # ── support polygon ─────────────────────────────────────────────────────────
 
 def convex_hull(points):

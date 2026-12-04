@@ -468,6 +468,14 @@ def handle_measure(request):
 
 
 def handle_render(request):
+    """Draw the design: one PNG per view named in `render`. `options` (a
+    section, a pose, only some bodies, labels; `render.render_views`) change
+    what is drawn and never the design: no transaction, no history step."""
+    options = request.get("options")
+    if options:
+        drawn = render.render_views(request.get("render") or {}, options=options)
+        return {"status": "success", "stdout": "", "error": None, "state": {},
+                "render_updated": False, "views": drawn["views"], "drawn": drawn}
     written = render.render_views(request.get("render") or {})
     return {"status": "success", "stdout": "", "error": None, "state": {},
             "render_updated": "iso" in written, "views": written}

@@ -213,14 +213,98 @@ BEGIN = {
         "required": ["brief"]},
 }
 
+#: The views `render` draws (`kernel/athena_kernel/render.py`, `DIRECTIONS`;
+#: pinned equal by test_athena_mcp).
+RENDER_VIEWS = ("iso", "front", "back", "left", "right", "top", "bottom",
+                "iso_front_left", "iso_back_right", "iso_back_left", "iso_below")
+#: Per section axis, the flat view that looks at the cut face the default
+#: `keep` leaves facing an iso camera (x and z keep '-', y keeps '+').
+SECTION_FLAT = {"x": "right", "y": "front", "z": "top"}
+#: At most this many pictures in one call.
+RENDER_MAX_VIEWS = 4
+
 RENDER = {
     "name": "render",
     "description": (
-        "A shaded isometric picture of one design as it stands, as a PNG. For what "
-        "only an eye judges; read numbers from `state` and `measure`. The picture "
-        "is also kept as a file under `build/` in the project."),
-    "inputSchema": {"type": "object", "properties": {}},
+        "Pictures of one design as it stands, shaded with its edges drawn, each a PNG "
+        "(kept under `build/` in the project). With no arguments: one isometric view "
+        "from the upper front right. `view`: one name or a list of up to 4 of iso, "
+        "front, back, left, right, top, bottom, iso_front_left, iso_back_right, "
+        "iso_back_left, iso_below (front looks along +Y, right along -X, top down -Z). "
+        "`section`: {axis: x | y | z, at: mm (default the middle), keep: '+' | '-'} "
+        "cuts everything drawn by that plane and keeps one side; the faces the plane "
+        "cut are drawn in red, so walls, pockets and what is inside a closed part "
+        "show; with no `view` it gives the iso and the flat view onto the cut. "
+        "`pose`: {joint: deg or mm} draws a machine in that pose, every other joint "
+        "at 0, computed on copies. `bodies` / `hide`: draw only, or leave out, those "
+        "bodies. `labels: true` writes each body's name on it. Reads only: the "
+        "design, its state and its file are unchanged. A name that is not there is "
+        "refused with the names there are. Numbers come from `state` and `measure`."),
+    "inputSchema": {"type": "object", "properties": {
+        "view": {"description": "A view name, or a list of up to 4.",
+                 "anyOf": [{"type": "string"},
+                           {"type": "array", "items": {"type": "string"}}]},
+        "section": {"type": "object", "description": (
+            "{axis: x | y | z, at: mm, keep: '+' | '-'}; `at` defaults to the "
+            "middle of what is drawn, `keep` to the side whose cut faces the first view.")},
+        "pose": {"type": "object", "description": "{joint name: degrees or mm}."},
+        "bodies": {"type": "array", "items": {"type": "string"},
+                   "description": "Draw only these bodies."},
+        "hide": {"type": "array", "items": {"type": "string"},
+                 "description": "Leave these bodies out."},
+        "labels": {"type": "boolean",
+                   "description": "Write each body's name at the middle of its box."}}},
 }
+
+
+def render_request(args: dict | None) -> tuple[list[str], dict | None, str]:
+    """`render`'s arguments as (views, options for the kernel, problem). No
+    options (None) is the plain picture the tool always drew; a problem is a
+    sentence and nothing is drawn. Pure, so every shape of request is tested
+    without a kernel."""
+    args = dict(args or {})
+    view = args.get("view")
+    views = [view] if isinstance(view, str) else list(view or [])
+    if any(not isinstance(v, str) for v in views):
+        return [], None, "`view` is a view name or a list of names"
+    views = [v.strip().lower() for v in views]
+    unknown = [v for v in views if v not in RENDER_VIEWS]
+    if unknown:
+        return [], None, (f"no view named {unknown[0]!r}; the views are "
+                          f"{', '.join(RENDER_VIEWS)}")
+    if len(views) > RENDER_MAX_VIEWS:
+        return [], None, f"at most {RENDER_MAX_VIEWS} views in one call"
+    options: dict = {}
+    section = args.get("section")
+    if section is not None:
+        if isinstance(section, str):
+            # "y" or "y=12": the same as {axis, at}
+            axis, _, at = section.partition("=")
+            section = {"axis": axis.strip()}
+            if at.strip():
+                section["at"] = at.strip()
+        if not isinstance(section, dict) or str(section.get("axis", "")).lower() \
+                not in SECTION_FLAT:
+            return [], None, "`section` is {axis: x | y | z, at: mm, keep: '+' | '-'}"
+        options["section"] = {k: section[k] for k in ("axis", "at", "keep") if k in section}
+        options["section"]["axis"] = str(section["axis"]).lower()
+        if not views:
+            views = ["iso", SECTION_FLAT[options["section"]["axis"]]]
+    pose = args.get("pose")
+    if pose:
+        if not isinstance(pose, dict):
+            return [], None, "`pose` is {joint name: degrees or mm}"
+        options["pose"] = pose
+    for key in ("bodies", "hide"):
+        got = args.get(key)
+        if got:
+            got = [got] if isinstance(got, str) else got
+            if not isinstance(got, list) or any(not isinstance(n, str) for n in got):
+                return [], None, f"`{key}` is a list of body names"
+            options[key] = got
+    if args.get("labels"):
+        options["labels"] = True
+    return views or ["iso"], (options or None), ""
 
 BUILD = {
     "name": "build",
@@ -533,7 +617,10 @@ MCP_DESCRIPTIONS = {
               "built, is BUILT FIRST and the answer says so. It writes ONE table to "
               "`build/check.md` and answers with the counts (passed, failed, NOT MEASURED, "
               "given up) and every item that is not a pass, with its number and why. It never "
-              "refuses on a result: you decide what is good enough. A measurement that could "
+              "refuses on a result: you decide what is good enough. Without `scope` it also "
+              "states what it measured unasked, with no verdict: every pair of bodies that "
+              "share volume as built and each made body's thinnest wall, with where (mm, mm3). "
+              "A measurement that could "
               "not be made (a design that did not build, a cut-short sweep, an incomplete or "
               "guessed mass, a refused question) is NOT MEASURED, never a pass. Not read-only: "
               "it may build, and it writes the table; it never changes a design file or "
@@ -1240,7 +1327,7 @@ class AthenaServer(StdioServer):
 
     def _call_on(self, slot: _Slot, name: str, arguments: dict, arm):
         if name == "render":
-            return self._render()
+            return self._render(arguments)
         if name == "integrate":
             return self._integrate(slot, arguments)
         if name == "harness":
@@ -2054,28 +2141,64 @@ class AthenaServer(StdioServer):
                            f"{held[name]}\n\nBuild it, then `done`; `score` "
                            "measures the part.")], False
 
-    def _render(self):
+    def _render(self, arguments: dict | None = None):
+        views, options, problem = render_request(arguments)
+        if problem:
+            return [text_block(f"no picture: {problem}")], True
         slot = self.cur
         root = project_files.project_root(self._project_folder())
+        # a picture with options is not the design's plain picture: its own name
+        tag = ""
+        if options:
+            sec = options.get("section")
+            tag = ((f"-cut-{sec['axis']}" if sec else "")
+                   + ("-posed" if options.get("pose") else "")
+                   + ("-some" if options.get("bodies") or options.get("hide") else "")
+                   + ("-named" if options.get("labels") else ""))
         if slot.file is not None and root is not None:
             # a design's picture is a file in the project, for the person too
             project_files.build_dir(root).mkdir(parents=True, exist_ok=True)
-            path = project_files.build_dir(root) / f"{slot.label}-iso.png"
+            paths = {v: project_files.build_dir(root) / f"{slot.label}-{v}{tag}.png"
+                     for v in views}
         else:
-            path = slot.tmp / f"iso-{slot.label}.png"
-        if path.exists():
-            path.unlink()
+            paths = {v: slot.tmp / f"{v}{tag}-{slot.label}.png" for v in views}
+        for path in paths.values():
+            if path.exists():
+                path.unlink()
         if slot.state is None:
             self._open("(no request given; opened by a tool call)")
-        reply = llm.send_request_to_fusion("render", render={"iso": str(path)},
-                                           timeout=120)
-        if not path.exists():
+        extra = {"options": options} if options else {}
+        reply = llm.send_request_to_fusion(
+            "render", render={v: str(p) for v, p in paths.items()}, timeout=120, **extra)
+        drawn = [v for v, p in paths.items() if p.exists()]
+        if not drawn:
             why = reply.get("error") or "the design is empty"
+            why = re.sub(r"^\w+Error: ", "", str(why).strip().splitlines()[-1]) \
+                if str(why).strip() else why
             return [text_block(f"no picture: {why}")], True
-        data = base64.b64encode(path.read_bytes()).decode("ascii")
         if slot.state is not None:
             slot.state.saw_picture()       # the design review's "looked at it"
-        return [{"type": "image", "data": data, "mimeType": "image/png"}], False
+        images = [{"type": "image", "mimeType": "image/png",
+                   "data": base64.b64encode(paths[v].read_bytes()).decode("ascii")}
+                  for v in drawn]
+        if not options and drawn == ["iso"]:
+            return images, False           # the plain picture, as it always was
+        said = (reply.get("drawn") or {})
+        words = [", ".join(drawn) + (" (in that order)" if len(drawn) > 1 else "")]
+        sec = said.get("section")
+        if sec:
+            side = ">=" if sec["keep"] == "+" else "<="
+            words.append(f"section at {sec['axis']} = {sec['at']:g} mm, keeping "
+                         f"{sec['axis']} {side} {sec['at']:g}; the faces the plane cut "
+                         f"are red")
+        if said.get("pose"):
+            words.append("pose " + ", ".join(f"{k} = {v:g}" for k, v in said["pose"].items()))
+        if options and (options.get("bodies") or options.get("hide")):
+            words.append("drawn: " + ", ".join(said.get("bodies") or []))
+        if root is not None and slot.file is not None:
+            words.append("kept as " + ", ".join(
+                str(p.relative_to(root)) for v, p in paths.items() if v in drawn))
+        return [text_block("; ".join(words) + ".")] + images, False
 
     def tool_error(self, exc: Exception):
         if isinstance(exc, llm.PipelineError):

@@ -101,6 +101,10 @@ check("and the base, which is inboard of both joints, is in neither",
 check("the answer is complete and says static and joint-side",
       sh["complete"] and any("static only" in a for a in got["assumptions"])
       and any("JOINT-SIDE" in a for a in got["assumptions"]), got["assumptions"])
+check("a horizontal axis with every centre on its plane carries the weight across "
+      "the axis (0.2413 kg x g) and no bending moment",
+      near(sh["carried"]["force_across_n"], G * 0.2413, 2e-5)
+      and near(sh["carried"]["moment_across_nm"], 0, 1e-6), sh.get("carried"))
 
 got, err = ask("statics")
 check("with no payload the shoulder holds only the links: g (0.0785 x 0.05 + 0.0628 x 0.14)",
@@ -161,6 +165,19 @@ check("and it holds g x 0.0628 x 0.040, which a fixed +y axis would read as zero
 check("a vertical axis feels no torque from gravity at all", near(sh["load_abs"], 0, 1e-6), sh)
 check("the elbow's origin moved with the yaw: it is at (0, 100, 25)",
       near(el["origin_world_mm"][0], 0, 1e-3) and near(el["origin_world_mm"][1], 100, 1e-3), el)
+# What the yaw joint's shaft or bearing carries instead (2026-12-04): no drive
+# torque, but the whole arm's weight along its axis and the arm's overturning
+# moment across it, g (m1 r1 + m2 r2) about the origin (the centres are at the
+# origin's height, so the levers are 50 and 140 mm).
+carried = sh and sh.get("carried")
+check("a vertical axis still CARRIES the arm: its weight along the axis, g x 0.1413 kg",
+      carried and near(abs(carried["force_along_n"]), G * 0.1413, 2e-5)
+      and near(carried["force_across_n"], 0, 1e-6), carried)
+check("  ...and the overturning moment across the axis, g (0.0785 x 0.05 + 0.0628 x 0.14) N.m",
+      carried and near(carried["moment_across_nm"], G * (0.0785 * 0.05 + 0.0628 * 0.14), 2e-6),
+      carried)
+check("  ...said in the summary with no verdict",
+      "across the axis" in sh["summary"] and "carries" in sh["summary"], sh["summary"])
 fresh()
 ok(ARM)
 
@@ -293,4 +310,4 @@ check("the joint values are where the design left them", "('Shoulder', 20.0)" in
 
 if SLOW:
     print("slow scripts:", SLOW)
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=44))

@@ -142,6 +142,22 @@ check("a clean complete sweep passes, and the item's own arguments went to the k
       r.status == A.PASS and k.calls[0][0] == "sweep" and k.calls[0][1]["steps"] == 30
       and k.calls[0][1]["ignore"] == [["A", "B", "a shaft in its bearing"]], (r.as_dict(), k.calls))
 check("the measured text is the kernel's own sentence", "no collision over 31 poses" in r.measured)
+# exp7/gearbox/program-held/r4: the kernel's sweep said "already overlapping
+# before the sweep: Housing and Output (143.846 mm3)" on its LAST line, the item
+# kept only the first, and the agent was shown a clean PASS over a shaft sunk
+# into its boss. The verdict stays the kernel's (no NEW collision); the text
+# carries every line the kernel wrote.
+r = result(m, Kernel(sweep={"ok": True, "complete": True, "summary":
+                            "no collision over 49 poses (in step 3.75), 6 part pair(s) tested\n"
+                            "COARSE: in needed more than 1500 steps\n"
+                            "already overlapping before the sweep: Housing and Output (143.846 mm3)"}))
+check("a motion item's text carries the overlap that was there before the sweep",
+      "already overlapping before the sweep: Housing and Output (143.846 mm3)" in r.measured,
+      r.as_dict())
+check("... and every other line the kernel wrote (COARSE), on the item's one line",
+      "COARSE" in r.measured and "\n" not in r.measured, r.as_dict())
+check("... and the verdict is still the kernel's: no NEW collision is a pass",
+      r.status == A.PASS, r.as_dict())
 r = result(m, Kernel(sweep={"ok": False, "complete": True,
                             "summary": "COLLISION: BarPart meets FramePart from about Swing = 12.01"}))
 check("a collision FAILS and the text names the parts and the angle",

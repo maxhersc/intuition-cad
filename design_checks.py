@@ -133,6 +133,111 @@ def physical_findings(state: dict | None) -> list[Finding]:
                 blocking=False))
     return findings
 
+#: How many bodies the wall line names one by one; the rest are counted, with
+#: the least of them, so a design of thirty bodies stays one readable line.
+FACT_WALLS = 6
+#: How many overlapping pairs are named one by one.
+FACT_PAIRS = 6
+
+
+def facts_on() -> bool:
+    """Whether `check` says what it measured unasked (`measured_facts`).
+    `AI_CAD_FACTS=1` or `0` decides; unset, it is on for the product and off in
+    a research arm (`ATHENA_ARM`), which stays what it was measured as (the
+    same rule as `one_agent.held_gate`)."""
+    import os
+    value = os.environ.get("AI_CAD_FACTS", "").strip()
+    if value in ("0", "1"):
+        return value == "1"
+    return not os.environ.get("ATHENA_ARM", "").strip()
+
+
+def _place(point) -> str:
+    try:
+        return "(" + ", ".join(f"{float(c):.1f}".rstrip("0").rstrip(".")
+                               if abs(float(c)) >= 0.05 else "0"
+                               for c in point) + ")"
+    except (TypeError, ValueError):
+        return "(?)"
+
+
+def measured_facts(state: dict | None, measure) -> list[str]:
+    """What `check` measures WITHOUT being asked: every pair of bodies that
+    share volume as built, and the thinnest wall of each made body, each with
+    where. Facts with no threshold and no verdict; never blocking.
+
+    The 2026-12-04 diagnosis (`/Users/Shared/athena-bench/quality/
+    DIAGNOSIS.md`) found the largest group of scorer failures were faults the
+    kernel answers in one call and the model never asked about: a 0.40 mm
+    floor under a screw in a hub, a servo sunk 14.5 mm3 into its pocket, an
+    output shaft sunk 143.8 mm3 into a boss. *measure* is `llm.measure` (or a
+    fake); a measurement that cannot be made is said NOT MEASURED, never
+    silence and never an exception.
+    """
+    bodies = [b for b in (state or {}).get("bodies") or [] if isinstance(b, dict)]
+    if not bodies:
+        return []
+    library = {b.get("name") for b in bodies
+               if b.get("library") or b.get("kind") == "hardware"}
+    lines = []
+    try:
+        got = measure("interference") or {}
+        pairs = [p for p in got.get("pairs") or [] if isinstance(p, dict)]
+        thread = [p for p in pairs if p.get("a") in library or p.get("b") in library]
+        rest = sorted((p for p in pairs if p not in thread),
+                      key=lambda p: -float(p.get("volume_mm3") or 0))
+
+        def pair(p):
+            parts = (p.get("a_component"), p.get("b_component"))
+            where = (f" [parts {parts[0]} / {parts[1]}]" if all(parts)
+                     and parts[0] != parts[1] else
+                     f" [both in {parts[0]}]" if parts[0] else "")
+            return (f"{p.get('a')} and {p.get('b')} {float(p.get('volume_mm3') or 0):.1f} "
+                    f"mm3 near {_place(p.get('centroid_mm') or ())}{where}")
+        if rest:
+            line = ("Bodies that share volume as built: "
+                    + "; ".join(pair(p) for p in rest[:FACT_PAIRS])
+                    + (f"; and {len(rest) - FACT_PAIRS} more pair(s)"
+                       if len(rest) > FACT_PAIRS else ""))
+        else:
+            line = "No two bodies share volume as built"
+        if thread:
+            line += (f" ({len(thread)} library fastener overlap(s) with what they "
+                     f"screw into left out: no thread is modelled)")
+        lines.append(line + ".")
+    except Exception as exc:    # noqa: BLE001 — a fact that could not be measured
+        lines.append(f"Shared volume as built: NOT MEASURED ({exc}).")
+    try:
+        got = measure("wall_thickness") or {}
+        per = got.get("bodies") if isinstance(got.get("bodies"), list) else [got]
+        found = sorted((w for w in per if isinstance(w, dict)
+                        and w.get("min_mm") is not None),
+                       key=lambda w: float(w["min_mm"]))
+        reached = {w.get("body") for w in found}
+        missed = [w.get("body") for w in per if isinstance(w, dict)
+                  and w.get("body") and w.get("body") not in reached]
+        missed += [b for b in got.get("cut_short") or [] if b not in missed
+                   and b not in reached]
+        named = [f"{w.get('body')} {float(w['min_mm']):.2f} mm at "
+                 f"{_place(w.get('at_mm') or ())}" for w in found[:FACT_WALLS]]
+        line = ("Thinnest wall of each made body (sampled: a wall the rays miss "
+                "reads thicker, never thinner): "
+                + ("; ".join(named) if named else "none found"))
+        if len(found) > FACT_WALLS:
+            line += (f"; {len(found) - FACT_WALLS} more body(ies), each at least "
+                     f"{float(found[FACT_WALLS]['min_mm']):.2f} mm")
+        if missed:
+            line += "; not reached in the time limit: " + ", ".join(missed)
+        passed = [f"{k.get('body')} ({k.get('kind')})" for k in got.get("skipped_kind") or []
+                  if isinstance(k, dict) and k.get("body") not in library]
+        if passed:
+            line += "; not measured, not made here: " + ", ".join(passed)
+        lines.append(line + ".")
+    except Exception as exc:    # noqa: BLE001
+        lines.append(f"Thinnest wall: NOT MEASURED ({exc}).")
+    return lines
+
+
 def blocking_texts(findings: list[Finding]) -> list[str]:
     """The findings the harness enforces, as review issues."""
     return [f"{f.code}: {f.text}" for f in findings if f.blocking]

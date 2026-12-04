@@ -35,7 +35,7 @@ SHEETS = ROOT / "benchmark" / "sheets"
 ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
         "geom-layout", "geom-feedback", "b123d-python", "build123d-mcp",
         "freecad-sim", "freecad-plus", "freecad-gate", "build123d-mcp-checks",
-        "program", "program-review", "program-held")
+        "program", "program-review", "program-held", "program-held-nofacts")
 
 #: The PRODUCT as it builds since 2026-11-27, not a research arm: the MCP
 #: server with no ATHENA_ARM, building with `program` (program_recipe.py),
@@ -46,7 +46,11 @@ ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
 PRODUCT_ARMS = {"program": {"AI_CAD_AUTHORING": "program", "AI_CAD_HELD": "0"},
                 "program-review": {"AI_CAD_AUTHORING": "program",
                                    "AI_CAD_DESIGN_REVIEW": "1", "AI_CAD_HELD": "0"},
-                "program-held": {"AI_CAD_AUTHORING": "program", "AI_CAD_HELD": "1"}}
+                "program-held": {"AI_CAD_AUTHORING": "program", "AI_CAD_HELD": "1"},
+                # the product without check's unasked overlaps and thinnest
+                # walls (design_checks.measured_facts), to measure them
+                "program-held-nofacts": {"AI_CAD_AUTHORING": "program", "AI_CAD_HELD": "1",
+                                         "AI_CAD_FACTS": "0"}}
 
 #: The third-party competitor, run as it ships (CAD_RESEARCH.md): its own MCP
 #: server, its own tools and prompt, nothing of Intuition CAD's.

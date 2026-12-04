@@ -642,8 +642,21 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
                              "guess": tag == "guess"}
             row["ratio"] = _r(abs(total) / value, 4)
             row["within_rating"] = None if unknown else abs(total) <= value
-        words = (f"{name} ({record['motion']}) holds {abs(total):.4f} {unit}"
-                )
+        held = structural.joint_carried(origin, axis, loads)
+        row["carried"] = {k: (_pt(v) if isinstance(v, tuple) else _r(v, 6))
+                          for k, v in held.items()}
+        words = (f"{name} ({record['motion']}) holds {abs(total):.4f} {unit}")
+        at = ", ".join(f"{v:g}" for v in _pt(origin))
+        if record["motion"] == "slider":
+            m_all = sum(v * v for v in held["moment_nm"]) ** 0.5
+            words += (f"; its guide carries {held['force_across_n']:.3f} N across "
+                      f"the axis and {m_all:.4f} N*m about its origin ({at})")
+        else:
+            words += (f"; its shaft or bearing carries "
+                      f"{held['force_across_n']:.3f} N across the axis, "
+                      f"{abs(held['force_along_n']):.3f} N along it and "
+                      f"{held['moment_across_nm']:.4f} N*m across the axis "
+                      f"about its origin ({at})")
         if unknown:
             words += (f". INCOMPLETE: no mass for {', '.join(unknown)} outboard "
                       f"of it, which can add load of either sign, so this is "
@@ -671,7 +684,11 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
                "(no library part holds a sourced torque). A servo's stall "
                "torque is not its continuous torque",
                "a load beyond a joint's own range is not tested; each joint's "
-               "axis and origin are those of the pose"]}
+               "axis and origin are those of the pose",
+               "`carried` is the rest of what the loads put on the joint: the "
+               "resultant force split along and across the axis (N) and its "
+               "moment about the joint's origin split the same way (N*m); the "
+               "moment across depends on where the origin sits along the axis"]}
     out["summary"] = "\n".join(r["summary"] for r in rows)
     return out
 

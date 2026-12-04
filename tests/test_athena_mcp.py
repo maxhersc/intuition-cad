@@ -285,4 +285,33 @@ check("the protocol lives in mcp_stdio, shared with condition K's server",
       "StdioServer" in (ROOT / "benchmark" / "kernel_mcp.py").read_text(encoding="utf-8")
       and issubclass(athena_mcp.AthenaServer, mcp_stdio.StdioServer))
 
-raise SystemExit(report(min_checks=20))
+section("render: views, a section, a pose, some bodies (DIAGNOSIS.md, 2026-12-04)")
+import ast  # noqa: E402
+kernel_render = (ROOT / "kernel" / "athena_kernel" / "render.py").read_text(encoding="utf-8")
+directions = next(n.value for n in ast.parse(kernel_render).body
+                  if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "DIRECTIONS")
+check("the views render offers are exactly the kernel's",
+      set(athena_mcp.RENDER_VIEWS) == {k.value for k in directions.keys}, athena_mcp.RENDER_VIEWS)
+rr = athena_mcp.render_request
+check("no arguments: the plain iso picture, no options (the old call)",
+      rr({}) == (["iso"], None, ""))
+check("a list of views is kept in order, names read case-blind",
+      rr({"view": ["Front", "back"]})[:2] == (["front", "back"], None))
+check("a view that does not exist is a sentence naming the views",
+      "iso_below" in rr({"view": "sideways"})[2] and rr({"view": "sideways"})[0] == [])
+check("more than four views is a sentence", "at most 4" in rr({"view": ["iso"] * 5})[2])
+v, o, p = rr({"section": {"axis": "Y", "at": 12}})
+check("a section with no view gives the iso and the flat view onto the cut",
+      v == ["iso", "front"] and o == {"section": {"axis": "y", "at": 12}} and not p, (v, o, p))
+check("`section: \"z=8\"` is {axis: z, at: 8}",
+      rr({"section": "z=8"})[1] == {"section": {"axis": "z", "at": "8"}})
+check("a section with no axis is a sentence", "axis" in rr({"section": {"at": 3}})[2])
+check("pose, bodies, hide and labels pass through as options",
+      rr({"pose": {"hinge": 90}, "bodies": "Lid", "hide": ["Box"], "labels": True})[1]
+      == {"pose": {"hinge": 90}, "bodies": ["Lid"], "hide": ["Box"], "labels": True})
+desc = athena_mcp.RENDER["description"]
+check("the description names every view, the section, the pose, and that it reads only",
+      all(v in desc for v in athena_mcp.RENDER_VIEWS) and "section" in desc
+      and "pose" in desc and "Reads only" in desc)
+
+raise SystemExit(report(min_checks=30))

@@ -149,6 +149,16 @@ try:
     check("render returns a PNG", image.get("type") == "image"
           and image.get("mimeType") == "image/png",
           {k: v for k, v in image.items() if k != "data"})
+    bad, _, msg = c.call("render", section={"axis": "z", "at": 3})
+    content = msg["content"]
+    check("render with a section: a sentence saying where it cut, then the iso and the "
+          "flat view onto the cut",
+          not bad and content[0]["type"] == "text" and "section at z = 3 mm" in content[0]["text"]
+          and [x["type"] for x in content[1:]] == ["image", "image"]
+          and "iso, top" in content[0]["text"], content[0])
+    bad, text, _ = c.call("render", view="back", bodies=["Gear"])
+    check("render naming a body that is not there is refused with the bodies there are",
+          bad and "no picture" in text and "Plate" in text, text)
 
     section("a client that leaves after building without done ends NOT DONE")
     c.call("state")

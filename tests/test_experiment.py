@@ -163,6 +163,13 @@ check("the checks arm gets that line plus the checks sentence",
       seen[True] == experiment.COMPETITOR_LINE + experiment.CHECKS_LINE, seen[True])
 check("  ...and it is an arm the runner knows", experiment.COMPETITOR_CHECKS in experiment.ARMS)
 
+section("the product with and without check's unasked facts (2026-12-04)")
+check("program-held-nofacts is program-held with AI_CAD_FACTS=0 and nothing else",
+      experiment.PRODUCT_ARMS.get("program-held-nofacts")
+      == {**experiment.PRODUCT_ARMS["program-held"], "AI_CAD_FACTS": "0"}
+      and "program-held-nofacts" in experiment.ARMS,
+      experiment.PRODUCT_ARMS.get("program-held-nofacts"))
+
 section("analysis: sensitivity, full sheets and overclaims")
 for f in (ROOT / "hinged-box" / "b").glob("r9*"):
     import shutil
