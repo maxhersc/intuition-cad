@@ -96,6 +96,26 @@ check("a slider holds the force along its axis, in newtons",
       near(S.joint_load("slider", (0, 0, 0), (0, 0, 1),
                         [((5, 5, 5), (0, 0, -w)), ((9, 9, 9), (3, 0, 0))]), -w))
 
+# What the joint's bearing or guide carries besides what drives it (2026-12-04:
+# a turntable's servo output carried a whole arm's overturning moment and no
+# answer said so). 10 N down at (100, 30, 0), axis +y through the origin:
+# r x F = (30*-10, -(100*-10), 0) = (-300, 1000, 0) N*mm: 1.0 N.m about the
+# axis (the drive), 0.3 N.m across it (bending); 10 N across, 0 along.
+c = S.joint_carried((0, 0, 0), (0, 1, 0), [((100, 30, 0), (0, 0, -10.0))])
+check("carried: the force across the axis and along it, in N",
+      near(c["force_across_n"], 10.0, 1e-12) and near(c["force_along_n"], 0.0, 1e-12), c)
+check("carried: the moment across the axis (bending) about the joint's origin, N.m",
+      near(c["moment_across_nm"], 0.3, 1e-12), c)
+check("carried: the moment about the axis is the drive torque joint_load gives",
+      near(c["moment_along_nm"], 1.0, 1e-12)
+      and near(c["moment_along_nm"], S.joint_load("revolute", (0, 0, 0), (0, 1, 0),
+                                                     [((100, 30, 0), (0, 0, -10.0))]), 1e-12), c)
+y = S.joint_carried((0, 0, 0), (0, 0, 1), [((200, 0, 50), (0, 0, -w))])
+check("a vertical axis with a weight out to the side: no drive torque, all of the "
+      "weight along the axis, m g r across it",
+      near(y["moment_along_nm"], 0, 1e-12) and near(y["force_along_n"], -w, 1e-12)
+      and near(y["force_across_n"], 0, 1e-12) and near(y["moment_across_nm"], w * 0.2, 1e-12), y)
+
 # ═════════════════════════════════════════════════════════════════════════════
 section("Support polygon: the hull and the margin")
 
@@ -312,4 +332,4 @@ check("a measured section is passed through with its text", meas["i_mm4"] == 833
 check("a measured section missing a number is refused",
       "measured needs" in raises(S.section_props, {"measured": {"area_mm2": 1}}))
 
-raise SystemExit(report(min_checks=86))
+raise SystemExit(report(min_checks=90))
