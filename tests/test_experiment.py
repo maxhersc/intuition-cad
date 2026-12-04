@@ -214,4 +214,23 @@ with tempfile.TemporaryDirectory() as tmp:
     (run / "part.step").write_text("x")
     check("a part in the run folder itself wins", experiment.outputs_of(run) == run)
 
-raise SystemExit(report(min_checks=30))
+section("Figures: compared between arms, judged by no limit")
+with tempfile.TemporaryDirectory() as tmp:
+    run = Path(tmp) / "r1"
+    run.mkdir()
+    (run / "score.json").write_text(json.dumps(
+        {"items": [], "figures": {"mass_g": 270.6, "tip_margin_mm": None}}))
+    check("a run's figures are read from its score, a figure not measured kept as None",
+          experiment.summarise("arm-payload", "program-held", run)["figures"]
+          == {"mass_g": 270.6, "tip_margin_mm": None})
+rows_ = {("arm-payload", "a"): [{"figures": {"mass_g": 200.0, "tip_margin_mm": None}},
+                                 {"figures": {"mass_g": 300.0, "tip_margin_mm": None}},
+                                 {"figures": {}}]}
+lines = experiment.figure_rows(rows_)
+check("the table gives each figure's mean, range and how many runs measured it, and says "
+      "when no run did", lines == ["  arm-payload a mass_g: 250 [200 .. 300] n=2/3",
+                                   "  arm-payload a tip_margin_mm: not measured in any run"], lines)
+check("a sheet with no figures adds no lines", experiment.figure_rows(
+    {("gearbox", "a"): [{"figures": {}}]}) == [])
+
+raise SystemExit(report(min_checks=33))

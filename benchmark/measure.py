@@ -2759,9 +2759,15 @@ class _Held:
 
 
 def m_held_parts(item, ctx):
+    """Whether the machine holds together (see above). With `across_axis`
+    only each joint is tested and its own axis is left out, revolute or not:
+    "does the joint keep its moving side on", whatever the joint is made of (a
+    pin, a snap, a living hinge), without asking whether a pin is retained
+    along its axis or a body is held inside its part."""
     m = _machine(ctx)
     m._need_doc()
     move = float(item.get("move_mm", HELD_MOVE_MM))
+    across = bool(item.get("across_axis"))
     mapping = m.mapping()
     marks = {b["name"]: b for b in (m.state or {}).get("bodies") or []}
     fasteners = {n for n in mapping
@@ -2784,7 +2790,7 @@ def m_held_parts(item, ctx):
     for b in sorted(others):
         groups.setdefault(part_of[b], []).append(b)
     for part, bodies in groups.items():
-        if len(bodies) < 2:
+        if len(bodies) < 2 or across:
             continue
         for b in bodies:
             free, _ = h.free({b}, set(bodies) - {b}, HELD_DIRS)
@@ -2808,7 +2814,7 @@ def m_held_parts(item, ctx):
         if not movers or not fixed:
             continue
         axis, letter = axis_of(j)
-        if j.get("motion") in ("slider", "cylindrical"):
+        if across or j.get("motion") in ("slider", "cylindrical"):
             dirs = [(k, d) for k, d in HELD_DIRS
                     if abs(abs(sum(a * b for a, b in zip(d, axis))) - 1) > 1e-3]
         else:
@@ -2820,6 +2826,7 @@ def m_held_parts(item, ctx):
         if free:
             loose.append(f"joint {_label(j)} comes apart {', '.join(free)}")
     report["move_mm"] = move
+    report["across_axis"] = across
     return _result(not loose, report, "; ".join(loose[:6]))
 
 

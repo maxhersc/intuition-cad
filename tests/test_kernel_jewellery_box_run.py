@@ -6,10 +6,12 @@ does, and builds the box with the harness's own `hinge` action (a tray and a
 lid from `extrude_rectangle` and `shell_body`, then `hinge`, two parts and a
 `joint`), so `part.step`, `state.json` and `joints.json` are the ones a run
 leaves and the hinge is the one a model would build. The scorer reads them with
-the sheet a person's brief is scored against: all eight items pass on a box
-nobody tuned for the sheet, the pin-fit it reads is the 0.30 mm the action was
-asked for (read off the kernel's own cylinders, not its words), and a box built
-with a 0.5 mm radial clearance fails `pin-fit` and nothing else.
+the sheet a person's brief is scored against: all seven items pass on a box
+nobody tuned for the sheet, the lid kept on by the hinge. The pin measurement
+(no longer on the sheet, 2026-12-04: the brief asks for no pin) reads the
+0.30 mm the action was asked for off the kernel's own cylinders, and a box built
+with a 0.5 mm radial clearance still passes the sheet (its lid swings and
+closes) while the pin item reads its 1.0 mm.
 
 SKIPS when no kernel is installed.
 """
@@ -121,14 +123,24 @@ check("joints.json holds one revolute joint about x through (0, 33.7, 30), the l
       joints["joints"])
 res = scorer.score_run(sheet, RUN)
 got = {r["id"]: r for r in res["items"]}
-check("scored from the run folder alone, all eight measured items pass",
-      res["pass"] and res["passed"] == 8,
+check("scored from the run folder alone, all seven measured items pass, the lid kept on",
+      res["pass"] and res["passed"] == 7 and got["lid-on"]["measured"]["joints"] == {"hinge": []},
       {k: (v["result"], v.get("why")) for k, v in got.items() if v["result"] != "pass"})
-check("the pin-fit is read off the kernel's cylinders: 0.3 mm on the diameter, five bores "
+PIN = {"id": "pin-fit", "says": "a pin turns in its bore on the hinge axis, 0.2-0.5 mm diametral clearance",
+       "kind": "interference", "of": "hinge_fit", "joint": 1, "diametral_mm": [0.2, 0.5]}
+
+
+def pin_of(run):
+    s = dict({k: v for k, v in sheet.items() if k != "items"}, items=[PIN])
+    return scorer.score_run(s, run)["items"][0]
+
+
+pin = pin_of(RUN)
+check("the pin measurement reads the kernel's cylinders: 0.3 mm on the diameter, five bores "
       "(the hinge action's five knuckles), every one with a pin in it",
-      got["pin-fit"]["measured"]["diametral_mm"] == [0.3]
-      and got["pin-fit"]["measured"]["bores"] == 5
-      and got["pin-fit"]["measured"]["bores_without_pin"] == [], got["pin-fit"]["measured"])
+      pin["result"] == "pass" and pin["measured"]["diametral_mm"] == [0.3]
+      and pin["measured"]["bores"] == 5
+      and pin["measured"]["bores_without_pin"] == [], pin["measured"])
 check("the hinge is at the back edge (3.3 mm from the knuckles' end) and the lid closes "
       "with no overlap and a gap under 0.5 mm",
       abs(got["hinge-at-back"]["measured"]["edge_mm"] - 3.3) < 0.01
@@ -138,7 +150,7 @@ sw = got["opens"]["measured"]["sweeps"][0]
 check("the lid opens at NEGATIVE angles, as the action says, all 90 degrees clear",
       sw["chosen_sign"] == -1 and sw["clear_to_deg"]["-"] == 90.0, sw)
 
-section("A real box with a loose pin fails the fit and nothing else")
+section("A real box with a loose pin still does what the brief asks")
 RUN2 = TMP / "run2"
 c = Client(RUN2, TMP / "ws2")
 try:
@@ -148,8 +160,9 @@ finally:
 res = scorer.score_run(sheet, RUN2)
 got = {r["id"]: r for r in res["items"]}
 failed = sorted(k for k, v in got.items() if v["result"] == "fail")
-check("a 0.5 mm clearance per side is 1.0 mm on the diameter: pin-fit fails, alone",
-      failed == ["pin-fit"] and got["pin-fit"]["measured"]["diametral_mm"] == [1.0],
+check("a 0.5 mm clearance per side passes the sheet (the lid swings, closes and stays on), and "
+      "the pin item reads 1.0 mm on the diameter",
+      failed == [] and res["pass"] and pin_of(RUN2)["measured"]["diametral_mm"] == [1.0],
       {k: (v["result"], v.get("why")) for k, v in got.items() if v["result"] != "pass"})
 
 import shutil  # noqa: E402

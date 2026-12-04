@@ -450,6 +450,10 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
         "looks_calibrated": bool(looks.get("calibrated")),
         "rounded_edge_share": (looks.get("signals") or {}).get("rounded_edge_share"),
         "item_results": {str(i.get("id")): s for i, s in zip(items, status)},
+        # The sheet's figures (a machine's weight, its torque and tipping
+        # margins): compared between arms, judged by no limit; None where the
+        # item measured nothing.
+        "figures": score.get("figures") or {},
     }
 
 
@@ -541,7 +545,29 @@ def table(args) -> int:
         print(f"{brief:<{bw}}{arm:<{aw}}{len(rs):>2} {mean:>9.2f}{spread:>6} {sheet:>4}/{len(rs)} "
               f"{done:>3}/{len(rs)} {overclaim:>7}/{len(rs)} {built:>4}/{len(rs)} "
               f"{held:>6} {apart:>6} {mins:>6.1f} {toks:>6.2f}")
+    figs = figure_rows(groups)
+    if figs:
+        print("\nfigures (compared, not judged: mean, then the range, over the runs that measured it)")
+        for line in figs:
+            print(line)
     return 0
+
+
+def figure_rows(groups: dict) -> list[str]:
+    """One line per (brief, arm, figure): its mean, range and how many runs
+    measured it."""
+    lines = []
+    for (brief, arm), rs in sorted(groups.items()):
+        names = sorted({n for r in rs for n in (r.get("figures") or {})})
+        for name in names:
+            vals = [r["figures"][name] for r in rs
+                    if isinstance((r.get("figures") or {}).get(name), (int, float))]
+            if not vals:
+                lines.append(f"  {brief} {arm} {name}: not measured in any run")
+                continue
+            lines.append(f"  {brief} {arm} {name}: {statistics.mean(vals):.4g} "
+                         f"[{min(vals):.4g} .. {max(vals):.4g}] n={len(vals)}/{len(rs)}")
+    return lines
 
 
 def main(argv=None) -> int:

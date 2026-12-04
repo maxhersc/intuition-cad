@@ -10,7 +10,7 @@ What is pinned: the statics read the real files (the kernel's own volumes and
 boxes find every body among the STEP's solids, all seven are weighed, nothing is
 left out), the torque at the shoulder is the one worked by hand from the blocks
 (0.0936 N.m, under the 0.15), the centre of mass is inside the base plate, and
-all twelve items pass. Then the same arm with a 45 mm slab for its last link
+all nine items pass. Then the same arm with a 45 mm slab for its last link
 (fifty grams more) fails the torque item, and only that one, on the kernel's
 numbers too.
 
@@ -123,8 +123,8 @@ check("joints.json holds the three joints in a chain and state.json the seven bo
       next(p for p in joints["parts"] if p["name"] == "Link2")["bodies"])
 res = scorer.score_run(sheet, RUN)
 got = {r["id"]: r for r in res["items"]}
-check("scored from the run folder alone, all twelve items pass",
-      res["pass"] and res["passed"] == 12,
+check("scored from the run folder alone, all nine items pass",
+      res["pass"] and res["passed"] == 9,
       {k: (v["result"], v.get("why")) for k, v in got.items() if v["result"] != "pass"})
 RHO, G = 1.24, 9.81
 shoulder = G * 1e-6 * (114 * 3 * 12 / 1000 * RHO * 48 + 9 * 93.5

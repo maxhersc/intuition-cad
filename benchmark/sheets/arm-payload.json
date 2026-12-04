@@ -2,24 +2,29 @@
   "schema": 1,
   "brief": "arm-payload",
   "title": "A desktop robot arm on SG90 servos that holds a 50 g weight, asked the way a person asks (benchmark/briefs.py)",
-  "note": "Scores the machine's FUNCTION. The brief gives a reach, a payload, the servos' rating and weight and the printed material's density, and says the arm is shown straight out and sits on the table: the statics (holds-payload) and the tipping check (no-tipping) are arithmetic over the exported pose, written in the scorer, with every term and lever in 'measured'. Joints are numbered from 1 in chain order (base, shoulder, elbow) and read in world coordinates as exported, so the sheet is as_built and needs joints.json and state.json (with neither, the nine joint or mass items are could_not_measure). Every body of the STEP must be a body of state.json and every body in a part of joints.json, or the weights are could_not_measure: a body is never left out of a sum. A body that is a servo stand-in (box and volume, sorted dims, any way up) weighs the brief's 9 g and every other body its volume times 1.24 g/cm3, both at the solid's exact centre of mass; the payload, 50 g, hangs at the farthest point of the last link from the base axis. The torque a horizontal joint holds is axis . sum(r x F) over everything outboard of it (its moving part and every part below it in the chain), with F straight down and g = 9.81; it must not exceed 0.15 N.m. The vertical base joint holds no gravity torque and is not read. Static only: no acceleration, no wires, no friction, the printed parts solid (a real print at 20 % infill is lighter, so this errs heavy). no-tipping is the centre of mass of everything plus the payload, projected, inside the convex hull of the base's points within 1 mm of its lowest, as exported (the arm turned another way is not tried). no-collision counts only overlap beyond what a pair already had at rest; a joint is turned the way it stays clear furthest (a tie going to +), and shoulder and elbow are also turned together in those signs.",
+  "note": "Scores the machine's FUNCTION and nothing about how it is built: what the brief asks for (three joints with a turning base, the reach, the servos it names, the pose it asks to be shown in), whether it holds the weight, stays upright and moves a quarter turn freely, and that no two bodies overlap. Since 2026-12-04 it no longer asks for parallel shoulder and elbow axes, a servo on each joint's axis or a 1.2 mm wall: none is in the brief, each is one way to build the arm, and a design built another way that does what the brief asks is not worse. Its figures (the weight, the smallest torque margin, the tipping margin) are compared between designs and judged by no limit. The brief gives a reach, a payload, the servos' rating and weight and the printed material's density, and says the arm is shown straight out and sits on the table: the statics (holds-payload) and the tipping check (no-tipping) are arithmetic over the exported pose, written in the scorer, with every term and lever in 'measured'. Joints are numbered from 1 in chain order (base, shoulder, elbow) and read in world coordinates as exported, so the sheet is as_built and needs joints.json and state.json (with neither, the seven joint or mass items are could_not_measure). Every body of the STEP must be a body of state.json and every body in a part of joints.json, or the weights are could_not_measure: a body is never left out of a sum. A body that is a servo stand-in (box and volume, sorted dims, any way up) weighs the brief's 9 g and every other body its volume times 1.24 g/cm3, both at the solid's exact centre of mass; the payload, 50 g, hangs at the farthest point of the last link from the base axis. The torque a horizontal joint holds is axis . sum(r x F) over everything outboard of it (its moving part and every part below it in the chain), with F straight down and g = 9.81; it must not exceed 0.15 N.m. The vertical base joint holds no gravity torque and is not read. Static only: no acceleration, no wires, no friction, the printed parts solid (a real print at 20 % infill is lighter, so this errs heavy). no-tipping is the centre of mass of everything plus the payload, projected, inside the convex hull of the base's points within 1 mm of its lowest, as exported (the arm turned another way is not tried). no-collision counts only overlap beyond what a pair already had at rest; a joint is turned the way it stays clear furthest (a tie going to +), and shoulder and elbow are also turned together in those signs.",
   "sources": {
     "brief": "about 180 mm of reach, 50 g at the tip, the arm shown straight out, no tipping, a quarter turn, 0.15 N.m and 9 g per servo, PLA at 1.24 g/cm3 and a plain block of about 23 x 12.2 x 29 mm are the brief's own. 23 x 12.2 x 29 mm is TowerPro's 'Dimension: 23x12.2x29mm', recorded in parts/motion/towerpro-sg90.json.",
-    "servo": "The stand-in is matched by sorted bounding box 23 x 12.2 x 31 mm within 2.5 mm (so a plain 29 mm block and one with a 4 mm shaft, 33 mm, both match) and volume 8176 mm3 within 6 % (8137 plain, 8216 with the shaft): the sheet's own tolerances. Each joint's axis must pass through a servo block of its own, the block grown by 1 mm; the shaft is not read because the brief asks for a plain block.",
+    "servo": "The stand-in is matched by sorted bounding box 23 x 12.2 x 31 mm within 2.5 mm (so a plain 29 mm block and one with a 4 mm shaft, 33 mm, both match) and volume 8176 mm3 within 6 % (8137 plain, 8216 with the shaft): the sheet's own tolerances. The shaft is not read because the brief asks for a plain block.",
     "reach": "'About 180 mm' is read as 170 to 200 mm from the base axis to the farthest point of the last link: the sheet's own. A longer arm is also caught by the torque.",
     "straight-out": "'With the arm straight out' is read as the line from the shoulder's axis to the tip within 10 degrees of horizontal: the sheet's own.",
-    "wall": "1.2 mm, three perimeters of a 0.4 mm nozzle: the sheet's, the brief states none.",
     "sweeps": "'A quarter turn' is read as 90 degrees in one direction for every joint, in 5 degree steps with 1 mm3 of new overlap allowed: the sheet's own."
   },
   "kind": "new",
   "max_items": 16,
+  "figures": [
+    {"name": "mass_g", "item": "no-tipping", "key": "total_g", "better": "lower",
+     "says": "the whole machine with its 50 g payload, in grams (servos at the brief's 9 g, printed parts solid PLA)"},
+    {"name": "torque_margin_nm", "item": "holds-payload", "key": "joints[].margin_nm", "reduce": "min", "better": "higher",
+     "says": "what is left of the servo's 0.15 N.m at the most loaded horizontal joint, straight out with the payload"},
+    {"name": "tip_margin_mm", "item": "no-tipping", "key": "margin_mm", "better": "higher",
+     "says": "how far inside the base's footprint the centre of mass is, with the payload (negative: it tips)"}
+  ],
   "items": [
     {"id": "joint-chain", "says": "three revolute joints in a chain from a grounded part: base, link 1, link 2, link 3",
      "kind": "count", "of": "joints", "equals": 3, "motion": "revolute", "chained": true},
     {"id": "base-turns", "says": "joint 1, the turning base, turns about a vertical axis",
      "kind": "position", "of": "joint_orientation", "joint": 1, "axis": "Z"},
-    {"id": "arm-axes", "says": "the shoulder and the elbow turn about the same horizontal axis",
-     "kind": "position", "of": "joint_axes_alike", "joints": [2, 3], "horizontal": true},
     {"id": "reach", "says": "the far tip is 170 to 200 mm from the base axis",
      "kind": "size", "of": "reach_distance", "from_joint": 1, "to_joint": 3, "min_mm": 170, "max_mm": 200},
     {"id": "straight-out", "says": "as exported the arm is straight out: the tip within 10 degrees of horizontal from the shoulder",
@@ -27,9 +32,6 @@
     {"id": "servos", "says": "at least three bodies are the SG90 stand-in, a block of about 23 x 12.2 x 29 mm",
      "kind": "count", "of": "servos", "min": 3,
      "box_mm": [23, 12.2, 31], "tol_mm": 2.5, "volume_mm3": 8176, "volume_tol": 0.06},
-    {"id": "servo-drives-joint", "says": "each joint's axis passes through a servo block of its own",
-     "kind": "position", "of": "servo_on_axis",
-     "box_mm": [23, 12.2, 31], "tol_mm": 2.5, "volume_mm3": 8176, "volume_tol": 0.06, "axis_tol_mm": 1},
     {"id": "no-collision", "says": "every joint turns 90 degrees, shoulder and elbow also together, with no two parts hitting beyond what they did at rest",
      "kind": "motion", "of": "sweep", "step_deg": 5, "max_mm3": 1,
      "sweeps": [{"joint": 1, "either_way_deg": 90},
@@ -45,8 +47,6 @@
      "servo_g": 9, "min_margin_mm": 0, "foot_band_mm": 1,
      "box_mm": [23, 12.2, 31], "tol_mm": 2.5, "volume_mm3": 8176, "volume_tol": 0.06},
     {"id": "no-overlap", "says": "as exported no two bodies overlap by more than 1 mm3",
-     "kind": "interference", "of": "pairwise", "max_mm3": 1},
-    {"id": "wall", "says": "nothing thinner than 1.2 mm",
-     "kind": "wall", "of": "min", "min_mm": 1.2}
+     "kind": "interference", "of": "pairwise", "max_mm3": 1}
   ]
 }

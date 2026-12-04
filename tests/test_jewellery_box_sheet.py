@@ -2,20 +2,23 @@
 
 `benchmark/briefs.py` holds the brief (one sentence, one size, a material and
 one behaviour), `benchmark/sheets/jewellery-box.json` the sheet. The sheet
-scores what the box DOES: a lid that swings open at the back and closes flat,
-on a pin that turns in a bore; it never reads where the pin sits in height
+scores what the box DOES: a lid that swings open at the back and closes flat;
+it never reads where the hinge sits in height
 (the old `hinged-box` sheet's `hinge-axis` failed nearly every run because the
-agents put the pin at the lid split). Five new kinds read the declared joint
-(`BENCHMARK.md` 3.3). Pinned, each check broken on purpose:
+agents put the pin at the lid split), and since 2026-12-04 it asks no wall and
+no pin in a bore, neither being in the brief: a box built another way is not
+worse (the pin measurement is kept, and tested here, for a sheet whose brief
+asks for a pin). Pinned, each check broken on purpose:
 
-* the sheet loads through the REAL scorer, asks for its eight items plus one
+* the sheet loads through the REAL scorer, asks for its seven items plus one
   for a person, and every number in it is the brief's or the sheet's own,
   named in `sources`; the brief has no coordinate and no internal dimension;
 * the validator refuses a malformed new item;
 * with FreeCAD (SKIPS otherwise): a hand-made box (`_jewellery_box_fixture.py`)
-  passes all eight items; a box with a pin printed onto the lid (the brief's
-  "or equivalent") passes too; each of ten variants fails the item that names
-  what was broken and no other (one cascade is inherent: a lid sunk into the
+  passes all seven items; a box with a pin printed onto the lid passes too, and
+  so do three built another way (thin walls, a loose and a tight pin); each of
+  seven variants fails the item that names what was broken and no other (a
+  box with bored knuckles and no pin fails `lid-on`: its lid lifts off) (one cascade is inherent: a lid sunk into the
   base is an overlap, which `closes` and `no-overlap` both measure); a sheet
   tightened on one number fails the good box on that item only; an input
   that is missing is `could_not_measure`, never a fail.
@@ -44,18 +47,24 @@ ITEM = {i["id"]: i for i in items}
 BRIEF = briefs.BRIEFS["jewellery-box"]
 check("the brief is named jewellery-box, like the sheet's file and the brief's key",
       sheet["brief"] == "jewellery-box" == SHEET_PATH.stem and "jewellery-box" in briefs.BRIEFS)
-check("nine items (eight measured, one for a person), the note and sources written down",
-      len(items) == 9 and sheet["note"]
-      and set(sheet["sources"]) >= {"brief", "size", "wall", "pin", "hinge", "closes"}, len(items))
+check("eight items (seven measured, one for a person), the note and sources written down",
+      len(items) == 8 and sheet["note"]
+      and set(sheet["sources"]) == {"brief", "size", "hinge", "closes"}, len(items))
 check("the items, in the order a person reads the brief",
-      IDS == ["outside", "wall", "hinge-joint", "hinge-at-back", "pin-fit", "opens",
-              "closes", "no-overlap", "looks-right"], IDS)
+      IDS == ["outside", "hinge-joint", "hinge-at-back", "opens",
+              "closes", "lid-on", "no-overlap", "looks-right"], IDS)
 check("each is scored as the plan says",
-      [f"{i['kind']}/{i.get('of')}" for i in items[:8]]
-      == ["size/outside", "wall/min", "count/joints", "position/joint_at_edge",
-          "interference/hinge_fit", "motion/sweep", "interference/joint_closed",
+      [f"{i['kind']}/{i.get('of')}" for i in items[:7]]
+      == ["size/outside", "count/joints", "position/joint_at_edge",
+          "motion/sweep", "interference/joint_closed", "interference/held",
           "interference/pairwise"])
-check("the last item is for a person and is not counted", items[8]["kind"] == "visual")
+check("the last item is for a person and is not counted", items[7]["kind"] == "visual")
+check("lid-on tests only the joint, across its axis: what the hinge is made of is not asked",
+      ITEM["lid-on"]["across_axis"] is True
+      and set(ITEM["lid-on"]) == {"id", "says", "kind", "of", "across_axis"})
+check("nothing on the sheet asks HOW the box is built: no wall and no pin, which the brief "
+      "does not state", not {"wall"} & {i["kind"] for i in items}
+      and "hinge_fit" not in {i.get("of") for i in items})
 check("nothing is in a named frame: joints are in world coordinates, as built",
       "frame" not in sheet and "bodies" not in sheet and "refs" not in sheet)
 
@@ -69,17 +78,11 @@ check("one sentence of the box and one of what the lid does, no coordinate, no a
 check("the size is the brief's 80 x 60 x 45 mm, each within the sheet's 3 mm",
       ITEM["outside"]["mm"] == [80, 60, 45] and ITEM["outside"]["tol_mm"] == 3
       and "80 × 60 × 45 mm" in BRIEF)
-check("the wall is the sheet's 1.2 mm (the brief states none)",
-      ITEM["wall"]["min_mm"] == 1.2 and "wall" not in BRIEF)
 check("one revolute joint in a chain", ITEM["hinge-joint"]["equals"] == 1
       and ITEM["hinge-joint"]["motion"] == "revolute" and ITEM["hinge-joint"]["chained"])
 check("the hinge is AT an edge (30 %) and its height is not a field of the item",
       ITEM["hinge-at-back"]["within_fraction"] == 0.3
       and set(ITEM["hinge-at-back"]) == {"id", "says", "kind", "of", "joint", "within_fraction"})
-check("the pin's clearance is the owner's 0.2 to 0.5 mm, from hinged-box",
-      ITEM["pin-fit"]["diametral_mm"] == [0.2, 0.5]
-      and json.loads((ROOT / "benchmark" / "sheets" / "hinged-box.json").read_text())
-      ["items"][4]["diametral_mm"] == [0.2, 0.5])
 check("the lid turns 90 degrees in either direction (the favourable one), in 5 degree steps",
       ITEM["opens"]["sweeps"] == [{"joint": 1, "either_way_deg": 90}]
       and ITEM["opens"]["step_deg"] == 5 and ITEM["opens"]["max_mm3"] == 1)
@@ -115,9 +118,21 @@ check("a fraction is above 0 and at most 1, and the item needs one",
       any("fraction" in p for p in broken("hinge-at-back", within_fraction=0))
       and any("fraction" in p for p in broken("hinge-at-back", within_fraction=1.5))
       and any("within_fraction" in p for p in without("hinge-at-back", "within_fraction")))
-check("the fit needs a joint and a range",
-      any("joint" in p for p in without("pin-fit", "joint"))
-      and any("diametral_mm" in p for p in broken("pin-fit", diametral_mm=[0.5, 0.2])))
+#: The pin measurement the sheet no longer asks for, kept for a brief that asks
+#: for a pin: scored here as an item of its own.
+PIN = {"id": "pin-fit", "says": "a pin turns in its bore on the hinge axis, 0.2-0.5 mm diametral clearance",
+       "kind": "interference", "of": "hinge_fit", "joint": 1, "diametral_mm": [0.2, 0.5]}
+
+
+def with_pin(**change):
+    s = copy.deepcopy(sheet)
+    s["items"].append(dict(PIN, **change))
+    return scorer.validate(s)
+
+
+check("a pin fit needs a joint and a range",
+      not with_pin()
+      and any("diametral_mm" in p for p in with_pin(diametral_mm=[0.5, 0.2])))
 check("the closed item needs its gap",
       any("max_gap_mm" in p for p in without("closes", "max_gap_mm")))
 check("the outside item needs three sizes and a tolerance",
@@ -153,11 +168,11 @@ def run_machine(name):
     return {"joints": RUNS[name] / "joints.json", "state": RUNS[name] / "state.json"}
 
 
-section("The hand-made box passes all eight items")
+section("The hand-made box passes all seven items")
 good = scorer.score_run(sheet, RUNS["box_good"])
 got = {r["id"]: r for r in good["items"]}
 check("every measured item passes, the visual one is for a person, the sheet is a pass",
-      good["pass"] and good["passed"] == 8 == good["measured_items"]
+      good["pass"] and good["passed"] == 7 == good["measured_items"]
       and got["looks-right"]["result"] == "for_a_person", good["passed"])
 check("the outside is 80 x 60 x 45 whichever way the faces are sorted (knuckles do not count)",
       got["outside"]["measured"]["sorted_mm"] == [45.0, 60.0, 80.0], got["outside"]["measured"])
@@ -167,11 +182,6 @@ check("the hinge is along X, 4 mm from the back of a box 67 mm deep with its knu
       and abs(got["hinge-at-back"]["measured"]["edge_mm"] - 3.5) < 0.01
       and got["hinge-at-back"]["measured"]["fraction"] < 0.06,
       got["hinge-at-back"]["measured"])
-check("the pin and the bore are 0.3 mm apart on the diameter, in all three bores, and "
-      "no bore is without a pin",
-      got["pin-fit"]["measured"]["diametral_mm"] == [0.3]
-      and got["pin-fit"]["measured"]["bores_without_pin"] == []
-      and got["pin-fit"]["measured"]["bores"] == 3, got["pin-fit"]["measured"])
 sw = got["opens"]["measured"]["sweeps"][0]
 check("the lid opens the way that is clear (a negative turn: a positive one drives it "
       "into the base), all 90 degrees",
@@ -183,36 +193,46 @@ check("closed, the lid and the base touch: no overlap and no gap at the rim",
       and got["closes"]["measured"]["base"] == "Base"
       and got["closes"]["measured"]["lid"] == "Lid", got["closes"]["measured"])
 
-section("A pin printed onto the lid is a pin: the brief's 'or equivalent'")
+section("A pin printed onto the lid passes")
 res = scorer.score_run(sheet, RUNS["box_integral_pin"])
 check("two bodies instead of three, no separate pin, and every item still passes",
-      res["pass"] and res["passed"] == 8
-      and {r["id"]: r for r in res["items"]}["pin-fit"]["measured"]["bosses"] >= 1, res["passed"])
+      res["pass"] and res["passed"] == 7, res["passed"])
 
 section("Each variant fails the item that names what was broken")
 #: variant -> the items it must fail, and no others. The one cascade is inherent:
 #: a lid sunk into the base is an overlap that `closes` and `no-overlap` both measure.
 BROKEN = {
     "box_big": ["outside"],
-    "box_thin": ["wall"],
     "box_slider": ["hinge-joint"],
     "box_swivel": ["hinge-at-back"],
-    "box_pin_loose": ["pin-fit"],
-    "box_pin_tight": ["pin-fit"],
-    "box_no_pin": ["pin-fit"],
     "box_stop": ["opens"],
     "box_gap": ["closes"],
     "box_sunk": ["closes", "no-overlap"],
+    "box_no_pin": ["lid-on"],
 }
+#: Built another way than the dropped items asked (2026-12-04): 0.8 mm walls, a
+#: pin 1.0 or 0.1 mm smaller than its bore.
+ANOTHER_WAY = ["box_thin", "box_pin_loose", "box_pin_tight"]
 scored = scorer.score_many([(sheet, RUNS[v] / "part.step", None, run_machine(v))
-                            for v in BROKEN])
-SCORED = dict(zip(BROKEN, scored))
+                            for v in [*BROKEN, *ANOTHER_WAY]])
+SCORED = dict(zip([*BROKEN, *ANOTHER_WAY], scored))
 for variant, ids in BROKEN.items():
     res = {r["id"]: r["result"] for r in SCORED[variant]["items"]}
     failed = sorted(k for k, v in res.items() if v == "fail")
     check(f"{variant}: fails {ids} and nothing else, and nothing is unmeasured",
           failed == sorted(ids) and "could_not_measure" not in res.values(), res)
     check(f"{variant}: the sheet is not a pass", SCORED[variant]["pass"] is False)
+for variant in ANOTHER_WAY:
+    check(f"{variant}: built another way, it passes every item",
+          SCORED[variant]["pass"] is True and SCORED[variant]["passed"] == 7,
+          {r["id"]: r["result"] for r in SCORED[variant]["items"]})
+check("bored knuckles and no pin: the lid lifts off (+z), and the reason says which joint",
+      "+z" in SCORED["box_no_pin"]["items"][5]["why"]
+      and "hinge" in SCORED["box_no_pin"]["items"][5]["why"], SCORED["box_no_pin"]["items"][5])
+check("the good box's lid is on: across its axis the hinge holds it every way, and its pin "
+      "sliding out along the axis (which the standing held sheet fails) is not asked here",
+      got["lid-on"]["measured"]["joints"] == {"hinge": []}
+      and got["lid-on"]["measured"]["across_axis"] is True, got["lid-on"]["measured"])
 
 
 def item_of(variant, item_id):
@@ -221,21 +241,13 @@ def item_of(variant, item_id):
 
 check("a 100 mm box says 100 where 80 was asked",
       "100.0 where 80" in item_of("box_big", "outside")["why"])
-check("a vertical pin turns the lid flat: it opens (nothing is hit) and fits, but the axis is Z",
+check("a vertical pin turns the lid flat: it opens (nothing is hit), but the axis is Z",
       item_of("box_swivel", "opens")["result"] == "pass"
-      and item_of("box_swivel", "pin-fit")["result"] == "pass"
       and "not horizontal" in item_of("box_swivel", "hinge-at-back")["why"])
 check("a slider declared on a hinge leaves no revolute joint, though the lid still turns "
       "about its axis",
       item_of("box_slider", "hinge-joint")["why"] == "0, not 1"
       and item_of("box_slider", "opens")["result"] == "pass")
-check("a loose pin is 1.0 mm on the diameter and a tight one 0.1, each said in the reason",
-      item_of("box_pin_loose", "pin-fit")["measured"]["diametral_mm"] == [1.0]
-      and item_of("box_pin_tight", "pin-fit")["measured"]["diametral_mm"] == [0.1])
-check("a box with bored knuckles and no pin fails the fit saying the bores hold no pin, and "
-      "its lid still turns (nothing stops it: the sheet reads the pin where it is)",
-      "hold no pin" in item_of("box_no_pin", "pin-fit")["why"]
-      and item_of("box_no_pin", "opens")["result"] == "pass")
 hit = item_of("box_stop", "opens")["measured"]["first_collision"]
 check("a buttress behind the hinge is hit by the lid turning open (and the other way is "
       "blocked by the base), and the report names the angle and the parts",
@@ -250,12 +262,31 @@ check("a lid sunk 1.5 mm into the base shares 816 mm3 with it",
 
 section("The numbers that are the sheet's own do bite")
 alone = {k: v for k, v in sheet.items() if k != "items"}
+ITEM["pin-fit"] = PIN
 STEP = RUNS["box_good"] / "part.step"
 
 
-def one_item(change_item, **change):
+def one_item(change_item, run="box_good", **change):
     s = dict(alone, items=[dict(ITEM[change_item], **change)])
-    return scorer.score(s, STEP, **run_machine("box_good"))["items"][0]
+    return scorer.score(s, STEP if run == "box_good" else RUNS[run] / "part.step",
+                        **run_machine(run))["items"][0]
+
+
+section("The pin measurement, for a brief that asks for a pin")
+pin = {v: one_item("pin-fit", run=v) for v in
+       ("box_good", "box_integral_pin", "box_pin_loose", "box_pin_tight", "box_no_pin")}
+check("the good box: 0.3 mm on the diameter in all three bores, and no bore without a pin",
+      pin["box_good"]["result"] == "pass" and pin["box_good"]["measured"]["diametral_mm"] == [0.3]
+      and pin["box_good"]["measured"]["bores_without_pin"] == []
+      and pin["box_good"]["measured"]["bores"] == 3, pin["box_good"]["measured"])
+check("a pin printed onto the lid is a pin", pin["box_integral_pin"]["result"] == "pass"
+      and pin["box_integral_pin"]["measured"]["bosses"] >= 1)
+check("a loose pin is 1.0 mm on the diameter and a tight one 0.1, each a fail",
+      pin["box_pin_loose"]["measured"]["diametral_mm"] == [1.0]
+      and pin["box_pin_tight"]["measured"]["diametral_mm"] == [0.1]
+      and pin["box_pin_loose"]["result"] == pin["box_pin_tight"]["result"] == "fail")
+check("bored knuckles with no pin: the bores hold no pin",
+      "hold no pin" in pin["box_no_pin"]["why"])
 
 
 edge = one_item("hinge-at-back", within_fraction=0.04)
@@ -293,13 +324,13 @@ check("a size neither reading meets fails, giving both",
       and "the whole part" in neither["why"], neither["why"])
 
 section("A missing input is could_not_measure, never a fail")
-JOINT_ITEMS = ["hinge-joint", "hinge-at-back", "pin-fit", "opens", "closes"]
+JOINT_ITEMS = ["hinge-joint", "hinge-at-back", "opens", "closes", "lid-on"]
 r = scorer.score(sheet, STEP)
 v = {i["id"]: i["result"] for i in r["items"]}
 check("with no joints.json the five items that read the joint are could_not_measure, "
-      "with the reason, and the three that need none are scored as before",
+      "with the reason, and the two that need none are scored as before",
       all(v[k] == "could_not_measure" for k in JOINT_ITEMS)
-      and all(v[k] == "pass" for k in ("outside", "wall", "no-overlap"))
+      and all(v[k] == "pass" for k in ("outside", "no-overlap"))
       and all("no joints.json was given" in i["why"] for i in r["items"]
               if i["id"] in JOINT_ITEMS), v)
 check("...so the sheet is not a pass, and nothing was called a fail",

@@ -159,7 +159,7 @@ SPEC: dict[str, tuple[dict, dict]] = {
                        {"except": "boxes"}),
     # A machine: read from `joints.json` (and `state.json`, to find each body
     # among the STEP's solids). Joints are numbered from 1 in chain order.
-    "interference/held": ({}, {"move_mm": "num"}),
+    "interference/held": ({}, {"move_mm": "num", "across_axis": "bool"}),
     "interference/apart": ({}, {}),
     "count/joints": ({}, {"equals": "int", "min": "int", "max": "int",
                           "motion": MOTIONS, "chained": "bool"}),
@@ -441,6 +441,41 @@ def _check_frame(frame) -> str:
             "['longest', 'middle', 'shortest'] for X, Y and Z")
 
 
+FIGURE_FIELDS = {"name", "item", "key", "reduce", "better", "says"}
+
+
+def _check_figures(figs, items) -> list[str]:
+    """A sheet's optional `figures`: [{name, item, key, better, says, reduce?}]."""
+    if figs is None:
+        return []
+    if not isinstance(figs, list):
+        return ["figures must be a list"]
+    ids = {i.get("id") for i in items if isinstance(i, dict)}
+    problems, names = [], set()
+    for n, f in enumerate(figs, 1):
+        where = f"figure {n}"
+        if not isinstance(f, dict):
+            problems.append(f"{where} must be an object")
+            continue
+        if extra := set(f) - FIGURE_FIELDS:
+            problems.append(f"{where} has unknown fields {sorted(extra)}")
+        name = f.get("name")
+        if not isinstance(name, str) or not name or name in names:
+            problems.append(f"{where} needs a name of its own")
+        names.add(name)
+        if f.get("item") not in ids:
+            problems.append(f"{where} reads item {f.get('item')!r}, which the sheet lacks")
+        if not isinstance(f.get("key"), str) or not f["key"]:
+            problems.append(f"{where} needs a key (a dotted path into the item's measured)")
+        if f.get("reduce", "min") not in ("min", "max"):
+            problems.append(f"{where} reduce must be min or max")
+        if f.get("better") not in ("lower", "higher"):
+            problems.append(f"{where} better must be lower or higher")
+        if not isinstance(f.get("says"), str) or not f["says"]:
+            problems.append(f"{where} says what it is")
+    return problems
+
+
 def validate(sheet, *, strict: bool = True) -> list[str]:
     """Every reason *sheet* cannot be scored, or [] for a good one.
 
@@ -482,6 +517,7 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
     items = sheet.get("items")
     if not isinstance(items, list):
         return problems + ["items must be a list"]
+    problems += _check_figures(sheet.get("figures"), items)
     limit = sheet.get("max_items", MAX_ITEMS)
     if not (isinstance(limit, int) and not isinstance(limit, bool)
             and MAX_ITEMS <= limit <= CEILING_ITEMS):
@@ -618,14 +654,53 @@ def measure(jobs: list[dict], *, timeout: float = 900.0) -> list[dict]:
     return data["results"]
 
 
+def _walk(value, parts: list[str]) -> list:
+    """Every number at the dotted path *parts* under *value*; a part ending in
+    `[]` goes into each element of a list."""
+    if not parts:
+        return [value] if isinstance(value, (int, float)) and not isinstance(value, bool) else []
+    head, rest = parts[0], parts[1:]
+    many = head.endswith("[]")
+    key = head[:-2] if many else head
+    if not isinstance(value, dict) or key not in value:
+        return []
+    inner = value[key]
+    if many:
+        if not isinstance(inner, list):
+            return []
+        return [v for e in inner for v in _walk(e, rest)]
+    return _walk(inner, rest)
+
+
+def figures(sheet: dict, results: list[dict]) -> dict:
+    """The sheet's FIGURES: numbers read off what its items measured (a
+    machine's mass, its smallest torque margin, how far inside its footprint
+    its centre of mass is), to compare designs by, never judged pass or fail.
+    None where the item measured nothing (`could_not_measure`)."""
+    by_id = {r["id"]: r for r in results}
+    out = {}
+    for f in sheet.get("figures") or []:
+        got = _walk((by_id.get(f["item"]) or {}).get("measured") or {}, f["key"].split("."))
+        if not got:
+            out[f["name"]] = None
+        elif len(got) == 1 and "reduce" not in f:
+            out[f["name"]] = got[0]
+        else:
+            out[f["name"]] = (min if f.get("reduce", "min") == "min" else max)(got)
+    return out
+
+
 def _summarise(sheet: dict, results: list[dict]) -> dict:
     counted = [r for r in results if r["result"] != "for_a_person"]
     passed = sum(r["result"] == "pass" for r in counted)
     unmeasured = sum(r["result"] == "could_not_measure" for r in counted)
-    return {"brief": sheet["brief"], "items": results,
-            "passed": passed, "measured_items": len(counted),
-            "could_not_measure": unmeasured,
-            "pass": bool(counted) and passed == len(counted)}
+    out = {"brief": sheet["brief"], "items": results,
+           "passed": passed, "measured_items": len(counted),
+           "could_not_measure": unmeasured,
+           "pass": bool(counted) and passed == len(counted)}
+    if sheet.get("figures"):
+        out["figures"] = figures(sheet, results)
+    return out
 
 
 def _visual(item: dict) -> dict:
@@ -768,6 +843,10 @@ def format_result(result: dict) -> str:
         lines.append(f"  {mark[r['result']]}  {r['id']}: {r['says']}")
         if r.get("why"):
             lines.append(f"        {r['why']}")
+    if result.get("figures"):
+        lines.append("  figures (compared, not judged):")
+        for name, value in result["figures"].items():
+            lines.append(f"        {name}: {'not measured' if value is None else value}")
     return "\n".join(lines)
 
 

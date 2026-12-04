@@ -10,16 +10,20 @@ the arm tips over (the centre of mass of everything against the base's
 footprint) and whether the exported pose is straight out. Pinned, each check
 broken on purpose:
 
-* the sheet loads through the REAL scorer, asks for its twelve items, and every
+* the sheet loads through the REAL scorer, asks for its nine items, and every
   number in it is the brief's or the sheet's own, named in `sources`; the brief
-  has no coordinate and no internal dimension;
+  has no coordinate and no internal dimension; it asks nothing about HOW the arm
+  is built (2026-12-04: parallel axes, a servo on each axis and a 1.2 mm wall
+  were dropped, none being in the brief), and its figures (weight, torque
+  margin, tipping margin) are reported and judged by no limit;
 * the pure helpers (the hull, the signed margin, the line through a box, the
   torque terms) need no FreeCAD and are checked first, against worked numbers;
 * with FreeCAD (SKIPS otherwise): a hand-made arm (`_arm_payload_fixture.py`)
-  passes all twelve items, and the shoulder's torque and the centre of mass
+  passes all nine items, and the shoulder's torque and the centre of mass
   equal the figures worked here by hand from the fixture's own dimensions; each
-  of 14 variants fails the item that names what was broken (inherent cascades
-  are named below); a sheet tightened on one number fails the good arm on that
+  of 10 variants fails the item that names what was broken (inherent cascades
+  are named below), and the three built another way (a rolling elbow, a
+  shoulder off its servo, thin walls) pass every item; a sheet tightened on one number fails the good arm on that
   item only; an input that is missing, or a body whose weight would be left out,
   is `could_not_measure`, never a pass or a fail.
 """
@@ -48,20 +52,30 @@ ITEM = {i["id"]: i for i in items}
 BRIEF = briefs.BRIEFS["arm-payload"]
 check("the brief is named arm-payload, like the sheet's file and the brief's key",
       sheet["brief"] == "arm-payload" == SHEET_PATH.stem and "arm-payload" in briefs.BRIEFS)
-check("twelve items, up to 16 allowed, and the note and sources are written down",
-      len(items) == 12 and sheet["max_items"] == 16 and sheet["note"]
-      and set(sheet["sources"]) >= {"brief", "servo", "reach", "straight-out", "wall", "sweeps"},
+check("nine items, up to 16 allowed, and the note and sources are written down",
+      len(items) == 9 and sheet["max_items"] == 16 and sheet["note"]
+      and set(sheet["sources"]) == {"brief", "servo", "reach", "straight-out", "sweeps"},
       len(items))
 check("the items, in the order a person reads the brief",
-      IDS == ["joint-chain", "base-turns", "arm-axes", "reach", "straight-out", "servos",
-              "servo-drives-joint", "no-collision", "holds-payload", "no-tipping",
-              "no-overlap", "wall"], IDS)
+      IDS == ["joint-chain", "base-turns", "reach", "straight-out", "servos",
+              "no-collision", "holds-payload", "no-tipping", "no-overlap"], IDS)
 check("each is scored as the plan says",
       [f"{i['kind']}/{i['of']}" for i in items]
-      == ["count/joints", "position/joint_orientation", "position/joint_axes_alike",
+      == ["count/joints", "position/joint_orientation",
           "size/reach_distance", "position/arm_level", "count/servos",
-          "position/servo_on_axis", "motion/sweep", "motion/static_torque",
-          "position/balance", "interference/pairwise", "wall/min"])
+          "motion/sweep", "motion/static_torque",
+          "position/balance", "interference/pairwise"])
+check("nothing on the sheet asks HOW the arm is built: no parallel axes, no servo on an axis, "
+      "no wall the brief does not state",
+      not {"joint_axes_alike", "servo_on_axis", "min"} & {i["of"] for i in items}
+      and "wall" not in {i["kind"] for i in items})
+FIG = {f["name"]: f for f in sheet["figures"]}
+check("three figures, each read off an item's measurement and judged by no limit: the weight "
+      "(lower is better), the smallest torque margin and the tipping margin (higher)",
+      list(FIG) == ["mass_g", "torque_margin_nm", "tip_margin_mm"]
+      and [FIG[n]["better"] for n in FIG] == ["lower", "higher", "higher"]
+      and FIG["torque_margin_nm"]["item"] == "holds-payload"
+      and FIG["mass_g"]["item"] == FIG["tip_margin_mm"]["item"] == "no-tipping")
 check("nothing is in a named frame, and no item is blocked or for a person",
       "frame" not in sheet and "bodies" not in sheet
       and all("blocked" not in i and i["kind"] != "visual" for i in items))
@@ -82,7 +96,7 @@ check("the payload, density, servo weight and rating in the statics are the brie
 SERVO = ("box_mm", "tol_mm", "volume_mm3", "volume_tol")
 check("every item that finds a servo states the same stand-in",
       all({k: ITEM[i][k] for k in SERVO} == {k: ITEM["servos"][k] for k in SERVO}
-          for i in ("servo-drives-joint", "holds-payload", "no-tipping")))
+          for i in ("holds-payload", "no-tipping")))
 _want, _tol = sorted(ITEM["servos"]["box_mm"]), ITEM["servos"]["tol_mm"]
 check("...and it is the SG90's 23 x 12.2 x 29 mm block, to a tolerance that also takes the "
       "shaft (29 + 4 = 33 mm): a plain block and one with a shaft both match, by box and volume",
@@ -94,9 +108,9 @@ sg90 = json.loads((ROOT / "parts" / "motion" / "towerpro-sg90.json").read_text()
 check("the block is the part library's own SG90 dimensions",
       (sg90["listed_length"]["value"], sg90["listed_width"]["value"],
        sg90["listed_height"]["value"]) == (23, 12.2, 29))
-check("reach 170 to 200 mm ('about 180'), straight out within 10 degrees, 1.2 mm walls",
+check("reach 170 to 200 mm ('about 180'), straight out within 10 degrees",
       (ITEM["reach"]["min_mm"], ITEM["reach"]["max_mm"]) == (170, 200)
-      and ITEM["straight-out"]["max_deg"] == 10 and ITEM["wall"]["min_mm"] == 1.2)
+      and ITEM["straight-out"]["max_deg"] == 10)
 check("a quarter turn is 90 degrees in either direction, for every joint, and the "
       "shoulder and elbow together, in 5 degree steps",
       ITEM["no-collision"]["sweeps"] == [{"joint": n, "either_way_deg": 90} for n in (1, 2, 3)]
@@ -142,6 +156,28 @@ check("the balance item takes a margin and a foot band, as numbers",
       and any("foot_band_mm" in p for p in broken("no-tipping", foot_band_mm=[1])))
 check("an item with an unknown field is refused",
       any("unknown fields" in p for p in broken("reach", ceiling_mm=5)))
+
+
+def bad_figure(**change):
+    s = copy.deepcopy(sheet)
+    s["figures"][0].update(change)
+    return scorer.validate(s)
+
+
+check("a figure must read an item the sheet has, say which way is better, and say what it is",
+      any("lacks" in p for p in bad_figure(item="wall"))
+      and any("better" in p for p in bad_figure(better="more"))
+      and any("says" in p for p in bad_figure(says=""))
+      and any("reduce" in p for p in bad_figure(reduce="mean"))
+      and any("unknown fields" in p for p in bad_figure(limit=5)))
+check("the figures are read without FreeCAD: a path into a list takes its smallest, a missing "
+      "measurement is None, never 0",
+      scorer.figures(sheet, [
+          {"id": "no-tipping", "measured": {"total_g": 270.6, "margin_mm": 39.4}},
+          {"id": "holds-payload", "measured": {"joints": [{"margin_nm": 0.056}, {"margin_nm": 0.116}]}}])
+      == {"mass_g": 270.6, "torque_margin_nm": 0.056, "tip_margin_mm": 39.4}
+      and scorer.figures(sheet, [{"id": "no-tipping", "measured": {}}])
+      == {"mass_g": None, "torque_margin_nm": None, "tip_margin_mm": None})
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The pure helpers (no FreeCAD), against worked numbers")
@@ -217,19 +253,16 @@ check("a good arm and 13 variants, each a run folder",
       and all((p / "joints.json").is_file() and (p / "state.json").is_file()
               for p in RUNS.values()), sorted(RUNS))
 
-section("The hand-made arm passes all twelve items")
+section("The hand-made arm passes all nine items")
 good = scorer.score_run(sheet, RUNS["arm_good"])
 got = {r["id"]: r for r in good["items"]}
 check("every item passes and the sheet is a pass",
-      good["pass"] and good["passed"] == 12 == good["measured_items"], good["passed"])
+      good["pass"] and good["passed"] == 9 == good["measured_items"], good["passed"])
 check("the chain is base, link 1, link 2, link 3, and the tip is 186.7 mm out and level",
       got["joint-chain"]["measured"]["chain"] == ["Base -> Link1", "Link1 -> Link2", "Link2 -> Link3"]
       and abs(got["reach"]["measured"]["reach_mm"] - math.hypot(185, 24.8)) < 0.01
       and abs(got["straight-out"]["measured"]["slope_deg"]) < 1.0, got["reach"]["measured"])
-check("three servo blocks, each on a joint of its own",
-      got["servos"]["measured"]["servos"] == 3
-      and got["servo-drives-joint"]["measured"]["servos_on_axis"]
-      == {"base": 1, "shoulder": 1, "elbow": 1}, got["servo-drives-joint"]["measured"])
+check("three servo blocks", got["servos"]["measured"]["servos"] == 3)
 
 section("The statics equal the figures worked by hand from the fixture's dimensions")
 RHO, G = 1.24, 9.81
@@ -268,6 +301,11 @@ check("the centre of mass is 69.3 mm out, in a 270.6 g machine, inside the plate
       "its shortest edge (the 70 mm to its -60 side / the 70.7 mm to its +140 side)",
       abs(bal["com_mm"][0] - com_x) < 0.06 and abs(bal["total_g"] - sum(m for m, _ in masses)) < 0.1
       and bal["foot_corners"] == 4 and 39.0 < bal["margin_mm"] < 39.6, (bal, com_x))
+check("its figures are those same numbers: the weight with the payload, what is left of 0.15 "
+      "at the shoulder, and the tipping margin",
+      good["figures"] == {"mass_g": bal["total_g"],
+                          "torque_margin_nm": joints_rep["shoulder"]["margin_nm"],
+                          "tip_margin_mm": bal["margin_mm"]}, good["figures"])
 
 section("Each variant fails the item that names what was broken")
 #: variant -> the items it must fail. Two cascades are inherent: a missing
@@ -277,21 +315,22 @@ section("Each variant fails the item that names what was broken")
 BROKEN = {
     "arm_short": ["reach"],
     "arm_long": ["reach"],
-    "arm_two_servos": ["servos", "servo-drives-joint"],
-    "arm_axis_off": ["servo-drives-joint"],
+    "arm_two_servos": ["servos"],
     "arm_slider": ["joint-chain"],
-    "arm_roll": ["arm-axes"],
     "arm_base_horizontal": ["base-turns", "no-collision"],
     "arm_heavy": ["holds-payload"],
     "arm_tips": ["no-tipping"],
     "arm_bent": ["straight-out"],
     "arm_posts": ["no-collision"],
     "arm_boss": ["no-overlap"],
-    "arm_thin": ["wall"],
 }
+#: Built another way than the dropped items asked (2026-12-04): an elbow that
+#: rolls about X instead of turning parallel to the shoulder, a shoulder axis
+#: 20 mm off its servo, 0.8 mm walls. Each still does what the brief asks.
+ANOTHER_WAY = ["arm_roll", "arm_axis_off", "arm_thin"]
 scored = scorer.score_many([(sheet, RUNS[v] / "part.step", None, run_machine(v))
-                            for v in BROKEN])
-SCORED = dict(zip(BROKEN, scored))
+                            for v in [*BROKEN, *ANOTHER_WAY]])
+SCORED = dict(zip([*BROKEN, *ANOTHER_WAY], scored))
 for variant, ids in BROKEN.items():
     res = {r["id"]: r["result"] for r in SCORED[variant]["items"]}
     failed = sorted(k for k, v in res.items() if v == "fail")
@@ -303,6 +342,10 @@ for variant, ids in BROKEN.items():
              ", and nothing is unmeasured"),
           failed == sorted(ids) and unmeasured == want_unmeasured, res)
     check(f"{variant}: the sheet is not a pass", SCORED[variant]["pass"] is False)
+for variant in ANOTHER_WAY:
+    check(f"{variant}: built another way, it passes every item",
+          SCORED[variant]["pass"] is True and SCORED[variant]["passed"] == 9,
+          {r["id"]: r["result"] for r in SCORED[variant]["items"]})
 
 
 def item_of(variant, item_id):
@@ -332,9 +375,8 @@ check("an arm raised 35 degrees at the elbow is 15 degrees off level, still reac
       "+15.0 deg" in item_of("arm_bent", "straight-out")["why"]
       and item_of("arm_bent", "reach")["result"] == "pass"
       and item_of("arm_bent", "holds-payload")["result"] == "pass")
-check("an elbow rolling about X is still on a servo, and nothing is hit",
-      item_of("arm_roll", "servo-drives-joint")["result"] == "pass"
-      and item_of("arm_roll", "no-collision")["result"] == "pass"
+check("an elbow rolling about X hits nothing and holds",
+      item_of("arm_roll", "no-collision")["result"] == "pass"
       and item_of("arm_roll", "holds-payload")["result"] == "pass")
 hit = item_of("arm_posts", "no-collision")["measured"]["first_collision"]
 check("two posts on the base stop the base joint at 25 degrees: the report names the joint, "
@@ -349,14 +391,12 @@ check("a base joint about a horizontal axis says so, and the items that measure 
       "vertical base axis say why they cannot",
       "not the vertical" in item_of("arm_base_horizontal", "base-turns")["why"]
       and "vertical axis" in item_of("arm_base_horizontal", "holds-payload")["why"])
-check("a shoulder axis 20 mm above its servo is not on it (a 1 mm pad), and the torque "
-      "does not change (a lever is horizontal)",
-      "shoulder" in item_of("arm_axis_off", "servo-drives-joint")["why"]
-      and abs(item_of("arm_axis_off", "holds-payload")["measured"]["joints"][0]["torque_nm"]
+check("a shoulder axis 20 mm above its servo does not change the torque (a lever is horizontal)",
+      abs(item_of("arm_axis_off", "holds-payload")["measured"]["joints"][0]["torque_nm"]
               - shoulder) < 2e-5)
 
 section("The numbers that are the sheet's own do bite")
-alone = {k: v for k, v in sheet.items() if k != "items"}
+alone = {k: v for k, v in sheet.items() if k not in ("items", "figures")}
 STEP = RUNS["arm_good"] / "part.step"
 
 
@@ -395,16 +435,18 @@ check("a 190 mm reach fails the 186.7 mm arm", short_run["result"] == "fail"
       and "186.7" in short_run["why"])
 
 section("A missing input is could_not_measure, never a fail")
-JOINT_ITEMS = ["joint-chain", "base-turns", "arm-axes", "reach", "straight-out",
-               "servo-drives-joint", "no-collision", "holds-payload", "no-tipping"]
+JOINT_ITEMS = ["joint-chain", "base-turns", "reach", "straight-out",
+               "no-collision", "holds-payload", "no-tipping"]
 r = scorer.score(sheet, STEP)
 v = {i["id"]: i["result"] for i in r["items"]}
-check("with no joints.json the nine items that read the joints are could_not_measure and "
-      "the three that need none are scored as before",
+check("with no joints.json the seven items that read the joints are could_not_measure and "
+      "the two that need none are scored as before",
       all(v[k] == "could_not_measure" for k in JOINT_ITEMS)
-      and all(v[k] == "pass" for k in ("servos", "no-overlap", "wall")), v)
+      and all(v[k] == "pass" for k in ("servos", "no-overlap")), v)
 check("...so the sheet is not a pass and nothing was called a fail",
-      r["pass"] is False and "fail" not in v.values() and r["could_not_measure"] == 9)
+      r["pass"] is False and "fail" not in v.values() and r["could_not_measure"] == 7)
+check("...and the figures they would give are None, not 0",
+      r["figures"] == {"mass_g": None, "torque_margin_nm": None, "tip_margin_mm": None}, r["figures"])
 v = {i["id"]: i["result"] for i in scorer.score(
     sheet, STEP, joints=RUNS["arm_good"] / "joints.json")["items"]}
 check("joints without a state.json: the items that weigh or move bodies cannot be measured",
@@ -436,7 +478,8 @@ code = subprocess.run(["python3", "-m", "benchmark.scorer", str(SHEET_PATH), "--
                       cwd=str(ROOT), timeout=600)
 check("--run DIR scores the heavy arm, exits 1 and names the item and the joint",
       code.returncode == 1 and "FAIL  holds-payload" in code.stdout
-      and "shoulder must hold 0.1557" in code.stdout and "11/12" in code.stdout, code.stdout[:300])
+      and "shoulder must hold 0.1557" in code.stdout and "8/9" in code.stdout
+      and "figures (compared, not judged)" in code.stdout, code.stdout[:300])
 
 import shutil  # noqa: E402
 shutil.rmtree(TMP, ignore_errors=True)
