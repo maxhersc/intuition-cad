@@ -365,6 +365,14 @@ check("a guess says GUESS in its first words", m["summary"].startswith("NOT MEAS
 m, _ = cantilever(4.0, yield_mpa=None, yield_source=None)
 check("no yield stress: the stresses are given, the safety factor reads NOT MEASURED, naming what is missing",
       m["measured"] and m["safety_factor"] is None and "NOT MEASURED" in m["safety_factor_note"], m.get("summary"))
+m, _ = cantilever(4.0, poisson_source="guess")
+check("a GUESSED Poisson's ratio still gives a measured result, with a warning naming it and the value",
+      m["measured"] and m["poisson_guessed"] and not m["guessed"]
+      and any("Poisson" in w and "GUESS" in w for w in m["warnings"])
+      and any("Poisson" in a for a in m["assumptions"]), m.get("summary"))
+m, _ = cantilever(4.0, poisson_source=None)
+check("a Poisson's ratio with no source is measured too", m["measured"] and m["poisson_guessed"], m.get("summary"))
+
 m, _ = cantilever(4.0, yield_source="guess")
 check("a GUESSED yield stress is marked as one, in the answer's first words and in `guessed`",
       m["measured"] and m["guessed"] and m["summary"].startswith("GUESS"), m["summary"][:80])
@@ -426,6 +434,10 @@ check("a limit that is a guess is NOT MEASURED", r.status == acceptance.UNMEASUR
 r = judge(id="s", says="x", kind="fem_stress", max_stress_mpa=100, limit_source="brief: x",
           **{**COMMON, "E_source": "guess"})
 check("a guessed modulus is NOT MEASURED, naming it", r.status == acceptance.UNMEASURED and "GUESS" in r.measured, r.measured)
+r = judge(id="s", says="x", kind="fem_stress", max_stress_mpa=100, limit_source="brief: x",
+          **{**COMMON, "poisson_source": "guess"})
+check("a guessed Poisson's ratio is judged, with the guess in the item's text",
+      r.status == acceptance.PASS and "Poisson" in r.measured and "GUESS" in r.measured, (r.status, r.measured))
 r = judge(id="d", says="sags under 0.25 mm", kind="fem_displacement", max_displacement_mm=0.25,
           limit_source="brief: the person's 0.25 mm", **COMMON)
 check("the bar sags 0.20 mm: under 0.25 PASSES", r.status == acceptance.PASS and "0.200" in r.measured, (r.status, r.measured))

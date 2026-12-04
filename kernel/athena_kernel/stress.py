@@ -360,7 +360,14 @@ def _answer(shape, body, mesh, fields, fixed_nodes, applied, areas, h, mesh_said
         "inputs": {"E_gpa": {"value": mat["E"][0], "source": mat["E"][2]},
                    "poisson": {"value": mat["nu"][0], "source": mat["nu"][2]}},
         "warnings": warnings, "assumptions": list(ASSUMPTIONS),
+        "poisson_guessed": mat["nu"][1] == "guess",
     }
+    if mat["nu"][1] == "guess":
+        # Poisson's ratio is a guess or unsourced: the result stands (it moves a bending
+        # answer by about 1 %), and says which value was used.
+        warnings.append(f"GUESS: Poisson's ratio {mat['nu'][0]:g} is a guess or has no source; "
+                        f"{mat['nu'][0]:g} was used. It changes a bending answer by about 1 %")
+        out["assumptions"].append(f"Poisson's ratio {mat['nu'][0]:g} is a guess (used as given)")
     if density is not None:
         out["inputs"]["density_g_cm3"] = {"value": density[0], "source": density[2]}
         out["assumptions"].append("gravity acts along -Z (Z is up); g = 9.80665 m/s2")

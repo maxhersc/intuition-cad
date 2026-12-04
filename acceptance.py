@@ -909,6 +909,11 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
     conv = got.get("convergence") or {}
     sizing = f"mesh {got['mesh']['size_mm']:g} mm" + ("" if sim.get("converge") else
                                                        ", not checked for convergence")
+    if got.get("poisson_guessed"):
+        # Judged, not voided: Poisson's ratio moves a bending answer by about 1 %; the
+        # warning rides in the item's text.
+        sizing += (f"; GUESS: Poisson's ratio {got['inputs']['poisson']['value']:g} "
+                   f"is a guess")
     if kind == "fem_displacement":
         value = got["max_displacement_mm"]
         text = (f"largest displacement {value:.4g} mm against a limit of "

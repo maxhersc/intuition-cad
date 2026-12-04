@@ -77,24 +77,38 @@ def parse_material(E_gpa, E_source, poisson, poisson_source, yield_mpa, yield_so
     yield_source = yield_source or source
     problems = []
     got: dict = {}
-    for key, value, src, name, unit in (("E", E_gpa, E_source, "E_gpa", "GPa"),
-                                        ("nu", poisson, poisson_source, "poisson", "a ratio")):
-        try:
-            got[key] = stated(value, src, name, unit)
-        except NotMeasured as exc:
+    try:
+        got["E"] = stated(E_gpa, E_source, "E_gpa", "GPa")
+    except NotMeasured as exc:
+        problems.append(exc.args[0])
+    # Poisson's ratio moves a bending answer by about 1 %, so a ratio that is a guess or
+    # has no source does NOT void the result (a check that strict pushes a model to label
+    # a stand-in `datasheet` to get any answer, which is worse than the gap). It is taken,
+    # marked "guess", and the answer carries a warning saying so. A MISSING number is
+    # still NOT MEASURED, and so is a ratio the element cannot take.
+    try:
+        got["nu"] = stated(poisson, poisson_source, "poisson", "a ratio")
+    except NotMeasured as exc:
+        if poisson is None:
             problems.append(exc.args[0])
+        else:
+            try:
+                nu_value = structural.number(poisson, "poisson", positive=True)
+            except ValueError as bad:
+                problems.append(str(bad))
+            else:
+                got["nu"] = (nu_value, "guess",
+                             f"guess: no usable source was given ({exc.args[0]})")
     if problems:
         raise NotMeasured(problems)
     nu = got["nu"][0]
     if not 0.0 <= nu < 0.5:
         raise NotMeasured(f"`poisson` {nu:g} is not a ratio below 0.5 (at 0.5 the material is "
                           f"incompressible and this element locks; a metal is about 0.3)")
-    guessed = [name for key, name in (("E", "E_gpa"), ("nu", "poisson")) if got[key][1] == "guess"]
-    if guessed:
+    if got["E"][1] == "guess":
         raise NotMeasured(
-            f"GUESS: {', '.join(guessed)} {'is' if len(guessed) == 1 else 'are'} a guess, so "
-            f"the stress that follows from it is no measurement; state it with a datasheet, "
-            f"brief, measured or calculated source")
+            "GUESS: E_gpa is a guess, so the stress that follows from it is no measurement; "
+            "state it with a datasheet, brief, measured or calculated source")
     yld = None
     if yield_mpa is not None:
         try:

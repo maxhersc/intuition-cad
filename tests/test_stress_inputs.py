@@ -68,13 +68,26 @@ check("a modulus with no source is NOT MEASURED and says which tags to use",
       why and "needs a `source`" in why[0] and "guess" in why[0], why)
 why = nm(si.parse_material, **{**GOOD, "E_source": "I read it somewhere"})
 check("a source that is not one of the tags is NOT MEASURED", why and "must start with" in why[0], why)
-why = nm(si.parse_material, **{**GOOD, "E_gpa": None, "poisson_source": None})
-check("every reason is given at once (the modulus and the Poisson's source)", why and len(why) == 2, why)
+why = nm(si.parse_material, **{**GOOD, "E_gpa": None, "poisson": None})
+check("every reason is given at once (the modulus and the Poisson's ratio)", why and len(why) == 2, why)
 why = nm(si.parse_material, **{**GOOD, "E_source": "guess"})
 check("a GUESS modulus is NOT MEASURED, and the first words say GUESS",
       why and why[0].startswith("GUESS: E_gpa is a guess"), why)
 why = nm(si.parse_material, **{**GOOD, "E_source": "guess", "poisson_source": "guess"})
-check("two guesses are both named", why and "E_gpa, poisson are a guess" in why[0], why)
+check("a guessed modulus is named even when Poisson is a guess too",
+      why and why[0].startswith("GUESS: E_gpa is a guess") and "poisson" not in why[0], why)
+mat, yld, dens = si.parse_material(**{**GOOD, "poisson_source": "guess"})
+check("a GUESSED Poisson's ratio no longer voids the result: taken, tagged guess",
+      mat["nu"][0] == 0.3 and mat["nu"][1] == "guess", mat)
+mat, yld, dens = si.parse_material(**{**GOOD, "poisson_source": None})
+check("a Poisson's ratio with no source is taken as a guess",
+      mat["nu"][1] == "guess" and "no usable source" in mat["nu"][2], mat)
+why = nm(si.parse_material, **{**GOOD, "poisson": None})
+check("a missing Poisson's ratio is still NOT MEASURED", why and "`poisson` is needed" in why[0], why)
+why = nm(si.parse_material, **{**GOOD, "poisson": 0.5, "poisson_source": "guess"})
+check("a guessed 0.5 is still NOT MEASURED (a math limit)", why and "locks" in why[0], why)
+why = nm(si.parse_material, **{**GOOD, "poisson": 0.7, "poisson_source": None})
+check("an out-of-range ratio with no source is NOT MEASURED for the range", why and "below 0.5" in why[0], why)
 why = nm(si.parse_material, **{**GOOD, "poisson": 0.5})
 check("Poisson's ratio of 0.5 (the element locks) is NOT MEASURED, with the reason",
       why and "below 0.5" in why[0] and "locks" in why[0], why)
