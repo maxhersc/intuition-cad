@@ -268,7 +268,9 @@ def render_views(paths, size=(1280, 960), supersample=2, options=None):
       copies (`mechanics.Scene`), each other joint at 0 as built;
       `section` {axis, at, keep} cuts everything drawn by the plane
       axis = at and keeps one side, the cut faces in CUT;
-      `labels` true writes each body's name at the middle of its box.
+      `labels` true writes each body's name at the middle of its box;
+      `size` [width, height] in pixels, 200 to 2000 each, for a smaller or
+      larger picture than 1280 x 960.
 
     Returns the views written, or with *options* a dict: `views`, and what
     was drawn (`bodies`, `section`, `pose`). An empty design writes nothing:
@@ -281,6 +283,14 @@ def render_views(paths, size=(1280, 960), supersample=2, options=None):
     if not objs:
         return [] if options is None else {"views": []}
     opts = options or {}
+    if opts.get("size") is not None:
+        try:
+            width, height = (int(v) for v in opts["size"])
+        except (TypeError, ValueError):
+            raise model.KernelError("`size` is [width, height] in pixels") from None
+        if not (200 <= width <= 2000 and 200 <= height <= 2000):
+            raise model.KernelError("`size` is 200 to 2000 pixels each way")
+        size = (width, height)
     unknown = [v for v in paths if v not in VIEWS]
     if unknown:
         raise model.KernelError(f"no view named {unknown[0]!r}; the views are "
