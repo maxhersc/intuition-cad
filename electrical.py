@@ -1403,6 +1403,7 @@ class BomLine:
     gaps: list = field(default_factory=list)
     counted_as: str = ""      # the mechanical line that counts this component's mass, if it has a body
     counted: int = 0          # how many of `count` that line counts; the rest are counted here
+    seat_hint: str = ""       # what the body it sits on weighs in the mechanical tables, when it names none
 
     @property
     def mass_total_g(self):
@@ -1466,6 +1467,12 @@ def bom_lines(rec: Record, lookup, bodies: dict | None = None) -> list[BomLine]:
                            (f"on {seat['body']}" if seat and seat["body"] else "not seated"), gaps))
         if not seat:
             out[-1].gaps.append("not seated on any body")
+        elif bodies is not None and mass is None and not c.get("body") and seat["body"] in bodies:
+            there = bodies[seat["body"]]
+            if "several" not in there and there.get("mass_g") is not None:
+                out[-1].seat_hint = (f"the body {seat['body']} it sits on is counted in the tables "
+                                     f"below at {there['mass_g']:g} g; name it as `body` to count it "
+                                     f"as this component")
     if bodies is not None:
         _count_in_bodies(out, {cid: c.get("body") for cid, c in rec.components.items()}, bodies)
     return out

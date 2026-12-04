@@ -2008,7 +2008,8 @@ class AthenaServer(StdioServer):
                      + ("mass MISSING" if x.mass_total_g is None else f"{x.mass_total_g:g} g")
                      + (f"; {x.counted} of them counted in the tables below"
                         if x.counted and x.here else "")
-                     + f"; {x.seat}" for x in elines[:25]]
+                     + f"; {x.seat}" + (f" ({x.seat_hint})" if x.seat_hint else "")
+                     for x in elines[:25]]
         elif eproblem:
             head.append(f"Electrical: {eproblem}; its section is not in the table.")
         head += [f"  {ln.count} x {ln.name}"
