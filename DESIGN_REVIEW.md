@@ -35,9 +35,11 @@ itself (or reads the folder), and which returns its findings as its own reply.
 The harness never sees them. `review` reads only.
 
 **In the app's one agent** the tool `review` (no arguments) runs a reviewer:
-a `delegate`-style worker (`delegate._Worker`, the same loop, caps and
-metering) on a `kernel_pool` **fork** of the part, with read-only tools
-(`state`, `check`, `measure`, `render`, `part`, `report`). It has no build
+a `delegate`-style worker (`delegate._Worker`, the same loop and metering;
+16 model calls, 420 s, 3 reviews a run) on a `kernel_pool` **fork** of the part,
+with read-only tools (`state`, `check`, `measure`, `simulate`, `part`,
+`render`, `report`). Its `state` leaves out the parameters and the operation
+log, which are the builder's. It has no build
 tool, no `done`, no `ask_user`, and a copy to look at, so it cannot change the
 design. It takes no argument on purpose: a "please check the lid" from the
 builder is the builder's reasoning.
