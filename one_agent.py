@@ -73,10 +73,12 @@ import print_settings
 import program_recipe
 import parts_library
 import providers
+import ranges
 import reviewer
 import rewind_edit
 import recipe_runs
 import runtime
+import study
 
 AGENT = "oneAgent"
 
@@ -422,7 +424,29 @@ SIMULATE_HELP = (
     "Acceptance kinds print_unprinted, print_overhang, print_islands: a guess or a "
     "cut slice can fail one, never pass it\n"
     "No modulus, yield, mass or torque rating is stored anywhere: you supply "
-    "them, with their source.")
+    "them, with their source. Any number may be {\"range\": [low, high]}: the "
+    "query runs at the ends (every combination, at most 4 ranges) and answers "
+    "each end's numbers and, for statics ratings, sweep and balance, whether "
+    "that holds at every end or depends on the value.")
+
+
+STUDY_HELP = (
+    "Try values of the design's numbers and compare the test results. `vary` "
+    "names one or two numbers the program states in `P`, each with the values to "
+    "try (two give every combination; the design as it is gets a row of its "
+    "own). Each variant is the design rebuilt with that value in a CAD kernel of "
+    "its own: the design, its file and its history are not changed and no model "
+    "is called. `tests`: objects with an `id` and either `kind` (an acceptance "
+    "item with `accept`'s fields: PASS, FAIL or NOT MEASURED) or `query` (a "
+    "`measure` or `simulate` query) with its `args`; a query's cell shows its "
+    "headline numbers, or the ones at the dotted paths in `read` (e.g. "
+    "\"total_mass_g\"). With no `tests`: the acceptance list, with `held` where "
+    "`check` adds it. A number in a test may be {\"range\": [low, high]}. The "
+    "answer is one table (value, volume in mm3, each test, seconds), the values "
+    "at which every judging test passed, and the total time. At most 40 "
+    "variants; those not reached inside `time_limit_s` (default 300, at most "
+    "900) are listed as not run. It measures what is asked and searches for "
+    "nothing. Reads the design; for a design with a program.")
 
 
 def core_tools() -> list[dict]:
@@ -477,6 +501,22 @@ def core_tools() -> list[dict]:
              "args": {"type": "object",
                       "description": "the query's arguments, as listed"}},
              "required": ["query"]}},
+        {"name": "study",
+         "description": STUDY_HELP,
+         "input_schema": {"type": "object", "properties": {
+             "vary": {"type": "object",
+                      "description": "{name in P: [values]}, one or two names"},
+             "tests": {"type": "array", "items": {
+                 "type": "object",
+                 "properties": {"id": {"type": "string"},
+                                "kind": {"type": "string",
+                                         "enum": list(acceptance.KINDS)},
+                                "query": {"type": "string"},
+                                "args": {"type": "object"},
+                                "read": {"type": "array", "items": {"type": "string"}}},
+                 "required": ["id"]}},
+             "time_limit_s": {"type": "number"}},
+             "required": ["vary"]}},
         {"name": "look",
          "description": "A shaded picture of the part as it stands, from one "
                         "side. For what only an eye judges; read numbers from "
@@ -490,7 +530,10 @@ def core_tools() -> list[dict]:
                         "and again to add an item; an item with an id you "
                         "already used replaces it (and is reported as revised). "
                         "Items are never removed: an item that cannot be met is "
-                        "given up at `done`. Kinds:\n" + "\n".join(
+                        "given up at `done`. A number may be {\"range\": [low, "
+                        "high]} (its source where that number's source goes): the "
+                        "item passes only if it passes at every end. Kinds:\n"
+                        + "\n".join(
                             f"- {k}: {v}" for k, v in acceptance.KINDS.items()),
          "input_schema": {"type": "object", "properties": {
              "items": {"type": "array", "items": {
@@ -802,7 +845,37 @@ class _Run:
         return measure_answer(args)
 
     def simulate(self, args):
+        query = str(args.get("query") or "").strip()
+        given = args.get("args")
+        if query in SIMULATE_QUERIES and isinstance(given, dict) and ranges.has(given):
+            return self._simulate_ranged(query, given)
         return simulate_answer(args)
+
+    def _simulate_ranged(self, query, given):
+        """`simulate` at every end of the ranges in its arguments (`ranges.py`)."""
+        try:
+            found = ranges.checked(given)
+        except ValueError as exc:
+            return str(exc), True
+        rows, warnings = [], []
+        for end in ranges.ends(found):
+            at = ranges.label(end)
+            llm.note_progress(f"simulate {query} at {at}")
+            try:
+                answer = llm.measure(query, **ranges.at(given, end))
+            except llm.PipelineCancelled:
+                raise
+            except llm.PipelineError as exc:
+                rows.append((at, None, f"could not simulate: {exc}"))
+                continue
+            rows.append((at, ranges.verdict_of(query, answer),
+                         ranges.headline(query, answer)))
+            warnings += [w for w in (answer.get("warnings") or []) if w not in warnings]
+        return ranges.report(query, rows, warnings, given, SIMULATE_CHARS), False
+
+    def study(self, args):
+        """Values of `P` against test results, on copies (`study.py`)."""
+        return study.handle(self, args, measure=_measure, held=held_gate())
 
     def look(self, args):
         view = str(args.get("view") or "iso").strip().lower()
@@ -1311,6 +1384,7 @@ class _Run:
                 return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "measure": self.measure, "simulate": self.simulate,
+                   "study": self.study,
                    "look": self.look,
                    "script": self.script, "program": self.program,
                    PROGRAM_EDIT: self.program_edit,

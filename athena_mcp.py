@@ -604,6 +604,7 @@ MCP_DESCRIPTIONS = {
 MCP_PREFIX = {
     "measure": "On one design, or an assembly (`design`). ",
     "simulate": "On one design, or an assembly (`design`): when you choose to test it. ",
+    "study": "On one design, or an assembly (`design`); a long one answers after minutes. ",
     "accept": ("A design's own requirements, kept in this server: for requirements every agent "
                "and server shares, write `[[requirement]]` tables in `project.toml` (see "
                "`check`). "),
@@ -654,7 +655,7 @@ You work in an engineering project through a CAD kernel. Millimetres, Z up.
   (none: a scratch part). `project` first: files, stale builds, contract, wiring.
 - Beyond one part: `interfaces`, `envelope`, `integrate`; `electrical`, `power`,
   `harness`; `check` with a `scope`, `bom`. Each description says what it measures.
-- Numbers come from `state`, `measure`, `simulate`, not a picture. NOT MEASURED
+- Numbers come from `state`, `measure`, `simulate`, `study`, not a picture. NOT MEASURED
   and INCOMPLETE are never a pass. Nothing refuses a result: you decide, and
   `done` only REPORTS what fails and ends the run. `accept` states requirements.
 - `part` gives sourced sizes. A size not given is yours to choose; say so.
@@ -743,6 +744,8 @@ STATELESS = ("part", "catalog", "search", "project", "init",
 #:   measure       yes        the kernel's measurements read and never write
 #:   simulate      yes        a pose is computed, never applied; results kept
 #:                            only in the kernel's own cache
+#:   study         yes        variants are built in a kernel of their own; the design, its
+#:                            file and its history are not changed
 #:   render        yes        draws a picture file, changes nothing of the part
 #:   check         no, adds   with `scope` it BUILDS stale designs (the kernel's part is
 #:                            brought in line with the file; no file is touched) and
@@ -793,6 +796,7 @@ ANNOTATIONS = {
     "state": {"readOnlyHint": True},
     "measure": {"readOnlyHint": True},
     "simulate": {"readOnlyHint": True},
+    "study": {"readOnlyHint": True},
     "render": {"readOnlyHint": True},
     "review": {"readOnlyHint": True},
     "check": {"readOnlyHint": False, "destructiveHint": False},
@@ -877,8 +881,8 @@ def mcp_tools(dev: bool = False) -> list[dict]:
     # A research arm filters the product list as it stood when the research
     # ran (the typed catalog and `script`); the product builds with `program`.
     for tool in one_agent.tools("actions" if arm else None):
-        if tool["name"] in LEFT_OUT:
-            continue
+        if tool["name"] in LEFT_OUT or (arm and tool["name"] == "study"):
+            continue        # a research arm is measured as it was, without `study`
         schema = tool["input_schema"]
         if tool["name"] == "check" and not arm:
             schema = {**schema, "properties": {**schema.get("properties", {}), "scope": CHECK_SCOPE}}
