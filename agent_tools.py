@@ -51,7 +51,8 @@ MAX_UNDO = 20
 #: Result limits for the tools whose answer is whole or useless: a program
 #: (`recipe`), a page (`fetch`), the operations' index (`catalog`). Every other
 #: result is clipped from the front at `one_agent.RESULT_CHARS`.
-RESULT_CHARS = {"recipe": 16000, "fetch": PAGE_CHARS + 400, "catalog": 6000}
+RESULT_CHARS = {"recipe": 16000, "fetch": PAGE_CHARS + 400, "catalog": 6000,
+                "study": 8000}
 
 GIT_ACTIONS = ("status", "history", "commit", "branch", "push", "pull_request")
 

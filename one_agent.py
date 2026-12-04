@@ -76,6 +76,7 @@ import ranges
 import rewind_edit
 import recipe_runs
 import runtime
+import study
 
 AGENT = "oneAgent"
 
@@ -416,6 +417,25 @@ SIMULATE_HELP = (
     "that holds at every end or depends on the value.")
 
 
+STUDY_HELP = (
+    "Try values of the design's numbers and compare the test results. `vary` "
+    "names one or two numbers the program states in `P`, each with the values to "
+    "try (two give every combination; the design as it is gets a row of its "
+    "own). Each variant is the design rebuilt with that value in a CAD kernel of "
+    "its own: the design, its file and its history are not changed and no model "
+    "is called. `tests`: objects with an `id` and either `kind` (an acceptance "
+    "item with `accept`'s fields: PASS, FAIL or NOT MEASURED) or `query` (a "
+    "`measure` or `simulate` query) with its `args`; a query's cell shows its "
+    "headline numbers, or the ones at the dotted paths in `read` (e.g. "
+    "\"total_mass_g\"). With no `tests`: the acceptance list, with `held` where "
+    "`check` adds it. A number in a test may be {\"range\": [low, high]}. The "
+    "answer is one table (value, volume in mm3, each test, seconds), the values "
+    "at which every judging test passed, and the total time. At most 40 "
+    "variants; those not reached inside `time_limit_s` (default 300, at most "
+    "900) are listed as not run. It measures what is asked and searches for "
+    "nothing. Reads the design; for a design with a program.")
+
+
 def core_tools() -> list[dict]:
     return [
         {"name": "state",
@@ -468,6 +488,22 @@ def core_tools() -> list[dict]:
              "args": {"type": "object",
                       "description": "the query's arguments, as listed"}},
              "required": ["query"]}},
+        {"name": "study",
+         "description": STUDY_HELP,
+         "input_schema": {"type": "object", "properties": {
+             "vary": {"type": "object",
+                      "description": "{name in P: [values]}, one or two names"},
+             "tests": {"type": "array", "items": {
+                 "type": "object",
+                 "properties": {"id": {"type": "string"},
+                                "kind": {"type": "string",
+                                         "enum": list(acceptance.KINDS)},
+                                "query": {"type": "string"},
+                                "args": {"type": "object"},
+                                "read": {"type": "array", "items": {"type": "string"}}},
+                 "required": ["id"]}},
+             "time_limit_s": {"type": "number"}},
+             "required": ["vary"]}},
         {"name": "look",
          "description": "A shaded picture of the part as it stands, from one "
                         "side. For what only an eye judges; read numbers from "
@@ -811,6 +847,10 @@ class _Run:
                          ranges.headline(query, answer)))
             warnings += [w for w in (answer.get("warnings") or []) if w not in warnings]
         return ranges.report(query, rows, warnings, given, SIMULATE_CHARS), False
+
+    def study(self, args):
+        """Values of `P` against test results, on copies (`study.py`)."""
+        return study.handle(self, args, measure=_measure, held=held_gate())
 
     def look(self, args):
         view = str(args.get("view") or "iso").strip().lower()
@@ -1311,6 +1351,7 @@ class _Run:
                 return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "measure": self.measure, "simulate": self.simulate,
+                   "study": self.study,
                    "look": self.look,
                    "script": self.script, "program": self.program,
                    PROGRAM_EDIT: self.program_edit,
