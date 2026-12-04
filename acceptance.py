@@ -44,8 +44,11 @@ measurement a callable the caller passes in, so every case runs in a test.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
+
+import ranges
 
 
 #: The item the harness adds itself: no BLOCKING finding from `check`. It is
@@ -271,6 +274,8 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
     """
     if not isinstance(raw, dict):
         return None, ["an item must be an object"]
+    if ranges.has(raw):
+        return _normalise_ranged(raw)
     problems: list[str] = []
     ident = str(raw.get("id") or "").strip().lower()
     label = f"item `{ident or '?'}`"
@@ -359,6 +364,30 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
             problems.append(f"{label}: a wall needs `min_mm`, above 0")
         item.update(lo=lo, hi=None)
     return (None if problems else item), problems
+
+
+def _normalise_ranged(raw) -> tuple[dict | None, list[str]]:
+    """An item with numbers given as ranges (`ranges.py`): it must be well formed
+    at every end. Stored as the item at its first end plus `ranged`, the item
+    as declared, which is what is checked."""
+    label = f"item `{str(raw.get('id') or '?').strip().lower()}`"
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind in ("held", "stated"):
+        return None, [f"{label}: a `{kind}` item takes no range"]
+    try:
+        found = ranges.checked(raw)
+    except ValueError as exc:
+        return None, [f"{label}: {exc}"]
+    item = None
+    for end in ranges.ends(found):
+        got, problems = normalise_item(ranges.at(raw, end))
+        if problems:
+            return None, [f"{p} (with {ranges.label(end)})" for p in problems]
+        item = item or got
+    if "limit_source" in item and isinstance(raw.get("limit_source"), str):
+        item["limit_source"] = " ".join(raw["limit_source"].split())
+    item["ranged"] = copy.deepcopy(raw)
+    return item, []
 
 
 def _machine_item(kind, raw, item, label) -> list[str]:
@@ -554,7 +583,7 @@ def _signature(item: dict) -> tuple:
         "kind", "body", "axis", "a", "b", "lo", "hi", "min_volume_mm3",
         "min_engagement_mm", "min_clearance_mm", "limit_source")
         ) + tuple(json.dumps(item.get(k), sort_keys=True, default=str)
-                  for k in ("sim", "limits"))
+                  for k in ("sim", "limits", "ranged"))
 
 
 def _fmt(value) -> str:
@@ -563,6 +592,9 @@ def _fmt(value) -> str:
 
 def describe(item: dict) -> str:
     """The item's rule as a short phrase with its numbers."""
+    if item.get("ranged"):
+        first = describe({k: v for k, v in item.items() if k != "ranged"})
+        return f"{first}, over ranges: {ranges.words(item['ranged'])}"
     kind, lo, hi = item.get("kind"), item.get("lo"), item.get("hi")
     span = (f"{_fmt(lo)}" if lo is not None and lo == hi else
             f"{_fmt(lo)} to {_fmt(hi)}" if lo is not None and hi is not None else
@@ -1004,6 +1036,35 @@ def _structure_result(item, sim, limits, measure, out) -> Result:
                f"(critical {got['critical_load_n']:.5g} N) [{got['source']}]")
 
 
+def _ranged_item(item, state, measure) -> Result:
+    """One item checked at every end of its ranges. PASS when it passes at all of
+    them, FAIL when it fails at all of them; anything else is NOT MEASURED, and
+    says at which ends it passes, fails or could not be judged."""
+    raw, kind = item["ranged"], item["kind"]
+    out = lambda status, measured: Result(  # noqa: E731
+        item["id"], item["says"], kind, status, measured)
+    if measure is None and kind in DEEP:
+        return out(UNCHECKED, "measured when you call `check` or `done`")
+    found = ranges.find(raw)
+    rows = []
+    for end in ranges.ends(found):
+        sub, problems = normalise_item(ranges.at(raw, end))
+        if problems:
+            rows.append((ranges.label(end), None, "; ".join(problems)))
+            continue
+        got = _deep_item(sub, state, measure) if kind in DEEP else _state_item(sub, state)
+        if got.status == UNCHECKED:
+            return out(UNCHECKED, got.measured)
+        judged = {PASS: True, FAIL: False}.get(got.status)
+        if got.measured.startswith("could not be measured"):
+            judged = None               # the kernel refused: that end proves nothing
+        text = got.measured if len(got.measured) <= 220 else got.measured[:219] + "…"
+        rows.append((ranges.label(end), judged, text))
+    word, said = ranges.combine(rows)
+    status = {"holds": PASS, "fails": FAIL}.get(word, UNMEASURED)
+    return out(status, f"{said} {ranges.footer(raw, found)}")
+
+
 def _held_results(item, measure) -> list[Result]:
     """The `held` item as one result, or one FAIL per loose piece, so each
     can be given up by name (`held:servo_base`)."""
@@ -1071,6 +1132,8 @@ def evaluate(items: list[dict], state, *, measure=None,
         elif item["kind"] == "stated":
             results.append(Result(item["id"], item["says"], "stated", UNMEASURED,
                                   "a judgement; nothing measured it"))
+        elif item.get("ranged"):
+            results.append(_ranged_item(item, state, measure))
         elif item["kind"] in DEEP:
             results.append(_deep_item(item, state, measure))
         else:

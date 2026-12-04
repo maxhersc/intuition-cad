@@ -72,6 +72,7 @@ import llm
 import program_recipe
 import parts_library
 import providers
+import ranges
 import rewind_edit
 import recipe_runs
 import runtime
@@ -409,7 +410,10 @@ SIMULATE_HELP = (
     "A force at a POINT, a moment, a `guess` source, a missing source or a solver "
     "that is not here is answered NOT MEASURED with the reason, never a number\n"
     "No modulus, yield, mass or torque rating is stored anywhere: you supply "
-    "them, with their source.")
+    "them, with their source. Any number may be {\"range\": [low, high]}: the "
+    "query runs at the ends (every combination, at most 4 ranges) and answers "
+    "each end's numbers and, for statics ratings, sweep and balance, whether "
+    "that holds at every end or depends on the value.")
 
 
 def core_tools() -> list[dict]:
@@ -477,7 +481,10 @@ def core_tools() -> list[dict]:
                         "and again to add an item; an item with an id you "
                         "already used replaces it (and is reported as revised). "
                         "Items are never removed: an item that cannot be met is "
-                        "given up at `done`. Kinds:\n" + "\n".join(
+                        "given up at `done`. A number may be {\"range\": [low, "
+                        "high]} (its source where that number's source goes): the "
+                        "item passes only if it passes at every end. Kinds:\n"
+                        + "\n".join(
                             f"- {k}: {v}" for k, v in acceptance.KINDS.items()),
          "input_schema": {"type": "object", "properties": {
              "items": {"type": "array", "items": {
@@ -772,6 +779,8 @@ class _Run:
         given = args.get("args") or {}
         if not isinstance(given, dict):
             return "`args` is an object of the query's arguments.", True
+        if ranges.has(given):
+            return self._simulate_ranged(query, given)
         llm.note_progress(f"simulate {query}: running in the CAD kernel")
         try:
             answer = llm.measure(query, **given)
@@ -780,6 +789,28 @@ class _Run:
         except llm.PipelineError as exc:
             return f"Could not simulate: {exc}", True
         return simulate_text(answer), False
+
+    def _simulate_ranged(self, query, given):
+        """`simulate` at every end of the ranges in its arguments (`ranges.py`)."""
+        try:
+            found = ranges.checked(given)
+        except ValueError as exc:
+            return str(exc), True
+        rows, warnings = [], []
+        for end in ranges.ends(found):
+            at = ranges.label(end)
+            llm.note_progress(f"simulate {query} at {at}")
+            try:
+                answer = llm.measure(query, **ranges.at(given, end))
+            except llm.PipelineCancelled:
+                raise
+            except llm.PipelineError as exc:
+                rows.append((at, None, f"could not simulate: {exc}"))
+                continue
+            rows.append((at, ranges.verdict_of(query, answer),
+                         ranges.headline(query, answer)))
+            warnings += [w for w in (answer.get("warnings") or []) if w not in warnings]
+        return ranges.report(query, rows, warnings, given, SIMULATE_CHARS), False
 
     def look(self, args):
         view = str(args.get("view") or "iso").strip().lower()
