@@ -1,0 +1,136 @@
+{
+ "id": "prusament-petg",
+ "name": "Prusament PETG, 3D printed",
+ "aliases": [
+  "prusament petg",
+  "prusa petg"
+ ],
+ "families": [
+  "petg"
+ ],
+ "revision": "1",
+ "process": "Prusa's test specimens: 2 perimeters, 100% infill, 250 C",
+ "properties": {
+  "density_g_cm3": {
+   "use": "filament",
+   "readings": [
+    {
+     "name": "filament",
+     "value": 1.27,
+     "qualifier": "stated",
+     "source": [
+      "prusament-petg-tds"
+     ],
+     "says": "ISO 1183, the filament"
+    }
+   ]
+  },
+  "E_gpa": {
+   "use": "printed-horizontal",
+   "readings": [
+    {
+     "name": "printed-horizontal",
+     "value": 1.5,
+     "qualifier": "stated",
+     "source": [
+      "prusament-petg-tds"
+     ],
+     "tol": [
+      -0.1,
+      0.1
+     ],
+     "says": "tensile modulus, ISO 527-1"
+    },
+    {
+     "name": "printed-vertical-xz",
+     "value": 1.6,
+     "qualifier": "stated",
+     "source": [
+      "prusament-petg-tds"
+     ],
+     "tol": [
+      -0.1,
+      0.1
+     ],
+     "says": "tensile modulus, ISO 527-1"
+    }
+   ]
+  },
+  "yield_mpa": {
+   "use": "across-layers",
+   "readings": [
+    {
+     "name": "across-layers",
+     "value": 18,
+     "qualifier": "stated",
+     "source": [
+      "prusament-petg-tds"
+     ],
+     "tol": [
+      -4,
+      4
+     ],
+     "says": "interlayer adhesion"
+    },
+    {
+     "name": "printed-horizontal",
+     "value": 47,
+     "qualifier": "stated",
+     "source": [
+      "prusament-petg-tds"
+     ],
+     "tol": [
+      -2,
+      2
+     ],
+     "says": "tensile yield strength, printed"
+    },
+    {
+     "name": "printed-vertical-xz",
+     "value": 50,
+     "qualifier": "stated",
+     "source": [
+      "prusament-petg-tds"
+     ],
+     "tol": [
+      -1,
+      1
+     ],
+     "says": "tensile yield strength, printed"
+    },
+    {
+     "name": "filament",
+     "value": 46,
+     "qualifier": "stated",
+     "source": [
+      "prusament-petg-tds"
+     ],
+     "tol": [
+      -1,
+      1
+     ],
+     "says": "tensile yield strength of the filament, not of a printed part"
+    }
+   ],
+   "in_plane": "printed-horizontal"
+  }
+ },
+ "not_stated": [
+  "Poisson's ratio",
+  "strength or stiffness at other print settings than the specimens'",
+  "fatigue and creep"
+ ],
+ "notes": "A 3D printed part: the figures are Prusa's test specimens. Density is the filament's; a part with infill below 100% weighs less.",
+ "sources": {
+  "prusament-petg-tds": {
+   "kind": "manufacturer-catalogue",
+   "publisher": "Prusa Research",
+   "title": "Technical data sheet: Prusament PETG by Prusa Polymers, version 1.1 (16-02-2022)",
+   "url": "https://prusament.com/wp-content/uploads/2022/10/PETG_Prusament_TDS_2021_10_EN.pdf",
+   "retrieved": "2026-12-04",
+   "pages": "tables of material properties and of printed specimens' mechanical properties",
+   "redistribution": "facts",
+   "licence": "A maker's published material data, recorded as facts with this citation; none of the document is reproduced."
+  }
+ }
+}

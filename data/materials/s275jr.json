@@ -1,0 +1,150 @@
+{
+ "id": "s275jr",
+ "name": "S275JR non-alloy structural steel",
+ "aliases": [
+  "s275 jr",
+  "en s275jr",
+  "st 44-2"
+ ],
+ "families": [
+  "mild steel",
+  "steel",
+  "structural steel",
+  "s275"
+ ],
+ "revision": "1",
+ "process": "hot rolled; the yield figures are specification minima and fall as the section gets thicker",
+ "properties": {
+  "density_g_cm3": {
+   "use": "en-1993-1-1",
+   "readings": [
+    {
+     "name": "en-1993-1-1",
+     "value": 7.85,
+     "qualifier": "stated",
+     "source": [
+      "eurocodeapplied-steel"
+     ],
+     "says": "7850 kg/m3"
+    },
+    {
+     "name": "ovako",
+     "value": 7.8,
+     "qualifier": "typical",
+     "source": [
+      "ovako-s275jr"
+     ],
+     "says": "7800 kg/m3"
+    }
+   ]
+  },
+  "E_gpa": {
+   "use": "stated",
+   "readings": [
+    {
+     "name": "stated",
+     "value": 210,
+     "qualifier": "stated",
+     "source": [
+      "ovako-s275jr",
+      "eurocodeapplied-steel"
+     ]
+    }
+   ]
+  },
+  "poisson": {
+   "use": "stated",
+   "readings": [
+    {
+     "name": "stated",
+     "value": 0.3,
+     "qualifier": "stated",
+     "source": [
+      "ovako-s275jr",
+      "eurocodeapplied-steel"
+     ]
+    }
+   ]
+  },
+  "yield_mpa": {
+   "use": "min-under-16mm",
+   "readings": [
+    {
+     "name": "min-under-16mm",
+     "value": 275,
+     "qualifier": "minimum",
+     "source": [
+      "ovako-s275jr",
+      "tk-s275jr"
+     ],
+     "says": "flat bar +AR under 16 mm (Ovako); ReH of precision strip 3 mm and over (thyssenkrupp)"
+    },
+    {
+     "name": "min-17-to-40mm",
+     "value": 265,
+     "qualifier": "minimum",
+     "source": [
+      "ovako-s275jr"
+     ],
+     "says": "flat bar +AR, the sheet's band '17 < 40' mm"
+    },
+    {
+     "name": "min-41-to-63mm",
+     "value": 255,
+     "qualifier": "minimum",
+     "source": [
+      "ovako-s275jr"
+     ],
+     "says": "flat bar +AR, '41 < 63' mm"
+    },
+    {
+     "name": "min-64-to-80mm",
+     "value": 245,
+     "qualifier": "minimum",
+     "source": [
+      "ovako-s275jr"
+     ],
+     "says": "flat bar +AR, '64 < 80' mm"
+    }
+   ]
+  }
+ },
+ "not_stated": [
+  "fatigue strength",
+  "strength at temperature",
+  "the strength of welds"
+ ],
+ "notes": "The check takes the figure for sections under 16 mm; thicker sections have lower minima (the other readings).",
+ "sources": {
+  "ovako-s275jr": {
+   "kind": "manufacturer-catalogue",
+   "publisher": "Ovako",
+   "title": "Material data sheet, steel grade S275JR (last revised 31 Jan 2025)",
+   "url": "https://steelnavigator.ovako.com/steel-grades/s275jr/pdf",
+   "retrieved": "2026-12-04",
+   "pages": "mechanical properties (p. 2) and other properties, typical values (p. 3)",
+   "redistribution": "facts",
+   "licence": "A maker's published material data, recorded as facts with this citation; none of the document is reproduced."
+  },
+  "tk-s275jr": {
+   "kind": "manufacturer-catalogue",
+   "publisher": "thyssenkrupp Steel",
+   "title": "precidur S 275 JR/J0/J2, product information for hot-rolled precision strip, version 11/24",
+   "url": "https://www.thyssenkrupp-steel.com/media/content_1/publikationen/precision_steel/produktinformationen_1/baustahl/thyssenkrupp_s275jr_product_information_precision_steel_en.pdf",
+   "retrieved": "2026-12-04",
+   "pages": "mechanical properties table",
+   "redistribution": "facts",
+   "licence": "A maker's published material data, recorded as facts with this citation; none of the document is reproduced."
+  },
+  "eurocodeapplied-steel": {
+   "kind": "reference-table",
+   "publisher": "eurocodeapplied.com",
+   "title": "Table of design material properties for structural steel (EN 1993-1-1 section 3.2.6)",
+   "url": "https://eurocodeapplied.com/design/en1993/steel-design-properties",
+   "retrieved": "2026-12-04",
+   "pages": "density, modulus of elasticity and Poisson's ratio rows",
+   "redistribution": "facts",
+   "licence": "A reference site's table of a standard's design values, recorded as facts with this citation; none of the document is reproduced."
+  }
+ }
+}

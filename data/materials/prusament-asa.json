@@ -1,0 +1,136 @@
+{
+ "id": "prusament-asa",
+ "name": "Prusament ASA, 3D printed",
+ "aliases": [
+  "prusament asa",
+  "prusa asa"
+ ],
+ "families": [
+  "asa"
+ ],
+ "revision": "1",
+ "process": "Original Prusa i3 MK3S, 265 C",
+ "properties": {
+  "density_g_cm3": {
+   "use": "filament",
+   "readings": [
+    {
+     "name": "filament",
+     "value": 1.07,
+     "qualifier": "stated",
+     "source": [
+      "prusament-asa-tds"
+     ],
+     "says": "ISO 1183, the filament"
+    }
+   ]
+  },
+  "E_gpa": {
+   "use": "printed-horizontal",
+   "readings": [
+    {
+     "name": "printed-horizontal",
+     "value": 1.6,
+     "qualifier": "stated",
+     "source": [
+      "prusament-asa-tds"
+     ],
+     "tol": [
+      -0.1,
+      0.1
+     ],
+     "says": "tensile modulus, ISO 527-1"
+    },
+    {
+     "name": "printed-vertical-xz",
+     "value": 1.7,
+     "qualifier": "stated",
+     "source": [
+      "prusament-asa-tds"
+     ],
+     "tol": [
+      -0.1,
+      0.1
+     ],
+     "says": "tensile modulus, ISO 527-1"
+    }
+   ]
+  },
+  "yield_mpa": {
+   "use": "across-layers",
+   "readings": [
+    {
+     "name": "across-layers",
+     "value": 11,
+     "qualifier": "stated",
+     "source": [
+      "prusament-asa-tds"
+     ],
+     "tol": [
+      -1,
+      1
+     ],
+     "says": "interlayer adhesion"
+    },
+    {
+     "name": "printed-horizontal",
+     "value": 42,
+     "qualifier": "stated",
+     "source": [
+      "prusament-asa-tds"
+     ],
+     "tol": [
+      -1,
+      1
+     ],
+     "says": "tensile yield strength, printed"
+    },
+    {
+     "name": "printed-vertical-xz",
+     "value": 45,
+     "qualifier": "stated",
+     "source": [
+      "prusament-asa-tds"
+     ],
+     "tol": [
+      -2,
+      2
+     ],
+     "says": "tensile yield strength, printed"
+    },
+    {
+     "name": "filament",
+     "value": 40,
+     "qualifier": "stated",
+     "source": [
+      "prusament-asa-tds"
+     ],
+     "tol": [
+      -1,
+      1
+     ],
+     "says": "tensile yield strength of the filament, not of a printed part"
+    }
+   ],
+   "in_plane": "printed-horizontal"
+  }
+ },
+ "not_stated": [
+  "Poisson's ratio",
+  "strength or stiffness at other print settings than the specimens'",
+  "fatigue and creep"
+ ],
+ "notes": "A 3D printed part: the figures are Prusa's test specimens. Density is the filament's; a part with infill below 100% weighs less.",
+ "sources": {
+  "prusament-asa-tds": {
+   "kind": "manufacturer-catalogue",
+   "publisher": "Prusa Research",
+   "title": "Technical data sheet: Prusament ASA by Prusa Polymers, version 1.1 (20-05-2024)",
+   "url": "https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2024/05/bc8551ef-tds_prusament-asa_2024_en.pdf",
+   "retrieved": "2026-12-04",
+   "pages": "tables of material properties and of printed specimens' mechanical properties",
+   "redistribution": "facts",
+   "licence": "A maker's published material data, recorded as facts with this citation; none of the document is reproduced."
+  }
+ }
+}
