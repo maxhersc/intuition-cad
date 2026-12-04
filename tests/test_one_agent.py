@@ -16,6 +16,8 @@ import json
 from pathlib import Path
 import os
 import re
+import shutil
+import tempfile
 
 from _harness import check, report, section
 from _scripted_model import FakeClient, block, reply  # noqa: F401
@@ -29,6 +31,7 @@ import acceptance
 import one_agent
 import pipeline
 import providers
+import runtime
 
 CLOUD = llm.CLOUD
 os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
@@ -502,6 +505,36 @@ try:
     check("  ...and the second check says how many it reused",
           any("1 item(s) were measured before on this same design" in b.get("content", "")
               for b in tool_results(client)), [b.get("content", "")[-120:] for b in tool_results(client)])
+    PRINTS = ("accept", {"items": [{"id": "thin", "says": "nothing too thin to print",
+                                    "kind": "print_unprinted", "max_mm3": 0,
+                                    "limit_source": "brief: x"}]})
+    printed = {"measured": True, "missing": [], "bodies": [], "complete": True,
+               "answers": {"unprinted": {"measured": True, "complete": True,
+                                         "guessed": [], "volume_mm3": 0.0}}}
+    project = Path(tempfile.mkdtemp(prefix="athena-test-print-"))
+    asked = {}
+    for name, changes in (("kept", False), ("changed", True)):
+        (project / "project.toml").write_text("[print]\nlayer_mm = 0.2\n")
+        seen.clear()
+
+        def _printed(q, _changes=changes, **a):
+            seen.append((q, a))
+            if _changes:                       # the person edits their printer
+                (project / "project.toml").write_text("[print]\nlayer_mm = 0.3\n")
+            return printed
+        one_agent._measure = _printed
+        runtime.use_project(str(project))
+        try:
+            run(reply(PRINTS, BOX), reply(("check", {})), reply(("check", {})),
+                reply(("done", {"summary": "a box"})), sess_id=f"oa-print-{name}")
+        finally:
+            one_agent._measure = real_measure
+            runtime.use_project(None)
+        asked[name] = len(seen)
+    shutil.rmtree(project, ignore_errors=True)
+    check("a print item is kept for an unchanged design and printer, and measured again "
+          "when the project's `[print]` table changed under the same design",
+          asked["kept"] == 1 and asked["changed"] == 2, str(asked))
     def _cannot(q, **a):
         raise acceptance.Unavailable("the CAD kernel cannot measure that here")
     one_agent._measure = _cannot
@@ -730,10 +763,11 @@ try:
     # ═══════════════════════════════════════════════════════════════════════
     section("simulate: machine tests, and the machine items that gate done")
     # ═══════════════════════════════════════════════════════════════════════
-    check("`simulate` is a core tool and lists its seven queries (`stress` is the finite-element one)",
+    check("`simulate` is a core tool and lists its eight queries (`stress` is the finite-element "
+          "one, `print` the layer-by-layer slice)",
           "simulate" in names and next(t for t in tl if t["name"] == "simulate")[
               "input_schema"]["properties"]["query"]["enum"]
-          == ["sweep", "mass", "balance", "statics", "beam", "buckle", "stress"])
+          == ["sweep", "mass", "balance", "statics", "beam", "buckle", "stress", "print"])
     check("its description says nothing is looked up and a guess is a guess",
           "No modulus, yield, mass or torque rating is stored anywhere"
           in next(t for t in tl if t["name"] == "simulate")["description"])

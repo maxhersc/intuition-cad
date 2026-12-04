@@ -666,9 +666,15 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     """
     fields = {"design": design} if design else {}
     wait = MEASURE_TIMEOUT_SECONDS
-    if str(query).strip().lower() == "stress":
-        # a finite-element solve keeps its own time limit (`time_limit_s`, at most
-        # 100 s, default 45): the wait is that, and a margin, never less than the rest
+    which = str(query).strip().lower()
+    if which == "print":
+        # the person's printer, from the project's `[print]` table, under the call's
+        # own arguments (`print_settings.py`): the kernel never reads the project
+        import print_settings
+        args = print_settings.for_call(args)
+    if which in ("stress", "print"):
+        # these keep their own time limit (`time_limit_s`, at most 100 s, default
+        # 45): the wait is that, and a margin, never less than the rest
         try:
             wait = max(wait, min(float(args.get("time_limit_s", 45.0)), 100.0) + 20.0)
         except (TypeError, ValueError):

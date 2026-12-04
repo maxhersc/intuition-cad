@@ -1,7 +1,13 @@
 # A print check: the part as the printer will make it — design note
 
-Status: **proposal, 2026-12-04. Nothing is built. It waits for the owner's
-answers in section 10.** It builds on `kernel/athena_kernel/measure.py`
+Status: **steps 1 to 3 of section 8 are BUILT (2026-12-04), except the line in
+`check`'s unasked facts (that block is on another branch); steps 4 and 5 are
+not.** Where the build differs from section 5.1: the two-dimensional geometry is
+`shapely`, from the kernel's FreeCAD bundle, because `makeOffset2D` gave wrong
+areas on this machine (FreeCAD 1.1.4: 62.9 mm2 for a 0.3 mm ring that should
+vanish). What is built, its measured speed and what is not verified are in
+`CLAUDE.md` (**Layout**, the print check). The questions in section 10 are still
+the owner's. It builds on `kernel/athena_kernel/measure.py`
 (`wall_thickness`, sections), `mechanics.py` (`QUERIES`, `stress`),
 `acceptance.py`, `project_check.py` (`project.toml`), `PART_KINDS.md` (only
 `made` bodies are printed) and `CAD_GUIDE.md` (where real-world limits come
@@ -219,13 +225,14 @@ cost:
 
 ## 8. Steps (small commits, each with its tests)
 
-1. `print_settings` parsing: `[print]` in `project.toml` and call arguments,
+1. **Built.** `print_settings` parsing: `[print]` in `project.toml` and call arguments,
    sources, NOT MEASURED for what is missing. No kernel. Pure tests.
-2. The kernel query: sections, vanishing, perimeters, overhang, islands,
+2. **Built.** The kernel query: sections, vanishing, perimeters, overhang, islands,
    bridges, bed, material, with a time limit and the cache. Tests on solids
    with known answers (a rib narrower than one line, a 30 and a 60 degree
    overhang, an island, a bridge), and its speed measured on benchmark parts.
-3. Acceptance kinds and the line in `check`'s unasked facts.
+3. Acceptance kinds (**built**) and the line in `check`'s unasked facts
+   (not built).
 4. The real-slicer comparison (section 7) with BambuStudio on this Mac, written
    up before any call to a slicer is added to the product.
 5. The `stress` sentence (6.1). Then, only if the owner wants it, 6.2.
@@ -250,8 +257,10 @@ cost:
 
 ## 11. Not verified
 
-- How fast slicing 300 layers with offsets is in this kernel.
+- How fast slicing 300 layers with offsets is in this kernel. (Measured since,
+  on six benchmark parts: `CLAUDE.md`.)
 - That `makeOffset2D` is robust on every section the benchmark's parts give.
+  (It was not, and is not used.)
 - Any slicer's command-line interface or output format.
 - CalculiX's orthotropic keyword as this note describes it.
 - That the model acts on the answers: the last comparison showed a measured
