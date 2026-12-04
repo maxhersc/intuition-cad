@@ -441,11 +441,31 @@ def _check_frame(frame) -> str:
             "['longest', 'middle', 'shortest'] for X, Y and Z")
 
 
-FIGURE_FIELDS = {"name", "item", "key", "reduce", "better", "says"}
+FIGURE_FIELDS = {"name", "item", "measure", "key", "reduce", "better", "says"}
+#: A figure that carries its own measurement is scored as a hidden item with
+#: this id, never counted; only its number is read.
+FIGURE_PREFIX = "figure:"
+#: Limits a hidden figure item is given where its kind requires one, so it
+#: judges nothing (the result is never counted).
+_FIGURE_OPEN = {"size/volume": {"max_mm3": 1e12}}
+
+
+def figure_items(sheet: dict) -> list[dict]:
+    """The hidden items of the figures that measure for themselves."""
+    out = []
+    for f in sheet.get("figures") or []:
+        m = f.get("measure") if isinstance(f, dict) else None
+        if isinstance(m, dict):
+            kind = f"{m.get('kind')}/{m.get('of')}"
+            out.append({**_FIGURE_OPEN.get(kind, {}), **m, "id": FIGURE_PREFIX + str(f.get("name")),
+                        "says": str(f.get("says") or "a figure")})
+    return out
 
 
 def _check_figures(figs, items) -> list[str]:
-    """A sheet's optional `figures`: [{name, item, key, better, says, reduce?}]."""
+    """A sheet's optional `figures`: [{name, item | measure, key, better, says,
+    reduce?}]. `item` reads an item of the sheet; `measure` is an item's own
+    fields (kind, of, ...), scored hidden and never counted."""
     if figs is None:
         return []
     if not isinstance(figs, list):
@@ -463,8 +483,12 @@ def _check_figures(figs, items) -> list[str]:
         if not isinstance(name, str) or not name or name in names:
             problems.append(f"{where} needs a name of its own")
         names.add(name)
-        if f.get("item") not in ids:
+        if ("item" in f) == ("measure" in f):
+            problems.append(f"{where} names an item or a measure, one of the two")
+        elif "item" in f and f["item"] not in ids:
             problems.append(f"{where} reads item {f.get('item')!r}, which the sheet lacks")
+        elif "measure" in f and not isinstance(f["measure"], dict):
+            problems.append(f"{where} measure is an item's fields: kind, of, ...")
         if not isinstance(f.get("key"), str) or not f["key"]:
             problems.append(f"{where} needs a key (a dotted path into the item's measured)")
         if f.get("reduce", "min") not in ("min", "max"):
@@ -518,6 +542,11 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
     if not isinstance(items, list):
         return problems + ["items must be a list"]
     problems += _check_figures(sheet.get("figures"), items)
+    hidden = figure_items(sheet)
+    if hidden:
+        problems += ["figures: " + why for why in validate(
+            {"schema": SCHEMA, "brief": sheet.get("brief") or "figures", "items": hidden},
+            strict=False)]
     limit = sheet.get("max_items", MAX_ITEMS)
     if not (isinstance(limit, int) and not isinstance(limit, bool)
             and MAX_ITEMS <= limit <= CEILING_ITEMS):
@@ -680,7 +709,8 @@ def figures(sheet: dict, results: list[dict]) -> dict:
     by_id = {r["id"]: r for r in results}
     out = {}
     for f in sheet.get("figures") or []:
-        got = _walk((by_id.get(f["item"]) or {}).get("measured") or {}, f["key"].split("."))
+        source = f["item"] if "item" in f else FIGURE_PREFIX + f["name"]
+        got = _walk((by_id.get(source) or {}).get("measured") or {}, f["key"].split("."))
         if not got:
             out[f["name"]] = None
         elif len(got) == 1 and "reduce" not in f:
@@ -690,7 +720,7 @@ def figures(sheet: dict, results: list[dict]) -> dict:
     return out
 
 
-def _summarise(sheet: dict, results: list[dict]) -> dict:
+def _summarise(sheet: dict, results: list[dict], hidden: list[dict] = ()) -> dict:
     counted = [r for r in results if r["result"] != "for_a_person"]
     passed = sum(r["result"] == "pass" for r in counted)
     unmeasured = sum(r["result"] == "could_not_measure" for r in counted)
@@ -699,7 +729,7 @@ def _summarise(sheet: dict, results: list[dict]) -> dict:
            "could_not_measure": unmeasured,
            "pass": bool(counted) and passed == len(counted)}
     if sheet.get("figures"):
-        out["figures"] = figures(sheet, results)
+        out["figures"] = figures(sheet, list(results) + list(hidden))
     return out
 
 
@@ -782,6 +812,8 @@ def score_many(pairs: list[tuple], *,
             measured["items"] = [i for i in part["items"]
                                  if i.get("kind") != "visual"
                                  and "blocked" not in i]
+            if part is sheet:
+                measured["items"] += figure_items(part)
             jobs.append({"sheet": measured, "step": str(step),
                          "before": str(before) if before else None,
                          "joints": joints, "state": state})
@@ -795,7 +827,8 @@ def score_many(pairs: list[tuple], *,
             results += [r for r in _in_order(
                 _base_sheet(sheet, sheets_dir), chunks[1], "base:")
                 if r["result"] != "for_a_person"]
-        out.append(_summarise(sheet, results))
+        hidden = [r for r in chunks[0] if str(r.get("id", "")).startswith(FIGURE_PREFIX)]
+        out.append(_summarise(sheet, results, hidden))
     return out
 
 

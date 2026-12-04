@@ -233,4 +233,33 @@ check("the table gives each figure's mean, range and how many runs measured it, 
 check("a sheet with no figures adds no lines", experiment.figure_rows(
     {("gearbox", "a"): [{"figures": {}}]}) == [])
 
-raise SystemExit(report(min_checks=33))
+section("Each run records the text of the brief it ran")
+with tempfile.TemporaryDirectory() as tmp:
+    run = Path(tmp) / "gearbox" / "program-held" / "r1"
+    experiment.record_brief(run, "gearbox")
+    rec = json.loads((run / "brief.json").read_text())
+    from benchmark import briefs as _briefs
+    check("brief.json holds the brief, its text, and a version that is the text's hash",
+          rec["brief"] == "gearbox" and rec["text"] == _briefs.BRIEFS["gearbox"]
+          and rec["version"] == experiment.brief_version(_briefs.BRIEFS["gearbox"])
+          and len(rec["version"]) == 8)
+    check("a different text is a different version",
+          experiment.brief_version("a") != experiment.brief_version("b"))
+    (run / "score.json").write_text(json.dumps({"items": []}))
+    (run / "claude_run.json").write_text(json.dumps({"elapsed_s": 60, "tokens_total": 1}))
+    old = run.parent / "r2"
+    old.mkdir()
+    (old / "score.json").write_text(json.dumps({"items": []}))
+    (old / "claude_run.json").write_text(json.dumps({"elapsed_s": 60, "tokens_total": 1}))
+    check("a run made before runs recorded it reads as no version",
+          experiment.summarise("gearbox", "program-held", old)["brief_version"] == ""
+          and experiment.summarise("gearbox", "program-held", run)["brief_version"] == rec["version"])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        experiment.table(type("A", (), {"root": tmp, "json": False})())
+    check("the table keeps the two apart: one row per text of the brief",
+          f"gearbox@{rec['version']}" in out.getvalue()
+          and sum(1 for line in out.getvalue().splitlines() if line.startswith("gearbox")) == 2,
+          out.getvalue())
+
+raise SystemExit(report(min_checks=37))

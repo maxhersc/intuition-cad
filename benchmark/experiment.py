@@ -255,10 +255,11 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
         say(f"HELD  {brief}/{arm}/{folder.name}: the usage limit was hit; not started")
         return
     if arm in (COMPETITOR, COMPETITOR_CHECKS):
-        if folder.exists() and any(folder.iterdir()):
+        if folder.exists() and any(f.name != "brief.json" for f in folder.iterdir()):
             say(f"skip  {brief}/{arm}/{folder.name} (already run)")
             return
         say(f"start {brief}/{arm}/{folder.name}")
+        record_brief(folder, brief)
         try:
             r = _competitor(briefs()[brief], model, folder, max_turns, max_seconds,
                             checks=arm == COMPETITOR_CHECKS)
@@ -270,10 +271,11 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
     if (folder / "claude_run.json").exists():
         say(f"skip  {brief}/{arm}/{folder.name} (already run)")
         return
-    if folder.exists() and any(folder.iterdir()):
+    if folder.exists() and any(f.name != "brief.json" for f in folder.iterdir()):
         say(f"skip  {brief}/{arm}/{folder.name}: a half-written folder; move it away to rerun")
         return
     say(f"start {brief}/{arm}/{folder.name}")
+    record_brief(folder, brief)
     if arm in PRODUCT_ARMS:
         env = {**PRODUCT_ARMS[arm], "ATHENA_ARM": ""}
         system = product_prompt(arm)
@@ -290,6 +292,24 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
     _limit_hit(brief, arm, folder)
     say(f"end   {brief}/{arm}/{folder.name}: stopped={result.stopped or 'ended'} "
         f"turns={result.turns} {result.elapsed:.0f}s refused={result.refused or '-'}")
+
+
+def brief_version(text: str) -> str:
+    """The first 8 hex digits of the brief text's SHA-256: two runs of a brief
+    are comparable only when they ran the same words."""
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+
+
+def record_brief(folder: Path, brief: str) -> None:
+    """`brief.json` in the run folder: which brief, which version of its text,
+    and the text itself (2026-12-04: the briefs were rewritten as
+    specifications, so a brief's name no longer says what was asked)."""
+    text = briefs()[brief]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.json").write_text(json.dumps(
+        {"brief": brief, "version": brief_version(text), "text": text}, indent=2,
+        ensure_ascii=False) + "\n")
 
 
 def run(args) -> int:
@@ -414,6 +434,7 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
     armrec = _read(folder, "arm.json")
     score = _read(folder, "score.json")
     looks = _read(folder, "looks.json")
+    asked = _read(folder, "brief.json")
     held = _read(folder, "held.json")
     items = _items(score)
     status = [str(i.get("result") or "") for i in items]
@@ -425,6 +446,9 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
     usage = claude.get("usage") or {}
     return {
         "brief": brief, "arm": arm, "rep": folder.name, "folder": str(folder),
+        # Which text of the brief the run was given; "" for a run made before
+        # runs recorded it (2026-12-04).
+        "brief_version": asked.get("version") or "",
         "stopped": claude.get("stopped") or "", "refused": claude.get("refused") or "",
         "model_seen": claude.get("model_seen"), "turns": claude.get("turns"),
         "elapsed_s": claude.get("elapsed_s"), "tokens_total": claude.get("tokens_total"),
@@ -520,8 +544,10 @@ def table(args) -> int:
         return 0
     groups: dict[tuple, list[dict]] = {}
     for r in data:
-        groups.setdefault((r["brief"], r["arm"]), []).append(r)
-    bw = max([13] + [len(r["brief"]) + 1 for r in data])
+        # Runs of different texts of one brief are different experiments.
+        label = r["brief"] + (f"@{r['brief_version']}" if r.get("brief_version") else "")
+        groups.setdefault((label, r["arm"]), []).append(r)
+    bw = max([13] + [len(b) + 1 for b, _ in groups])
     aw = max([16] + [len(r["arm"]) + 1 for r in data])
     head = (f"{'brief':<{bw}}{'arm':<{aw}}{'n':>2} {'items passed':>15} {'sheet':>6} "
             f"{'done':>5} {'done&fail':>9} {'built':>6} {'held':>6} {'apart':>6} {'min':>6} "
