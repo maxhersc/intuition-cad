@@ -785,6 +785,15 @@ try:
     check("a huge answer is cut inside the limit, from its NUMBERS, never the summary",
           len(text) <= one_agent.SIMULATE_CHARS + 60 and text.startswith("COLLISION: A meets B")
           and "(numbers cut)" in text, len(text))
+    fem = {"measured": True, "summary": "max von Mises 1.6 MPa", "assumptions": ["a"] * 4,
+           "warnings": ["w"], "mesh": {"size_mm": 3.0}, "filler": "x" * 3000,
+           "probes": [{"label": f"p{i}", "point_mm": [i, 0, 1], "node_distance_mm": 0.1,
+                       "von_mises_mpa": 1.5 + i, "s_xx_mpa": 1.0, "displacement_mm": [0, 0, -0.2],
+                       "near": True} for i in range(24)]}
+    text = one_agent.simulate_text(fem)
+    check("probe readings the model asked for survive the length cut (dropped until 2026-12-04)",
+          "(numbers cut)" in text and all(f"p{i} at" in text for i in range(24))
+          and "von Mises 24.5" in text, text[-300:])
     check("an answer that is not an object is still returned",
           one_agent.simulate_text([1, 2]) == "[1, 2]")
 

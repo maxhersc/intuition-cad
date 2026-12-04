@@ -1299,6 +1299,9 @@ def simulate_text(answer) -> str:
         keep.append("warnings")
     if answer.get("assumptions"):
         head.append("Assumptions: " + "; ".join(answer["assumptions"]))
+    probes = answer.get("probes") if isinstance(answer.get("probes"), list) else None
+    if probes:
+        keep.append("probes")   # read back below the cut numbers, in full
     detail = {k: v for k, v in answer.items() if k not in keep}
     body = json.dumps(detail, default=str, separators=(",", ":"))
     text = "\n".join(h for h in head if h)
@@ -1308,7 +1311,28 @@ def simulate_text(answer) -> str:
         room = 180
     if len(body) > room:
         body = body[:room] + "...(numbers cut)"
-    return f"{text}\nNumbers: {body}"
+    out = f"{text}\nNumbers: {body}"
+    if probes:
+        out += "\n" + _probe_lines(probes)
+    return out
+
+
+def _probe_lines(probes) -> str:
+    """The readings a stress query was asked for (`probes`), one line each, so the
+    cut that bounds the numbers never takes them: a model that asks for the stress
+    at a point has no other way to read it."""
+    lines = ["Probes (nearest node; von Mises and tensor in MPa, displacement in mm):"]
+    for n, p in enumerate(probes):
+        if not isinstance(p, dict):
+            lines.append(f"  {n}: {p}")
+            continue
+        tensor = " ".join(f"{k[2:4]}={p[k]}" for k in ("s_xx_mpa", "s_yy_mpa", "s_zz_mpa",
+                                                      "s_xy_mpa", "s_yz_mpa", "s_zx_mpa") if k in p)
+        far = "" if p.get("near", True) else f" (nearest node {p.get('node_distance_mm')} mm away)"
+        lines.append(f"  {p.get('label') or n} at {p.get('point_mm')}: von Mises "
+                     f"{p.get('von_mises_mpa')}, {tensor}, displacement "
+                     f"{p.get('displacement_mm')}{far}")
+    return "\n".join(lines)
 
 
 def _measure(query: str, **args):
