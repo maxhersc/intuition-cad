@@ -32,6 +32,13 @@ THE SHAPE (every collection is an object keyed by id, so a name is one place):
                                   "ampacity_a": {"value": 3, "source": "datasheet"}}},
                  "mates": {"j1": {"a": "plug", "b": "jack", "pins": {"1": "1"}}}}}
 
+A REGULATOR (`kind` regulator) may state `topology`: `linear` or `switching`. A load on
+another rail that is the regulator's input pin and states no current of its own then takes the
+input current derived from the regulator's output rails (`power`): linear = output current
+(+ a sourced `quiescent_a` rating when stated), switching = output power / (`efficiency` rating,
+0 to 1, with a source, x the input rail's voltage). No topology, no efficiency or a guess is
+INCOMPLETE and says what to add; a figure stated on the load itself is used as stated.
+
 UNITS are fixed by the field: volts, amps, mAh, grams, mm, mm2. EVERY NUMBER THAT A
 CHECK USES CARRIES A SOURCE: `datasheet`, `brief` (the person said it), `measured`,
 `calculated` or `guess`, with an optional `ref` (the page, URL or sentence). A bare
@@ -76,6 +83,9 @@ SOURCES = ("datasheet", "brief", "measured", "calculated", "guess")
 #: A number from one of these is a stated fact; `guess` and a missing source are not.
 TRUSTED = ("datasheet", "brief", "measured", "calculated")
 KINDS = ("board", "servo", "motor", "battery", "regulator", "connector", "sensor", "led", "other")
+#: A regulator's `topology` (an optional field of a component of kind `regulator`): how its
+#: input current follows from its output. `power` derives it only when this is stated.
+TOPOLOGIES = ("linear", "switching")
 ACTIONS = ("show", "add", "connect", "set", "remove")
 WHATS = ("component", "rail", "load", "wire", "mate", "net")
 #: How far a component may sit from the body it names and still be seated (mm).
@@ -180,13 +190,16 @@ def _component(cid, raw, problems, notes) -> dict:
         problems.append(f"{where}: expected an object, not {type(raw).__name__}")
         raw = {}
     _own(raw, {"part", "kind", "name", "says", "count", "ratings", "pins", "seat", "mass_g",
-               "body"},
+               "body", "topology"},
          where, notes)
     kind = str(raw.get("kind") or "").strip().lower()
     if not kind:
         problems.append(f"{where}: no `kind` ({', '.join(KINDS)})")
     elif kind not in KINDS:
         problems.append(f"{where}: kind {kind!r} is none of {', '.join(KINDS)} (kept)")
+    topology = str(raw.get("topology") or "").strip().lower()
+    if topology and topology not in TOPOLOGIES:
+        problems.append(f"{where}: `topology` is {topology!r}, none of {', '.join(TOPOLOGIES)} (kept)")
     count = raw.get("count", 1)
     if not (isinstance(count, int) and not isinstance(count, bool) and count >= 1):
         problems.append(f"{where}: `count` is {count!r}, not a whole number of 1 or more; read as 1")
@@ -252,7 +265,7 @@ def _component(cid, raw, problems, notes) -> dict:
                                 f"mounted on")
     part = raw.get("part")
     return {"id": cid, "part": str(part).strip() if part else "", "kind": kind,
-            "body": str(raw.get("body") or "").strip(),
+            "body": str(raw.get("body") or "").strip(), "topology": topology,
             "name": str(raw.get("name") or ""), "says": str(raw.get("says") or ""),
             "count": count, "ratings": ratings, "pins": pins, "seat": seat,
             "mass": quantity(raw.get("mass_g"), f"{where}, mass_g", problems, "g")}
@@ -992,7 +1005,75 @@ class PowerReport:
     problems: list
 
 
-def _rail_power(rec: Record, r: dict) -> RailResult:
+def _reg_input(rec: Record, cid: str, vin_q: dict | None, stack: frozenset):
+    """The input current a regulator `cid` draws from the rail that feeds it, derived from
+    what its output rails carry: (typ_a | None, max_a | None, gaps, notes).
+
+    ASSUMED, and said in the notes: a LINEAR regulator passes its output current through
+    (input = output, plus a `quiescent_a` rating when one is stated with a source); a
+    SWITCHING one draws output power / (efficiency x input voltage), which needs an
+    `efficiency` rating (0 to 1) with a source, and the rail voltages. No topology, no
+    efficiency, or a number that is a guess is a GAP (INCOMPLETE), never a silent default."""
+    comp = rec.components[cid]
+    outs = [r for r in rec.rails.values()
+            if r["supply"] and split_pin(r["supply"]["pin"])[0] == cid]
+    gaps: list[str] = []
+    notes: list[str] = []
+    topo = comp.get("topology") or ""
+    if cid in stack:
+        return None, None, [f"regulator {cid} is its own input (a loop of regulators)"], notes
+    if topo not in TOPOLOGIES:
+        return None, None, [f"regulator {cid} states no `topology` (linear or switching), so its "
+                            f"input current cannot be derived from its output"], notes
+    down = [(r, _rail_power(rec, r, stack | {cid})) for r in outs]
+    for r, res in down:
+        for g in res.gaps:
+            if g.startswith("load "):
+                gaps.append(f"output rail {r['id']}: {g}")
+    typ = sum(res.typ_a for _, res in down)
+    mx = sum(res.max_a for _, res in down)
+    if topo == "linear":
+        notes.append(f"{cid} is linear: input current = output current")
+        iq = comp["ratings"].get("quiescent_a")
+        if iq is not None and iq["value"] is not None:
+            if untrusted(iq):
+                gaps.append(f"regulator {cid} quiescent_a: {untrusted(iq)}")
+            typ += iq["value"]
+            mx += iq["value"]
+            notes.append(f"plus its quiescent current {iq['value']:g} A")
+        else:
+            notes.append("no quiescent current stated, so none is added")
+        return typ, mx, gaps, notes
+    eff = comp["ratings"].get("efficiency")
+    if eff is None or eff["value"] is None:
+        return None, None, gaps + [
+            f"regulator {cid} is switching and states no `efficiency` rating (0 to 1, with a "
+            f"source): its input current cannot be derived"], notes
+    if untrusted(eff):
+        gaps.append(f"regulator {cid} efficiency: {untrusted(eff)}")
+    if not 0 < eff["value"] <= 1:
+        return None, None, gaps + [f"regulator {cid} efficiency {eff['value']:g} is not a "
+                                   f"fraction above 0 and up to 1"], notes
+    if vin_q is None or vin_q["value"] is None:
+        return None, None, gaps + [f"the rail that feeds {cid} states no voltage"], notes
+    if untrusted(vin_q):
+        gaps.append(f"input voltage of {cid}: {untrusted(vin_q)}")
+    p_typ = p_max = 0.0
+    for r, res in down:
+        vq = r["voltage"]
+        if vq is None or vq["value"] is None:
+            return None, None, gaps + [f"output rail {r['id']} of {cid} states no voltage"], notes
+        if untrusted(vq):
+            gaps.append(f"output rail {r['id']} voltage: {untrusted(vq)}")
+        p_typ += vq["value"] * res.typ_a
+        p_max += vq["value"] * res.max_a
+    notes.append(f"{cid} is switching: input current = output power / (efficiency "
+                 f"{eff['value']:g} x input {vin_q['value']:g} V)")
+    return (p_typ / (eff["value"] * vin_q["value"]), p_max / (eff["value"] * vin_q["value"]),
+            gaps, notes)
+
+
+def _rail_power(rec: Record, r: dict, stack: frozenset = frozenset()) -> RailResult:
     gaps: list[str] = []
     notes: list[str] = []
     s = r["supply"]
@@ -1030,8 +1111,33 @@ def _rail_power(rec: Record, r: dict) -> RailResult:
         else:
             notes.append(f"load {name} states no duty: taken as 1 (on all the time)")
         row = {"pin": name, "typ_a": None, "max_a": None, "duty": duty}
+        # A load that is the INPUT of a regulator, with no current of its own stated, takes the
+        # current derived from what the regulator's output rails carry. A stated figure stands.
+        cid = split_pin(ld["pin"])[0]
+        derived = None
+        if (cid in rec.components and rec.components[cid]["kind"] == "regulator"
+                and any(rr["supply"] and split_pin(rr["supply"]["pin"])[0] == cid
+                        for rr in rec.rails.values())
+                and any(ld[k] is None or ld[k]["value"] is None for k in ("typ", "max"))):
+            derived = _reg_input(rec, cid, vq, stack)
+            for g in derived[2]:
+                gaps.append(f"load {name} (derived from regulator {cid}): {g}")
+            for n in derived[3]:
+                notes.append(f"load {name}: {n}")
+            row["derived_from"] = cid
         for key, label in (("typ", "typical"), ("max", "maximum")):
             q = ld[key]
+            if (q is None or q["value"] is None) and derived is not None \
+                    and derived[0 if key == "typ" else 1] is not None:
+                value = derived[0 if key == "typ" else 1]
+                row[f"{key}_a"] = value
+                if key == "typ":
+                    typ_sum += value * duty
+                else:
+                    max_sum += value
+                    if not derived[2]:
+                        max_trusted += value
+                continue
             if q is None or q["value"] is None:
                 gaps.append(f"load {name} has no {label} current")
                 continue
@@ -1092,6 +1198,10 @@ def power_report(rec: Record) -> PowerReport:
     return PowerReport(rails, batteries, rec.problems)
 
 
+def _g(x) -> str:
+    return "MISSING" if x is None else f"{x:g}"
+
+
 def power_text(rec: Record) -> str:
     """The `power` answer."""
     report = power_report(rec)
@@ -1108,6 +1218,11 @@ def power_text(rec: Record) -> str:
         lines.append(f"  supply max current: "
                      f"{_fmt(rec.rails[r.id]['supply']['max_current'], ' A') if rec.rails[r.id]['supply'] else 'MISSING'}")
         for row, ld in zip(r.loads, rec.rails[r.id]["loads"]):
+            if row.get("derived_from") and ld["typ"] is None and ld["max"] is None:
+                lines.append(f"  load {row['pin']}: DERIVED from regulator {row['derived_from']}'s "
+                             f"output: typ {_g(row['typ_a'])} A, max {_g(row['max_a'])} A, "
+                             f"duty {row['duty']:g}")
+                continue
             lines.append(f"  load {row['pin']}: typ {_fmt(ld['typ'], ' A')}, max {_fmt(ld['max'], ' A')}"
                          f", duty {row['duty']:g}")
         lines.append(f"  peak load {r.max_a:g} A, average load {r.typ_a:g} A"

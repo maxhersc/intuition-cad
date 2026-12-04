@@ -345,6 +345,79 @@ r = status(loads=[{"pin": "a.V", "typ": Q(0.5), "max": Q(1.0)}])
 check("a load that states no duty is taken as on all the time and the answer says so",
       r.status == el.OK and any("states no duty: taken as 1" in n for n in r.notes), r.notes)
 
+section("power: a regulator's input current is carried back to the rail that feeds it")
+
+
+def chain(topology="linear", ratings=None, in_load=None, down_loads=None, up_v=12):
+    """A 12 V rail from a battery feeds `reg` (its IN pin is a load); `reg` supplies the 5 V rail."""
+    reg = {"kind": "regulator", "ratings": ratings or {}, "pins": {"IN": {}, "OUT": {}}}
+    if topology:
+        reg["topology"] = topology
+    return el.normalize({
+        "components": {"batt": {"kind": "battery", "pins": {"OUT": {}}}, "reg": reg,
+                       "servo": {"kind": "servo", "pins": {"V": {}}},
+                       "board": {"kind": "board", "pins": {"V": {}}},
+                       "fan": {"kind": "other", "pins": {"V": {}}}},
+        "rails": {
+            "vbat": {"voltage": Q(up_v), "supply": {"pin": "batt.OUT", "max_current": Q(5.0)},
+                     "loads": [{"pin": "reg.IN", **(in_load or {})},
+                               {"pin": "fan.V", "typ": Q(0.1), "max": Q(0.2)}]},
+            "5v": {"voltage": Q(5), "supply": {"pin": "reg.OUT", "max_current": Q(3.0)},
+                   "loads": down_loads or [{"pin": "servo.V", "typ": Q(0.4), "max": Q(1.0)},
+                                           {"pin": "board.V", "typ": Q(0.2), "max": Q(0.5)}]}}})
+
+
+def up(rec):
+    return next(r for r in el.power_report(rec).rails if r.id == "vbat")
+
+
+# downstream: typ 0.4 + 0.2 = 0.6 A, peak 1.0 + 0.5 = 1.5 A.
+r = up(chain("linear"))
+check("a LINEAR regulator: the upstream rail carries the output current (peak 1.5 + fan 0.2 = 1.7 A, "
+      "average 0.6 + 0.1 = 0.7 A), and is OK",
+      r.status == el.OK and math.isclose(r.max_a, 1.7) and math.isclose(r.typ_a, 0.7) and not r.gaps,
+      (r.status, r.max_a, r.typ_a, r.gaps))
+check("  ...the load is marked derived, and the notes say linear input = output",
+      any(l.get("derived_from") == "reg" for l in r.loads) and any("linear" in n for n in r.notes), r.notes)
+check("  ...and the text says DERIVED, with its numbers",
+      "DERIVED from regulator reg" in el.power_text(chain("linear")) and "typ 0.6 A, max 1.5 A"
+      in el.power_text(chain("linear")), el.power_text(chain("linear")))
+r = up(chain("linear", {"quiescent_a": Q(0.005, "datasheet")}))
+check("a sourced quiescent current is added to both: 1.505 + 0.2 = 1.705 A peak",
+      r.status == el.OK and math.isclose(r.max_a, 1.705) and math.isclose(r.typ_a, 0.705), (r.status, r.max_a))
+r = up(chain("linear", {"quiescent_a": Q(0.005, "guess")}))
+check("a guessed quiescent current makes it INCOMPLETE, never OK",
+      r.status == el.INCOMPLETE and any("quiescent_a" in g for g in r.gaps), (r.status, r.gaps))
+# switching, 0.9 efficient, 12 V in: typ 5 V x 0.6 A = 3.0 W -> 3 / (0.9 x 12) = 0.27778 A;
+# peak 5 x 1.5 = 7.5 W -> 0.69444 A; with the fan 0.89444 A peak, 0.37778 A average.
+r = up(chain("switching", {"efficiency": Q(0.9, "datasheet")}))
+check("a SWITCHING regulator with a sourced efficiency: input = output power / (0.9 x 12 V)",
+      r.status == el.OK and math.isclose(r.max_a, 0.2 + 7.5 / 10.8, rel_tol=1e-9)
+      and math.isclose(r.typ_a, 0.1 + 3.0 / 10.8, rel_tol=1e-9), (r.status, r.max_a, r.typ_a, r.gaps))
+r = up(chain("switching"))
+check("a switching regulator with NO efficiency is INCOMPLETE, naming the missing efficiency",
+      r.status == el.INCOMPLETE and any("efficiency" in g for g in r.gaps), (r.status, r.gaps))
+r = up(chain("switching", {"efficiency": Q(0.9, "guess")}))
+check("a guessed efficiency is INCOMPLETE (the value is still computed)",
+      r.status == el.INCOMPLETE and math.isclose(r.max_a, 0.2 + 7.5 / 10.8, rel_tol=1e-9)
+      and any("efficiency" in g for g in r.gaps), (r.status, r.max_a, r.gaps))
+r = up(chain(""))
+check("a regulator that states no topology is INCOMPLETE and says to state it, nothing is assumed",
+      r.status == el.INCOMPLETE and any("topology" in g for g in r.gaps), (r.status, r.gaps))
+r = up(chain("linear", down_loads=[{"pin": "servo.V", "typ": Q(0.4), "max": Q(1.0, "guess")}]))
+check("a guessed load downstream makes the upstream rail INCOMPLETE too",
+      r.status == el.INCOMPLETE and any("output rail 5v" in g for g in r.gaps), (r.status, r.gaps))
+r = up(chain("linear", in_load={"typ": Q(1.0), "max": Q(2.0)}))
+check("a stated input current on the regulator's pin stands: nothing is derived over it",
+      r.status == el.OK and math.isclose(r.max_a, 2.2) and not any(l.get("derived_from") for l in r.loads),
+      (r.status, r.max_a))
+check("the regulator topology is validated: an unknown one is a problem, kept",
+      any("topology" in p for p in el.normalize({"components": {"x": {"kind": "regulator",
+                                                                       "topology": "magic"}}}).problems))
+bat = el.power_report(chain("linear")).batteries[0]
+check("the battery's average draw includes what the regulator draws (0.7 A)",
+      math.isclose(bat.avg_a, 0.7) and math.isclose(bat.max_a, 1.7), (bat.avg_a, bat.max_a))
+
 section("a battery's run time, by hand")
 bat = el.normalize({
     "components": {"cell": {"kind": "battery", "ratings": {"capacity_mah": Q(2000)}, "pins": {"P": {}}},

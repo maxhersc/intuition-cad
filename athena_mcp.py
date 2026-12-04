@@ -457,8 +457,13 @@ POWER = {
         "rating is INCOMPLETE and names what is missing, never a pass; it reads OVER when the "
         "sourced numbers alone already exceed the supply. A battery component with a `capacity_mah` "
         "rating also gets its run time at the stated duty cycles (capacity / average current, "
-        "rated capacity, not derated) and a floor with every load at its maximum. Sums only: no "
-        "circuit is solved. Reads only; it writes no file."),
+        "rated capacity, not derated) and a floor with every load at its maximum. A load that is "
+        "the input pin of a component of kind `regulator` with no current of its own takes the "
+        "input current derived from what that regulator's output rails carry: `topology` "
+        "`linear` (input = output, plus a sourced `quiescent_a` rating if stated) or `switching` "
+        "(output power / (sourced `efficiency` rating 0 to 1 x input voltage)); no topology or no "
+        "efficiency is INCOMPLETE, never assumed. Sums only: no circuit is solved. Reads only; it "
+        "writes no file."),
     "inputSchema": {"type": "object", "properties": {
         "rail": {"type": "string", "description": "Only this rail (default: every rail)."}}},
 }
