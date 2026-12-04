@@ -407,6 +407,9 @@ def joint(name, moving, fixed, kind="revolute", origin=(0, 0, 0), axis="z", rang
     `range=(lo, hi)` in degrees or mm, measured from the pose as built. A
     positive angle turns `moving` right-handed about +axis. kind 'rigid' fixes
     two parts together."""
+    if isinstance(kind, str) and kind.strip().lower() == "fixed":
+        print(f"joint {name!r}: kind 'fixed' read as rigid")
+        kind = "rigid"
     if kind not in ("revolute", "slider", "rigid", "cylindrical", "ball"):
         raise GeomError("kind is 'revolute', 'slider', 'rigid', 'cylindrical' or 'ball'")
     _design().joints.append(dict(name=name, moving=moving, fixed=fixed, kind=kind,

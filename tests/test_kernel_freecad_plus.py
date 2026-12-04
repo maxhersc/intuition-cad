@@ -136,6 +136,14 @@ try:
                                       "origin=(0, 0, 0), axis='-Y')")
     check("a negative axis is taken as given (it was refused, 4 of 39 exp5 program calls)",
           not bad, text[-300:])
+    bad, text = c.call("script", code="joint('stuck', moving='Arm', fixed='Base', kind='fixed', "
+                                      "origin=(0, 0, 0), axis='z')")
+    check("kind='fixed' is read as rigid, and the answer says so (it was refused)",
+          not bad and "read as rigid" in text, text[-300:])
+    bad, text = c.call("script", code="joint('odd', moving='Arm', fixed='Base', kind='glued', "
+                                      "origin=(0, 0, 0), axis='z')")
+    check("a kind that is not one is still refused, naming the fixed alias",
+          bad and "'fixed', read as rigid" in text, text[-300:])
     bad, text = c.call("script", code="open('/etc/hosts')")
     check("the sandbox holds: no open()", bad and "open" in text, text[-200:])
     bad, text = c.call("script", code="require('short', \"farthest('Arm')[0] <= 100\", 'tip within 100 mm')")

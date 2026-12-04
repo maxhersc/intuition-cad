@@ -137,8 +137,13 @@ def joint(name, moving, fixed, kind, origin, axis, range=None):
     about or along `axis` (a world axis or direction) through `origin`. A
     positive angle turns `moving` right-handed about the axis. `range=(lo,
     hi)` in degrees or mm from the pose as built. Nothing is defaulted."""
+    if isinstance(kind, str) and kind.strip().lower() == "fixed":
+        # the word for it here is `rigid`; the two mean the same, so it is read, and said
+        print(f"joint {name!r}: kind 'fixed' read as rigid")
+        kind = "rigid"
     if kind not in ("revolute", "slider", "rigid", "cylindrical", "ball"):
-        raise PlusError("kind is 'revolute', 'slider', 'rigid', 'cylindrical' or 'ball'")
+        raise PlusError("kind is 'revolute', 'slider', 'rigid' (or 'fixed', read as rigid), "
+                        "'cylindrical' or 'ball'")
     o = V(*origin) if not isinstance(origin, App.Vector) else origin
     letter = _axis_letter(axis)
     # A part that is still only a pending mount (the joint a servo drives is
