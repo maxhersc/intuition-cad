@@ -314,6 +314,32 @@ check("  ...and says the block alone lifts out +z and that the arm is what stops
       "nothing named to hold it" in row.get("says", "") and "Block alone" in row.get("says", "")
       and "+z" in row.get("says", "") and "Arm" in row.get("says", ""), row)
 
+section("mounts that close a loop of joints are said, and left out of the joints")
+LOOPB = '''
+add_body("A", Part.makeBox(10, 10, 10))
+add_body("B", Part.makeBox(10, 10, 10, V(30, 0, 0)))
+add_body("C", Part.makeBox(10, 10, 10, V(60, 0, 0)))
+'''
+for what, code in [
+        ("two filed parts mounted on each other",
+         'make_part("PA", ["A"])\nmake_part("PB", ["B"])\nmount("A", on="PB")\nmount("B", on="PA")\n'),
+        ("a pending mount whose carrier is filed later, then mounted back",
+         'mount("A", on="B")\nmake_part("PA", ["A"])\nmount("B", on="A")\n'),
+        ("three parts in a ring",
+         'make_part("PA", ["A"])\nmake_part("PB", ["B"])\nmake_part("PC", ["C"])\n'
+         'mount("A", on="PB")\nmount("B", on="PC")\nmount("C", on="PA")\n')]:
+    r = build(LOOPB + code)
+    st = r.get("state") or {}
+    check(f"{what}: the build succeeds and says it would close a loop",
+          r["status"] == "success" and "would close a loop of joints" in (r.get("stdout") or ""),
+          (r.get("error") or "")[-300:] or (r.get("stdout") or "")[-400:])
+    got, err = held()
+    check("  ...the joints are a tree, so held can be asked",
+          got is not None and "loop" not in err, err[:300])
+    pend = [x["body"] for x in (got or {}).get("pending_mounts", [])]
+    check("  ...and the mount that was not made is kept and named", len(pend) == 1, pend)
+
+
 section("mounting a body again replaces the earlier mount")
 OTHER = 'add_body("Other", Part.makeBox(5, 5, 5, V(100, 0, 0)))\n'
 r = build(PLATE + POCKET + OTHER + BASE + 'make_part("Cover", ["Other"])\n'
