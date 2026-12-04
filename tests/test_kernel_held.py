@@ -197,8 +197,13 @@ got, err = held(bonded=[["Block", "Plate", "glued in with epoxy"]])
 check("stated as glued it is held, and the answer says it was stated, not measured",
       got and got["ok"] and "STATED, not measured" in got["summary"]
       and got["bonded"][0]["why"] == "glued in with epoxy", got or err)
-got, err = held(bonded=[["Block", "Plate", "glue"]])
-check("  ...a bond needs a reason in a sentence", got is None and "needs a reason" in err, err)
+got, err = held(bonded=[["Block", "Plate", ""]])
+check("  ...a bond with an empty reason says what to add", got is None and "needs a reason" in err, err)
+got, err = held(bonded=[["Block", "Plate", "x"]])
+check("  ...and so does a one-character one", got is None and "needs a reason" in err, err)
+got, err = held(bonded=[["Block", "Plate", "foam tape"]])
+check("  ...any short reason counts ('foam tape'), echoed as stated",
+      got and got["ok"] and got["bonded"][0]["why"] == "foam tape", got or err)
 got, err = held(bonded=[["Block", "Nope", "glued in with epoxy"]])
 check("  ...and names real bodies", got is None and "not a body" in err, err)
 
@@ -275,8 +280,10 @@ got, err = held(snap=[["Servo", "Housing", "the side wall flexes open to let the
 check("stated as a snap it comes apart, and the answer says it was stated",
       got and got["ok"] and got["apart"]["ok"] and "STATED snap" in got["summary"],
       got or err)
+got, err = held(snap=[["Servo", "Housing", ""]])
+check("  ...a snap with an empty reason says what to add", got is None and "needs a reason" in err, err)
 got, err = held(snap=[["Servo", "Housing", "snaps"]])
-check("  ...a snap needs a reason in a sentence", got is None and "needs a reason" in err, err)
+check("  ...a short reason counts, echoed as stated", got and got["snap"][0]["why"] == "snaps", got or err)
 
 section("a servo under a lid screwed on with library M3s")
 build(LIDDED)

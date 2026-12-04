@@ -158,9 +158,9 @@ def _bonded(raw, names):
             if n not in names:
                 raise ValueError(f"`bonded` names {n!r}, which is not a body. "
                                  f"The bodies are {sorted(names)}")
-        if len(why) < 12:
-            raise ValueError(f"bonding {a!r} and {b!r} needs a reason, in a "
-                             f"sentence (glued with epoxy; a 0.1 mm press fit)")
+        if len(why) < 2:     # any short reason counts ("foam tape"); it is echoed as stated
+            raise ValueError(f"bonding {a!r} and {b!r} needs a reason: say what holds them "
+                             f"(foam tape; glued with epoxy; a 0.1 mm press fit)")
         out.append({"a": a, "b": b, "why": why})
     return out
 
@@ -304,9 +304,9 @@ def _snaps(raw, names):
             if n not in names:
                 raise ValueError(f"`snap` names {n!r}, which is not a body. "
                                  f"The bodies are {sorted(names)}")
-        if len(why) < 12:
-            raise ValueError(f"a snap between {a!r} and {b!r} needs a reason, in a "
-                             f"sentence (the lid's two 1 mm hooks flex over the rim)")
+        if len(why) < 2:
+            raise ValueError(f"a snap between {a!r} and {b!r} needs a reason: say what flexes "
+                             f"(the lid's two 1 mm hooks flex over the rim)")
         out.append({"a": a, "b": b, "why": why})
     return out
 
