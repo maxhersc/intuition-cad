@@ -1178,7 +1178,8 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                 pairs_seen.add(pair)
                 if k == 0:
                     base[pair] = state
-                    if state[0] > thr:
+                    already = any({p["a"], p["b"]} == set(pair) for p in preexisting)
+                    if state[0] > thr and not already:   # once, though each sequence sees it
                         preexisting.append({
                             "a": pair[0], "b": pair[1],
                             "overlap_mm3": _r(state[0], 3),

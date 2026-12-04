@@ -135,6 +135,26 @@ check("and as it turns away the overlap only shrinks, so it is not a collision",
 fresh()
 ok(GATE)
 
+# A pair already overlapping is listed ONCE, though each sequence of an `each` sweep sees it:
+# the Wheel rides on the Bar and overlaps the Pin, so BOTH sequences test Wheel against Frame.
+ok("add_body('Pin', Part.makeBox(10, 4, 20, V(40, -2, -10)))\nops.set_material('steel')\n"
+   "assembly.get_part('FramePart').addObject(get_body('Pin'))\n"
+   "add_body('Wheel', Part.makeBox(10, 4, 4, V(42, -1, -2)))\nops.set_material('steel')\n"
+   "ops.make_component(component_name='WheelPart', body_names='Wheel')\n"
+   "ops.joint(joint_name='Spin', component_one='WheelPart', component_two='BarPart', "
+   "motion='revolute', origin_x_mm=47, origin_y_mm=0, origin_z_mm=0, axis='z')\n"
+   "ops.joint_limit(joint_name='Spin', min_angle_deg=-90, max_angle_deg=90)")
+got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": -30},
+                                {"joint": "Spin", "from": 0, "to": 30}], steps=10, mode="each")
+pairs = [frozenset((p["a"], p["b"])) for p in (got or {}).get("preexisting", [])]
+check("an `each` sweep of two joints lists an overlapping pair once, not once per sequence",
+      got and len(got["sequences"]) == 2 and frozenset(("WheelPart", "FramePart")) in pairs
+      and len(pairs) == len(set(pairs))
+      and got["summary"].count("WheelPart and FramePart") + got["summary"].count("FramePart and WheelPart") == 1,
+      got or err)
+fresh()
+ok(GATE)
+
 # ═════════════════════════════════════════════════════════════════════════════
 section("A gap that closes")
 
