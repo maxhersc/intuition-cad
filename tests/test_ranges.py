@@ -88,6 +88,13 @@ put = R.at(own, R.ends(R.find(own))[0])
 check("a number's own source field is the one re-worded",
       put["E_source"].startswith("calculated") and put["poisson_source"] == "guess"
       and put["source"] == "guess", put)
+solve = {"E_gpa": {"range": [70, 200]}, "poisson": 0.3, "yield_mpa": 100,
+         "source": "guess: some metal"}
+put = R.at(solve, R.ends(R.find(solve))[0])
+check("a finite-element query reads a source per number: only the ranged modulus's is re-worded",
+      put["E_source"].startswith("calculated") and put["source"] == "guess: some metal", put)
+check("and nothing says the modulus stays a guess", "stays a guess" not in R.words(solve),
+      R.words(solve))
 sheet = {"E_gpa": {"range": [1, 2]}, "source": "datasheet: p.2"}
 check("a source that is not a guess is left as the caller wrote it",
       R.at(sheet, R.ends(R.find(sheet))[0])["source"] == "datasheet: p.2")
@@ -238,6 +245,9 @@ check("a sweep that collides says how many times",
 check("an answer that was not measured is never a number",
       R.headline("stress", {"measured": False, "summary": "no solver"})
       .startswith("NOT MEASURED: no solver"))
+check("and says NOT MEASURED once",
+      R.headline("stress", {"measured": False, "summary": "NOT MEASURED: a guess"})
+      == "NOT MEASURED: a guess")
 check("`read` picks the numbers by path, and says a path that is not there",
       R.headline("mass", {"total_mass_g": 3, "bodies": [{"mass_g": 1.5}]},
                  ["bodies.0.mass_g", "nope"]) == "bodies.0.mass_g 1.5, nope: not in the answer")
@@ -320,4 +330,4 @@ check("the agent is told ranges exist, on `simulate` and `accept`",
       '{"range": [low, high]}' in tools["simulate"]
       and '{"range": [low, high]}' in tools["accept"])
 
-raise SystemExit(report(min_checks=55))
+raise SystemExit(report(min_checks=65))

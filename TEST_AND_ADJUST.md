@@ -72,7 +72,8 @@ E_gpa: {range: [1.6, 2.4]}, E_source: "guess: no sheet read"
 - A `simulate` query with ranges answers its headline numbers at each end.
 - A `guess` source on a ranged number does not by itself void the verdict:
   the doubt is what the range states. A guess covering a number given as one
-  value still voids it, as before. The answer repeats the ranges and their
+  value still voids it, as before (a finite-element query reads a source per
+  number, so there only the ranged number's is re-worded). The answer repeats the ranges and their
   sources, so a PASS reads as "for every end of what was assumed", never as
   evidence that the range is right.
 - Only the ends are run. A result that is not monotonic in a number can differ
@@ -97,15 +98,15 @@ agent, so the app and any MCP client have it; ranges work in `accept` items,
 - No live model has been given either tool: nothing says an agent will use them,
   or use them well. No design has been iterated this way end to end.
 - The Mac app has not been seen running a study.
-- A study of an assembly (a design that places others with `use()`) has not been
-  run; nor one with library parts the program computes.
+- A study of an assembly has been run only on two placed cubes; none with
+  library parts the program computes.
 - A study of a large design: variants run one after another, each a whole replay,
   and the only timings are for a one-body bar. Cancelling a long study from an
   MCP client has not been tried.
 - A study of a design built from typed actions that was changed by hand after its
   program (a program plus later entries) has not been run.
-- A range over a finite-element (`stress`) solve has not been run on the real
-  solver; each end is a whole solve.
+- A range over a finite-element solve has been run only on a small bar; each end
+  is a whole solve.
 - Only the ends of a range are run. A result that is not monotonic in the number
   can be worse between them.
 
@@ -125,6 +126,7 @@ agent, so the app and any MCP client have it; ranges work in `accept` items,
 >   (at most four ranges); an item passes only if all pass, fails only if all
 >   fail, else NOT MEASURED naming the ends; a `guess` that speaks only for
 >   ranged numbers does not void the verdict. Not verified: any live use by a
->   model, the Mac app, a study of an assembly or a large design, a range over a
->   finite-element solve. `tests/test_study.py`, `test_ranges.py`,
+>   model, the Mac app, a study of a large design or a long one cancelled; an
+>   assembly and a ranged finite-element solve only on small test shapes.
+>   `tests/test_study.py`, `test_ranges.py`,
 >   `test_kernel_study.py`.

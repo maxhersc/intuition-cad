@@ -202,7 +202,8 @@ def _item_cell(results) -> tuple[bool | None, str]:
     if results and all(s == acceptance.PASS for s in states):
         return True, f"PASS {results[0].measured}"
     other = next((r for r in results if r.status != acceptance.PASS), None)
-    return None, f"NOT MEASURED {other.measured if other else ''}"
+    why = other.measured if other else ""
+    return None, f"NOT MEASURED {why.removeprefix('NOT MEASURED:').strip()}"
 
 
 def _query_cell(test: Test, measure) -> tuple[bool | None, str]:

@@ -271,4 +271,4 @@ check("the server's instructions name it and still fit",
       "`study`" in athena_mcp.instructions() and len(athena_mcp.instructions()) <= athena_mcp.MCP_LIMIT,
       len(athena_mcp.instructions()))
 
-raise SystemExit(report(min_checks=45))
+raise SystemExit(report(min_checks=50))

@@ -163,7 +163,35 @@ try:
                      and word in ln), "")
         check(f"`check` at a limit of {limit} mm: {status}, {word}",
               not bad and word in text and status in line, text)
+    section("An assembly: its own numbers are varied, the designs it places are used")
+    (PROJECT / "assemblies").mkdir()
+    (PROJECT / "assemblies" / "pair.py").write_text(
+        'P = {"gap": 5}\nuse("parts/other.py", name="a", grounded=True)\n'
+        'use("parts/other.py", at=(10 + P["gap"], 0, 0), name="b")\n')
+    bad, text = client.call("study", design="assemblies/pair.py", vary={"gap": [0, 2]},
+                            tests=[{"id": "d", "query": "distance", "a": "a.Cube",
+                                    "b": "b.Cube"}])
+    print(text)
+    check("each variant places the designs at its own gap",
+          not bad and row(text, "*5")[2] == "distance 5 mm" and row(text, "0")[2] == "distance 0 mm"
+          and row(text, "2")[2] == "distance 2 mm", text)
+
+    section("A ranged modulus on the real finite-element solve")
+    # 100 N down at the tip of the 100 x 10 x t bar: P L^3 / (3 E I) is 3.125 mm at
+    # E = 200 GPa and t = 4, and 1.116 mm at E = 70 GPa and t = 8
+    tip = {"id": "tip", "kind": "fem_displacement", "body": "Bar", "fixed": 'faces(at="min x")',
+           "loads": [{"faces": 'faces(at="max x")', "force_n": [0, 0, -100]}],
+           "E_gpa": {"range": [70, 200]}, "poisson": 0.3, "source": "guess: some metal",
+           "mesh_mm": 4, "max_displacement_mm": 2, "limit_source": "brief: example"}
+    bad, text = client.call("study", design="parts/bar.py", vary={"t": [8]}, tests=[tip])
+    print(text)
+    if "gmsh" in text or "ccx" in text:
+        print("SKIP  the finite-element solver is not installed")
+    else:
+        check("one `source` of guess: the ranged modulus is judged at both ends, t = 8 holding",
+              not bad and row(text, "8")[2].startswith("PASS HOLDS AT BOTH ENDS"), text)
+        check("and t = 4 is not passed at both", not row(text, "*4")[2].startswith("PASS"), text)
 finally:
     client.close()
 
-raise SystemExit(report(min_checks=16))
+raise SystemExit(report(min_checks=19))

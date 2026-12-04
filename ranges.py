@@ -24,6 +24,9 @@ MAX_RANGES = 4
 _SPECIFIC = {"E_source": ("E_gpa",), "poisson_source": ("poisson",),
              "yield_source": ("yield_mpa",), "density_source": ("density_g_cm3",),
              "limit_source": ("max_load", "max_stress_mpa", "max_displacement_mm")}
+#: Where an object takes `poisson` it is a finite-element solve, which also
+#: reads a source field per number: the field for each.
+_OWN_FIELD = {keys[0]: field for field, keys in _SPECIFIC.items() if len(keys) == 1}
 #: What a plain `source` speaks for: a material's numbers (where they have no
 #: source of their own), a stated mass, a rating, a force.
 _PLAIN = ("E_gpa", "poisson", "yield_mpa", "density_g_cm3", "mass_g", "value",
@@ -117,13 +120,20 @@ def _field_of(value, path) -> tuple[tuple, str] | None:
     return None
 
 
+def _splits(node: dict, field: str, key) -> bool:
+    """Whether a ranged number under a plain `source` can be given a source
+    field of its own, leaving the guess on the numbers given as one value."""
+    return field == "source" and "poisson" in node and key in _OWN_FIELD
+
+
 def at(value, end: dict):
     """*value* with each range replaced by its number at *end*.
 
     A `guess` that speaks only for ranged numbers is re-worded for this run:
     the doubt is what the range states, so it does not by itself void the
     verdict. A guess that also speaks for a number given as one value stays
-    a guess, and the check treats it as it always does."""
+    a guess, and the check treats it as it always does; where the query reads
+    a source per number, only the ranged number's own is re-worded."""
     out = copy.deepcopy(value)
     for path, number in end.items():
         _node(out, path[:-1])[path[-1]] = number
@@ -139,8 +149,15 @@ def at(value, end: dict):
         if was.split(":", 1)[0].strip().lower() != "guess":
             continue
         spoken = [k for k in node if _source_for(node, k) == field]
-        if all(any(p[:len(holder) + 1] == (*holder, k) for p in ranged) for k in spoken):
-            node[field] = f"calculated: an end of the caller's range, stated as {was}"
+        covered = [k for k in spoken
+                   if any(p[:len(holder) + 1] == (*holder, k) for p in ranged)]
+        worded = f"calculated: an end of the caller's range, stated as {was}"
+        if len(covered) == len(spoken):
+            node[field] = worded
+            continue
+        for key in covered:
+            if _splits(node, field, key):
+                node[_OWN_FIELD[key]] = worded
     return out
 
 
@@ -163,7 +180,7 @@ def words(value, found: list[tuple] | None = None) -> str:
         also = ""
         if held and source.split(":", 1)[0].strip().lower() == "guess":
             single = _single_beside(value, held[0], held[1], found)
-            if single:
+            if single and not _splits(_node(value, held[0]), held[1], path[len(held[0])]):
                 also = (f" (this source also covers {', '.join(single)}, given as one "
                         f"value, so it stays a guess)")
         out.append(f"{dotted(path)} {lo:g}..{hi:g} [{source}]{also}")
@@ -339,7 +356,8 @@ def headline(query: str, answer, read=None) -> str:
     if not isinstance(answer, dict):
         return _clip(answer)
     if answer.get("measured") is False:
-        return "NOT MEASURED: " + _clip(answer.get("summary"))
+        why = str(answer.get("summary") or "").removeprefix("NOT MEASURED:")
+        return "NOT MEASURED: " + _clip(why)
     if read:
         parts = []
         for path in read:
