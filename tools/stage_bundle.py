@@ -11,8 +11,8 @@ pipeline needs at run time:
   * every top-level `*.py` (the pipeline, the bridge, the catalog, the checks),
     except the two developer tools that drive other programs
     (`baseline_run.py`, `model_bench.py`);
-  * `agents/`, `kernel/` (the code that runs inside the CAD kernel),
-    `parts/` (the sourced parts library) and `data/` (sourced materials);
+  * `agents/`, `kernel/` (the code that runs inside the CAD kernel) and
+    `parts/` (the sourced parts library);
   * `requirements.txt`, which the release script installs into the bundled
     Python.
 
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 #: Top-level modules a person never needs: they drive other programs.
 SKIP_MODULES = {"baseline_run.py", "model_bench.py"}
 #: Folders copied whole.
-PACKAGES = ("agents", "kernel", "parts", "data")
+PACKAGES = ("agents", "kernel", "parts")
 #: Other files copied as they are.
 FILES = ("requirements.txt",)
 

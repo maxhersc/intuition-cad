@@ -73,14 +73,7 @@ KINDS = ("standard", "manufacturer-drawing", "manufacturer-catalogue",
 #: `permitted`: an explicit licence says so. Anything else (`unstated`,
 #: `forbidden`) is a source no value may cite: the entry waits (Q4).
 REDISTRIBUTION = ("facts", "permitted")
-UNITS = ("mm", "deg", "g", "count", "g/cm3", "kgf*cm", "N*m", "V", "A", "ohm", "s")
-#: One kilogram-force centimetre in newton metres: standard gravity, by definition.
-KGF_CM_IN_NM = 0.0980665
-#: The units a torque rating may be printed in, and each in N*m.
-TORQUE_UNITS = {"N*m": 1.0, "kgf*cm": KGF_CM_IN_NM}
-#: What a torque rating is: the figure at which a motor stops, or the one a
-#: stepper holds standing still. Neither is a torque it sustains.
-TORQUE_KINDS = ("stall", "holding")
+UNITS = ("mm", "deg", "g", "count", "g/cm3")
 INTERFACE_KINDS = ("hole", "port", "button", "shaft", "bore", "face", "seat")
 #: Strength of a status, for a value derived from others: it is never stronger
 #: than the weakest value it is computed from.
@@ -88,7 +81,7 @@ _RANK = {"single-source": 1, "verified": 2, "measured": 2, "outcome-corrected": 
 
 _ENTRY_KEYS = {"id", "name", "aliases", "category", "kind", "revision", "variants",
                "status", "frame", "body", "params", "interfaces", "keepouts",
-               "sources", "notes", "ratings"}
+               "sources", "notes"}
 _ID = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
 _PARAM = re.compile(r"[a-z][a-z0-9_]*\Z")
 MAX_FILE_BYTES = 256_000
@@ -380,28 +373,6 @@ def _check_body(entry_id: str, body, params: dict) -> list[str]:
     return out
 
 
-def _check_ratings(entry_id: str, ratings, params: dict) -> list[str]:
-    """`ratings` says which parameters are a bought part's limits. It holds no
-    number: `{"torque": {"param": ..., "kind": "stall" | "holding",
-    "at": the parameter it is stated at}}`."""
-    if not (isinstance(ratings, dict) and set(ratings) <= {"torque"}):
-        return [f"{entry_id}: ratings is an object with `torque`"]
-    out = []
-    for name, r in ratings.items():
-        where = f"{entry_id}.ratings.{name}"
-        if not (isinstance(r, dict) and set(r) <= {"param", "kind", "at"}):
-            out.append(f"{where}: {{param, kind, at}}")
-            continue
-        p = params.get(r.get("param"))
-        if not (isinstance(p, dict) and p.get("unit") in TORQUE_UNITS):
-            out.append(f"{where}: param names a torque parameter ({', '.join(TORQUE_UNITS)})")
-        if r.get("kind") not in TORQUE_KINDS:
-            out.append(f"{where}: kind is one of {', '.join(TORQUE_KINDS)}")
-        if "at" in r and r["at"] not in params:
-            out.append(f"{where}: at names {r['at']!r}, which is not a parameter of this entry")
-    return out
-
-
 def validate_entry(entry, sources: dict) -> list[str]:
     """Problems with one entry, against the source table it cites."""
     if not isinstance(entry, dict):
@@ -434,8 +405,7 @@ def validate_entry(entry, sources: dict) -> list[str]:
     if not isinstance(params, dict):
         return out + [f"{eid}: params is not an object"]
     if status == "proposed":
-        if params or entry.get("interfaces") or entry.get("keepouts") or entry.get("body") \
-                or entry.get("ratings"):
+        if params or entry.get("interfaces") or entry.get("keepouts") or entry.get("body"):
             out.append(f"{eid}: a proposed entry carries no numbers: no params, interfaces, keep-outs or body")
         return out
     if not params:
@@ -454,8 +424,6 @@ def validate_entry(entry, sources: dict) -> list[str]:
     out += _check_listed(eid, "keepouts", entry.get("keepouts", []), table)
     if "body" in entry:
         out += _check_body(eid, entry["body"], params)
-    if "ratings" in entry:
-        out += _check_ratings(eid, entry["ratings"], params)
     return out
 
 
@@ -709,28 +677,6 @@ def _param_line(name: str, p: dict) -> str:
     return line + "]"
 
 
-def torque_rating(entry: dict) -> dict | None:
-    """A bought part's torque limit as its entry states it, with the same
-    figure in N*m; None when the entry states none."""
-    r = (entry.get("ratings") or {}).get("torque")
-    if not r:
-        return None
-    p = entry["params"][r["param"]]
-    at = entry["params"].get(r.get("at")) if r.get("at") else None
-    return {"param": r["param"], "kind": r["kind"], "value": p["value"], "unit": p["unit"],
-            "nm": round(p["value"] * TORQUE_UNITS[p["unit"]], 6), "source": list(p["source"]),
-            "status": p["status"],
-            "at": f"{at['value']:g} {at['unit']}" if at else ""}
-
-
-def rating_words(r: dict) -> str:
-    """One line for a rating: the printed figure, in N*m, and what it is not."""
-    printed = f"{r['value']:g} {r['unit']}" + (f" = {r['nm']:.4g} N*m" if r["unit"] != "N*m" else "")
-    at = f" at {r['at']}" if r["at"] else ""
-    return (f"{r['kind']} torque {printed}{at} ({r['status']}; the {r['kind']} figure, not a "
-            f"torque it sustains in motion)")
-
-
 def render_entry(lib: Library, eid: str) -> str:
     """One entry as the numbers and where each came from."""
     e = lib.entries[eid]
@@ -762,9 +708,6 @@ def render_entry(lib: Library, eid: str) -> str:
         lines.append("Parameters (millimetres unless said; tol is the deviation from the value, "
                      "lower / upper):")
         lines += [_param_line(n, p) for n, p in e["params"].items()]
-    rated = torque_rating(e) if e.get("status") != "proposed" else None
-    if rated:
-        lines.append("Rating: " + rating_words(rated) + ".")
     for what in ("interfaces", "keepouts"):
         for item in e.get(what) or []:
             lines.append(f"{what[:-1].capitalize()} {item['name']} ({item.get('kind', 'keep-out')}): "
