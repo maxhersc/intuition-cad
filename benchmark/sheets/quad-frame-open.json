@@ -7,10 +7,13 @@
     "motor": "A 16 x 16 mm square of four M3 holes is the brief's own, for 2207-class motors; quad-frame's source table (TREE_BRIEFS.md section 5) holds the pages it was checked against.",
     "stack": "30.5 x 30.5 mm is the brief's own 'usual' flight-controller pattern (TREE_BRIEFS.md section 5).",
     "bolts": "3.2 to 3.6 mm is the brief's; it is the parts library's ISO 273 M3 clearance range (parts/fastener/iso-273-m3-holes.json), as in quad-frame.",
-    "numbers": "130 mm propellers (the brief says 5.1-inch (130 mm), where quad-frame used 129.54 from 5.1 x 25.4), 15 mm between discs, 16 x 3 mm slots, 5 mm of free depth above a slot (the openings kind's default), 2 mm wall, and 110 cm3 are in the brief. 'At least five bodies' is the sheet's own reading of 'separate parts that bolt together' (two plates and at least three more: the brief names no count). The 0.3 mm position tolerance and the 0.5 mm3 overlap threshold equal quad-frame's."
+    "numbers": "130 mm propellers (the brief says 5.1-inch (130 mm), where quad-frame used 129.54 from 5.1 x 25.4), 15 mm between discs, 16 x 3 mm slots, 5 mm of free depth above a slot (the openings kind's default) and 110 cm3 are in the brief; it no longer states a 2 mm wall (2026-12-04, BENCHMARK_SPECS.md), and the sheet no longer measures one. 'At least five bodies' is the sheet's own reading of 'separate parts that bolt together' (two plates and at least three more: the brief names no count). The 0.3 mm position tolerance and the 0.5 mm3 overlap threshold equal quad-frame's."
   },
   "kind": "new",
-  "max_items": 9,
+  "max_items": 8,
+  "figures": [
+    {"name": "material_mm3", "item": "volume", "key": "volume_mm3", "better": "lower", "says": "the frame's material, mm3 (the brief allows 110 000; less is lighter)"}
+  ],
   "frame": "as_built",
   "bodies": {"bottom": {"by": "zmin", "rank": 1}},
   "items": [
@@ -21,7 +24,6 @@
     {"id": "bolted", "says": "at least six bolt holes go through two or more bodies (the stack's four and at least two more)", "kind": "count", "of": "hole_patterns", "pattern_mm": [[0, 0]], "diameter_mm": [3.2, 3.6], "tol_mm": 0.3, "in_bodies_min": 2, "min": 6},
     {"id": "strap-slots", "says": "two openings of at least 16 x 3 mm in the bottommost body's -Z face, nothing within 5 mm above", "kind": "count", "of": "openings", "face": "-Z", "body": "bottom", "min_mm": [16, 3], "clear_of": "all", "equals": 2},
     {"id": "no-overlap", "says": "no two bodies overlap", "kind": "interference", "of": "pairwise", "max_mm3": 0.5},
-    {"id": "wall", "says": "no wall under 2 mm", "kind": "wall", "of": "min", "min_mm": 2.0},
     {"id": "volume", "says": "no more than 110 cm3 of material", "kind": "size", "of": "volume", "max_mm3": 110000}
   ]
 }

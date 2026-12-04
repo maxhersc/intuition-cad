@@ -11,10 +11,16 @@ the servo stand-in) is pinned by `test_robot_arm_sheet`; this module pins:
   brief's own words) or the SG90's own;
 * the new kind's validation and its pure behaviour (no FreeCAD needed to refuse
   a malformed one);
+* since 2026-12-04 (`BENCHMARK_SPECS.md`) the brief is a specification (20 g
+  held straight out at 230 mm or more, no tipping) and no item asks how the arm
+  is built (parallel axes, a joint on its servo's shaft, a 2 mm wall were
+  dropped);
 * with FreeCAD (SKIPS otherwise): a hand-made four-joint arm
-  (`_robot_arm_4_fixture.py`) passes all eleven items, and each of 11 variants,
+  (`_robot_arm_4_fixture.py`) passes all eleven items, and each of 9 variants,
   built to break one thing, fails that item and no other (one cascade is
-  inherent and named: a missing servo is also a joint with no servo). The
+  inherent and named: a 420 mm arm is also too heavy to lift its 20 g and
+  tips), while three built another way (a wrist off its shaft, a rolling wrist,
+  a 1.5 mm link) pass every item. The
   footprint check was broken on purpose (see the commit): comparing y with the
   x limit twice, or measuring every part, fails the checks below.
   An input that is missing is `could_not_measure` with the reason, never a fail.
@@ -46,16 +52,24 @@ check("the brief is named robot-arm-4, like the sheet's file and the brief's key
       sheet["brief"] == "robot-arm-4" == SHEET_PATH.stem and "robot-arm-4" in briefs.BRIEFS)
 check("eleven items, up to 16 allowed, and the note and sources are written down",
       len(items) == 11 and sheet["max_items"] == 16
-      and sheet["note"] and set(sheet["sources"]) >= {"servo", "shaft", "numbers"}, len(items))
+      and sheet["note"] and set(sheet["sources"]) == {"servo", "numbers"}, len(items))
 check("the eleven items, in robot-arm's order and the footprint last",
-      IDS == ["joint-chain", "base-axis", "arm-axes", "reach", "servos",
-              "servo-drives-joint", "no-collision", "rest-interference", "wall",
+      IDS == ["joint-chain", "base-axis", "reach", "straight-out", "servos",
+              "no-collision", "holds-payload", "no-tipping", "rest-interference",
               "print-bed", "base-footprint"], IDS)
 check("each is scored as the plan says, only the footprint being a new kind",
       [f"{i['kind']}/{i['of']}" for i in items]
-      == ["count/joints", "position/joint_axis", "position/joint_axes_alike",
-          "size/reach", "count/servos", "position/servo_axes", "motion/sweep",
-          "interference/pairwise", "wall/min", "size/envelope", "size/footprint"])
+      == ["count/joints", "position/joint_axis", "size/reach", "position/arm_level",
+          "count/servos", "motion/sweep", "motion/static_torque", "position/balance",
+          "interference/pairwise", "size/envelope", "size/footprint"])
+check("nothing on the sheet asks HOW the arm is built",
+      not {"joint_axes_alike", "servo_axes", "servo_on_axis"} & {i["of"] for i in items}
+      and "wall" not in {i["kind"] for i in items} and "parallel" not in BRIEF
+      and "thinner" not in BRIEF)
+check("the lift is the brief's: 20 g at the tip, straight out, not tipping",
+      ITEM["holds-payload"]["payload_g"] == ITEM["no-tipping"]["payload_g"] == 20
+      and ITEM["holds-payload"]["rating_nm"] == 0.15 and "20 g" in BRIEF
+      and "must not tip over" in BRIEF and ITEM["straight-out"]["to_joint"] == 4)
 check("nothing is in a named frame (joints are world coordinates), and no item is "
       "blocked or visual",
       "frame" not in sheet and "bodies" not in sheet and "refs" not in sheet
@@ -63,7 +77,7 @@ check("nothing is in a named frame (joints are world coordinates), and no item i
 
 section("Every number is the brief's, or the SG90's own")
 check("the brief is one paragraph, opening and closing as given",
-      BRIEF.startswith("A 3D-printed desktop robot arm with four joints, in PLA.")
+      BRIEF.startswith("A 3D-printed desktop robot arm with four joints, in PLA at 1.24 g/cm³.")
       and BRIEF.endswith("and be at most 250 mm tall.") and "\n" not in BRIEF)
 check("it differs from robot-arm's brief in the four joints, the base square, "
       "the wrist, 230 mm and the three-together pose",
@@ -77,22 +91,19 @@ length, width, height = (sg90[k]["value"] for k in
 check("the stand-in's block is the SG90's 23 x 12.2 x 29 mm, as in the brief",
       (length, width, height) == (23, 12.2, 29) and "23 × 12.2 × 29 mm" in BRIEF)
 nominal = length * width * height + math.pi * 2.5 ** 2 * 4
-check("the servo item's box and volume are the block plus the 4 mm shaft, and the "
-      "two servo items state the same stand-in",
+SERVO = ("box_mm", "tol_mm", "volume_mm3", "volume_tol")
+check("the servo item's box and volume are the block plus the 4 mm shaft, and every "
+      "item that finds a servo states the same stand-in",
       ITEM["servos"]["box_mm"] == [length, width, height + 4]
       and abs(ITEM["servos"]["volume_mm3"] - nominal) < 0.05
-      and {k: ITEM["servos"][k] for k in ("box_mm", "tol_mm", "volume_mm3", "volume_tol")}
-      == {k: ITEM["servo-drives-joint"][k] for k in
-          ("box_mm", "tol_mm", "volume_mm3", "volume_tol")})
+      and all({k: ITEM[i][k] for k in SERVO} == {k: ITEM["servos"][k] for k in SERVO}
+              for i in ("holds-payload", "no-tipping")))
 check("four joints and at least four servos, one for each joint",
       ITEM["joint-chain"]["equals"] == 4 and ITEM["joint-chain"]["motion"] == "revolute"
       and ITEM["servos"]["min"] == 4)
 check("the base axis is x = 0, y = 0, vertical, within 2 mm",
       ITEM["base-axis"]["through_mm"] == [0, 0] and ITEM["base-axis"]["axis"] == "Z"
       and ITEM["base-axis"]["tol_mm"] == 2 and "x = 0, y = 0" in BRIEF)
-check("the shoulder, the elbow and the wrist (joints 2 to 4) turn about one "
-      "horizontal axis",
-      ITEM["arm-axes"]["joints"] == [2, 3, 4] and ITEM["arm-axes"]["horizontal"] is True)
 check("the reach is from joint 1 to joint 4, at least 230 mm, within 10 deg of +X",
       ITEM["reach"]["from_joint"] == 1 and ITEM["reach"]["to_joint"] == 4
       and ITEM["reach"]["min_mm"] == 230 and ITEM["reach"]["towards"] == [1, 0]
@@ -107,8 +118,8 @@ check("the base turns 90 deg each way, joints 2 to 4 90 from the start in either
       and sw["combined"] == [{"joint": 2, "deg": 90}, {"joint": 3, "deg": 90},
                              {"joint": 4, "deg": 90}]
       and sw["step_deg"] == 5 and sw["max_mm3"] == 1)
-check("2 mm walls, a 220 x 220 mm bed and 250 mm tall are the brief's",
-      ITEM["wall"]["min_mm"] == 2 and ITEM["print-bed"]["bed_mm"] == [220, 220]
+check("a 220 x 220 mm bed and 250 mm tall are the brief's",
+      ITEM["print-bed"]["bed_mm"] == [220, 220]
       and ITEM["print-bed"]["max_height_mm"] == 250
       and "220 × 220 mm print bed" in BRIEF and "at most 250 mm tall" in BRIEF)
 check("the base footprint is the brief's 120 x 120 mm",
@@ -118,11 +129,11 @@ check("the note says why the base is picked by what joints.json grounds, and wha
       "grounded" in sheet["note"] and "size/footprint" in sheet["note"]
       and "not scored" in sheet["note"])
 arm3 = {i["id"]: i for i in scorer.load_sheet(ROOT / "benchmark" / "sheets" / "robot-arm.json")["items"]}
-same = ("base-axis", "servos", "servo-drives-joint", "rest-interference", "wall", "print-bed")
+same = ("base-axis", "servos", "rest-interference", "print-bed", "holds-payload", "no-tipping")
 check("...and the items it shares with robot-arm are the same but for what the "
-      "brief changed (servo count)",
-      all({k: v for k, v in ITEM[i].items() if k not in ("min", "says")}
-          == {k: v for k, v in arm3[i].items() if k not in ("min", "says")} for i in same))
+      "brief changed (servo count, the payload)",
+      all({k: v for k, v in ITEM[i].items() if k not in ("min", "says", "payload_g")}
+          == {k: v for k, v in arm3[i].items() if k not in ("min", "says", "payload_g")} for i in same))
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The new kind is validated")
@@ -182,87 +193,85 @@ check("every item passes and the sheet is a pass",
 check("the chain is base, link 1, link 2, link 3, link 4",
       got["joint-chain"]["measured"]["chain"]
       == ["Base -> Link1", "Link1 -> Link2", "Link2 -> Link3", "Link3 -> Link4"])
-check("the tip is 251 mm from the axis, 5.5 deg off +X (the plate's far corner)",
-      abs(got["reach"]["measured"]["reach_mm"] - 251.17) < 0.1
-      and abs(got["reach"]["measured"]["off_deg"] - 5.53) < 0.1, got["reach"]["measured"])
-check("four servos, each on a joint of its own",
-      got["servos"]["measured"]["servos"] == 4
-      and got["servo-drives-joint"]["measured"]["servos_on_axis"]
-      == {"base": 1, "shoulder": 1, "elbow": 1, "wrist": 1})
+check("the tip is 241 mm from the axis, 5.3 deg off +X (the plate's far corner)",
+      abs(got["reach"]["measured"]["reach_mm"] - 241.02) < 0.1
+      and abs(got["reach"]["measured"]["off_deg"] - 5.28) < 0.1, got["reach"]["measured"])
+check("four servos", got["servos"]["measured"]["servos"] == 4)
+TQ = {j["joint"]: j["torque_nm"] for j in got["holds-payload"]["measured"]["joints"]}
+check("with 20 g at the tip the shoulder holds 0.1259 N.m, the elbow 0.0266 and the wrist "
+      "0.0145, all under 0.15; the 423.6 g machine stands 5.9 mm inside its footprint",
+      abs(TQ["shoulder"] - 0.12594) < 2e-5 and abs(TQ["elbow"] - 0.02664) < 2e-5
+      and abs(TQ["wrist"] - 0.01454) < 2e-5
+      and abs(got["no-tipping"]["measured"]["margin_mm"] - 5.9) < 0.2, TQ)
 swept = {s["joint"]: s for s in got["no-collision"]["measured"]["sweeps"]}
 check("all four joints are swept, the base clear both ways, the shoulder only "
       "upwards (a positive turn drops the arm into the base), the wrist both ways",
       list(swept) == ["base", "shoulder", "elbow", "wrist"]
       and swept["base"]["clear_to_deg"] == {"+": 90.0, "-": 90.0}
-      and swept["shoulder"]["clear_to_deg"] == {"+": 45.0, "-": 90.0}
+      and swept["shoulder"]["clear_to_deg"] == {"+": 60.0, "-": 90.0}
       and swept["wrist"]["clear_to_deg"] == {"+": 90.0, "-": 90.0})
 check("the combined pose is the three horizontal joints, each in its chosen sign "
       "(shoulder -90, elbow +90, wrist +90), and clear",
       got["no-collision"]["measured"]["combined"]
       == {"turns": [["shoulder", -90.0], ["elbow", 90.0], ["wrist", 90.0]],
           "collides": False})
-check("nine bodies, none overlapping; the thinnest wall is 2.0 mm and above; the "
-      "longest body is 144 mm",
+check("nine bodies, none overlapping; the longest body is 144 mm",
       got["rest-interference"]["measured"] == {"bodies": 9, "fasteners_left_out": 0, "worst_overlap_mm3": 0.0}
-      and got["wall"]["measured"]["min_mm"] >= 2.0
       and max(max(e) for e in got["print-bed"]["measured"]["extents_mm"]) == 144.0)
-check("the base is the grounded part, 60 x 50 mm in plan, on the table",
+check("the base is the grounded part, 120 x 50 mm in plan, on the table",
       got["base-footprint"]["measured"]["parts"] == ["Base"]
-      and got["base-footprint"]["measured"]["extent_mm"] == [60.0, 50.0]
+      and got["base-footprint"]["measured"]["extent_mm"] == [120.0, 50.0]
       and abs(got["base-footprint"]["measured"]["lowest_mm"]) < 0.01,
       got["base-footprint"]["measured"])
 
 section("Each variant fails the item that names what was broken")
-#: variant -> the items it must fail, and no others. One cascade is inherent:
-#: a missing servo is also a joint with no servo.
+#: variant -> the items it must fail, and no others. One cascade is inherent: a
+#: 420 mm arm is also too heavy at the end to lift its 20 g, and tips.
 BROKEN = {
     "arm4_short": ["reach"],
-    "arm4_three_servos": ["servos", "servo-drives-joint"],
-    "arm4_axis_off": ["servo-drives-joint"],
+    "arm4_three_servos": ["servos"],
     "arm4_slider": ["joint-chain"],
     "arm4_base_off": ["base-axis"],
-    "arm4_roll": ["arm-axes"],
     "arm4_fin": ["no-collision"],
     "arm4_disc": ["rest-interference"],
-    "arm4_thin": ["wall"],
-    "arm4_long": ["print-bed"],
+    "arm4_long": ["print-bed", "holds-payload", "no-tipping"],
     "arm4_big_base": ["base-footprint"],
 }
+#: Built another way than the dropped items asked: a wrist axis 3 mm off its
+#: servo's shaft, a wrist that rolls about X, a 1.5 mm Link4.
+ANOTHER_WAY = ["arm4_axis_off", "arm4_roll", "arm4_thin"]
 scored = scorer.score_many([(sheet, RUNS[v] / "part.step", None,
                              {"joints": RUNS[v] / "joints.json",
-                              "state": RUNS[v] / "state.json"}) for v in BROKEN])
-SCORED = dict(zip(BROKEN, scored))
+                              "state": RUNS[v] / "state.json"}) for v in [*BROKEN, *ANOTHER_WAY]])
+SCORED = dict(zip([*BROKEN, *ANOTHER_WAY], scored))
 for variant, ids in BROKEN.items():
     res = {r["id"]: r["result"] for r in SCORED[variant]["items"]}
     failed = sorted(k for k, v in res.items() if v == "fail")
     check(f"{variant}: fails {ids} and nothing else, and nothing is unmeasured",
           failed == sorted(ids) and "could_not_measure" not in res.values(), res)
     check(f"{variant}: the sheet is not a pass", SCORED[variant]["pass"] is False)
+for variant in ANOTHER_WAY:
+    check(f"{variant}: built another way, it passes every item",
+          SCORED[variant]["pass"] is True and SCORED[variant]["passed"] == 11,
+          {r["id"]: r["result"] for r in SCORED[variant]["items"]})
 covered = {i for ids in BROKEN.values() for i in ids}
-check("every item of the sheet is failed by some variant", covered == set(IDS),
-      set(IDS) - covered)
+check("every item of the sheet but the level pose is failed by some variant",
+      covered == set(IDS) - {"straight-out"}, set(IDS) - covered)
 
 
 def item_of(variant, item_id):
     return next(r for r in SCORED[variant]["items"] if r["id"] == item_id)
 
 
-check("a 215 mm arm reaches 215 mm and says so",
-      abs(item_of("arm4_short", "reach")["measured"]["reach_mm"] - 216.3) < 1.5
+check("a 215 mm arm reaches 216 mm and says so",
+      abs(item_of("arm4_short", "reach")["measured"]["reach_mm"] - 216.14) < 0.5
       and "under 230" in item_of("arm4_short", "reach")["why"],
       item_of("arm4_short", "reach")["measured"])
 check("a slider wrist leaves three revolute joints in a chain of four",
       item_of("arm4_slider", "joint-chain")["why"] == "3, not 4")
-check("a wrist axis 3 mm off its servo's shaft is the servo item's alone: the "
-      "sweeps still hold, and the item names the wrist",
-      "wrist" in item_of("arm4_axis_off", "servo-drives-joint")["why"]
-      and item_of("arm4_axis_off", "no-collision")["result"] == "pass")
-check("a rolling wrist is about X, the shoulder and the elbow about Y, and its "
-      "servo is on it",
-      item_of("arm4_roll", "arm-axes")["measured"]["axes"]
-      == {"shoulder": "y", "elbow": "y", "wrist": "x"}
-      and item_of("arm4_roll", "servo-drives-joint")["result"] == "pass"
-      and item_of("arm4_roll", "no-collision")["result"] == "pass")
+check("a rolling wrist still turns clear and holds its 20 g (0.0211 N.m to spare)",
+      item_of("arm4_roll", "no-collision")["result"] == "pass"
+      and item_of("arm4_roll", "holds-payload")["result"] == "pass")
 hit = item_of("arm4_fin", "no-collision")["measured"]["first_collision"]
 check("a post on the base is hit by Link1 turning the base joint negative, between "
       "30 and 60 deg",
@@ -272,13 +281,24 @@ check("a base 130 mm long says it is 130.0 x 50.0 over 120 x 120, and is the onl
       "item that minds",
       "130.0 x 50.0" in item_of("arm4_big_base", "base-footprint")["why"]
       and item_of("arm4_big_base", "print-bed")["result"] == "pass")
-check("a 257 mm wrist link fits no way up on the bed, the only body that does not",
+check("a 257 mm wrist link fits no way up on the bed, the only body that does not; the "
+      "arm reaches, but cannot lift 20 g that far out",
       item_of("arm4_long", "print-bed")["why"].count("fits no way up") == 1
-      and item_of("arm4_long", "reach")["result"] == "pass")
+      and item_of("arm4_long", "reach")["result"] == "pass"
+      and "shoulder must hold" in item_of("arm4_long", "holds-payload")["why"])
 
 section("The sweep reads the fourth joint")
-alone = {k: v for k, v in sheet.items() if k != "items"}
+alone = {k: v for k, v in sheet.items() if k not in ("items", "figures")}
 GOOD = RUNS["arm4_good"]
+check("the good arm's figures are its weight, its shoulder's margin and its tipping margin",
+      good["figures"]["mass_g"] == got["no-tipping"]["measured"]["total_g"]
+      and abs(good["figures"]["torque_margin_nm"] - (0.15 - TQ["shoulder"])) < 2e-5
+      and good["figures"]["tip_margin_mm"] == got["no-tipping"]["measured"]["margin_mm"], good["figures"])
+tight = scorer.score(dict(alone, items=[dict(ITEM["holds-payload"], rating_nm=0.12)]), GOOD / "part.step",
+                     joints=GOOD / "joints.json", state=GOOD / "state.json")["items"][0]
+check("a servo rated 0.12 N.m fails the shoulder (0.1259) and not the elbow or the wrist",
+      tight["result"] == "fail" and "shoulder must hold" in tight["why"]
+      and "elbow" not in tight["why"] and "wrist" not in tight["why"], tight["why"])
 no_wrist = copy.deepcopy(ITEM["no-collision"])
 no_wrist["sweeps"] = no_wrist["sweeps"][:3]
 no_wrist["combined"] = no_wrist["combined"][:2]
@@ -305,15 +325,15 @@ def footprint(run, **over):
     return r["items"][0]
 
 
-check("60 x 50 fits 120 x 120, and a 60 x 50 limit exactly (nothing to spare)",
+check("120 x 50 fits 120 x 120, and a 120 x 50 limit exactly (nothing to spare)",
       footprint("arm4_good")["result"] == "pass"
-      and footprint("arm4_good", max_mm=[60, 50])["result"] == "pass")
-check("a limit a hair under the base's short side fails, however it is written",
+      and footprint("arm4_good", max_mm=[120, 50])["result"] == "pass")
+check("a limit a hair under either side of the base fails, however it is written",
       footprint("arm4_good", max_mm=[120, 49.9])["result"] == "fail"
       and footprint("arm4_good", max_mm=[49.9, 120])["result"] == "fail"
-      and footprint("arm4_good", max_mm=[59.9, 59.9])["result"] == "fail")
-check("a 60 x 50 base fits a 50 x 60 limit turned (the square is read in either order)",
-      footprint("arm4_good", max_mm=[50, 60])["result"] == "pass")
+      and footprint("arm4_good", max_mm=[119.9, 119.9])["result"] == "fail")
+check("a 120 x 50 base fits a 50 x 120 limit turned (the square is read in either order)",
+      footprint("arm4_good", max_mm=[50, 120])["result"] == "pass")
 check("the base AND its servo are the grounded part: its footprint is the union "
       "of its two bodies, not of the lowest body alone",
       footprint("arm4_good")["measured"]["parts"] == ["Base"])
@@ -321,9 +341,9 @@ big = footprint("arm4_big_base")
 check("a 130 mm base: 130 x 50 mm, a fail naming both sizes",
       big["result"] == "fail" and big["measured"]["extent_mm"] == [130.0, 50.0]
       and "130.0 x 50.0 mm in plan, over 120 x 120" in big["why"], big)
-check("the links, which are longer than the base, are not read: the extent is the "
-      "base's 60 x 50 even though the arm is 250 mm out",
-      footprint("arm4_good", max_mm=[60, 50])["measured"]["extent_mm"] == [60.0, 50.0])
+check("the links, which reach past the base, are not read: the extent is the "
+      "base's 120 x 50 even though the arm is 240 mm out",
+      footprint("arm4_good", max_mm=[120, 50])["measured"]["extent_mm"] == [120.0, 50.0])
 
 section("A missing input is could_not_measure, never a fail")
 STEP = GOOD / "part.step"

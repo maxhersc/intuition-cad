@@ -43,17 +43,18 @@ check("the brief is named shelf-bracket-load, like the sheet's file and the brie
 check("it does not touch baseline brief 5: shelf-bracket.json is still its own sheet",
       scorer.load_sheet(ROOT / "benchmark" / "sheets" / "shelf-bracket.json")["brief"]
       == "shelf-bracket" and "shelf-bracket" not in briefs.BRIEFS)
-check("nine items, up to 16 allowed, the note and sources written down",
-      len(items) == 9 and sheet["max_items"] == 16 and sheet["note"]
+check("eight items, up to 16 allowed, the note and sources written down",
+      len(items) == 8 and sheet["max_items"] == 16 and sheet["note"]
       and set(sheet["sources"]) >= {"material", "load", "limits"}, len(items))
-check("the nine items, in the brief's order",
+check("the eight items, in the brief's order (the wall the brief no longer states "
+      "went on 2026-12-04, BENCHMARK_SPECS.md)",
       IDS == ["one-piece", "reach", "flat-back", "screws", "screw-heads",
-              "deflection", "stress", "wall", "print-bed"], IDS)
+              "deflection", "stress", "print-bed"], IDS)
 check("each is scored as the plan says",
       [f"{i['kind']}/{i['of']}" for i in items]
       == ["count/bodies", "size/depth", "size/wall_contact", "count/holes",
           "clearance/edge_distance", "size/cantilever", "size/cantilever",
-          "wall/min", "size/envelope"])
+          "size/envelope"])
 check("the sheet is as built (the brief states the frame); nothing is blocked or visual",
       "frame" not in sheet and all("blocked" not in i and i["kind"] != "visual"
                                    for i in items))
@@ -71,11 +72,13 @@ check("the brief says them: 5 kg, 200 mm deep, 2 mm, E = 2 GPa, 40 MPa, half of 
 check("deflection is at most 2 mm; stress at most half of yield (20 MPa)",
       ITEM["deflection"]["max_mm"] == 2 and ITEM["stress"]["max_fraction_of_yield"] == 0.5
       and ITEM["deflection"]["check"] == "deflection" and ITEM["stress"]["check"] == "stress")
-check("150 mm of reach, a 40 x 40 mm flat back, 3 mm walls, the 220 x 220 bed and 250 mm",
+check("150 mm of reach, a 40 x 40 mm flat back, the 220 x 220 bed and 250 mm; no wall "
+      "item and no wall in the brief",
       ITEM["reach"]["min_mm"] == 150 and ITEM["flat-back"]["min_area_mm2"] == 40 * 40
-      and ITEM["wall"]["min_mm"] == 3 and ITEM["print-bed"]["bed_mm"] == [220, 220]
+      and "wall" not in ITEM and "thinner" not in BRIEF
+      and ITEM["print-bed"]["bed_mm"] == [220, 220]
       and ITEM["print-bed"]["max_height_mm"] == 250
-      and all(w in BRIEF for w in ("150 mm", "40 mm", "3 mm", "220 × 220 mm", "250 mm")))
+      and all(w in BRIEF for w in ("150 mm", "40 mm", "220 × 220 mm", "250 mm")))
 check("two 4 mm screws with 8 mm heads: holes 4.2 to 7 mm, rims 4 mm (the head's radius) from an edge",
       ITEM["screws"]["min"] == 2 and ITEM["screws"]["diameter_mm"] == [4.2, 7.0]
       and ITEM["screws"]["through"] is True and ITEM["screw-heads"]["min_mm"] == 4
@@ -190,7 +193,7 @@ check("a good bracket, 10 variants and 2 calibration bars, each a STEP",
 section("The beam numbers agree with the textbook, on bars worked by hand")
 CAL = dict(ITEM["deflection"], id="cal-defl", max_mm=2)
 CAL_S = dict(ITEM["stress"], id="cal-stress")
-alone = {k: v for k, v in sheet.items() if k not in ("items",)}
+alone = {k: v for k, v in sheet.items() if k not in ("items", "figures")}
 cal = scorer.score_many([(dict(alone, items=[CAL, CAL_S]), RUNS[n] / "part.step", None)
                          for n in ("calib_bar", "calib_tube")])
 bar, hollow = (c["items"][0] for c in cal)
@@ -215,11 +218,11 @@ check("the same bar under a 1 mm limit fails, and says by how much",
       tight["result"] == "fail" and "1.45 mm" in tight["why"] and "over 1" in tight["why"],
       tight["why"])
 
-section("The hand-made bracket passes all nine items")
+section("The hand-made bracket passes all eight items")
 good = scorer.score(sheet, RUNS["bracket_good"] / "part.step")
 got = {r["id"]: r for r in good["items"]}
 check("every item passes and the sheet is a pass",
-      good["pass"] and good["passed"] == 9 == good["measured_items"],
+      good["pass"] and good["passed"] == 8 == good["measured_items"],
       {k: (v["result"], v.get("why")) for k, v in got.items() if v["result"] != "pass"})
 check("one piece that reaches 180 mm, with a 5900 mm2 flat back and four 5 mm holes",
       got["one-piece"]["measured"]["count"] == 1
@@ -235,9 +238,14 @@ check("under 49.05 N the tip sinks 0.95 mm and the stress is 6.1 MPa at 163 mm f
       and abs(got["stress"]["measured"]["max_stress_mpa"] - 6.13) < 0.2
       and got["deflection"]["measured"]["root_section"]["uniform_tip_mm"] < 0.02,
       got["deflection"]["measured"])
-check("the thinnest wall is 3.6 mm and the bracket is 180 x 60 x 100 mm",
-      got["wall"]["measured"]["min_mm"] >= 3.5
-      and got["print-bed"]["measured"]["extents_mm"] == [[180.0, 60.0, 100.0]])
+check("the bracket is 180 x 60 x 100 mm",
+      got["print-bed"]["measured"]["extents_mm"] == [[180.0, 60.0, 100.0]])
+check("the figures are its volume and the deflection and stress items' own numbers, "
+      "compared and not judged",
+      set(good["figures"]) == {"material_mm3", "sag_mm", "stress_mpa"}
+      and good["figures"]["sag_mm"] == got["deflection"]["measured"]["tip_mm"]
+      and good["figures"]["stress_mpa"] == got["stress"]["measured"]["max_stress_mpa"]
+      and good["figures"]["material_mm3"] > 0, good["figures"])
 
 section("Each variant fails the item that names what was broken")
 #: variant -> the items it must fail, and no others. The two inherent cascades:
@@ -249,7 +257,6 @@ BROKEN = {
     "bracket_small_holes": ["screws"],
     "bracket_blind_holes": ["screws"],
     "bracket_edge_holes": ["screw-heads"],
-    "bracket_thin": ["wall"],
     "bracket_long": ["print-bed"],
     "bracket_off_wall": ["flat-back"],
     "bracket_two_pieces": ["one-piece"],
@@ -287,10 +294,16 @@ check("one screw hole is a count of 1; 3 mm holes and blind holes are a count of
       item_of("bracket_one_screw", "screws")["why"] == "1, fewer than 2"
       and item_of("bracket_small_holes", "screws")["why"] == "0, fewer than 2"
       and item_of("bracket_blind_holes", "screws")["why"] == "0, fewer than 2")
-check("holes 3.6 mm from the edge say so; they leave a 3.6 mm wall, so the wall item holds",
+check("holes 3.6 mm from the edge say so",
       "3.60 mm" in item_of("bracket_edge_holes", "screw-heads")["why"])
-check("a 2 mm lip is a 2.00 mm wall",
-      "2.00 mm" in item_of("bracket_thin", "wall")["why"])
+thin = scorer.score(sheet, RUNS["bracket_thin"] / "part.step")
+check("a 2 mm lip passes every item now that the brief states no wall",
+      thin["pass"], {x["id"]: x["result"] for x in thin["items"]})
+WALL = {"id": "wall", "kind": "wall", "of": "min", "min_mm": 3,
+        "says": "the dropped item, kept as a measurement of the scorer"}
+lip = scorer.score(dict(alone, items=[WALL]), RUNS["bracket_thin"] / "part.step")["items"][0]
+check("the wall measurement stays in the scorer: the lip still reads 2.00 mm",
+      "2.00 mm" in lip["why"], lip["why"])
 check("a bracket 10 mm off the wall has no flat face there and says how far it is",
       "10.0 mm off" in item_of("bracket_off_wall", "flat-back")["why"])
 check("a gusset left a separate solid is 2 bodies, and the beam is read across both",

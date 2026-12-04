@@ -11,6 +11,12 @@ reads `joints.json` (`BENCHMARK.md`, "Joints"). `robot-arm-4` and
 `gearbox` are two function briefs written the way a person asks, whose sheets
 measure whether the part does its job (`BENCHMARK.md` 3.3 and 3.4).
 
+Since 2026-12-04 (`BENCHMARK_SPECS.md`) a brief states what the design
+must DO, with numbers (what it lifts, how far it reaches and turns, what it
+fits), and never how to build it: the wall thicknesses, the parallel axes, the
+servo on each axis and the gear stages were taken out. The texts before are in
+git; a run folder records which text it ran (`brief.json`).
+
 Nothing here is imported by the scorer, and the scorer imports nothing of
 Intuition CAD's. `tests/test_robot_arm_sheet.py` pins that each text still
 agrees with its source.
@@ -51,49 +57,48 @@ BRIEFS = {
         "frame must take no more than 125 cm³ of material. Export it as one "
         "STEP file with the eleven bodies separate."),
     "robot-arm": (
-        "A 3D-printed desktop robot arm with three joints, in PLA. Z is up "
-        "and the table is z = 0. A fixed base sits flat on the table. Joint "
-        "1 (the base joint) turns everything above the base about the "
-        "vertical axis through x = 0, y = 0. Joint 2 (the shoulder) and "
-        "joint 3 (the elbow) turn about horizontal axes that are parallel "
-        "to each other. With every joint at its starting position the arm "
-        "points straight out along +X, horizontally, and its far tip is at "
-        "least 180 mm from the base axis. Each joint is driven by a "
-        "TowerPro SG90 micro servo. Model each servo as a stand-in body: a "
-        "23 × 12.2 × 29 mm block with a 5 mm diameter output shaft, 4 mm "
-        "long, standing out of one of its 23 × 12.2 mm faces, the shaft's "
-        "centre 6 mm from one 12.2 mm edge of that face and centred across "
-        "it. The joint's axis is the axis of its servo's shaft. Each servo "
-        "sits in a pocket of the part that carries it. Make the base and "
-        "each moving link separate parts, and declare the three joints. The "
-        "parts must not collide: the base joint turns at least 90° each "
-        "way, and the shoulder and the elbow each turn at least 90° from "
-        "the starting position, with no two parts overlapping at any point. "
-        "Nothing may be thinner than 2 mm, and every body must fit on a 220 "
-        "× 220 mm print bed and be at most 250 mm tall."),
+        "A 3D-printed desktop robot arm with three joints, in PLA at 1.24 "
+        "g/cm³. Z is up and the table is z = 0. A fixed base sits flat on "
+        "the table. Joint 1 (the base joint) turns everything above the "
+        "base about the vertical axis through x = 0, y = 0; joint 2 (the "
+        "shoulder) and joint 3 (the elbow) raise and lower the arm. With "
+        "every joint at its starting position the arm points straight out "
+        "along +X, horizontally, and its far tip is at least 150 mm from "
+        "the base axis. In that pose, the hardest one for it, the arm must "
+        "hold a 75 g weight at its far tip, and it must not tip over while "
+        "it holds it. Each joint is driven by a TowerPro SG90 micro servo; "
+        "take each as able to hold 0.15 N·m and to weigh 9 g. Model each "
+        "servo as a stand-in body: a 23 × 12.2 × 29 mm block with a 5 mm "
+        "diameter output shaft, 4 mm long, standing out of one of its 23 × "
+        "12.2 mm faces, the shaft's centre 6 mm from one 12.2 mm edge of "
+        "that face and centred across it. Make the base and each moving "
+        "link separate parts, and declare the three joints. The base joint "
+        "must turn at least 90° each way, and the shoulder and the elbow "
+        "each at least 90° from the starting position, with no two parts "
+        "overlapping at any point. Every body must fit on a 220 × 220 mm "
+        "print bed and be at most 250 mm tall."),
     "robot-arm-4": (
-        "A 3D-printed desktop robot arm with four joints, in PLA. Z is up "
-        "and the table is z = 0. A fixed base sits flat on the table and "
-        "fits within a 120 × 120 mm square. Joint 1 (the base joint) turns "
-        "everything above the base about the vertical axis through x = 0, "
-        "y = 0. Joint 2 (the shoulder), joint 3 (the elbow) and joint 4 "
-        "(the wrist) turn about horizontal axes that are all parallel to "
-        "each other. With every joint at its starting position the arm "
-        "points straight out along +X, horizontally, and its far tip is at "
-        "least 230 mm from the base axis. Each joint is driven by a "
-        "TowerPro SG90 micro servo. Model each servo as a stand-in body: a "
-        "23 × 12.2 × 29 mm block with a 5 mm diameter output shaft, 4 mm "
-        "long, standing out of one of its 23 × 12.2 mm faces, the shaft's "
-        "centre 6 mm from one 12.2 mm edge of that face and centred across "
-        "it. The joint's axis is the axis of its servo's shaft. Each servo "
-        "sits in a pocket of the part that carries it. Make the base and "
-        "each moving link separate parts, and declare the four joints. The "
-        "parts must not collide: the base joint turns at least 90° each "
-        "way, and the shoulder, elbow and wrist each turn at least 90° from "
-        "the starting position, also all three together, with no two parts "
-        "overlapping at any point. Nothing may be thinner than 2 mm, and "
-        "every body must fit on a 220 × 220 mm print bed and be at most "
-        "250 mm tall."),
+        "A 3D-printed desktop robot arm with four joints, in PLA at 1.24 "
+        "g/cm³. Z is up and the table is z = 0. A fixed base sits flat on "
+        "the table and fits within a 120 × 120 mm square. Joint 1 (the base"
+        " joint) turns everything above the base about the vertical axis "
+        "through x = 0, y = 0; joint 2 (the shoulder), joint 3 (the elbow) "
+        "and joint 4 (the wrist) raise and lower the arm. With every joint "
+        "at its starting position the arm points straight out along +X, "
+        "horizontally, and its far tip is at least 230 mm from the base "
+        "axis. In that pose, the hardest one for it, the arm must hold a 20"
+        " g weight at its far tip, and it must not tip over while it holds "
+        "it. Each joint is driven by a TowerPro SG90 micro servo; take each"
+        " as able to hold 0.15 N·m and to weigh 9 g. Model each servo as a "
+        "stand-in body: a 23 × 12.2 × 29 mm block with a 5 mm diameter "
+        "output shaft, 4 mm long, standing out of one of its 23 × 12.2 mm "
+        "faces, the shaft's centre 6 mm from one 12.2 mm edge of that face "
+        "and centred across it. Make the base and each moving link separate"
+        " parts, and declare the four joints. The base joint must turn at "
+        "least 90° each way, and the shoulder, elbow and wrist each at "
+        "least 90° from the starting position, also all three together, "
+        "with no two parts overlapping at any point. Every body must fit on"
+        " a 220 × 220 mm print bed and be at most 250 mm tall."),
     "quad-frame-open": (
         "A 5-inch FPV quadcopter frame, to be 3D printed, as separate parts "
         "that bolt together. Z is up and the front is +X. It carries four "
@@ -108,26 +113,29 @@ BRIEFS = {
         "wheelbase, and how the parts bolt together. Every bolt hole is 3.2 "
         "to 3.6 mm, and no bolt is modelled: wherever two parts bolt "
         "together, their holes line up through both. The motors and "
-        "propellers are not modelled. No two bodies may overlap. Nothing "
-        "may be thinner than 2 mm. The propeller discs, centred on the "
+        "propellers are not modelled. No two bodies may overlap. The "
+        "propeller discs, centred on the "
         "motor squares, must be at least 15 mm apart from each other. The "
         "whole frame must take no more than 110 cm³ of material. Export it "
         "as one STEP file with every body separate."),
     # The two briefs below are asked the way a person asks (BENCHMARK.md 3.3):
     # plain words, no coordinates, no dimension the designer should choose.
     "jewellery-box": (
-        "A small hinged box for earrings, about 80 × 60 × 45 mm, 3D printed "
-        "in PETG. The lid swings open at the back and closes flat."),
+        "A small hinged box for earrings, about 80 × 60 × 45 mm, 3D printed"
+        " in PETG. The lid swings open at the back to at least 90°, stays "
+        "on its hinge, and closes flat."),
     "arm-payload": (
         "A desktop robot arm with a turning base and two more joints, "
-        "driven by SG90 micro servos, that reaches about 180 mm and holds a "
-        "50 g weight at the tip with the arm straight out. Show it "
-        "stretched out like that. It just sits on the table and must not "
-        "tip over. Every joint should be able to turn a quarter turn "
-        "without the parts hitting each other. Take each servo as able to "
-        "hold 0.15 N·m and to weigh 9 g, and the printed parts as PLA at "
-        "1.24 g/cm³. Model each servo as a plain block, about 23 × 12.2 × "
-        "29 mm."),
+        "driven by SG90 micro servos. Its tip must reach at least 180 mm "
+        "out from the middle of the turning base, and it must hold a 50 g "
+        "weight at the tip with the arm stretched straight out, the hardest"
+        " pose for it; show it stretched out like that. It just sits on the"
+        " table and must not tip over while it holds the weight. The base "
+        "must turn at least 90° each way, and the shoulder and the elbow at"
+        " least 90° each, without the parts hitting each other. Take each "
+        "servo as able to hold 0.15 N·m and to weigh 9 g, and the printed "
+        "parts as PLA at 1.24 g/cm³. Model each servo as a plain block, "
+        "about 23 × 12.2 × 29 mm."),
     "shelf-bracket-load": (
         "A wall shelf bracket, 3D printed in PETG as one piece. Z is up, the "
         "wall is the plane x = 0 and the bracket sticks out of it towards "
@@ -138,19 +146,18 @@ BRIEFS = {
         "bracket reaches at least 150 mm out from the wall and has a flat "
         "back against the wall at least 40 mm wide and 40 mm tall. It is "
         "screwed to the wall with at least two 4 mm wood screws with 8 mm "
-        "round heads. Nothing may be thinner than 3 mm, and it must fit on "
-        "a 220 × 220 mm print bed and be at most 250 mm tall."),
+        "round heads. It must fit on a 220 × 220 mm print bed and be at "
+        "most 250 mm tall."),
     "gearbox": (
         "A 3D-printed spur gearbox that slows a small motor down nine to "
-        "one, in two stages: the output shaft turns once for every nine "
-        "turns of the input shaft, give or take 5 %. The input shaft and "
-        "the output shaft each stick out of the housing at least 10 mm, so "
-        "a pulley or a coupling can be fitted. The gears are ordinary "
-        "straight-cut spur gears and they really mesh. Make the housing "
-        "and every turning part (a gear, or two gears on one shaft, with "
-        "its shaft) separate parts, and declare how each one turns as a "
-        "revolute joint. Turning the input half a turn must not make any "
-        "gear run into the housing or into a part it should not touch. In "
-        "PLA, with no housing wall thinner than 2.5 mm, and every body must "
+        "one: the output shaft turns once for every nine turns of the input"
+        " shaft, give or take 5 %. The input shaft and the output shaft "
+        "each stick out of the housing at least 10 mm, so a pulley or a "
+        "coupling can be fitted. The gears are ordinary straight-cut spur "
+        "gears and they really mesh. Make the housing and every turning "
+        "part (a gear, or gears on one shaft, with its shaft) separate "
+        "parts, and declare how each one turns as a revolute joint. Turning"
+        " the input half a turn must not make any gear run into the housing"
+        " or into a part it should not touch. In PLA, and every body must "
         "fit on a 180 × 180 mm print bed and be at most 100 mm tall."),
 }

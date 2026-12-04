@@ -4,17 +4,20 @@
 sheet. Three things are pinned, and each check was broken on purpose (the
 mutation is named in the commit that added it):
 
-* the sheet loads through the REAL scorer, names its brief, asks for its nine
+* the sheet loads through the REAL scorer, names its brief, asks for its seven
   items in order, and every number in it is the brief's or says it is the
-  sheet's own;
+  sheet's own; since 2026-12-04 (`BENCHMARK_SPECS.md`) neither the brief nor
+  the sheet asks for two stages or a housing wall (the gear count and the wall
+  measurements stay in the scorer and are tested here as items of their own),
+  and the material is a figure;
 * the pure arithmetic (a tooth count from a section's outline, a pitch radius,
   which gears mesh, the train and its ratio) needs no FreeCAD and is checked
   first on outlines built here;
 * with FreeCAD (SKIPS otherwise): a hand-made two-stage box
   (`_gearbox_fixture.py`, involute teeth cut from the textbook formulas)
-  passes all nine items, and each of 12 variants, built to break one thing,
+  passes all seven items, and each of 9 variants, built to break one thing,
   fails the item that names it and the items that follow from it (the
-  cascades are named below).
+  cascades are named below); a 1.5 mm floor passes.
 """
 import copy
 import math
@@ -40,17 +43,23 @@ ITEM = {i["id"]: i for i in items}
 BRIEF = briefs.BRIEFS["gearbox"]
 check("the brief is named gearbox, like the sheet's file and the brief's key",
       sheet["brief"] == "gearbox" == SHEET_PATH.stem and "gearbox" in briefs.BRIEFS)
-check("nine items, up to 16 allowed, the note and sources written down",
-      len(items) == 9 and sheet["max_items"] == 16 and sheet["note"]
+check("seven items, up to 16 allowed, the note and sources written down",
+      len(items) == 7 and sheet["max_items"] == 16 and sheet["note"]
       and set(sheet["sources"]) >= {"numbers", "tolerances"}, len(items))
-check("the nine items, in the brief's order",
-      IDS == ["gears", "revolute-joints", "gear-joints", "meshing", "ratio",
-              "shafts-out", "no-collision", "wall", "print-bed"], IDS)
+check("the seven items, in the brief's order",
+      IDS == ["revolute-joints", "gear-joints", "meshing", "ratio",
+              "shafts-out", "no-collision", "print-bed"], IDS)
 check("each is scored as the plan says",
       [f"{i['kind']}/{i['of']}" for i in items]
-      == ["count/gears", "count/joints", "position/gear_joints", "position/gear_mesh",
-          "size/gear_ratio", "size/shaft_ends", "motion/gear_turn", "wall/min",
+      == ["count/joints", "position/gear_joints", "position/gear_mesh",
+          "size/gear_ratio", "size/shaft_ends", "motion/gear_turn",
           "size/envelope"])
+check("nothing on the sheet asks HOW the box is built: no gear count (stages), no wall",
+      "gears" not in IDS and "wall" not in {i["kind"] for i in items}
+      and "two stages" not in BRIEF and "thinner" not in BRIEF)
+check("one figure, the material, measured for itself and judged by no limit",
+      [f["name"] for f in sheet["figures"]] == ["material_mm3"]
+      and sheet["figures"][0]["measure"] == {"kind": "size", "of": "volume"})
 check("nothing is in a named frame, blocked or visual (the brief gives every number)",
       "frame" not in sheet and "bodies" not in sheet and "refs" not in sheet
       and all("blocked" not in i and i["kind"] != "visual" for i in items))
@@ -59,14 +68,13 @@ section("Every number is the brief's, and the sheet says which are its own")
 check("nine to one within 5 %: ratio 9, tolerance 0.05",
       ITEM["ratio"]["ratio"] == 9 and ITEM["ratio"]["tol_rel"] == 0.05
       and "nine to one" in BRIEF and "5 %" in BRIEF)
-check("shafts out by 10 mm, a 2.5 mm housing wall, half a turn, a 180 x 180 mm bed and 100 mm",
-      ITEM["shafts-out"]["min_mm"] == 10 and ITEM["wall"]["min_mm"] == 2.5
-      and ITEM["wall"]["part"] == "grounded" and ITEM["no-collision"]["turn_deg"] == 180
+check("shafts out by 10 mm, half a turn, a 180 x 180 mm bed and 100 mm",
+      ITEM["shafts-out"]["min_mm"] == 10 and ITEM["no-collision"]["turn_deg"] == 180
       and ITEM["print-bed"]["bed_mm"] == [180, 180] and ITEM["print-bed"]["max_height_mm"] == 100
-      and all(w in BRIEF for w in ("at least 10 mm", "2.5 mm", "half a turn",
+      and all(w in BRIEF for w in ("at least 10 mm", "half a turn",
                                    "180 × 180 mm", "100 mm tall")))
-check("at least four gears and three revolute joints (two stages, three shafts)",
-      ITEM["gears"]["min"] == 4 and ITEM["revolute-joints"]["min"] == 3
+check("at least two revolute joints (the input and the output: one stage or more)",
+      ITEM["revolute-joints"]["min"] == 2
       and ITEM["revolute-joints"]["motion"] == "revolute")
 check("the sheet's own tolerances are written as such: 0.6 mm mesh, 0.5 mm joint, 7.5 deg, 1 mm3",
       ITEM["meshing"]["tol_mm"] == 0.6 and ITEM["gear-joints"]["tol_mm"] == 0.5
@@ -99,8 +107,27 @@ def without(item_id, *keys):
 
 
 check("the sheet itself validates", scorer.validate(sheet) == [])
+#: The items the sheet no longer asks for (2026-12-04): their measurements stay
+#: in the scorer, for a brief that states them, and are tested here alone.
+DROPPED = {
+    "gears": {"id": "gears", "says": "at least four gears", "kind": "count", "of": "gears", "min": 4},
+    "wall": {"id": "wall", "says": "no housing wall thinner than 2.5 mm",
+             "kind": "wall", "of": "min", "min_mm": 2.5, "part": "grounded"},
+}
+
+
+def with_dropped(item_id, drop=(), **change):
+    s = copy.deepcopy(sheet)
+    item = dict(DROPPED[item_id], **change)
+    for k in drop:
+        del item[k]
+    s["items"].append(item)
+    return scorer.validate(s)
+
+
 check("a gear count says equals, min or max",
-      any("equals, min or max" in p for p in without("gears", "min")))
+      not with_dropped("gears")
+      and any("equals, min or max" in p for p in with_dropped("gears", drop=("min",))))
 check("a ratio needs the ratio, above zero; its tolerance is a fraction",
       any("ratio" in p for p in without("ratio", "ratio"))
       and any("ratio" in p for p in broken("ratio", ratio=0))
@@ -108,7 +135,7 @@ check("a ratio needs the ratio, above zero; its tolerance is a fraction",
 check("a turn needs its angle and its step; a wall's part is only 'grounded'",
       any("turn_deg" in p for p in without("no-collision", "turn_deg"))
       and any("step_deg" in p for p in without("no-collision", "step_deg"))
-      and any("part" in p for p in broken("wall", part="housing")))
+      and any("part" in p for p in with_dropped("wall", part="housing")))
 check("a shaft item needs its minimum; an unknown field is refused",
       any("min_mm" in p for p in without("shafts-out", "min_mm"))
       and any("unknown fields" in p for p in broken("meshing", module=2)))
@@ -250,13 +277,21 @@ def machine(name):
     return {"joints": RUNS[name] / "joints.json", "state": RUNS[name] / "state.json"}
 
 
-section("The hand-made box passes all nine items")
+section("The hand-made box passes all seven items")
 good = scorer.score_run(sheet, RUNS["gb_good"])
 got = {r["id"]: r for r in good["items"]}
 check("every item passes and the sheet is a pass",
-      good["pass"] and good["passed"] == 9 == good["measured_items"],
+      good["pass"] and good["passed"] == 7 == good["measured_items"],
       {k: (v["result"], v.get("why")) for k, v in got.items() if v["result"] != "pass"})
-found = got["gears"]["measured"]["gears"]
+alone = {k: v for k, v in sheet.items() if k not in ("items", "figures")}
+
+
+def dropped(variant, item_id):
+    return scorer.score(dict(alone, items=[DROPPED[item_id]]), RUNS[variant] / "part.step",
+                        **machine(variant))["items"][0]
+
+
+found = dropped("gb_good", "gears")["measured"]["gears"]
 check("four gears are found: 12, 36, 12 and 36 teeth, with tip 14 and 38 and root 9.5 and 33.5",
       [g["label"].split("-")[0] for g in found] == ["12", "36", "12", "36"]
       and [g["tip_root_mm"] for g in found] == [[14.0, 9.48], [38.0, 33.5],
@@ -282,35 +317,41 @@ check("both shafts come out 12 mm; the input turns 180 deg, mid at -1/3 and the 
       and got["no-collision"]["measured"]["turned_input_deg"] == 180.0
       and got["no-collision"]["measured"]["worst_overlap_mm3"] < 0.5,
       got["no-collision"]["measured"])
-check("the housing's wall is 3.0 mm; gears and shafts are not read for it",
-      abs(got["wall"]["measured"]["min_mm"] - 3.0) < 0.01)
+check("the housing's wall is 3.0 mm (the dropped wall measurement); gears and shafts are "
+      "not read for it", abs(dropped("gb_good", "wall")["measured"]["min_mm"] - 3.0) < 0.01)
+check("the material is a figure: every body's volume, judged by no limit",
+      good["figures"]["material_mm3"] > 0, good["figures"])
 
 section("Each variant fails the item that names what was broken, and what follows")
 FAIL, NM = "fail", "could_not_measure"
 #: variant -> {item: result} for every item that is not a pass. The cascades are
 #: inherent: gears that do not mesh are no train, so the ratio fails and there
 #: is no input to turn or ends to measure; a part with no joint is held still
-#: and jams its partner; one stage is two gears, two joints and 3:1.
+#: and jams its partner; one stage of 3:1 is the wrong ratio (the stage count
+#: is not scored: one stage of 9:1 would pass).
 BROKEN = {
     "gb_ratio_7p5": {"ratio": FAIL},
     "gb_far": {"meshing": FAIL, "ratio": FAIL, "shafts-out": NM, "no-collision": NM},
     "gb_rib": {"no-collision": FAIL},
     "gb_gear_in_lid": {"no-collision": FAIL},
-    "gb_no_joint": {"revolute-joints": FAIL, "gear-joints": FAIL, "no-collision": FAIL},
+    "gb_no_joint": {"gear-joints": FAIL, "no-collision": FAIL},
     "gb_joint_off": {"gear-joints": FAIL, "no-collision": FAIL},
     "gb_short_shaft": {"shafts-out": FAIL},
-    "gb_thin_floor": {"wall": FAIL},
     "gb_big_housing": {"print-bed": FAIL},
-    "gb_single_stage": {"gears": FAIL, "revolute-joints": FAIL, "ratio": FAIL},
+    "gb_single_stage": {"ratio": FAIL},
     "gb_square_teeth": {"no-collision": FAIL},
 }
-scored = scorer.score_many([(sheet, RUNS[v] / "part.step", None, machine(v)) for v in BROKEN])
-SCORED = dict(zip(BROKEN, scored))
+ANOTHER_WAY = ["gb_thin_floor"]
+scored = scorer.score_many([(sheet, RUNS[v] / "part.step", None, machine(v))
+                            for v in [*BROKEN, *ANOTHER_WAY]])
+SCORED = dict(zip([*BROKEN, *ANOTHER_WAY], scored))
 for variant, want in BROKEN.items():
     res = {r["id"]: r["result"] for r in SCORED[variant]["items"]}
     bad = {k: v for k, v in res.items() if v != "pass"}
     check(f"{variant}: everything but {sorted(want)} passes, and those are {sorted(set(want.values()))}",
           bad == want and SCORED[variant]["pass"] is False, res)
+check("a 1.5 mm floor, built another way than a wall rule would ask, passes every item",
+      SCORED["gb_thin_floor"]["pass"] is True, {r["id"]: r["result"] for r in SCORED["gb_thin_floor"]["items"]})
 
 
 def item_of(variant, item_id):
@@ -346,14 +387,16 @@ check("a joint 3 mm off its shaft says by how much",
       "3.00 mm off" in jo and "'mid'" in jo, jo)
 check("an output shaft 4 mm out of the lid says so: 'Output comes out ... by 4.0 mm'",
       "Output comes out of the housing by 4.0 mm" in item_of("gb_short_shaft", "shafts-out")["why"])
-check("a 1.5 mm floor is a 1.5 mm wall",
-      abs(item_of("gb_thin_floor", "wall")["measured"]["min_mm"] - 1.5) < 0.01)
+check("a 1.5 mm floor is a 1.5 mm wall (the dropped wall measurement)",
+      abs(dropped("gb_thin_floor", "wall")["measured"]["min_mm"] - 1.5) < 0.01)
 check("a 190 mm housing fits no way up on a 180 mm bed: the base and the lid, and nothing else",
       item_of("gb_big_housing", "print-bed")["why"].count("fits no way up") == 2
       and "190.0 x 88.0" in item_of("gb_big_housing", "print-bed")["why"])
-check("one stage is 3:1 with two gears and two joints",
+check("one stage is 3:1 with two gears and two joints: the ratio fails, the stage count is "
+      "not asked",
       item_of("gb_single_stage", "ratio")["measured"]["ratio"] == 3.0
-      and item_of("gb_single_stage", "gears")["measured"]["count"] == 2)
+      and dropped("gb_single_stage", "gears")["measured"]["count"] == 2
+      and item_of("gb_single_stage", "revolute-joints")["result"] == "pass")
 sq = item_of("gb_square_teeth", "no-collision")["measured"]["first_collision"]
 check("square teeth mesh by every measure but one: they jam in the exported pose",
       sq["input_deg"] == 0 and item_of("gb_square_teeth", "meshing")["result"] == "pass", sq)
@@ -363,9 +406,9 @@ noj = scorer.score(sheet, RUNS["gb_good"] / "part.step")
 res = {r["id"]: r["result"] for r in noj["items"]}
 check("without joints.json and state.json the gears, the mesh, the ratio, the bed are still "
       "scored; what needs joints is could_not_measure",
-      res["gears"] == res["meshing"] == res["print-bed"] == "pass"
+      res["meshing"] == res["print-bed"] == "pass"
       and res["revolute-joints"] == res["gear-joints"] == res["shafts-out"]
-      == res["no-collision"] == res["wall"] == NM, res)
+      == res["no-collision"] == NM, res)
 check("...and the ratio is read from the bodies alone: 9.0 (each solid is one shaft)",
       res["ratio"] == "pass")
 

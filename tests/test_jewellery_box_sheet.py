@@ -72,9 +72,13 @@ section("The brief is a person's, and every number is the brief's or the sheet's
 check("one sentence of the box and one of what the lid does, no coordinate, no axis, "
       "no wall, no pin or clearance, no joint",
       BRIEF == "A small hinged box for earrings, about 80 × 60 × 45 mm, 3D printed in "
-               "PETG. The lid swings open at the back and closes flat."
+               "PETG. The lid swings open at the back to at least 90°, stays on its "
+               "hinge, and closes flat."
       and not re.search(r"\b(x|y|z|axis|pin|wall|clearance|joint|coordinate)\b", BRIEF, re.I)
       and "\n" not in BRIEF, BRIEF)
+check("the lid's 90 degrees and staying on its hinge are the brief's own words "
+      "(BENCHMARK_SPECS.md), so the sheet's opening and lid-on items score what it states",
+      "at least 90°" in BRIEF and "stays on its hinge" in BRIEF)
 check("the size is the brief's 80 x 60 x 45 mm, each within the sheet's 3 mm",
       ITEM["outside"]["mm"] == [80, 60, 45] and ITEM["outside"]["tol_mm"] == 3
       and "80 × 60 × 45 mm" in BRIEF)

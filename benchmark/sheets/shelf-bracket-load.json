@@ -6,10 +6,15 @@
   "sources": {
     "material": "E = 2 GPa and yield 40 MPa are the BRIEF's own assumption for PETG: the repo holds no sourced strength values (parts/ has none, and structural.py's callers always supply their own), so the sheet cannot look them up and does not claim they are a datasheet's. They are in benchmark/briefs.py word for word.",
     "load": "5 kg is the brief's; 49.05 N is 5 x 9.81 m/s2 (standard gravity, 9.80665, rounded up by 0.05 %, in the direction of a stiffer demand). 200 mm is the shelf's depth, the brief's.",
-    "limits": "2 mm of tip sinking, half the yield as the stress limit, 150 mm of reach, a 40 x 40 mm flat back (1600 mm2), 3 mm walls, the 220 x 220 mm bed and 250 mm height are the brief's. The 4.2 to 7.0 mm hole range is a 4 mm screw's clearance hole (0.2 mm over its thread) up to a hole 1 mm smaller than its 8 mm head; the 4 mm rim distance is the head's radius; the 0.5 mm wall-plane tolerance and the 80 stations are the sheet's own."
+    "limits": "2 mm of tip sinking, half the yield as the stress limit, 150 mm of reach, a 40 x 40 mm flat back (1600 mm2), the 220 x 220 mm bed and 250 mm height are the brief's; it no longer states a 3 mm wall (2026-12-04, BENCHMARK_SPECS.md), and the sheet no longer measures one. The 4.2 to 7.0 mm hole range is a 4 mm screw's clearance hole (0.2 mm over its thread) up to a hole 1 mm smaller than its 8 mm head; the 4 mm rim distance is the head's radius; the 0.5 mm wall-plane tolerance and the 80 stations are the sheet's own."
   },
   "kind": "new",
   "max_items": 16,
+  "figures": [
+    {"name": "material_mm3", "measure": {"kind": "size", "of": "volume"}, "key": "volume_mm3", "better": "lower", "says": "the volume of material in every body, mm3 (less to print, lighter)"},
+    {"name": "sag_mm", "item": "deflection", "key": "tip_mm", "better": "lower", "says": "how far the shelf's front edge sinks under the 5 kg, mm (the brief allows 2)"},
+    {"name": "stress_mpa", "item": "stress", "key": "max_stress_mpa", "better": "lower", "says": "the largest bending stress under the 5 kg, MPa (the brief allows 20)"}
+  ],
   "items": [
     {"id": "one-piece", "says": "one printed piece",
      "kind": "count", "of": "bodies", "equals": 1},
@@ -27,8 +32,6 @@
     {"id": "stress", "says": "under that load the bending stress stays under half of PETG's 40 MPa yield",
      "kind": "size", "of": "cantilever", "axis": "X", "up": "Z", "wall_at_mm": 0, "load_at_mm": 200,
      "load_n": 49.05, "e_gpa": 2, "yield_mpa": 40, "check": "stress", "max_fraction_of_yield": 0.5},
-    {"id": "wall", "says": "nothing thinner than 3 mm",
-     "kind": "wall", "of": "min", "min_mm": 3},
     {"id": "print-bed", "says": "it fits a 220 x 220 mm bed and 250 mm tall, in some axis-aligned orientation",
      "kind": "size", "of": "envelope", "bed_mm": [220, 220], "max_height_mm": 250}
   ]

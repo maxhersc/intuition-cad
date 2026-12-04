@@ -67,9 +67,9 @@ def servo(at, d, u):
     return body
 
 
-def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, x_w=175.0, tip=250.0, servos=4,
+def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, x_w=175.0, tip=240.0, servos=4,
         wrist_dz=0.0, wrist_motion="revolute", wrist_roll=False, fin=False,
-        link4_t=6.0, base_len=60.0, disc=False):
+        link4_t=4.0, base_len=120.0, disc=False):
     """(bodies [(name, shape, part)], joints) for one arm."""
     # -- servos -------------------------------------------------------------
     servo_a = servo(V(ax, 0, 3), V(0, 0, 1), V(1, 0, 0))                 # z 3..32
@@ -81,7 +81,8 @@ def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, x_w=175.0, tip=250.0, servos=4,
     else:
         servo_d = servo(V(x_w, 14.5, zs), V(0, -1, 0), V(1, 0, 0))       # y -14.5..14.5
     # -- base ---------------------------------------------------------------
-    base = box(-30, -25, 0, -30 + base_len, 25, 32)
+    # the base runs back from x = 30: behind the axis is the counterweight
+    base = box(30 - base_len, -25, 0, 30, 25, 32)
     base = base.cut(box(ax - 6 - CLEAR, -SERVO_W / 2 - CLEAR, 2.5,
                         ax + 17 + CLEAR, SERVO_W / 2 + CLEAR, 40))
     if fin:
@@ -100,31 +101,33 @@ def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, x_w=175.0, tip=250.0, servos=4,
         # a boss under the plate sunk 1.5 mm into the base
         link1 = link1.fuse(cyl("z", 15, 30.5, 32.5, ax, 0).cut(cyl("z", 6, 30, 33, ax, 0)))
     # -- link 2 -------------------------------------------------------------
-    link2 = box(xs - 12, 18.2, zs - 12, x_e + 12, 52.8, zs + 12)
+    link2 = box(xs - 12, 18.2, zs - 9, x_e + 12, 52.8, zs + 9)
     link2 = link2.cut(cyl("y", 6, 18, 21, xs, zs))
+    # open between the servos to a 3 mm web, light enough to lift (2026-12-04)
+    link2 = link2.cut(box(xs + 14, 21.2, zs - 10, x_e - 20, 53, zs + 10))
     link2 = link2.cut(box(x_e - 17 - CLEAR, 20.7, zs - 6.1 - CLEAR,
                           x_e + 6 + CLEAR, 50.3, 100))
     link2 = link2.cut(cyl("y", 6, 18, 21, x_e, zs))
     # -- link 3 -------------------------------------------------------------
     if wrist_roll:
-        link3 = box(x_e - 12, -18, zs - 10, 192, 18, zs + 10)
+        link3 = box(x_e - 12, -18, zs - 8, 192, 18, zs + 8)
         link3 = link3.cut(cyl("y", 7, 11, 19, x_e, zs))
         link3 = link3.cut(box(160 - 0.3, -14.0 - 0.3, zs - 6.1 - CLEAR,
                               189 + 0.3, 9.0 + 0.3, 100))
         link3 = link3.cut(cyl("x", 6, 189, 193, -8.0, zs))
     else:
-        link3 = box(x_e - 12, -18, zs - 10, x_w + 21, 18, zs + 10)
+        link3 = box(x_e - 12, -18, zs - 8, x_w + 21, 18, zs + 8)
         link3 = link3.cut(cyl("y", 7, 11, 19, x_e, zs))
         link3 = link3.cut(box(x_w - 6 - CLEAR, -14.8, zs - 6.1 - CLEAR,
                               x_w + 17 + CLEAR, 14.8, 100))
         link3 = link3.cut(cyl("y", 6, -19, -14, x_w, zs))
     # -- link 4 -------------------------------------------------------------
     if wrist_roll:
-        flange = box(192.2, -26, zs - 20, 198.2, 10, zs + 20)
-        flange = flange.cut(cyl("x", 8, 192, 199, -8.0, zs))
-        link4 = flange.fuse(box(198.2, -14, zs - 6, tip, -2, zs + 6))
+        flange = box(192.2, -20, zs - 12, 196.2, 4, zs + 12)
+        flange = flange.cut(cyl("x", 8, 192, 197, -8.0, zs))
+        link4 = flange.fuse(box(196.2, -14, zs - 6, tip, -2, zs + 6))
     else:
-        link4 = box(x_w - 12, -18.2 - link4_t, zs - 12, tip, -18.2, zs + 12)
+        link4 = box(x_w - 12, -18.2 - link4_t, zs - 9, tip, -18.2, zs + 9)
         link4 = link4.cut(cyl("y", 8, -26, -17, x_w, zs))
     # -- what is declared ---------------------------------------------------
     wrist_axis = "x" if wrist_roll else "y"

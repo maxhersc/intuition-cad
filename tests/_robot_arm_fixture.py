@@ -14,18 +14,24 @@ built them. `tests/test_kernel_robot_arm_run.py` reads the real ones.
 
 THE ARM (Z up, the table is z = 0, all in mm). Four parts, ten bodies:
 
-  Base      a 60 x 50 x 32 block with a pocket in its top for servo A, whose
-            shaft stands out of the top along the vertical axis through
-            x = 0, y = 0. Joint 1 (`base`).
+  Base      a 120 x 50 x 32 block (x -90..30) with a pocket in its top for
+            servo A, whose shaft stands out of the top along the vertical axis
+            through x = 0, y = 0; the 60 mm behind the axis is a counterweight,
+            so the arm and its 75 g stand. Joint 1 (`base`).
   Link1     a plate 0.5 mm above the base (x -20..53, y -18..18, z 32.5..60),
             a 12 mm hole for servo A's shaft and a pocket for servo B, whose
             shaft points +y out of the plate. Joint 2 (`shoulder`), axis y at
             x = 30, z = 50.
-  Link2     a slab on the +y side of Link1 (y 18.2..52.8, x 18..162), a hole
-            for servo B's shaft and a pocket for servo C, whose shaft points
-            -y out of the slab. Joint 3 (`elbow`), axis y at x = 150, z = 50.
-  Link3     a 6 mm plate (y 12..18) back beside Link1's plane, 138..205 long,
+  Link2     a slab on the +y side of Link1 (y 18.2..52.8, x 18..132, 18 mm
+            tall), open between the servos to a 3 mm web, a hole for servo B's
+            shaft and a pocket for servo C, whose shaft points -y out of the
+            slab. Joint 3 (`elbow`), axis y at x = 120, z = 50.
+  Link3     a 6 mm plate (y 12..18) back beside Link1's plane, 108..160 long,
             with a 14 mm hole for servo C's shaft.
+
+Until 2026-12-04 the arm reached 205 mm on a solid slab and a 60 mm base; the
+brief now asks it to hold 75 g straight out without tipping (BENCHMARK_SPECS.md),
+which that arm did not (0.22 N.m at the shoulder, tipping by 42 mm).
 
 Each servo is the brief's stand-in: a 23 x 12.2 x 29 block and a 5 mm shaft,
 4 mm long, the shaft's centre 6 mm from one 12.2 mm edge of the 23 x 12.2 face
@@ -77,9 +83,9 @@ def servo(at, d, u):
     return body
 
 
-def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, tip=205.0, servos=3,
+def arm(ax=0.0, xs=30.0, zs=50.0, x_e=120.0, tip=160.0, servos=3,
         elbow_dz=0.0, elbow_motion="revolute", elbow_roll=False, fin=False,
-        claw=False, disc=False, link3_t=6.0, base_len=60.0):
+        claw=False, disc=False, link3_t=6.0, base_len=120.0):
     """(bodies [(name, shape, part)], joints, parts) for one arm."""
     # -- servos -------------------------------------------------------------
     servo_a = servo(V(ax, 0, 3), V(0, 0, 1), V(1, 0, 0))                 # z 3..32, shaft up
@@ -90,7 +96,9 @@ def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, tip=205.0, servos=3,
     else:
         servo_c = servo(V(x_e, 50.0, zs), V(0, -1, 0), V(-1, 0, 0))      # y 21..50, shaft -y
     # -- base ---------------------------------------------------------------
-    base = box(-30, -25, 0, -30 + base_len, 25, 32)
+    # the base runs back from x = 30: what is behind the base axis is the
+    # counterweight that keeps the arm and its 75 g standing
+    base = box(30 - base_len, -25, 0, 30, 25, 32)
     base = base.cut(box(ax - 6 - CLEAR, -SERVO_W / 2 - CLEAR, 2.5,
                         ax + 17 + CLEAR, SERVO_W / 2 + CLEAR, 40))
     if fin:
@@ -111,8 +119,11 @@ def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, tip=205.0, servos=3,
         boss = cyl("z", 15, 30.5, 32.5, ax, 0).cut(cyl("z", 6, 30, 33, ax, 0))
         link1 = link1.fuse(boss)
     # -- link 2 -------------------------------------------------------------
-    link2 = box(xs - 12, 18.2, zs - 12, x_e + 12, 52.8, zs + 12)
+    link2 = box(xs - 12, 18.2, zs - 9, x_e + 12, 52.8, zs + 9)
     link2 = link2.cut(cyl("y", 6, 18, 21, xs, zs))
+    # an open channel between the two servos: a 3 mm web on the -y side, so
+    # the arm is light enough to lift the brief's 75 g (2026-12-04)
+    link2 = link2.cut(box(xs + 14, 21.2, zs - 10, x_e - 20, 53, zs + 10))
     if elbow_roll:
         # the shaft leaves through the slab's +x end wall
         link2 = link2.cut(box(x_e - 19.8 - CLEAR, 21 - CLEAR, zs - 6.1 - CLEAR,
@@ -130,7 +141,7 @@ def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, tip=205.0, servos=3,
         link3 = box(x_e - 12, 18 - link3_t, zs - 10, tip, 18, zs + 10)
         link3 = link3.cut(cyl("y", 7, 11, 19, x_e, zs))
         if claw:
-            link3 = link3.fuse(box(x_e + 20, 12, zs - 120, x_e + 26, 18, zs + 10))
+            link3 = link3.fuse(box(x_e + 20, 12, zs - 90, x_e + 26, 18, zs + 10))
     # -- what is declared ---------------------------------------------------
     elbow_axis = "x" if elbow_roll else "y"
     elbow_origin = ([x_e + 12.2, 27.0, zs] if elbow_roll else [x_e, 0.0, zs + elbow_dz])
@@ -156,8 +167,8 @@ def arm(ax=0.0, xs=30.0, zs=50.0, x_e=150.0, tip=205.0, servos=3,
 # A variant is a name and the keyword arguments of `arm`.
 VARIANTS = {
     "arm_good": {},
-    # a 170 mm arm: the elbow and the tip pulled in
-    "arm_short": {"x_e": 120.0, "tip": 166.0},
+    # a 140 mm arm: the elbow and the tip pulled in
+    "arm_short": {"x_e": 100.0, "tip": 140.0},
     # no third servo
     "arm_two_servos": {"servos": 2},
     # the elbow's axis 3 mm above its servo's shaft
@@ -167,7 +178,7 @@ VARIANTS = {
     # the base axis 4 mm out from x = 0 (servo, pocket and hole move with it)
     "arm_base_off": {"ax": 4.0},
     # the elbow rolls about X: not parallel to the shoulder
-    "arm_roll": {"elbow_roll": True, "tip": 215.0},
+    "arm_roll": {"elbow_roll": True, "tip": 165.0},
     # a rib and post on the base that Link1 meets turning the base joint negative
     "arm_fin": {"fin": True},
     # a claw on Link3 that only the folded pose (shoulder up, elbow down) meets

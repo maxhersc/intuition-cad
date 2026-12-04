@@ -21,9 +21,9 @@ broken on purpose:
 * with FreeCAD (SKIPS otherwise): a hand-made arm (`_arm_payload_fixture.py`)
   passes all nine items, and the shoulder's torque and the centre of mass
   equal the figures worked here by hand from the fixture's own dimensions; each
-  of 10 variants fails the item that names what was broken (inherent cascades
-  are named below), and the three built another way (a rolling elbow, a
-  shoulder off its servo, thin walls) pass every item; a sheet tightened on one number fails the good arm on that
+  of 9 variants fails the item that names what was broken (inherent cascades
+  are named below), and the four built another way (a rolling elbow, a
+  shoulder off its servo, thin walls, a longer reach) pass every item; a sheet tightened on one number fails the good arm on that
   item only; an input that is missing, or a body whose weight would be left out,
   is `could_not_measure`, never a pass or a fail.
 """
@@ -83,7 +83,7 @@ check("nothing is in a named frame, and no item is blocked or for a person",
 section("The brief is a person's, and every number is the brief's or the sheet's own")
 check("the brief states the reach, the payload, the servos' rating and weight and the "
       "PLA's density, and no coordinate, axis or direction",
-      "about 180 mm" in BRIEF and "50 g" in BRIEF and "0.15 N·m" in BRIEF
+      "at least 180 mm" in BRIEF and "50 g" in BRIEF and "90° each way" in BRIEF and "0.15 N·m" in BRIEF
       and "9 g" in BRIEF and "1.24 g/cm³" in BRIEF and "23 × 12.2 × 29 mm" in BRIEF
       and not re.search(r"\b(x|y|z|axis|axes|coordinate|origin|\+X)\b", BRIEF, re.I)
       and "\n" not in BRIEF and BRIEF.startswith("A desktop robot arm"), BRIEF)
@@ -108,12 +108,13 @@ sg90 = json.loads((ROOT / "parts" / "motion" / "towerpro-sg90.json").read_text()
 check("the block is the part library's own SG90 dimensions",
       (sg90["listed_length"]["value"], sg90["listed_width"]["value"],
        sg90["listed_height"]["value"]) == (23, 12.2, 29))
-check("reach 170 to 200 mm ('about 180'), straight out within 10 degrees",
-      (ITEM["reach"]["min_mm"], ITEM["reach"]["max_mm"]) == (170, 200)
+check("reach at least 180 mm, with no maximum (the brief's), straight out within 10 degrees",
+      ITEM["reach"]["min_mm"] == 180 and "max_mm" not in ITEM["reach"]
       and ITEM["straight-out"]["max_deg"] == 10)
-check("a quarter turn is 90 degrees in either direction, for every joint, and the "
-      "shoulder and elbow together, in 5 degree steps",
-      ITEM["no-collision"]["sweeps"] == [{"joint": n, "either_way_deg": 90} for n in (1, 2, 3)]
+check("the base turns 90 degrees each way, the shoulder and elbow 90 degrees each and "
+      "together, in 5 degree steps (the brief's numbers)",
+      ITEM["no-collision"]["sweeps"] == [{"joint": 1, "both_ways_deg": 90}]
+      + [{"joint": n, "either_way_deg": 90} for n in (2, 3)]
       and ITEM["no-collision"]["combined"] == [{"joint": 2, "deg": 90}, {"joint": 3, "deg": 90}]
       and ITEM["no-collision"]["step_deg"] == 5)
 check("the old robot-arm briefs and sheets are untouched",
@@ -314,20 +315,19 @@ section("Each variant fails the item that names what was broken")
 #: measure from a vertical base axis then cannot be measured: checked below).
 BROKEN = {
     "arm_short": ["reach"],
-    "arm_long": ["reach"],
     "arm_two_servos": ["servos"],
     "arm_slider": ["joint-chain"],
     "arm_base_horizontal": ["base-turns", "no-collision"],
     "arm_heavy": ["holds-payload"],
     "arm_tips": ["no-tipping"],
-    "arm_bent": ["straight-out"],
+    "arm_bent": ["straight-out", "reach"],
     "arm_posts": ["no-collision"],
     "arm_boss": ["no-overlap"],
 }
 #: Built another way than the dropped items asked (2026-12-04): an elbow that
 #: rolls about X instead of turning parallel to the shoulder, a shoulder axis
 #: 20 mm off its servo, 0.8 mm walls. Each still does what the brief asks.
-ANOTHER_WAY = ["arm_roll", "arm_axis_off", "arm_thin"]
+ANOTHER_WAY = ["arm_roll", "arm_axis_off", "arm_thin", "arm_long"]
 scored = scorer.score_many([(sheet, RUNS[v] / "part.step", None, run_machine(v))
                             for v in [*BROKEN, *ANOTHER_WAY]])
 SCORED = dict(zip([*BROKEN, *ANOTHER_WAY], scored))
@@ -352,10 +352,11 @@ def item_of(variant, item_id):
     return next(r for r in SCORED[variant]["items"] if r["id"] == item_id)
 
 
-check("a 155 mm arm reaches 157 and a 215 mm one 216.4, each said with the limit",
-      "157.0 mm" in item_of("arm_short", "reach")["why"] and "under 170" in item_of("arm_short", "reach")["why"]
-      and "216.4 mm" in item_of("arm_long", "reach")["why"] and "over 200" in item_of("arm_long", "reach")["why"])
-check("the long arm still holds the weight and does not tip (reach is its own item)",
+check("a 155 mm arm reaches 157, said with the limit; a 215 mm one reaches 216.4, which the "
+      "brief allows (at least 180)",
+      "157.0 mm" in item_of("arm_short", "reach")["why"] and "under 180" in item_of("arm_short", "reach")["why"]
+      and abs(item_of("arm_long", "reach")["measured"]["reach_mm"] - 216.4) < 0.1)
+check("the long arm still holds the weight and does not tip",
       item_of("arm_long", "holds-payload")["result"] == "pass"
       and item_of("arm_long", "no-tipping")["result"] == "pass"
       and item_of("arm_short", "holds-payload")["result"] == "pass")
@@ -370,10 +371,11 @@ check("a 60 mm base puts the centre of mass 60.9 mm outside its footprint, and n
       "outside the base's footprint" in item_of("arm_tips", "no-tipping")["why"]
       and item_of("arm_tips", "no-tipping")["measured"]["margin_mm"] < -60
       and item_of("arm_tips", "holds-payload")["result"] == "pass")
-check("an arm raised 35 degrees at the elbow is 15 degrees off level, still reaches "
-      "and holds (its tip is higher, so it is lighter at the shoulder)",
+check("an arm raised 35 degrees at the elbow is 15 degrees off level, its tip drawn in under "
+      "the 180 mm (a cascade: bent, it reaches less), and it still holds (its tip is higher, "
+      "so it is lighter at the shoulder)",
       "+15.0 deg" in item_of("arm_bent", "straight-out")["why"]
-      and item_of("arm_bent", "reach")["result"] == "pass"
+      and "under 180" in item_of("arm_bent", "reach")["why"]
       and item_of("arm_bent", "holds-payload")["result"] == "pass")
 check("an elbow rolling about X hits nothing and holds",
       item_of("arm_roll", "no-collision")["result"] == "pass"
