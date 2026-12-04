@@ -69,6 +69,7 @@ import design_checks
 import fusion_actions
 import guarded_script
 import llm
+import print_settings
 import program_recipe
 import parts_library
 import providers
@@ -354,7 +355,8 @@ def _object(**props) -> dict:
 
 
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
-SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress")
+SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
+                    "print")
 
 SIMULATE_HELP = (
     "Test a machine, from the exact solids and the joint records; reads and "
@@ -406,6 +408,16 @@ SIMULATE_HELP = (
     "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact. "
     "A force at a POINT, a moment, a `guess` source, a missing source or a solver "
     "that is not here is answered NOT MEASURED with the reason, never a number\n"
+    "- print: a layer-by-layer slice of each made body (or `body`) at the stated "
+    "printer: layer_mm, line_width_mm, perimeters, overhang_deg (from vertical), "
+    "bridge_mm, nozzle_mm, each with `layer_source`, `line_width_source`, ... or one "
+    "`source`; one left out comes from `[print]` in project.toml, and what a missing "
+    "one decides is NOT MEASURED. bed_z, orientations (true: each of six axes up, "
+    "side by side), time_limit_s (45, at most 100) - with places: what is narrower "
+    "than a line, short of the perimeters, overhang, bridges and their span, "
+    "islands, bed contact, volume. Geometry only: no infill, supports or time. "
+    "Acceptance kinds print_unprinted, print_overhang, print_islands: a guess or a "
+    "cut slice can fail one, never pass it\n"
     "No modulus, yield, mass or torque rating is stored anywhere: you supply "
     "them, with their source.")
 
@@ -888,6 +900,9 @@ class _Run:
                 f"({'held and take-apart' if unit is None else unit.get('id', '?')})",
                 n - 1, len(units))
             key = (design, json.dumps(unit, sort_keys=True, default=str))
+            if unit is not None and unit.get("kind") in acceptance.PRINT_KINDS:
+                # the same design measures differently when the project's printer changed
+                key += (print_settings.signature(),)
             if key in self._kept:
                 reused += 1
                 got = self._kept[key]
@@ -1283,6 +1298,8 @@ class _Run:
 #: a tool result is what usually matters), so its own text puts the summary and
 #: the assumptions first and holds the whole under it.
 SIMULATE_CHARS = 1700
+#: A print check speaks of every made body of a design with places, so it has more.
+PRINT_CHARS = 3600
 
 
 def simulate_text(answer) -> str:
@@ -1290,6 +1307,7 @@ def simulate_text(answer) -> str:
     the numbers, all inside SIMULATE_CHARS so nothing is clipped off the top."""
     if not isinstance(answer, dict):
         return json.dumps(answer, default=str)[:SIMULATE_CHARS]
+    limit = PRINT_CHARS if "missing" in answer and "settings" in answer else SIMULATE_CHARS
     head = [str(answer.get("summary") or "")]
     keep = ["summary", "assumptions"]
     if "measured" in answer and answer.get("warnings"):
@@ -1305,9 +1323,9 @@ def simulate_text(answer) -> str:
     detail = {k: v for k, v in answer.items() if k not in keep}
     body = json.dumps(detail, default=str, separators=(",", ":"))
     text = "\n".join(h for h in head if h)
-    room = SIMULATE_CHARS - len(text) - 20
+    room = limit - len(text) - 20
     if room < 200:
-        text = text[:SIMULATE_CHARS - 220].rstrip() + "..."
+        text = text[:limit - 220].rstrip() + "..."
         room = 180
     if len(body) > room:
         body = body[:room] + "...(numbers cut)"

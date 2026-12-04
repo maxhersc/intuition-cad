@@ -35,6 +35,7 @@ from _harness import check, report, section
 
 from _kernel_harness import K, fresh, ok, run  # noqa: E402
 
+import acceptance  # noqa: E402
 import kernel_client  # noqa: E402
 import llm  # noqa: E402
 import runtime  # noqa: E402
@@ -272,4 +273,54 @@ with kernel_client.using(K):
     bare = llm.measure("print", body="Rib")
 check("with no project there is no printer: NOT MEASURED", bare["measured"] is False, bare.get("summary"))
 
-raise SystemExit(report(min_checks=45))
+section("The acceptance kinds on the kernel's real answers")
+
+
+def judged(**fields):
+    it, problems = acceptance.normalise_item(dict(id="p", says="s", limit_source="brief: x",
+                                                  **fields))
+    assert it is not None, problems
+    state = {"bodies": [{"name": n, "volume_cm3": 1.0}
+                        for n in ("Rib", "Torus", "Arm", "Slot")]}
+    runtime.use_project(str(project))
+    try:
+        with kernel_client.using(K):
+            return acceptance.evaluate([it], state, measure=llm.measure)[0]
+    finally:
+        runtime.use_project(None)
+
+
+got = judged(kind="print_unprinted", body="Rib", max_mm3=1)
+check("the rib fails a limit of 1 mm3 with the kernel's 15, its place, on the project's printer",
+      got.status == acceptance.FAIL and "15 mm3 would not print" in got.measured
+      and "on Rib at [" in got.measured, got.as_dict())
+got = judged(kind="print_unprinted", body="Rib", max_mm3=20)
+check("  ...and passes one of 20", got.status == acceptance.PASS, got.as_dict())
+got = judged(kind="print_unprinted", body="Rib", max_mm3=20, line_width_mm=0.45)
+check("  ...but a line width the item states with no source is a guess: NOT MEASURED",
+      got.status == acceptance.UNMEASURED and "GUESS (line_width_mm)" in got.measured,
+      got.as_dict())
+got = judged(kind="print_overhang", body="Rib", max_mm2=0)
+check("an overhang item on a printer with no angle is NOT MEASURED, naming it",
+      got.status == acceptance.UNMEASURED and "overhang_deg" in got.measured, got.as_dict())
+got = judged(kind="print_islands", body="Rib")
+check("  ...while its islands are judged: none", got.status == acceptance.PASS, got.as_dict())
+got = judged(kind="print_unprinted", body="Rib", max_mm3=20, time_limit_s=0.0001)
+check("a body already kept is not cut by a tiny time limit", got.status == acceptance.PASS,
+      got.as_dict())
+got = judged(kind="print_unprinted", body="Torus", max_mm3=1e9, time_limit_s=0.0001,
+             layer_mm=0.3, layer_source="brief: x")
+check("a cut slice under its limit does not pass", got.status == acceptance.UNMEASURED
+      and "not every layer of Torus" in got.measured, got.as_dict())
+got = judged(kind="print_overhang", body="Arm", max_mm2=100, overhang_deg=45,
+             overhang_source="brief: x")
+check("the real cantilever's 148 mm2 is over 100, and no bridge excuses it",
+      got.status == acceptance.FAIL and "148" in got.measured
+      and "bridges" not in got.measured, got.as_dict())
+got = judged(kind="print_overhang", body="Slot", max_mm2=10, overhang_deg=45,
+             overhang_source="brief: x")
+check("a slot's ceiling is over 10 only as a bridge, with no bridge length: NOT MEASURED",
+      got.status == acceptance.UNMEASURED and "state `bridge_mm`" in got.measured,
+      got.as_dict())
+
+raise SystemExit(report(min_checks=54))
