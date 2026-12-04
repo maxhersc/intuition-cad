@@ -131,9 +131,8 @@ KINDS: dict[str, str] = {
     "joint_torque": "the load a joint holds at a pose, measured: N*m for a "
                     "turning joint, N for a slider. Fields: joint, pose, "
                     "payload ({mass_g, source, body, at}), force, masses, "
-                    "extra, then max_load and limit_source (datasheet | brief "
-                    "| measured | calculated | guess: where the LIMIT came "
-                    "from; no rating is looked up). An unweighed body "
+                    "extra, then max_load and limit_source (a source tag, for "
+                    "where the LIMIT came from; no rating is looked up). An unweighed body "
                     "outboard of the joint reads NOT MEASURED.",
     "structure": "a beam or column checked in closed form. Fields: for a beam "
                  "case, section, length_mm, E_gpa, source, load_n or "
@@ -148,8 +147,8 @@ KINDS: dict[str, str] = {
                   "fixed (face selectors), loads ([{faces, force_n} | {faces, "
                   "pressure_mpa}]) and/or gravity, E_gpa + E_source, poisson + "
                   "poisson_source, yield_mpa + yield_source (or one `source`), mesh_mm, "
-                  "converge, then max_stress_mpa with limit_source (datasheet | brief | "
-                  "measured | calculated | guess: where the LIMIT came from) and/or "
+                  "converge, then max_stress_mpa with limit_source (where the LIMIT came "
+                  "from) and/or "
                   "min_safety_factor (needs yield_mpa), and region (away, the default: "
                   "the peak one depth of the body away from every fixed or loaded face; "
                   "or peak). A peak at a constraint edge is mesh-dependent and reads NOT "
@@ -157,8 +156,8 @@ KINDS: dict[str, str] = {
                   "that is not here.",
     "fem_displacement": "the largest displacement of one body under stated loads, from "
                         "the same finite-element solve. Fields: as `fem_stress`, then "
-                        "max_displacement_mm with limit_source. NOT MEASURED on a guess, "
-                        "a missing source, a point load or no solver.",
+                        "max_displacement_mm with limit_source. NOT MEASURED as for "
+                        "`fem_stress`.",
     "held": "the parts hold together, measured: each body slid 1.5 mm along "
             "each axis inside its part, and each joint's moving side against "
             "the rest, must meet something; and with the fasteners out it "
