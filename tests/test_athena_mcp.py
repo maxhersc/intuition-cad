@@ -43,10 +43,10 @@ check("every one-agent tool is offered but ask_user, look (it is `render`), the 
       set(agent) - set(offered) == GONE, set(agent) - set(offered))
 check("the only additions are the project tools `project`, `init`, `build`, the contract's "
       "`contract`, `interfaces`, `envelope`, `integrate`, `bom`, the electrical record's `electrical_show`, "
-      "`electrical`, `power`, `harness`, and `render`; `begin` (the run ceremony) is gone",
+      "`electrical`, `power`, `harness`, `render` and `review`; `begin` (the run ceremony) is gone",
       set(offered) - set(agent) == {"project", "init", "build", "contract", "interfaces", "envelope",
                                     "integrate", "bom", "electrical_show", "electrical", "power",
-                                    "harness", "render"}
+                                    "harness", "render", "review"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -86,7 +86,7 @@ check("`session` is no longer in any schema (it is still accepted, below)",
       not any("session" in t["inputSchema"]["properties"] for t in offered.values()))
 stated = (set(athena_mcp.MCP_DESCRIPTIONS) | set(athena_mcp.MCP_PREFIX)
           | {"build", "project", "init", "render", "contract", "interfaces", "envelope", "integrate",
-             "bom"})
+             "bom", "review"})
 check("every tool the server describes for a project says what it acts on (a design, the "
       "project, the library or a file) and stands alone",
       all(any(w in offered[n]["description"].lower() for w in ("design", "project", "library", "file"))
@@ -134,11 +134,12 @@ check("every tool has an object input schema",
 check("build takes no required argument: `design` names the file",
       "required" not in offered["build"]["inputSchema"] or not offered["build"]["inputSchema"]["required"])
 listed = rpc("tools/list")["result"]["tools"]
-check("tools/list serves the project tools first, then the one agent's tools in its order, then render",
+check("tools/list serves the project tools first, then the one agent's tools in its order, then "
+      "render and review",
       [t["name"] for t in listed] == ["project", "init", "build", "contract", "interfaces", "envelope",
                                       "integrate", "bom", "electrical_show", "electrical", "power",
                                       "harness"] + [n for n in agent if n not in GONE]
-      + ["render"], [t["name"] for t in listed][:12])
+      + ["render", "review"], [t["name"] for t in listed][:12])
 
 section("Every tool says whether it only reads (annotations)")
 everything = athena_mcp.mcp_tools(dev=True)
@@ -156,7 +157,7 @@ check("the reads are read-only",
       all(by_name[n]["readOnlyHint"] for n in ("state", "measure", "simulate", "render", "project",
                                                  "part", "catalog", "recipe", "search", "fetch", "facts",
                                                  "contract", "integrate", "bom", "electrical_show", "power",
-                                                 "harness")))
+                                                 "harness", "review")))
 check("`check` is NOT read-only (with a scope it builds stale designs and writes build/check.md) "
       "but only adds: it never changes a design file, so it is not destructive; `bom` writes only its "
       "own report, as `integrate` does",
@@ -207,7 +208,8 @@ by_tool = {t["name"]: t for t in product}
 check("the product lists every project family: files, contract, electrical, checks, bom",
       all(n in by_tool for n in ("project", "init", "build", "contract", "interfaces", "envelope",
                                  "integrate", "electrical_show", "electrical", "power", "harness",
-                                 "check", "bom", "state", "measure", "simulate", "render", "part")),
+                                 "check", "bom", "state", "measure", "simulate", "render", "part",
+                                 "review")),
       sorted(by_tool))
 check("every tool has a description of a sane length (100 to 5,200 characters: it is the only "
       "documentation a client has, and the longest is the list of acceptance kinds; the research "
@@ -224,9 +226,10 @@ check("every tool carries an explicit boolean readOnlyHint, and a read-only one 
       and all("destructiveHint" not in t["annotations"] for t in product if t["annotations"]["readOnlyHint"]))
 check("the tools that stand in front of a project say what they read or write and what they never do: "
       "NOT MEASURED / INCOMPLETE where they measure, `Reads only` or the file they write",
-      all("NOT MEASURED" in by_tool[n]["description"] for n in ("integrate", "check", "simulate"))
+      all("NOT MEASURED" in by_tool[n]["description"] for n in ("integrate", "check", "simulate", "review"))
       and all("INCOMPLETE" in by_tool[n]["description"] for n in ("bom", "power"))
-      and all("Reads only" in by_tool[n]["description"] for n in ("project", "contract", "electrical_show", "power", "harness"))
+      and all("Reads only" in by_tool[n]["description"]
+              for n in ("project", "contract", "electrical_show", "power", "harness", "review"))
       and "build/check.md" in by_tool["check"]["description"] and "build/bom.md" in by_tool["bom"]["description"],
       [n for n in ("integrate", "check", "simulate", "bom", "power") if "NOT MEASURED" not in by_tool[n]["description"]
        and "INCOMPLETE" not in by_tool[n]["description"]])
@@ -249,6 +252,37 @@ for mode in ("program", "actions"):
     check(f"{mode}: every tool the instructions name is a tool this server offers, and they fit",
           mentioned <= names and len(text) <= athena_mcp.MCP_LIMIT, (mentioned - names, len(text)))
 os.environ["AI_CAD_AUTHORING"] = "actions"
+
+section("review: the packet is the product's, and can be hidden (DESIGN_REVIEW.md)")
+review = by_tool["review"]
+check("its description says the server judges nothing, what the packet leaves out, that it gates "
+      "nothing and changes nothing",
+      all(w in review["description"] for w in ("judges nothing", "did not build", "none of the program",
+                                                "nothing here gates `done`", "no score")),
+      review["description"])
+check("it takes the request and whether to send pictures, and a design",
+      {"brief", "pictures", "design"} == set(review["inputSchema"]["properties"])
+      and "required" not in review["inputSchema"])
+check("the app's one agent's tool list does not carry the MCP tool",
+      "review" not in {t["name"] for t in one_agent.tools()})
+check("the instructions name it when it is listed", "`review`" in athena_mcp.instructions())
+os.environ["AI_CAD_REVIEWER"] = "0"
+hidden = {t["name"] for t in athena_mcp.mcp_tools(dev=False)}
+quiet_text = athena_mcp.instructions()
+gone_reply = rpc("tools/call", {"name": "review", "arguments": {}})
+direct = server.call_tool("review", {})
+os.environ.pop("AI_CAD_REVIEWER")
+check("AI_CAD_REVIEWER=0 takes it out of the list and the instructions",
+      "review" not in hidden and "`review`" not in quiet_text, quiet_text[-300:])
+check("  ...and a call by name is refused, over the protocol and directly",
+      gone_reply.get("error", {}).get("code") == -32602 and direct[1] is True,
+      (gone_reply, direct))
+os.environ["ATHENA_ARM"] = "freecad-plus"
+arm_tools = {t["name"] for t in athena_mcp.mcp_tools(dev=False)}
+arm_text = athena_mcp.instructions()
+os.environ.pop("ATHENA_ARM")
+check("a research arm is never offered it: it keeps the list it was measured with",
+      "review" not in arm_tools and "`review`" not in arm_text, sorted(arm_tools))
 
 section("The protocol")
 init = rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]
@@ -314,4 +348,4 @@ check("the description names every view, the section, the pose, and that it read
       all(v in desc for v in athena_mcp.RENDER_VIEWS) and "section" in desc
       and "pose" in desc and "Reads only" in desc)
 
-raise SystemExit(report(min_checks=30))
+raise SystemExit(report(min_checks=36))

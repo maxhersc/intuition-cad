@@ -187,6 +187,7 @@ import project_check  # noqa: E402
 import project_contract  # noqa: E402
 import project_files  # noqa: E402
 import project_rules  # noqa: E402
+import review_packet  # noqa: E402
 import run_output  # noqa: E402
 from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  # noqa: E402,F401
                          drawn_words, render_request)
@@ -214,6 +215,45 @@ BEGIN = {
                        "description": "Forget the part built so far."}},
         "required": ["brief"]},
 }
+
+REVIEW = {
+    "name": "review",
+    "description": (
+        "A REVIEW PACKET of one design as it stands, for a reader who did not build it. "
+        "This server has no model: it judges nothing and prepares what such a reader "
+        "needs. An agent that did not build the design can call this for itself (a "
+        "context of its own, the same tools), or read the folder. Writes "
+        "`build/review/<design>/packet.md` and PNG pictures (a scratch design's go to a "
+        "temporary folder) and answers with the text and the pictures. In it: the "
+        "request as `brief` gives it, `ATHENA.md`, the design's acceptance items and "
+        "`project.toml` requirements measured again; bodies, parts and joint records "
+        "(axis, origin, limits); what `check` finds, shared volumes and thinnest walls; "
+        "`held` with nothing stated as bonded or snapped, and what the items state shown "
+        "as statements; mass and bill of materials by kind; with joints, each swept over "
+        "its range, balance and statics as built; pictures from six sides, sections of "
+        "the whole design on x, y and z, through each bought body and through each made "
+        "part (in the plane of its thinnest sampled wall), and joints posed at their "
+        "limits (capped; what was not drawn is named). It holds none of the program, its "
+        "parameters or any reason given while building. It asks its reader for findings, "
+        "each with a place, a measurement and what it rests on, and no score; nothing "
+        "here gates `done`. A measurement that could not be made reads NOT MEASURED. "
+        "`pictures: false` answers with the text and the file names only. Takes seconds "
+        "to minutes (what holds, sweeps, walls). A design file must have been built in "
+        "this server. Reads only: the design, its state and its file are unchanged."),
+    "inputSchema": {"type": "object", "properties": {
+        "brief": {"type": "string",
+                  "description": ("The request the design answers, in the person's own "
+                                  "words. Left out, the packet says none was given.")},
+        "pictures": {"type": "boolean",
+                     "description": "Send the pictures in the answer (default true)."}}},
+}
+
+
+def review_listed() -> bool:
+    """`review` is the product's, never a research arm's (`AI_CAD_REVIEWER=0`
+    hides it)."""
+    return research_arms.current() is None and review_packet.switched(True)
+
 
 BUILD = {
     "name": "build",
@@ -647,9 +687,13 @@ def instructions() -> str:
     if arm:
         return research_arms.instructions(arm).replace(_ASK, _ASK_HERE)
     held = _HELD if one_agent.held_gate() else ""
+    product = _PRODUCT
+    if review_listed():
+        product = product.replace("`check` with a `scope`, `bom`.",
+                                  "`check` with a `scope`, `bom`, `review`.")
     if one_agent.authoring() == "actions":
-        return _PRODUCT + _BUILD_TYPED + held
-    return _PRODUCT + _BUILD_PROGRAM + held
+        return product + _BUILD_TYPED + held
+    return product + _BUILD_PROGRAM + held
 
 
 DESIGN = {"type": "string",
@@ -709,6 +753,8 @@ STATELESS = ("part", "catalog", "search", "project", "init",
 #:                            Code runs its own parallel `check` calls one at a time)
 #:   bom           yes        measures a built assembly; writes only build/bom.md and
 #:                            build/bom.csv, as `integrate` writes its report
+#:   review        yes        measures and draws one design; writes only its packet
+#:                            under build/review/ (or a temporary folder)
 #:   part          yes        library lookup
 #:   catalog       yes        text
 #:   recipe        yes        returns the program
@@ -748,6 +794,7 @@ ANNOTATIONS = {
     "measure": {"readOnlyHint": True},
     "simulate": {"readOnlyHint": True},
     "render": {"readOnlyHint": True},
+    "review": {"readOnlyHint": True},
     "check": {"readOnlyHint": False, "destructiveHint": False},
     "bom": {"readOnlyHint": True},
     "part": {"readOnlyHint": True},
@@ -838,6 +885,8 @@ def mcp_tools(dev: bool = False) -> list[dict]:
         tools.append({"name": tool["name"], "description": tool["description"],
                       "inputSchema": schema})
     tools.append(RENDER)
+    if review_listed():
+        tools.append(REVIEW)
     if arm:
         # A research arm (CAD_RESEARCH.md): the harness tools plus the arm's
         # own way to build. Never with the research tools.
@@ -1243,6 +1292,8 @@ class AthenaServer(StdioServer):
             return self._harness(slot, arguments)
         if name == "bom":
             return self._bom(slot)
+        if name == "review" and review_listed():
+            return self._review(slot, arguments)
         if name == "begin":
             return self._begin(arguments)
         if name == "brief":
@@ -2097,6 +2148,78 @@ class AthenaServer(StdioServer):
             words.append("kept as " + ", ".join(
                 str(p.relative_to(root)) for v, p in paths.items() if v in drawn))
         return [text_block("; ".join(words) + ".")] + images, False
+
+    def _review(self, slot: _Slot, arguments: dict):
+        """`review`: the packet of one design for a reader who did not build it
+        (`review_packet.py`). Reads; writes only the packet."""
+        file = slot.file
+        if file is not None and file.built is None:
+            return [text_block(f"{file.ref.rel} has not been built in this server yet: "
+                               f"`build` it, then `review`.")], True
+        if slot.state is None:
+            self._open("(no request given; opened by a tool call)")
+        state = slot.state
+        state.ctx.refresh_state()
+        if not (state.ctx.state or {}).get("bodies"):
+            return [text_block("There is nothing to review: the design has no body.")], True
+        folder = self._project_folder()
+        root = project_files.project_root(folder)
+        asked = review_packet.Asked(
+            request=str(arguments.get("brief") or ""), items=list(state.items),
+            rules=project_rules.block(folder) if folder else "")
+        if file is not None:
+            asked.requirements = self._requirements_of(root, file.ref)
+            note = self._staleness(file)
+            if note:
+                asked.notes.append(note)
+
+        def draw(paths, options):
+            return llm.send_request_to_fusion(
+                "render", render={v: str(p) for v, p in paths.items()}, timeout=120,
+                options=options)
+
+        if root is not None and file is not None:
+            where = project_files.build_dir(root) / "review" / slot.label
+        else:
+            where = slot.tmp / f"review-{slot.label}"
+        library = parts_library.library(str(root) if root else None)
+        try:
+            packet = review_packet.build(
+                where, file.ref.rel if file is not None else "a scratch design",
+                state.ctx.state, asked, llm.measure, draw,
+                lookup=lambda lid: library.entries.get(lid), sources=library.sources)
+        except OSError as exc:
+            return [text_block(f"The packet could not be written: {exc}")], True
+        shown = packet.folder
+        if root is not None and shown.is_relative_to(root):
+            shown = shown.relative_to(root)
+        text = packet.text
+        if len(text) > project_files.BIG_ANSWER_CHARS:
+            text = text[:project_files.BIG_ANSWER_CHARS] + "\n... (cut here)"
+        text += (f"\nWritten to {shown}/: packet.md and {len(packet.pictures)} "
+                 f"picture(s).")
+        blocks = [text_block(text)]
+        if arguments.get("pictures") is not False:
+            for picture in packet.pictures:
+                blocks.append(text_block(f"{picture.file}: {picture.caption}"))
+                blocks.append({"type": "image", "mimeType": "image/png",
+                               "data": base64.b64encode(picture.path.read_bytes()
+                                                        ).decode("ascii")})
+        return blocks, False
+
+    @staticmethod
+    def _requirements_of(root, ref) -> list:
+        """`project.toml`'s requirements on the design *ref*, as the packet
+        takes them: (item, says, what is wrong with it)."""
+        out = []
+        for req in project_check.load_requirements(root).requirements:
+            try:
+                found = project_files.resolve(root, req.design) if req.design else None
+            except project_files.DesignError:
+                continue
+            if found is not None and found.rel == ref.rel:
+                out.append((req.item, req.says, req.problem))
+        return out
 
     def tool_error(self, exc: Exception):
         if isinstance(exc, llm.PipelineError):

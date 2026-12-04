@@ -21,6 +21,7 @@ reason; a picture that could not be drawn is named.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +31,17 @@ import design_checks
 import llm
 import project_check
 from render_args import SECTION_FLAT
+
+#: `1` offers the review everywhere, `0` nowhere; unset, the MCP server lists it
+#: in the product (it costs nothing until called) and the app's one agent does
+#: not (it spends the person's tokens and nothing measured says it pays).
+SWITCH = "AI_CAD_REVIEWER"
+
+
+def switched(default: bool) -> bool:
+    value = os.environ.get(SWITCH, "").strip()
+    return value == "1" if value in ("0", "1") else default
+
 
 #: What a reviewer is asked to do and the shape of an answer. The whole of the
 #: instruction: nothing here says how any object should be designed.
