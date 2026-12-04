@@ -27,6 +27,7 @@ import Part  # noqa: E402
 from . import (PROTOCOL, assembly, geom, guard, helpers, measure, mesh,  # noqa: E402
                model, ops, parts, pick, plus, program, render, sandbox, state)
 
+PROGRAM_NAME = "<design program>"      # what program.py compiles a design program as
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
 #: A kernel started with this in its environment runs scripts WITHOUT the fence
@@ -116,6 +117,11 @@ def _short_error():
     for frame in traceback.extract_tb(tb):
         if frame.filename == SCRIPT_NAME:
             lines.append(f'  File "{SCRIPT_NAME}", line {frame.lineno}')
+        elif frame.filename == PROGRAM_NAME:
+            # the line of the person's own program that raised, and what it says
+            lines.append(f'  File "{PROGRAM_NAME}", line {frame.lineno}')
+            if frame.line:
+                lines.append(f"    {frame.line.strip()}")
     name = "ValueError" if isinstance(value, model.KernelError) else kind.__name__
     lines.append(f"{name}: {value}")
     return "\n".join(lines)

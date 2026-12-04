@@ -127,6 +127,11 @@ try:
               [b["name"] for b in after["bodies"]] == ["Base", "Lid"]
               and size(after, "Base") == [80.0, 60.0, 30.0])
 
+    bad = run("x = 1\ny = 2\njoint('j', moving='A', fixed='B', kind='fixed')\n")
+    err = bad.get("error") or ""
+    check("a failing program's error names ITS line and shows it (it said line 1 until 2026-12-04)",
+          'line 3' in err and "kind='fixed'" in err and "<design program>" in err, err[-300:])
+
     section("the recipe replays it, with a number changed")
     entry = {"seq": 0, "action": pr.ACTION, "args": {"code": BOX}, "plan_step": 1}
     plan = {"steps": ["[program] the box"], "parameters": []}
