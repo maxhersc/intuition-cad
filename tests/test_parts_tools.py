@@ -203,7 +203,7 @@ call = types.SimpleNamespace(name="part", input={"query": "M5 washer"})
 dispatched = types.SimpleNamespace(pl=pipeline, part=lambda a: one_agent._Run.part(fake, a))
 dispatched.state = dispatched.check = dispatched.accept = dispatched.script = None
 dispatched.rewind = dispatched.ask_user = dispatched.done = dispatched.delegate = None
-dispatched.review = None
+dispatched.review = dispatched.study = None
 dispatched.measure = dispatched.look = dispatched.simulate = None
 dispatched.program = dispatched.program_edit = dispatched.intent_ = dispatched.critique = None
 out, is_error = one_agent._Run.dispatch(dispatched, call)
