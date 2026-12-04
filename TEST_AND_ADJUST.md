@@ -110,23 +110,6 @@ agent, so the app and any MCP client have it; ranges work in `accept` items,
 - Only the ends of a range are run. A result that is not monotonic in the number
   can be worse between them.
 
-## 7. Draft entry for `CLAUDE.md` (Layout), not yet added
+## 7. The `CLAUDE.md` entry
 
-> - `study.py` / `ranges.py` — TEST_AND_ADJUST.md (2026-12-04): testing a design
->   and adjusting it from the results, instead of comparing it with stored limits
->   (a sourced-data library was started and not pursued). `study` (a tool of the
->   one agent and of MCP, read-only, no model) rebuilds a program design with one
->   or two numbers of `P` set to the values asked, each variant in a kernel
->   process of its own (`study.pool`), and runs acceptance items or `measure` /
->   `simulate` queries on it; the answer is one table (value, volume, each test,
->   seconds) and the values at which every judging test passed. At most 40
->   variants; what `time_limit_s` (300, at most 900) leaves out is listed as not
->   run. Any number in an acceptance item, a `simulate` query or a study test may
->   be `{"range": [low, high]}`: the test runs at every combination of the ends
->   (at most four ranges); an item passes only if all pass, fails only if all
->   fail, else NOT MEASURED naming the ends; a `guess` that speaks only for
->   ranged numbers does not void the verdict. Not verified: any live use by a
->   model, the Mac app, a study of a large design or a long one cancelled; an
->   assembly and a ranged finite-element solve only on small test shapes.
->   `tests/test_study.py`, `test_ranges.py`,
->   `test_kernel_study.py`.
+Added to `CLAUDE.md`'s Layout on 2026-12-04 (`study.py` / `ranges.py`).
