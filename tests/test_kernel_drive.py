@@ -312,8 +312,9 @@ want = (0.02 * 3 * 0.8 - BAR) / 0.1
 check("pushing up at the end of the bar: (stall x 3 x 0.8 - bar's torque) / 0.1 m",
       near(p["force_n"], want, 1e-4) and p["limited_by"] == "Input" and p["status"] == "measured",
       (p, want))
-ok("m = model.meta()\nm['links'][0]['efficiency'] = {'value': 0.8, 'source': 'guess'}\n"
-   "m['links'][0].pop('efficiency_source')\nmodel.set_meta(m)")
+# The link record's shape is `transmission.py`'s: a number and its own source.
+ok("m = model.meta()\nm['links'][0]['efficiency'] = 0.8\n"
+   "m['links'][0]['efficiency_source'] = 'guess: test'\nmodel.set_meta(m)")
 r = row(ask("drive", motors={"Input": motor(0.02)})[0], "Input")
 check("a guessed link efficiency is named and is not a pass",
       r["verdict"] == "incomplete" and "link mesh efficiency" in r["says"], r["says"])

@@ -246,9 +246,19 @@ def _used_links(carried, loads):
 
 # ── one pose ────────────────────────────────────────────────────────────────
 
+def _own(row):
+    """A joint's OWN load. Since gear links carry efficiency (`transmission.py`),
+    statics puts on a driver's row what its driven joints need through the link
+    as well, keeping the joint's own load as `own_load`; this module reflects the
+    train itself (`motors.reflect`), so reading the total would count a driven
+    joint's load twice."""
+    own = row.get("own_load")
+    return row["load"] if own is None else own
+
+
 def _hold(train, rows):
     """The verdict of one train at one pose, from statics' *rows* {joint: row}."""
-    loads = {j: rows[j]["load"] for j in train.carried if j in rows}
+    loads = {j: _own(rows[j]) for j in train.carried if j in rows}
     util = {}                           # motor -> its share of stall, alone
     demand = {}                         # motor -> (signed at its joint, ideal)
     for d in train.drives:
@@ -458,7 +468,7 @@ def _push(scene, tip, pose, rows, trains, motions, links):
         constraints, unmeasured, guesses, unstated, missing = [], [], [], [], []
         for train, carried in groups:
             root = next(iter(carried))
-            loads = {j: rows[j]["load"] for j in carried if j in rows}
+            loads = {j: _own(rows[j]) for j in carried if j in rows}
             turns = {j: structural.dot(columns[j], d) for j in carried if j in columns}
             held = mm.reflect(carried, loads)
             per_n = mm.reflect(carried, turns)
