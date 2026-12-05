@@ -21,6 +21,7 @@ protocol.
     joint_records()     each joint's axis, origin and limits, and the links
     thrust              propellers from a stated static thrust table: lift,
                         hover and each motor's force (`aero.py`)
+    drag                the silhouette area along a flow, and 1/2 rho v^2 Cd A
 
 THEY READ AND NEVER WRITE. A pose is COMPUTED (`assembly.pose_state`) and
 applied to private copies of the shapes, never to the document: no joint value,
@@ -1683,4 +1684,4 @@ def joint_records():
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
            "print": print_check.print_check, "joint_records": joint_records,
-           "thrust": aero.thrust}
+           "thrust": aero.thrust, "drag": aero.drag}

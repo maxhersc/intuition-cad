@@ -1,13 +1,17 @@
-"""Propeller thrust from a stated table (SIMULATION_DYNAMICS.md section 5, tier A).
+"""Propeller thrust from a stated table, and body drag from a stated Cd and a
+measured area (SIMULATION_DYNAMICS.md section 5, tiers A and B).
 
-A `mechanics` query, reached through the same `measure` request and as
+Two `mechanics` queries, reached through the same `measure` request and as
 read-only: a pose is computed, never applied, and nothing is written.
 
     thrust(motors, table)   total thrust, thrust-to-weight, the hover setting and
                             current, and each motor's force as a load where it acts
+    drag(direction, cd, ..) the area of the design's silhouette along the flow,
+                            and 1/2 rho v^2 Cd A
 
-There is no flow solver. The thrust is the table's, the weight is `mass`'s, and
-the rest is statics. The rules and the arithmetic are in `aero_inputs.py`.
+There is no flow solver. The thrust is the table's, the weight is `mass`'s, the
+area is the geometry's, and the rest is arithmetic. The rules and the arithmetic
+are in `aero_inputs.py`.
 """
 import math
 
@@ -15,7 +19,7 @@ import FreeCAD as App
 import Part
 
 from . import aero_inputs as inputs
-from . import structural
+from . import kinds, structural
 
 THRUST_ASSUMPTIONS = (
     "STATIC thrust from the stated tables, linear between rows and never extrapolated: no "
@@ -27,6 +31,22 @@ THRUST_ASSUMPTIONS = (
 )
 
 MOTOR_FIELDS = ("name", "body", "at", "axis", "table", "faces")
+
+#: Chord deflection of the tessellation the silhouette is read from, mm.
+SILHOUETTE_DEFLECTION_MM = 0.01
+#: Coordinates of the projected triangles are snapped to this before their union, mm.
+SILHOUETTE_GRID_MM = 1e-6
+
+DRAG_ASSUMPTIONS = (
+    "drag = 1/2 x air density x speed^2 x Cd x A, along the flow; it is exactly as good as "
+    "the Cd, which is the caller's and must belong to this shape, this direction, this "
+    "frontal area and this speed range",
+    "A is the area of the SILHOUETTE of the bodies seen along the flow: what is behind "
+    "something else is counted once and a hole seen straight through is not counted. No "
+    "flow is solved: no lift, side force, moment, skin friction, interference between "
+    "bodies or effect of turning propellers",
+    "the speed is the air's relative to the design, taken as uniform and steady",
+)
 
 
 def _r(value, places=4):
@@ -263,3 +283,112 @@ def _ideal(hover, used, density, words, guessed, warnings):
                             "check the table, its voltage, the disc and the air density")
     words.append(text)
 
+
+
+# ── drag ────────────────────────────────────────────────────────────────────
+
+def _silhouette(shapes, direction, deflection):
+    """The union of the bodies' triangles seen along *direction*: (all, {body: its
+    own}, the plane's two axes). Shapely regions in the plane's coordinates."""
+    try:
+        import numpy
+        import shapely
+    except Exception as exc:        # pragma: no cover - the kernel bundle has both
+        raise inputs.NotMeasured(f"the silhouette needs numpy and shapely, which this "
+                                 f"kernel does not have: {exc}") from None
+    hint = (0.0, 0.0, 1.0) if abs(direction[2]) < 0.9 else (1.0, 0.0, 0.0)
+    u = inputs.unit(structural.cross(hint, direction), "direction")
+    v = structural.cross(direction, u)
+    own = {}
+    for name, shape in shapes.items():
+        points, triangles = shape.copy().tessellate(deflection)
+        if not triangles:
+            continue
+        flat = numpy.array([(p.x, p.y, p.z) for p in points]) @ numpy.array([u, v]).T
+        corners = flat[numpy.array(triangles)]
+        e1, e2 = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+        seen = corners[numpy.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) > 1e-9]
+        if len(seen):
+            own[name] = shapely.union_all(shapely.polygons(seen),
+                                          grid_size=SILHOUETTE_GRID_MM)
+    if not own:
+        raise inputs.NotMeasured("no body has a surface to see along the flow")
+    whole = shapely.union_all(list(own.values()), grid_size=SILHOUETTE_GRID_MM)
+    return whole, own, (u, v)
+
+
+def drag(direction=None, cd=None, cd_source=None, speed_m_s=None, speed_source=None,
+         air_density_kg_m3=None, air_density_source=None, bodies=None, pose=None,
+         deflection_mm=SILHOUETTE_DEFLECTION_MM):
+    """Body drag, 1/2 rho v^2 Cd A: `direction` [x, y, z] is the way the air moves
+    past the design (the drag pushes that way), A is MEASURED as the silhouette of
+    the `bodies` (default every body that is a thing) at `pose` along it, and `cd`,
+    `speed_m_s` and `air_density_kg_m3` are the caller's, each with its source.
+    Without one of them the area is still given and the force is NOT MEASURED."""
+    from . import mechanics, model
+    try:
+        flow = inputs.unit(direction, "direction")
+        deflection = inputs.number(deflection_mm, "deflection_mm", positive=True)
+        stated = {"cd": inputs.optional(cd, cd_source, "cd"),
+                  "speed_m_s": inputs.optional(speed_m_s, speed_source, "speed_m_s"),
+                  "air_density_kg_m3": inputs.optional(air_density_kg_m3,
+                                                       air_density_source,
+                                                       "air_density_kg_m3")}
+        scene = mechanics.Scene()
+        p = scene.at(pose)
+        shapes = p.shapes()
+        left_out = []
+        if bodies in (None, []):
+            left_out = [o.Label for o in scene.bodies if kinds.kind_of(o)[0] == "reference"]
+            wanted = [n for n in shapes if n not in left_out]
+        else:
+            if not isinstance(bodies, list) or any(b not in shapes for b in bodies):
+                raise inputs.NotMeasured(f"`bodies` is a list of body names; the bodies are "
+                                         f"{sorted(shapes)}")
+            wanted = list(bodies)
+        whole, own, (u, v) = _silhouette({n: shapes[n] for n in wanted}, flow, deflection)
+    except inputs.NotMeasured as exc:
+        return inputs.not_measured(str(exc), assumptions=list(DRAG_ASSUMPTIONS))
+    area = whole.area
+    within = whole.length * deflection
+    boxes = [model.bbox(shapes[n]) for n in own]
+    middle = [(min(b.XMin for b in boxes) + max(b.XMax for b in boxes)) / 2.0,
+              (min(b.YMin for b in boxes) + max(b.YMax for b in boxes)) / 2.0,
+              (min(b.ZMin for b in boxes) + max(b.ZMax for b in boxes)) / 2.0]
+    along = structural.dot(middle, flow)
+    c = whole.centroid
+    centre = [c.x * u[k] + c.y * v[k] + along * flow[k] for k in range(3)]
+    out = {"measured": True, "pose": {k: _r(val) for k, val in p.wanted.items()},
+           "direction": [_r(x, 6) for x in flow], "area_mm2": _r(area, 3),
+           "area_within_mm2": _r(within, 3), "silhouette_centroid_mm": _pt(centre),
+           "bodies": [{"body": n, "own_area_mm2": _r(g.area, 3)} for n, g in own.items()],
+           "left_out": left_out,
+           "inputs": {k: val for k, val in stated.items() if val is not None}}
+    words = [f"silhouette along ({', '.join(f'{x:g}' for x in out['direction'])}): "
+             f"{area:.2f} mm2 (within about {within:.2f})"]
+    if left_out:
+        words.append(f"reference bodies left out: {', '.join(left_out)}")
+    missing = [k for k, val in stated.items() if val is None]
+    guessed = [k for k, val in stated.items() if val is not None and val["tag"] == "guess"]
+    if missing:
+        out.update(status="NOT MEASURED", drag_n=None, missing=missing)
+        words.append(f"drag NOT MEASURED: state {', '.join(missing)}, each with its source")
+    else:
+        force = inputs.drag_force_n(stated["air_density_kg_m3"]["value"],
+                                    stated["speed_m_s"]["value"], stated["cd"]["value"], area)
+        power = force * stated["speed_m_s"]["value"]
+        out.update(status="measured", missing=[], drag_n=_r(force, 6),
+                   force_n=[_r(force * x, 6) for x in flow], power_w=_r(power, 6))
+        words.append(f"drag {force:.4f} N at {stated['speed_m_s']['value']:g} m/s with Cd "
+                     f"{stated['cd']['value']:g} [{stated['cd']['source']}], "
+                     f"{power:.3f} W to move against it")
+    if guessed:
+        words.append(f"GUESSED: {', '.join(guessed)}")
+    out.update(guessed=guessed,
+               assumptions=list(DRAG_ASSUMPTIONS)
+               + [f"the silhouette is read from the exact solids tessellated to {deflection:g} "
+                  f"mm: a curved outline reads slightly small",
+                  "`silhouette_centroid_mm` is the middle of that area, not a measured "
+                  "centre of pressure"],
+               summary=". ".join(words))
+    return out
