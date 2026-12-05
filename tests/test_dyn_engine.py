@@ -91,7 +91,10 @@ PENDULUM = model([part("Frame", base=True),
 # A positive turn about +y takes +x toward -z: the bob hangs at +90 deg.
 
 
-def swing(amplitude, periods, dt=0.001):
+DT = 0.0002      # motion.DT_S, the default step
+
+
+def swing(amplitude, periods, dt=DT):
     run = {"dt_s": dt, "duration_s": periods * T0 * 1.2 if amplitude > 60 else periods * T0,
            "collisions": False, "start": {"Pivot": 90.0 - amplitude}}
     if amplitude > 60:
@@ -116,25 +119,26 @@ for amp in (90.0, 170.0):
     print(f"   {amp:g} deg: measured {tb:.6f}, exact {exact:.6f}")
     check(f"at {amp:g} deg the period is the elliptic integral's to 2e-5",
           tb and abs(tb - exact) / exact < 2e-5, f"{tb} vs {exact}")
-    check(f"  ...and it swings to {90 + amp:g} deg and back to {90 - amp:g}",
+    # measured at 0.2 ms: within 2.6e-5 deg (90) and 5e-6 deg (170)
+    check(f"  ...and it swings to {90 + amp:g} deg and back to {90 - amp:g} (within 1e-3 deg)",
           abs(big["joints"]["Pivot"][0]["max"] - (90 + amp)) < 1e-3
-          and abs(big["joints"]["Pivot"][0]["min"] - (90 - amp)) < 1e-6,
+          and abs(big["joints"]["Pivot"][0]["min"] - (90 - amp)) < 1e-3,
           str(big["joints"]["Pivot"][0]))
 
 section("energy over 100 periods at the default step")
-long = E.simulate(PENDULUM, {"dt_s": 0.001, "duration_s": 100 * T0, "collisions": False,
+long = E.simulate(PENDULUM, {"dt_s": DT, "duration_s": 100 * T0, "collisions": False,
                              "start": {"Pivot": 60.0}})
 drift = long["energy"]["drift_fraction"]
-print(f"   100 periods, 30 deg, dt 1 ms: drift {drift:.3e} of the peak kinetic energy, "
+print(f"   100 periods, 30 deg, dt 0.2 ms: drift {drift:.3e} of the peak kinetic energy, "
       f"{long['wall_s']} s")
-check("the energy drifts under 0.1 % over 100 periods (RK4, 1 ms)",
+check("the energy drifts under 0.1 % over 100 periods (semi-implicit Euler, 0.2 ms)",
       long["ok"] and drift is not None and drift < 1e-3, str(long["energy"]))
 check("  ...no work is done on a free pendulum", abs(long["energy"]["work_j"]) < 1e-9,
       str(long["energy"]["work_j"]))
 check("  ...and the run is not cut short", long["steps"] == long["steps_wanted"])
 
 section("a held pendulum takes m g L")
-held = E.simulate(PENDULUM, {"dt_s": 0.001, "duration_s": 0.5, "collisions": False,
+held = E.simulate(PENDULUM, {"dt_s": DT, "duration_s": 0.5, "collisions": False,
                              "drives": {"Pivot": {"kind": "hold"}}})
 row = held["joints"]["Pivot"][0]
 mgl = M * 1e-3 * G * L * 1e-3
@@ -160,7 +164,7 @@ def gear(ratio, tau=1e-3, t=1.0):
                 part("B", 50, [50, 0, 0], WHEEL)],
                [joint("JA", "A", "Frame", "z"), joint("JB", "B", "Frame", "z", (50, 0, 0))],
                [{"name": "mesh", "driver": "JA", "driven": "JB", "ratio": ratio}])
-    return E.simulate(ex, {"dt_s": 0.001, "duration_s": t, "collisions": False,
+    return E.simulate(ex, {"dt_s": DT, "duration_s": t, "collisions": False,
                            "drives": {"JA": {"kind": "torque", "points": [[0, tau], [t, tau]]}}})
 
 
@@ -172,12 +176,53 @@ for r in (1 / 9, -9.0):
     want = math.degrees(0.5 * alpha * 1.0 ** 2)
     print(f"   ratio {r:g}: A turned {qa:.6f} deg (expected {want:.6f}), B {qb:.6f}; "
           f"energy drift {got['energy']['drift_fraction']:.2e}")
-    check(f"ratio {r:g}: A accelerates at tau / (J_A + r^2 J_B), to 2e-5 (measured 7.5e-8 at 1/9, 6.1e-6 at -9)",
-          abs(qa - want) / want < 2e-5, f"{qa} vs {want}")
+    # measured at 0.2 ms (semi-implicit Euler, a soft coupling): 2.0e-4 at 1/9 and
+    # at -9 (RK4 gave 7.5e-8 and 6.1e-6, but is wrong with constraints in motion)
+    check(f"ratio {r:g}: A accelerates at tau / (J_A + r^2 J_B), to 1e-3",
+          abs(qa - want) / want < 1e-3, f"{qa} vs {want}")
     check(f"  ...and B turns {r:g} times as far, to 1e-4", abs(qb - r * qa) / abs(r * qa) < 1e-4,
           f"{qb} vs {r * qa}")
     check("  ...and the work of the torque went into motion (drift under 1e-3)",
           got["energy"]["drift_fraction"] < 1e-3, str(got["energy"]))
+
+section("loads in motion: an arm raised along a path, against the closed form")
+# Link1: 50 g at 50 mm from the shoulder (0, 0, 0), about +y; Link2: 100 g at
+# 180 mm, its own inertia 10 g*mm^2, on an elbow at 100 mm, HELD. The shoulder
+# follows a minimum-jerk path 0 -> -60 deg in 0.5 s (a negative turn raises).
+# With the elbow held, Link2 turns rigidly about the shoulder: raised by phi
+# with angular acceleration alpha (both from the path), the elbow holds
+#     m2 (d2 - 0.1) (g cos phi + alpha d2) + I2 alpha
+# (the centripetal force runs along the arm and has no lever about the elbow).
+# Until 2026-12-04 the default integrator was RK4, which with soft constraints
+# gave 2.4x this at 1 ms and 8.8x at 0.2 ms: the check is at three steps.
+ARM2 = model([part("Frame", base=True),
+              part("L1", 50, [50, 0, 0], [[10, 0, 0], [0, 10, 0], [0, 0, 10]]),
+              part("L2", 100, [180, 0, 0], [[10, 0, 0], [0, 10, 0], [0, 0, 10]])],
+             [joint("Shoulder", "L1", "Frame"), joint("Elbow", "L2", "L1", origin=(100, 0, 0))])
+PATH = [[0, 0], [0.5, -60]]
+
+
+def elbow_closed(t):
+    q, _, qdd = E._min_jerk(PATH, t)
+    phi, alpha = math.radians(-q), math.radians(-qdd)
+    return 0.1 * (0.18 - 0.1) * (G * math.cos(phi) + alpha * 0.18) + 10e-9 * alpha
+
+
+for dt in (0.0005, 0.0002, 0.0001):
+    got = E.simulate(ARM2, {"dt_s": dt, "duration_s": 0.6, "collisions": False,
+                            "drives": {"Shoulder": {"kind": "path", "points": PATH},
+                                       "Elbow": {"kind": "hold"}}})
+    s = got["series"]
+    errs = []
+    for t_want in (0.05, 0.106, 0.25, 0.4):
+        k = min(range(len(s["t_s"])), key=lambda i: abs(s["t_s"][i] - t_want))
+        want = elbow_closed(s["t_s"][k])
+        errs.append(abs(s["joints"]["Elbow"]["load"][k] - want))
+    peak = got["joints"]["Elbow"][0]["load_peak"]
+    print(f"   dt {dt:g}: worst error {max(errs):.2e} N*m over 4 instants; peak "
+          f"{peak:.6f} (closed form {elbow_closed(0.1057):.6f} at peak acceleration)")
+    check(f"dt {dt:g}: the elbow's load in motion is the closed form's to 2e-3 N*m "
+          f"(1.8 % of its 0.113 peak)", max(errs) < 2e-3, str(errs))
 
 section("a block in an accelerating frame tips at a / g = half-width / height")
 
@@ -225,4 +270,4 @@ print(f"   tips between a / g = {lo:.4f} and {hi:.4f} (half-width / height 0.5)"
 check("it tips within 0.01 of a / g = 0.5 (a step load, so a little early)",
       0.49 <= lo and hi <= 0.51, f"{lo}..{hi}")
 
-raise SystemExit(report(min_checks=23))
+raise SystemExit(report(min_checks=26))

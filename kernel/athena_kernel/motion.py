@@ -58,10 +58,12 @@ from . import assembly, dyn_export, model, structural
 from .model import KernelError
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py")
-#: The step when the caller states none: RK4 at 1 ms resolves a 100 mm
-#: pendulum's energy to 1e-9 over 100 periods (`test_dyn_engine`); the energy
-#: balance of every answer says whether it was fine enough for the design.
-DT_S = 0.001
+#: The step when the caller states none. MuJoCo's semi-implicit Euler
+#: (`dyn_engine.INTEGRATOR`) loses energy in proportion to the step: a 100 mm
+#: pendulum swinging 30 deg for 100 periods drifts 0.49 % at 1 ms, 0.097 % at
+#: 0.2 ms and 0.049 % at 0.1 ms (`test_dyn_engine`); the energy balance of every
+#: answer says whether it was fine enough for the design.
+DT_S = 0.0002
 #: The longest a run may take, by default and at most. Seconds of wall time.
 TIME_LIMIT_S = 30.0
 MAX_TIME_LIMIT_S = 120.0
@@ -328,7 +330,14 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
            friction=None, damping=None, table_friction=None, base="auto",
            masses=None, extra=None, tip=None, collisions=True,
            frame_acceleration=None, gravity=True, samples=21,
-           time_limit_s=TIME_LIMIT_S):
+           time_limit_s=TIME_LIMIT_S, load_case=None):
+    """The design run forward in time (SIMULATION_DYNAMICS.md 3.4): gravity,
+    the stated drives and payload; each joint's motion and load against time
+    with its peak, each base's reaction and lift-off, collisions checked on
+    the exact solids, the energy balance. `load_case` {joint, side, instant,
+    faces, body, fixed} (or a list) also gives `simulate("stress")`'s
+    arguments for the worst instant at that joint (`dyn_loads.py`)."""
+    from . import dyn_loads
     from . import mechanics
     inputs = _Inputs()
     scene = mechanics.Scene()
@@ -378,6 +387,15 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
             raise ValueError(f"`tip`: {tip['body']!r} is in no part, so it does not move")
         tip_spec = {"part": part, "at_mm": list(structural.point(tip.get("at"), "tip.at"))}
     pays = _payloads(payload, bodies, inputs)
+    cases = [] if load_case in (None, [], {}) else (
+        load_case if isinstance(load_case, list) else [load_case])
+    for n, c in enumerate(cases):
+        if not isinstance(c, dict) or c.get("joint") not in joints:
+            raise ValueError(f"`load_case` is {{joint, side, instant, faces, body, fixed}} "
+                             f"naming a joint (one of {sorted(joints)})")
+        stray = set(c) - {"joint", "side", "instant", "faces", "body", "fixed"}
+        if stray:
+            raise ValueError(f"`load_case` has no field {sorted(stray)[0]!r}")
     extras = list(extra or [])
     if not isinstance(extras, list):
         raise ValueError("`extra` is a list of {name, mass_g, source, body, at}")
@@ -438,8 +456,12 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     with open(series_path, "w", encoding="utf-8") as fh:
         json.dump(got.pop("series"), fh)
     contacts = _recheck(got.get("contacts", []), export, scene)
-    return _answer(got, export, run, inputs, drive_words, contacts, series_path,
-                   joints, time.monotonic() - started)
+    out = _answer(got, export, run, inputs, drive_words, contacts, series_path,
+                  joints, time.monotonic() - started)
+    if cases:
+        out["load_cases"] = [dyn_loads.load_case(out, **c) for c in cases]
+        out["summary"] += "".join("\nload case: " + c["summary"] for c in out["load_cases"])
+    return out
 
 
 def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints, took):
@@ -450,6 +472,7 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         for r in dof_rows:
             unit, lu = r["unit"], r["load_unit"]
             row = {"joint": name, "dof": r["dof"], "unit": unit, "load_unit": lu,
+                   "moving": joints[name]["part_one"], "fixed": joints[name]["part_two"],
                    "drive": drive_words.get(name, "free"),
                    "start": r["start"], "end": r["end"], "min": r["min"], "max": r["max"],
                    "speed_peak": r["speed_peak"],
@@ -458,7 +481,7 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
                    "carried_peak": r["carried_peak"], "carried_end": r["carried_end"],
                    "at_peak": r["at_peak"]}
             for k in ("drive_start", "drive_end", "drive_peak", "drive_peak_t_s",
-                      "tracking_error_peak"):
+                      "tracking_error_peak", "worst"):
                 if k in r:
                     row[k] = r[k]
             rows.append(row)
@@ -524,7 +547,8 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         "each part is one rigid body: mass, centre and inertia from the exact solids "
         "(mass as `simulate('mass')` counts it; a stated mass spread uniformly over "
         "its solid); no part bends",
-        f"RK4 at {run['dt_s']:g} s for {run['duration_s']:g} s, from the as-built pose"
+        f"{got.get('integrator', 'Euler')} (MuJoCo's semi-implicit) at {run['dt_s']:g} s "
+        f"for {run['duration_s']:g} s, from rest at the as-built pose"
         + (f" with {', '.join(f'{k} = {v:g}' for k, v in run['start'].items() if v)}"
            if any(run["start"].values()) else ""),
         "a positive value turns the moving part right-handed about the joint's axis, "

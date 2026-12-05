@@ -38,7 +38,8 @@ THE DRIVES ARE A PLAIN INTERFACE a motor model can sit behind:
              +-max; target a value or [[t, v]]
     (none)   the joint is free
 
-The integrator is RK4 at `dt_s`; contacts are MuJoCo's soft contacts with a
+The integrator is MuJoCo's semi-implicit Euler at `dt_s` (RK4 on request:
+it is wrong with soft constraints, see `INTEGRATOR`); contacts are MuJoCo's soft contacts with a
 time constant of `CONTACT_STEPS` steps.
 """
 import json
@@ -49,8 +50,12 @@ import time
 
 G = 9.80665
 #: Contacts and holds are soft in MuJoCo: a constraint behaves as a stiff
-#: spring-damper whose time constant is this many steps (MuJoCo needs >= 2).
-CONTACT_STEPS = 4
+#: spring-damper whose time constant is this many steps (MuJoCo needs >= 2),
+#: and a path's position loop has the same time constant. At 4 a light arm
+#: raised along a path went unstable under semi-implicit Euler below 0.5 ms
+#: (errors of 16 N*m); at 10 its elbow load is the closed form's to 6e-4,
+#: 8e-5 and 2e-5 N*m at 0.5, 0.2 and 0.1 ms (`test_dyn_engine`).
+CONTACT_STEPS = 10
 #: A body whose convex hull holds this much more volume than it does is
 #: concave, and is split into convex pieces when `coacd` is installed.
 CONCAVE_RATIO = 1.05
@@ -65,6 +70,13 @@ DEPTH_MM = 0.01
 #: A support point of a free base higher than this above the table has left
 #: it. mm.
 LIFT_MM = 0.1
+#: MuJoCo's semi-implicit Euler. RK4 conserves a free pendulum's energy to
+#: 1e-9 but, with soft constraints (holds, links, contacts), gave an elbow
+#: 0.27 to 1.29 N*m where inverse dynamics says 0.147, growing as the step
+#: shrank; Euler gave 0.1471 at 1 ms and 0.2 ms (2026-12-04, docs/sim/dynamics.md).
+INTEGRATOR = "Euler"
+#: Steps of settling before t = 0, while holds and the table take the weight.
+SETTLE_STEPS = 25 * CONTACT_STEPS
 #: The most points the full series file holds per quantity.
 SERIES_POINTS = 20000
 
@@ -329,10 +341,16 @@ def build_xml(export, run, exclude=(), hulls=None):
     for name, d in sorted(drives.items()):
         j = joints[name]
         mj, kind, scale, _ = dofs(j)[0]
-        if d["kind"] in ("hold", "path"):
+        if d["kind"] == "hold":
             q0 = start.get(name, 0.0) * scale
             equalities.append(f'<joint name="drive:{name}" joint1="{mj}" '
                               f'polycoef="{q0:.12g} 0 0 0 0" solref="{tc:.6g} 1"/>')
+        elif d["kind"] == "path":
+            # a stiff position loop with the path's speed fed forward; its
+            # gains are set from the joint's inertia once compiled (`_path_gains`)
+            actuators.append(f'<general name="drive:{name}" joint="{mj}" '
+                             f'gaintype="fixed" biastype="affine" gainprm="1" '
+                             f'biasprm="0 -1 0" ctrllimited="false" forcelimited="false"/>')
         elif d["kind"] == "torque":
             actuators.append(f'<motor name="drive:{name}" joint="{mj}" gear="1" '
                              f'ctrllimited="false"/>')
@@ -345,10 +363,24 @@ def build_xml(export, run, exclude=(), hulls=None):
                              f'gaintype="fixed" biastype="affine" '
                              f'gainprm="{kp:.9g}" biasprm="0 {-kp:.9g} {-kd:.9g}" '
                              f'ctrllimited="false" {lim}/>')
+    # SETTLING: before t = 0 the joints that are free, or driven by a stated
+    # torque or a servo, are held where they start while the holds, the paths'
+    # loops and the table take the weight; they are let go at t = 0
+    for j in export["joints"]:
+        if j.get("loop") or (j["name"] in drives and drives[j["name"]]["kind"] in
+                             ("hold", "path")):
+            continue
+        for k, (mj, kind, scale, _) in enumerate(dofs(j)):
+            if kind == "ball" or (k and j["motion"] != "cylindrical"):
+                continue
+            q0 = (start.get(j["name"], 0.0) if k == 0 else 0.0) * scale
+            equalities.append(f'<joint name="settle:{mj}" joint1="{mj}" '
+                              f'polycoef="{q0:.12g} 0 0 0 0" solref="{tc:.6g} 1"/>')
     excl = "".join(f'<exclude body1="{a}" body2="{b}"/>' for a, b in sorted(exclude))
     xml = (f'<mujoco model="design">'
            f'<compiler angle="radian" inertiafromgeom="false" autolimits="true"/>'
-           f'<option timestep="{dt:.9g}" gravity="{gravity}" integrator="RK4">'
+           f'<option timestep="{dt:.9g}" gravity="{gravity}" '
+           f'integrator="{run.get("integrator", INTEGRATOR)}">'
            f'<flag energy="enable"/></option>'
            f'<asset>{"".join(assets)}</asset>'
            f'<worldbody>{"".join(worldbody)}</worldbody>'
@@ -485,7 +517,7 @@ def simulate(export, run, hulls=None, hull_notes=None):
     drives = run.get("drives", {})
     eq_of, act_of = {}, {}
     for name, dspec in drives.items():
-        if dspec["kind"] in ("hold", "path"):
+        if dspec["kind"] == "hold":
             eq_of[name] = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"drive:{name}")
         else:
             act_of[name] = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"drive:{name}")
@@ -528,13 +560,14 @@ def simulate(export, run, hulls=None, hull_notes=None):
     POWER = np.zeros(nsteps + 1)
     contacts = {}
     res6 = np.zeros(6)
+    SNAP = [{} for _ in jinfo]
 
     def apply_controls(t):
         for name, dspec in drives.items():
             j = next(x for x in jinfo if x["joint"] == name)
             if dspec["kind"] == "path":
-                v, _, _ = _min_jerk(dspec["points"], t)
-                m.eq_data[eq_of[name], 0] = v * j["scale"]
+                v, vd, _ = _min_jerk(dspec["points"], t)
+                d.ctrl[act_of[name]] = (v + lead[name] * vd) * j["scale"]
             elif dspec["kind"] == "torque":
                 d.ctrl[act_of[name]] = _linear(dspec["points"], t)
             elif dspec["kind"] == "servo":
@@ -569,6 +602,22 @@ def simulate(export, run, hulls=None, hull_notes=None):
                 FALONG[k, c] = fal
                 FACROSS[k, c] = float(np.linalg.norm(f - fal * ax))
                 MACROSS[k, c] = float(np.linalg.norm(mom))
+            # the worst instants, kept whole for a load case (section 4.4)
+            fmag = float(np.linalg.norm(f))
+            for which, size in (("force", fmag), ("load", abs(LOAD[k, c]))):
+                best = SNAP[c].get(which)
+                if best is None or size > best["size"]:
+                    SNAP[c][which] = {
+                        "size": size, "t_s": float(d.time),
+                        "force_world_n": f.tolist(), "moment_world_nm": mom.tolist(),
+                        "origin_world_mm": (p * 1e3).tolist(),
+                        "R_moving": d.xmat[b].reshape(3, 3).tolist(),
+                        "R_fixed": d.xmat[m.body_parentid[b]].reshape(3, 3).tolist(),
+                        "at_moving_mm": (d.xpos[b] * 1e3).tolist(),
+                        "at_fixed_mm": (d.xpos[m.body_parentid[b]] * 1e3).tolist(),
+                        "axis_world": d.xaxis[j["jid"]].tolist(),
+                        "pose": {jj["name"]: float(d.qpos[jj["qadr"]] / jj["scale"])
+                                 for jj in jinfo}}
             name = j["joint"]
             if name in eq_of:
                 DRIVE[k, c] = 0.0
@@ -623,7 +672,39 @@ def simulate(export, run, hulls=None, hull_notes=None):
                 else:
                     hit["deepest_mm"] = max(hit["deepest_mm"], _f(-dist * 1e3, 4))
 
+    # the paths' loops: critically damped at omega = 1 / (CONTACT_STEPS dt)
+    # on the joint's own inertia at the start, the path's speed fed forward
+    lead = {}
+    if any(x["kind"] == "path" for x in drives.values()):
+        M = np.zeros((m.nv, m.nv))
+        mujoco.mj_fullM(m, d, M)
+        omega = 1.0 / (CONTACT_STEPS * dt)
+        for name, dspec in drives.items():
+            if dspec["kind"] != "path":
+                continue
+            j = next(x for x in jinfo if x["joint"] == name)
+            inertia = max(M[j["vadr"], j["vadr"]], 1e-12)
+            kp, kv = inertia * omega ** 2, 2 * inertia * omega
+            a = act_of[name]
+            m.actuator_gainprm[a, 0] = kp
+            m.actuator_biasprm[a, 1], m.actuator_biasprm[a, 2] = -kp, -kv
+            lead[name] = kv / kp
+    # settle from rest, then start the clock (`build_xml`, SETTLING)
+    settle = [i for i in range(m.neq)
+              if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_EQUALITY, i) or "").startswith("settle:")]
     apply_controls(0.0)
+    for _ in range(SETTLE_STEPS):
+        mujoco.mj_step(m, d)
+        d.time = 0.0
+        apply_controls(0.0)
+    d.qvel[:] = 0.0
+    for i in settle:
+        d.eq_active[i] = 0
+        # a lock is soft and sags a little under load: the joint it held starts
+        # exactly where it was asked to
+        jid = m.eq_obj1id[i]
+        d.qpos[m.jnt_qposadr[jid]] = m.eq_data[i, 0]
+    d.time = 0.0
     mujoco.mj_forward(m, d)
     record(0)
     done, cut = 0, False
@@ -678,6 +759,8 @@ def simulate(export, run, hulls=None, hull_notes=None):
                            "force_along_n": _f(FALONG[kpk, c], 6),
                            "moment_across_nm": _f(MACROSS[kpk, c], 6),
                            "pose": {jj["joint"]: _f(Q[kpk, cc]) for cc, jj in enumerate(jinfo)}}}
+        row["worst"] = {w: {k2: v for k2, v in snap.items() if k2 != "size"}
+                        for w, snap in SNAP[c].items()}
         drv = DRIVE[:, c]
         if np.all(np.isfinite(drv)):
             dk = int(np.argmax(np.abs(drv)))
@@ -724,7 +807,7 @@ def simulate(export, run, hulls=None, hull_notes=None):
              "loads": {j["name"]: [_f(LOAD[i, c], 6) for i in pick] for c, j in enumerate(jinfo)}}
     out = {"ok": not cut, "cut_short": cut or None, "steps": done, "steps_wanted": nsteps,
            "dt_s": dt, "duration_s": _f(times[-1], 6), "duration_wanted_s": duration,
-           "integrator": "RK4", "contact_time_constant_s": max(CONTACT_STEPS * dt, 2 * dt),
+           "integrator": run.get("integrator", INTEGRATOR), "contact_time_constant_s": max(CONTACT_STEPS * dt, 2 * dt),
            "wall_s": _f(time.monotonic() - started, 3),
            "joints": out_joints, "bases": base_out, "energy": energy,
            "contacts": list(contacts.values()),
