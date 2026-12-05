@@ -19,6 +19,8 @@ protocol.
     print               what a layer-by-layer printer would make of each made
                         body at the stated settings (`print_check.py`)
     joint_records()     each joint's axis, origin and limits, and the links
+    drive(motors)       whether each motor holds and lifts its load, what it
+                        draws, and the force a tip can push with (`drive.py`)
 
 THEY READ AND NEVER WRITE. A pose is COMPUTED (`assembly.pose_state`) and
 applied to private copies of the shapes, never to the document: no joint value,
@@ -43,7 +45,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import assembly, contact, kinds, measure, model, print_check, structural
+from . import assembly, contact, drive, kinds, measure, model, print_check, structural
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1565,4 +1567,5 @@ def joint_records():
 
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
-           "print": print_check.print_check, "joint_records": joint_records}
+           "print": print_check.print_check, "joint_records": joint_records,
+           "drive": drive.drive}
