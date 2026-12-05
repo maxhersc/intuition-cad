@@ -190,6 +190,10 @@ class Kernel:
         else:
             env.pop("ATHENA_KERNEL_AUTOSAVE", None)
         env["ATHENA_KERNEL_MAX_OPEN"] = str(self.max_open)
+        # The dynamics engine (MuJoCo, SIMULATION_DYNAMICS.md) runs in a
+        # process of its own with THIS Python, never in the kernel's FreeCAD
+        # Python: the kernel starts it with this path.
+        env.setdefault("ATHENA_ENGINE_PYTHON", sys.executable)
         if self.store is not None:
             Path(self.store).mkdir(parents=True, exist_ok=True)
             env["ATHENA_KERNEL_STORE"] = str(self.store)

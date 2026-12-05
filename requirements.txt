@@ -19,3 +19,12 @@ pillow>=10.1
 # depends on it); without it the system bundle is used, and without either a
 # web lookup fails its certificate check and says so.
 certifi
+# mujoco (Apache-2.0) is the multibody engine behind simulate("motion")
+# (SIMULATION_DYNAMICS.md). It runs in a PROCESS OF ITS OWN, started by the
+# kernel with this Python (`ATHENA_ENGINE_PYTHON`, set by kernel_client), never
+# inside the kernel's FreeCAD Python. coacd (MIT) splits a concave body into
+# convex pieces for its collision shape; without it a concave body collides as
+# its single convex hull, and the answer says so. Without mujoco a motion query
+# reads NOT MEASURED and the engine's tests SKIP.
+mujoco
+coacd
