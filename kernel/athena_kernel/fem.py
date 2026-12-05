@@ -619,6 +619,46 @@ def solve_buckling(mesh: Mesh, boundary: Boundary, material, modes: int, workdir
     return Modes(factors[:n], shapes[:n], seconds, "ccx")
 
 
+def _scaled(boundary: Boundary, k: float) -> Boundary:
+    return Boundary(fixed=boundary.fixed, held=boundary.held, gravity=None,
+                    forces={n: (f[0] * k, f[1] * k, f[2] * k) for n, f in boundary.forces.items()})
+
+
+def solve_buckling_scaled(mesh: Mesh, boundary: Boundary, material, modes: int, workdir: str,
+                          limit_s: float) -> Modes:
+    """The buckling factors RELATIVE TO THE STATED LOADS, found where CalculiX finds them
+    reliably. Measured on ccx 2.23: its eigen-solver shifts about a factor of 1, and with
+    the stated load above the critical one (a true factor of 0.41) it returned the third
+    mode (3.47) and missed the first; at a reference load a million times below critical
+    it returned a factor 40 % off. So the loads are solved twice: once scaled to a 1 N
+    total to find the critical load roughly (a factor in [1, 1e5] came back within
+    0.01 %), then again at HALF that critical load (a factor near 2), and the factors are
+    scaled back. A critical load under 1 N is looked for at 1 mN and then 1 uN."""
+    total = math.sqrt(sum(sum(f[k] for f in boundary.forces.values()) ** 2 for k in range(3)))
+    size = sum(norm(f) for f in boundary.forces.values())
+    if size == 0.0:
+        raise Unavailable("the buckling step has no load to multiply")
+    ref = total if total > 0 else size
+    started = time.monotonic()
+    found = None
+    for reference in (1.0, 1e-3, 1e-6):
+        k = reference / ref
+        probe = solve_buckling(mesh, _scaled(boundary, k), material, modes, workdir,
+                               max(2.0, limit_s - (time.monotonic() - started)))
+        positive = [f for f in probe.values if f > 0]
+        if positive and min(positive) >= 1.05:
+            found = (k, min(positive))
+            break
+    if found is None:
+        raise Unavailable("no buckling factor could be located (the solver's factors stayed "
+                          "below 1 even at a load of a micronewton)")
+    k, f = found
+    k2 = k * f / 2.0
+    final = solve_buckling(mesh, _scaled(boundary, k2), material, modes, workdir,
+                           max(2.0, limit_s - (time.monotonic() - started)))
+    return Modes([v * k2 for v in final.values], final.shapes, time.monotonic() - started, "ccx")
+
+
 def solve(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
           limit_s: float) -> Fields:
     """The one door a caller uses; a different solver replaces `solve_ccx` here."""

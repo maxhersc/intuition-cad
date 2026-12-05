@@ -1571,4 +1571,4 @@ def joint_records():
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
            "print": print_check.print_check, "joint_records": joint_records,
-           "modal": fem_modes.modal}
+           "modal": fem_modes.modal, "buckling": fem_modes.buckling}

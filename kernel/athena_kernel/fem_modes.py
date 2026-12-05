@@ -40,7 +40,8 @@ from .stress import (
     _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, common_inputs,
     mesh_size, parse_print_frame)
 from .stress_inputs import (
-    DEFAULT_SECONDS, MAX_ELEMENTS, NotMeasured, estimate, not_measured, parse_material)
+    DEFAULT_SECONDS, MAX_ELEMENTS, NotMeasured, estimate, not_measured, parse_loads,
+    parse_material)
 
 #: A mode is rigid when a rigid motion explains all but this fraction of it.
 RIGID_RESIDUAL = 0.05
@@ -54,6 +55,15 @@ MODAL_ASSUMPTIONS = (
     "spinning has somewhat different frequencies)",
     "a fixed face is perfectly rigid: a real mount is softer, which LOWERS every frequency",
     "the material is isotropic and the solid fully dense, unless `print_frame` says otherwise",
+)
+BUCKLING_ASSUMPTIONS = (
+    "linear (eigenvalue) buckling of the PERFECT shape: a real part has imperfections that "
+    "lower the load, often by a large fraction for thin shells; read the factor as an upper "
+    "bound",
+    "elastic only: a member stocky enough to yield before it buckles fails at a LOWER load "
+    "than this, and nothing here says where yielding starts (run `stress` at the critical "
+    "load to see the stress then)",
+    "a fixed face is perfectly rigid; the loads keep their direction as the shape buckles",
 )
 
 
@@ -97,7 +107,8 @@ def _solve(mdl, h, fixed, held, loads, materials, kind, n, deadline, need_suppor
         if kind == "frequency":
             result = fem.solve_frequencies(setup.mesh, setup.boundary, material, ask, work, limit)
         else:
-            result = fem.solve_buckling(setup.mesh, setup.boundary, material, ask, work, limit)
+            result = fem.solve_buckling_scaled(setup.mesh, setup.boundary, material, ask, work,
+                                               limit)
         return setup, result
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -260,3 +271,95 @@ def _split(setup, result):
         residual = fem.rigid_residual(setup.mesh.nodes, shape)
         (rigid if residual < RIGID_RESIDUAL else elastic).append((hz, shape, residual))
     return elastic, rigid
+
+
+# ── buckling ────────────────────────────────────────────────────────────────
+
+def buckling(body, fixed, loads=None, modes=None, E_gpa=None, E_source=None, poisson=None,
+             poisson_source=None, source=None, mesh_mm=None, converge=False,
+             time_limit_s=DEFAULT_SECONDS, bodies=None, supports=None, print_frame=None):
+    """The linear buckling factors of the stated `loads` (the load that buckles the
+    perfect shape is the factor times the load), the lowest first, and where each
+    buckling mode moves most. `modes`: how many (4)."""
+    return _guarded(_buckling, body, fixed, loads, modes, E_gpa, E_source, poisson,
+                    poisson_source, source, mesh_mm, converge, time_limit_s, bodies, supports,
+                    print_frame)
+
+
+def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, poisson_source,
+              source, mesh_mm, converge, time_limit_s, bodies, supports, print_frame):
+    n = _modes_count(modes, 4)
+    mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
+                                                    time_limit_s, started)
+    mat, frame = _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame)
+    if not fixed_refs and not held:
+        raise NotMeasured("nothing holds the body: name the faces that are fixed in `fixed`, "
+                          "or give `supports`")
+    load_specs = [(sel, mdl.faces(sel, "a load's `faces`"), kind, value)
+                  for sel, kind, value in parse_loads(loads)]
+    if not load_specs:
+        raise NotMeasured("buckling needs `loads`: the factor is a multiple of them")
+    h, said = mesh_size(mdl, mesh_mm)
+    materials = _materials(mdl, mat, None, frame)
+    setup, result = _solve(mdl, h, fixed_refs, held, load_specs, materials, "buckle", n,
+                           deadline, need_support=True)
+    applied = math.sqrt(sum(a * a for a in setup.applied))
+    rows = []
+    for k, (factor, shape) in enumerate(zip(result.values, result.shapes)):
+        rows.append({"mode": k + 1, "factor": _r(factor, 5),
+                     "critical_load_n": _r(factor * applied, 3),
+                     **_shape_words(mdl, setup.mesh, shape)})
+    positive = [r for r in rows if r["factor"] > 0]
+    out = {
+        "measured": True, "status": "MEASURED", "body": mdl.names[0],
+        "load_factor": positive[0]["factor"] if positive else None,
+        "critical_load_n": positive[0]["critical_load_n"] if positive else None,
+        "applied_n": [_r(x, 4) for x in setup.applied], "modes": rows,
+        "mesh": _mesh_words(h, said, setup, result),
+        "inputs": _inputs_words(mat),
+        "warnings": [], "assumptions": list(BUCKLING_ASSUMPTIONS),
+    }
+    if any(r["factor"] < 0 for r in rows):
+        out["warnings"].append("a negative factor is a buckling load with every load REVERSED "
+                               "(the factor's size times the reversed load); it says nothing "
+                               "about the load as stated")
+    if positive and positive[0]["factor"] < 1.0:
+        out["warnings"].append(f"the factor is below 1: the perfect shape buckles under "
+                               f"{100 * positive[0]['factor']:.0f} % of the stated load")
+    if not positive:
+        out["warnings"].append("no positive factor among the modes found: under these loads "
+                               "the shape does not buckle in the lowest modes asked for")
+    if mdl.several:
+        out["bodies"] = list(mdl.names)
+        out["assumptions"].append("the bodies are BONDED where they touch")
+    if frame is not None:
+        out["assumptions"] += frame["assumptions"]
+    _guess_words(mat, out)
+    if converge:
+        h2 = h / 2.0
+        if estimate(mdl.volume, h2) > MAX_ELEMENTS:
+            out["convergence"] = {"ran": False, "summary": f"not converged: the half-size mesh "
+                                                           f"({h2:g} mm) is too large to solve"}
+        else:
+            try:
+                _, r2 = _solve(mdl, h2, fixed_refs, held, load_specs, materials, "buckle", n,
+                               deadline, need_support=True)
+                out["convergence"] = _change_row(result.values, r2.values, h, h2)
+            except (fem.Unavailable, NotMeasured) as exc:
+                out["convergence"] = {"ran": False, "summary": f"not converged: the half-size "
+                                                               f"mesh could not be solved ({exc})"}
+        out["warnings"].append(out["convergence"]["summary"])
+    else:
+        out["warnings"].append("mesh not converged unless `converge` ran: a factor read from "
+                               "one mesh is a little high (a mesh is stiffer than the solid)")
+    if positive:
+        out["summary"] = (f"buckling factor {positive[0]['factor']:.4g}: the perfect shape "
+                          f"buckles at {positive[0]['critical_load_n']:.5g} N (the stated "
+                          f"{applied:.4g} N times the factor); mode 1 moves most at "
+                          f"{positive[0]['moves_most_at_mm']} along "
+                          f"{positive[0]['mostly_along']}; an upper bound (perfect, elastic); "
+                          f"{len(setup.mesh.tets)} tetrahedra of {h:g} mm")
+    else:
+        out["summary"] = ("no positive buckling factor in the lowest "
+                          f"{len(rows)} modes: factors {[r['factor'] for r in rows]}")
+    return out
