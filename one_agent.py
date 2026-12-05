@@ -359,7 +359,70 @@ def _object(**props) -> dict:
 
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
-                    "print")
+                    "print", "motion", "drive", "modal", "buckling", "thrust", "drag")
+
+#: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
+#: by `simulate` with `args: {"help": true}`: the tool description holds one line
+#: each, inside its 5,200 characters. Their own notes are `docs/sim/*.md`.
+SIMULATE_DETAIL = {
+    "motion": (
+        "motion: time-stepped dynamics in MuJoCo (its own process) of the parts as "
+        "rigid bodies: mass and centre from `mass`, inertia from each exact solid. "
+        "Args: drive {joint: \"hold\" | {path: [[t_s, value], ...]} (minimum jerk "
+        "between points) | {torque: v or [[t_s, v]], source} | {servo: {target, kp, "
+        "kd, max_torque}} | \"free\"}, payload {body, mass_g, source, at}, duration_s "
+        "(1), dt_s (0.0002), start {joint: value}, friction / damping {joint: {value, "
+        "source}}, table_friction, base (auto | fixed | table), masses, extra, tip "
+        "{body, at}, collisions, frame_acceleration, gravity, samples, time_limit_s "
+        "(30, at most 120), load_case {joint, side, instant, faces, body, fixed}. "
+        "Answers per joint start, end, range, peak speed, the load it must hold "
+        "(statics' sign, gravity and inertia) with its peak and time, what its "
+        "shaft carries, the drive's torque; each base's reaction and whether it "
+        "lifts off; contacts re-judged on the exact solids; the energy balance; "
+        "the full series as a file. status is measured only with a complete "
+        "mass, no guess, not cut short and energy closing within 1 %; else "
+        "INCOMPLETE, GUESSED, CUT SHORT or COARSE STEP. Gear links are couplings, "
+        "not teeth in contact."),
+    "drive": (
+        "drive: whether each joint's motor holds and lifts its load, static (no "
+        "time). motors {joint: {type: servo | dc, stall_torque_nm | "
+        "stall_torque_kgf_cm, sec_per_60deg | no_load_speed_rpm, voltage_v, "
+        "supply_v, stall_current_a, no_load_current_a, kp_nm_per_rad, "
+        "kd_nm_s_per_rad, count, transmission {reduction | travel_mm_per_rev, "
+        "efficiency}, source} | an electrical.json component id | {body}}; and "
+        "statics' pose, payload, force, masses, extra, or sweep (true), steps, "
+        "mode to test every pose over the limits; tip {body, at, direction}. "
+        "Answers each joint's demanded torque against the motor's stall torque "
+        "through its transmission, the worst pose and its margin, the current "
+        "to hold, and the force the tip can push with. Tracking needs the loop "
+        "gains, which nobody publishes: a guess is named."),
+    "modal": (
+        "modal: natural frequencies and mode shapes, finite elements (*FREQUENCY). "
+        "body, fixed and/or supports [{faces, directions}], bodies (bonded where "
+        "they touch), materials {body: ...}, print_frame, modes (6, at most 30), "
+        "E_gpa, poisson, density_g_cm3 (each sourced, or one source), mesh_mm, "
+        "converge. Each mode's Hz and where it moves most; rigid-body modes of a "
+        "free body listed apart. A guessed density is NOT MEASURED."),
+    "buckling": (
+        "buckling: linear buckling load factors (*BUCKLE): body, fixed, loads (as "
+        "stress), supports, bodies, materials, print_frame, modes (4), E_gpa, "
+        "poisson (sourced). The lowest factor and critical load, each mode's "
+        "shape; an UPPER BOUND (perfect shape, elastic only)."),
+    "thrust": (
+        "thrust: propellers from a static thrust table YOU state with its source: "
+        "table {rows: [{throttle | rpm, thrust_g | thrust_n, current_a}], source, "
+        "voltage_v, disc_diameter_mm}, motors [{name, body, at, axis (the way it "
+        "pushes), faces, table}], setting, pose, masses, extra, "
+        "air_density_kg_m3 + source. Thrust-to-weight, hover setting and current "
+        "(interpolated, never extrapolated: outside the table is NOT MEASURED), "
+        "each motor's force as a ready `stress` load; momentum theory's ideal "
+        "hover power is a lower bound."),
+    "drag": (
+        "drag: 1/2 rho v^2 Cd A with A the MEASURED silhouette of the bodies "
+        "along `direction` (the way the air moves). cd + cd_source, speed_m_s + "
+        "speed_source, air_density_kg_m3 + source, bodies, pose. Without cd, "
+        "speed or density: the area and NOT MEASURED."),
+}
 
 SIMULATE_HELP = (
     "Test a machine, from the exact solids and the joint records; reads and "
@@ -427,7 +490,12 @@ SIMULATE_HELP = (
     "them, with their source. Any number may be {\"range\": [low, high]}: the "
     "query runs at the ends (every combination, at most 4 ranges) and answers "
     "each end's numbers and, for statics ratings, sweep and balance, whether "
-    "that holds at every end or depends on the value.")
+    "that holds at every end or depends on the value.\n"
+    "Also: motion (dynamics over time: drives, payload, lift-off, contacts, "
+    "loads), drive (do the motors hold and lift it; tip force), modal (natural "
+    "frequencies), buckling (load factors), thrust (from a stated thrust table), drag (measured "
+    "area). stress also takes bodies (bonded), supports and print_frame (layers "
+    "weaker across). For these, args {\"help\": true} gives the full arguments.")
 
 
 STUDY_HELP = (
@@ -776,6 +844,9 @@ def simulate_answer(args) -> tuple[str, bool]:
     given = args.get("args") or {}
     if not isinstance(given, dict):
         return "`args` is an object of the query's arguments.", True
+    if given.get("help") is True:
+        return SIMULATE_DETAIL.get(
+            query, f"{query}: its arguments are in this tool's description."), False
     llm.note_progress(f"simulate {query}: running in the CAD kernel")
     try:
         answer = llm.measure(query, **given)

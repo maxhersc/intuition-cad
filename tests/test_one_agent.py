@@ -763,11 +763,13 @@ try:
     # ═══════════════════════════════════════════════════════════════════════
     section("simulate: machine tests, and the machine items that gate done")
     # ═══════════════════════════════════════════════════════════════════════
-    check("`simulate` is a core tool and lists its eight queries (`stress` is the finite-element "
-          "one, `print` the layer-by-layer slice)",
+    check("`simulate` is a core tool and lists its fourteen queries (`stress` is the "
+          "finite-element one, `print` the layer-by-layer slice, the last six "
+          "SIMULATION_DYNAMICS.md's)",
           "simulate" in names and next(t for t in tl if t["name"] == "simulate")[
               "input_schema"]["properties"]["query"]["enum"]
-          == ["sweep", "mass", "balance", "statics", "beam", "buckle", "stress", "print"])
+          == ["sweep", "mass", "balance", "statics", "beam", "buckle", "stress", "print",
+              "motion", "drive", "modal", "buckling", "thrust", "drag"])
     check("its description says nothing is looked up and a guess is a guess",
           "No modulus, yield, mass or torque rating is stored anywhere"
           in next(t for t in tl if t["name"] == "simulate")["description"])
