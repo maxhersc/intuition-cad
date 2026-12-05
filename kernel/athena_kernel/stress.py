@@ -462,13 +462,13 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None,
            poisson=None, poisson_source=None, yield_mpa=None, yield_source=None, source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
            away_mm=None, probes=None, time_limit_s=DEFAULT_SECONDS, bodies=None,
-           supports=None, print_frame=None):
+           supports=None, print_frame=None, materials=None):
     started = time.monotonic()
     try:
         return _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson,
                        poisson_source, yield_mpa, yield_source, source, density_g_cm3,
                        density_source, mesh_mm, converge, away_mm, probes, time_limit_s,
-                       bodies, supports, print_frame)
+                       bodies, supports, print_frame, materials)
     except NotMeasured as exc:
         return not_measured(exc.args[0] if exc.args else "the setup cannot be solved")
     except fem.Unavailable as exc:
@@ -479,11 +479,15 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None,
         return not_measured(str(exc))
 
 
-def body_densities(mdl, density, need):
-    """Per body: the density (g/cm3) and its source text, from the stated one or each
-    body's material stamp; NotMeasured naming a body that has neither."""
+def body_densities(mdl, density, need, own=None):
+    """Per body: the density (g/cm3) and its source text, from the body's own entry in
+    `materials`, else the stated one, else the body's material stamp; NotMeasured naming
+    a body that has none."""
     out = []
-    for name, obj in zip(mdl.names, mdl.objs):
+    for b, (name, obj) in enumerate(zip(mdl.names, mdl.objs)):
+        if own and own[b] is not None:
+            out.append((own[b][0], own[b][2]))
+            continue
         if density is not None:
             out.append((density[0], density[2]))
             continue
@@ -527,17 +531,19 @@ def mesh_size(mdl, mesh_mm):
 
 def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, poisson_source,
             yield_mpa, yield_source, source, density_g_cm3, density_source, mesh_mm,
-            converge, away_mm, probes, time_limit_s, bodies, supports, print_frame):
+            converge, away_mm, probes, time_limit_s, bodies, supports, print_frame,
+            materials=None):
     mdl, fixed_ids, held, deadline = common_inputs(body, bodies, fixed, supports, time_limit_s,
                                                    started)
     material_stamp = model.stamp_of(mdl.objs[0], "material") or {}
     mat, yld, density = parse_material(
         E_gpa, E_source, poisson, poisson_source, yield_mpa, yield_source, source,
         density_g_cm3, density_source, bool(gravity) and not mdl.several, material_stamp)
+    mats, own = body_materials(mdl, materials, mat)
     densities = None
     if gravity:
         given = density if not mdl.several else _stated_density(density_g_cm3, density_source)
-        per = body_densities(mdl, given, "gravity")
+        per = body_densities(mdl, given, "gravity", own)
         densities = [d for d, _ in per]
         if density is None:
             density = given or (per[0][0], "kernel", per[0][1])
@@ -563,15 +569,19 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     depth = min(bb.XLength, bb.YLength, bb.ZLength)
     away = (structural.number(away_mm, "away_mm", positive=True) if away_mm is not None
             else max(CONSTRAINT_BAND * h, depth))
-    materials = _materials(mdl, mat, densities, frame)
-    setup, fields = _solve_case(mdl, h, fixed_ids, held, load_specs, materials, densities,
+    solver_mats = _materials(mdl, mats, densities, frame)
+    setup, fields = _solve_case(mdl, h, fixed_ids, held, load_specs, solver_mats, densities,
                                 bool(gravity), deadline)
     out = _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, density,
                   probes)
+    if mdl.several:
+        for row, m in zip(out["bodies"], mats):
+            row["E_gpa"] = {"value": m["E"][0], "source": m["E"][2]}
+            row["poisson"] = {"value": m["nu"][0], "source": m["nu"][2]}
     if frame is not None:
         _print_answer(out, mdl, setup, fields, frame, constrained, away, yld)
     if converge:
-        out["convergence"] = _converge(mdl, out, h, fixed_ids, held, load_specs, materials,
+        out["convergence"] = _converge(mdl, out, h, fixed_ids, held, load_specs, solver_mats,
                                        densities, bool(gravity), constrained, away, deadline)
         out["warnings"] = [w for w in out["warnings"] if not w.startswith("mesh not converged")]
         out["warnings"].append(out["convergence"]["summary"])
@@ -590,12 +600,61 @@ def _stated_density(value, src):
     return d
 
 
-def _materials(mdl, mat, densities, frame):
+#: What one body's entry in `materials` may state.
+BODY_MATERIAL_KEYS = ("E_gpa", "E_source", "poisson", "poisson_source", "density_g_cm3",
+                      "density_source", "source")
+
+
+def body_materials(mdl, materials, mat):
+    """(the material of each body, the density stated for each body or None): `materials`
+    is {body: {E_gpa, E_source, poisson, poisson_source, density_g_cm3, density_source,
+    source}}, each number with its source as at the top level; a body it does not name
+    takes the top-level material."""
+    mats = [mat] * len(mdl.names)
+    dens = [None] * len(mdl.names)
+    if materials in (None, {}):
+        return mats, dens
+    if not isinstance(materials, dict):
+        raise NotMeasured("`materials` is {body: {E_gpa, E_source, poisson, poisson_source, "
+                          "density_g_cm3, density_source}}")
+    from .stress_inputs import parse_material, stated
+    for name, spec in materials.items():
+        if name not in mdl.names:
+            raise NotMeasured(f"`materials` names {name!r}, which is not one of the analysed "
+                              f"bodies {mdl.names}")
+        if not isinstance(spec, dict):
+            raise NotMeasured(f"materials[{name!r}] is {{E_gpa, E_source, poisson, ...}}")
+        extra = set(spec) - set(BODY_MATERIAL_KEYS)
+        if extra:
+            raise NotMeasured(f"materials[{name!r}] has no field {sorted(extra)[0]!r}; its "
+                              f"fields are {', '.join(BODY_MATERIAL_KEYS)}")
+        try:
+            got, _, _ = parse_material(spec.get("E_gpa"), spec.get("E_source"),
+                                       spec.get("poisson"), spec.get("poisson_source"), None,
+                                       None, spec.get("source"), None, None, False, None)
+        except NotMeasured as exc:
+            reasons = exc.args[0] if isinstance(exc.args[0], list) else [exc.args[0]]
+            raise NotMeasured([f"materials[{name!r}]: {r}" for r in reasons]) from None
+        b = mdl.names.index(name)
+        mats[b] = got
+        if spec.get("density_g_cm3") is not None:
+            d = stated(spec["density_g_cm3"], spec.get("density_source") or spec.get("source"),
+                       f"materials[{name!r}].density_g_cm3", "g/cm3")
+            if d[1] == "guess":
+                raise NotMeasured(f"GUESS: materials[{name!r}].density_g_cm3 is a guess")
+            dens[b] = d
+    return mats, dens
+
+
+def _materials(mdl, mats, densities, frame):
     """The material per body (one list) for the solver, in its units."""
-    E = mat["E"][0] * 1000.0
-    nu = mat["nu"][0]
+    if isinstance(mats, dict):
+        mats = [mats] * len(mdl.names)
     out = []
     for b in range(len(mdl.names)):
+        mat = mats[b]
+        E = mat["E"][0] * 1000.0
+        nu = mat["nu"][0]
         rho = None if not densities or densities[b] is None else densities[b] * 1e-9
         if frame is not None:
             out.append(fem.Material(E, nu, rho, ortho=frame["constants"], axes=frame["axes"]))

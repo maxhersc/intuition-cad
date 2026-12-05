@@ -37,8 +37,8 @@ import time
 from . import fem, structural
 from .model import KernelError
 from .stress import (
-    _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, common_inputs,
-    mesh_size, parse_print_frame)
+    _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, body_materials,
+    common_inputs, mesh_size, parse_print_frame)
 from .stress_inputs import (
     DEFAULT_SECONDS, MAX_ELEMENTS, NotMeasured, estimate, not_measured, parse_loads,
     parse_material)
@@ -172,28 +172,29 @@ def _change_row(first, second, h, h2):
 def modal(body, fixed=None, modes=None, E_gpa=None, E_source=None, poisson=None,
           poisson_source=None, density_g_cm3=None, density_source=None, source=None,
           mesh_mm=None, converge=False, time_limit_s=DEFAULT_SECONDS, bodies=None,
-          supports=None, print_frame=None):
+          supports=None, print_frame=None, materials=None):
     """The lowest natural frequencies (Hz) of a body as it is held, and where each mode
     moves most. `fixed`: faces held in all three directions; none (and no `supports`)
     is a FREE body, whose six rigid-body modes are found, told apart by their shape and
     listed apart. `modes`: how many elastic modes (6)."""
     return _guarded(_modal, body, fixed, modes, E_gpa, E_source, poisson, poisson_source,
                     density_g_cm3, density_source, source, mesh_mm, converge, time_limit_s,
-                    bodies, supports, print_frame)
+                    bodies, supports, print_frame, materials)
 
 
 def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source,
            density_g_cm3, density_source, source, mesh_mm, converge, time_limit_s, bodies,
-           supports, print_frame):
+           supports, print_frame, materials):
     n = _modes_count(modes, 6)
     mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
                                                     time_limit_s, started)
     mat, frame = _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame)
+    mats, own = body_materials(mdl, materials, mat)
     given = _stated_density(density_g_cm3, density_source or source)
-    per = body_densities(mdl, given, "a natural frequency")
+    per = body_densities(mdl, given, "a natural frequency", own)
     densities = [d for d, _ in per]
     h, said = mesh_size(mdl, mesh_mm)
-    materials = _materials(mdl, mat, densities, frame)
+    materials = _materials(mdl, mats, densities, frame)
     setup, result = _solve(mdl, h, fixed_refs, held, [], materials, "frequency", n, deadline,
                            need_support=False)
     elastic, rigid = _split(setup, result)
@@ -277,17 +278,19 @@ def _split(setup, result):
 
 def buckling(body, fixed, loads=None, modes=None, E_gpa=None, E_source=None, poisson=None,
              poisson_source=None, source=None, mesh_mm=None, converge=False,
-             time_limit_s=DEFAULT_SECONDS, bodies=None, supports=None, print_frame=None):
+             time_limit_s=DEFAULT_SECONDS, bodies=None, supports=None, print_frame=None,
+             materials=None):
     """The linear buckling factors of the stated `loads` (the load that buckles the
     perfect shape is the factor times the load), the lowest first, and where each
     buckling mode moves most. `modes`: how many (4)."""
     return _guarded(_buckling, body, fixed, loads, modes, E_gpa, E_source, poisson,
                     poisson_source, source, mesh_mm, converge, time_limit_s, bodies, supports,
-                    print_frame)
+                    print_frame, materials)
 
 
 def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, poisson_source,
-              source, mesh_mm, converge, time_limit_s, bodies, supports, print_frame):
+              source, mesh_mm, converge, time_limit_s, bodies, supports, print_frame,
+              materials):
     n = _modes_count(modes, 4)
     mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
                                                     time_limit_s, started)
@@ -299,8 +302,9 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
                   for sel, kind, value in parse_loads(loads)]
     if not load_specs:
         raise NotMeasured("buckling needs `loads`: the factor is a multiple of them")
+    mats, _ = body_materials(mdl, materials, mat)
     h, said = mesh_size(mdl, mesh_mm)
-    materials = _materials(mdl, mat, None, frame)
+    materials = _materials(mdl, mats, None, frame)
     setup, result = _solve(mdl, h, fixed_refs, held, load_specs, materials, "buckle", n,
                            deadline, need_support=True)
     applied = math.sqrt(sum(a * a for a in setup.applied))
