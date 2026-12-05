@@ -213,6 +213,24 @@ class Motor:
             return None
         return ((self.voltage if volts is None else volts) - ke * speed) / r
 
+    def electrical_input(self, torque, speed):
+        """What the motor asks of its supply to give *torque* at *speed* (both
+        in the direction of motion): {current_a (winding), volts (R i + Ke w),
+        power_w, supply_current_a}. The supply current is a lossless PWM
+        driver's, power / supply voltage; a motor being driven by its load
+        gives none back here (0). None without the currents, or when it asks
+        for more voltage than there is (`volts` says how much)."""
+        r, ke = self.resistance, self.ke
+        current = self.current_for_torque(torque)
+        if r is None or ke is None or current is None:
+            return None
+        signed = math.copysign(current, torque) if torque else current
+        volts = r * signed + ke * speed
+        power = volts * signed
+        enough = abs(volts) <= self.voltage * (1 + 1e-9)
+        return {"current_a": current, "volts": volts, "power_w": power,
+                "supply_current_a": max(0.0, power) / self.voltage if enough else None}
+
     # time
 
     def time_constant(self, inertia):

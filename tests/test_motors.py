@@ -69,6 +69,22 @@ kg = M.motor({"type": "servo", "stall_torque_kgf_cm": 1.8, "sec_per_60deg": 0.1,
 check("1.8 kgf*cm is 0.17652 N*m", near(kg.stall_torque, 1.8 * 9.80665 * 0.01), kg.stall_torque)
 check("no stall current: no Kt and no current, and the line still stands",
       kg.kt is None and kg.current_for_torque(0.1) is None and kg.damping is not None)
+check("nor anything asked of a supply", kg.electrical_input(0.1, 0.0) is None)
+
+e = s.electrical_input(0.121, 0.0)
+amps = 0.121 / 0.3 + 0.1
+check("holding still, the supply gives i2 R / V under PWM, less than the winding current",
+      near(e["current_a"], amps) and near(e["volts"], amps * 4.8 / 0.7)
+      and near(e["supply_current_a"], amps ** 2 * (4.8 / 0.7) / 4.8)
+      and e["supply_current_a"] < e["current_a"], e)
+check("at stall the two are the same", near(s.electrical_input(0.18, 0.0)["supply_current_a"], 0.7))
+e = s.electrical_input(-0.05, 0.0)
+check("holding the other way draws too", e["power_w"] > 0 and e["supply_current_a"] > 0, e)
+e = s.electrical_input(0.18, W0)
+check("more voltage than there is has no supply current", e["supply_current_a"] is None
+      and e["volts"] > 4.8, e)
+check("a load driving it gives nothing back", s.electrical_input(-0.05, W0)["supply_current_a"] == 0.0
+      and s.electrical_input(-0.05, W0)["power_w"] < 0)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A small DC motor, and its first-order step")
@@ -225,4 +241,4 @@ check("too weak to hold it free, it can against a surface: 1 to 11 N",
 p = M.push_range([("a", -0.6, 0.1, 0.5)])
 check("pushing the way gravity already beats it is impossible", p["blocked"] == ["a"], p)
 
-raise SystemExit(report(min_checks=60))
+raise SystemExit(report(min_checks=70))
