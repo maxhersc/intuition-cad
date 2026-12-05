@@ -1,0 +1,159 @@
+# Dynamics: a design run forward in time (built 2026-12-04)
+
+The dynamics core of `SIMULATION_DYNAMICS.md` (sections 3.2, 3.3, 3.4, 4.4 and the
+dynamics rows of section 8). Motors (`motors.py`), gear efficiency, thrust, drag
+and the FEM extensions belong to the other sessions; acceptance kinds and tool text
+are added afterwards by the session that started this one.
+
+## What was built
+
+| Piece | File | What it does |
+|---|---|---|
+| Dependency | `requirements.txt`, `tests/run_tests.py`, `kernel_client.py` | `mujoco` 4.1.0 (Apache-2.0) and `coacd` 1.0.14 (MIT), optional, installed into the harness's Python: python.org 3.14.2 at `/Library/Frameworks/Python.framework/Versions/3.14/bin/python3`. `kernel_client` passes that interpreter to the kernel as `ATHENA_ENGINE_PYTHON`; `AI_CAD_DYN_PYTHON` overrides it. |
+| The export | `kernel/athena_kernel/dyn_export.py`, kernel request `dynamics_export` | A design as rigid parts: mass and centre from `mechanics.mass_model` (so exactly `simulate("mass")`'s, kinds and stated masses included), inertia from each exact solid's `MatrixOfInertia`, scaled to its mass and moved to the part's centre (parallel axis). Joints, gear links, loop joints, bases (on the table or fixed, by `held`'s 0.05 mm rule), each body's tessellation. Kept in a folder by a hash of the BREPs, stamps and joint records. Read-only. |
+| The engine | `kernel/athena_kernel/dyn_engine.py` | Runs in a process of its own (`python3 -I dyn_engine.py request.json answer.json`), imports no FreeCAD. Builds MJCF, makes collision shapes (a convex hull, or CoACD pieces for a body whose hull is over 1.05 times its volume), settles, runs, and reports. |
+| The query | `kernel/athena_kernel/motion.py`; one entry in `mechanics.QUERIES` | `simulate("motion", ...)`: reads the arguments and their sources, exports, runs the engine, re-checks contacts on the exact solids, and writes the answer and the full series. |
+| Loads into stress | `kernel/athena_kernel/dyn_loads.py` | A joint's worst instant as `simulate("stress")`'s arguments, on either part, in that part's as-built frame. |
+| Closed loops | `assembly.joint(..., loop=True)`, `plus.joint(..., loop=True)` | The joint that closes a loop is recorded with `loop: true`. The kernel's tree pose leaves it out; the dynamics model holds the two parts together at its origin (a MuJoCo `connect`). |
+
+## How to call it
+
+```python
+llm.measure("motion",
+    drive={"Shoulder": {"path": [[0, 0], [0.5, -60]]},       # deg (mm on a slider) against s
+           "Elbow": "hold"},                                  # or {"torque": ..., "source": ...},
+                                                              # {"servo": {...}}, "free"
+    payload={"body": "Link2", "mass_g": 100, "source": "brief: 100 g", "at": [180, 0, 25]},
+    duration_s=0.7,            # default 1
+    dt_s=None,                 # default 0.0002 (see the integrator below)
+    start={"Elbow": 30},       # the start pose; linked joints follow; default as built
+    friction={"Elbow": {"value": 0.01, "source": "measured: ..."}},   # N*m (N), Coulomb
+    damping={"Elbow": {"value": 1e-4, "source": "..."}},             # N*m per deg/s
+    table_friction={"value": 0.5, "source": "guess: PLA on wood"},
+    base="auto",               # "auto": free on the table when it stands on it; "fixed"; "table"
+    masses={...}, extra=[...], # as for `mass` and `statics`
+    tip={"body": "Link3Body", "at": [160, 18, 50]},           # its speed against time
+    collisions=True,
+    frame_acceleration={"value": [3, 0, 0], "source": "..."}, # m/s2: a machine on a moving vehicle
+    gravity=True, samples=21, time_limit_s=30,                # at most 120
+    load_case={"joint": "Elbow", "side": "fixed", "instant": "force",
+               "faces": 'faces(at="max x")', "body": "Link1", "fixed": 'faces(at="min x")'})
+```
+
+**The drives are the interface a motor model plugs into** (`motors.py` is another
+session's). Per joint:
+
+| Drive | Meaning | What it reports |
+|---|---|---|
+| `"hold"` | held where it starts (an equality constraint) | `drive_*`: the torque the hold gave |
+| `{"path": [[t_s, v], ...]}` | made to follow it, minimum-jerk between points (rest to rest) | `drive_*`: the torque it took (what a motor must give); `tracking_error_peak` |
+| `{"torque": v or [[t_s, v], ...], "source": ...}` | a stated torque (N·m, or N on a slider), linear between points | `drive_*`: the same torque, echoed |
+| `{"servo": {"target": v or [[t, v]], "kp": {value, source}, "kd": {value, source}, "max_torque": {value, source}}}` | a position loop: `kp (target - q) - kd q'`, clipped to ±max | `drive_*`: the torque it gave |
+| `"free"` or not named | swings free | nothing |
+
+To drive a joint from a datasheet, a motor model gives either a torque against time
+(open loop) or a servo (target, gains, torque limit). A DC motor's speed-dependent torque
+(a straight line from stall torque at rest to zero at no-load speed) is NOT a drive kind
+yet; adding it is a few lines in `dyn_engine.build_xml` and `apply_controls` (a `general`
+actuator whose force is limited by speed).
+
+**Sources.** Every physical number may be `v` or `{value, source}`. No source, or one not
+starting with a tag (`datasheet | brief | measured | calculated | guess`), is KEPT as a
+`guess` and named in `guessed` and `warnings`, and the status reads `GUESSED`.
+
+**The answer** (summary and warnings first):
+
+- `status`: `measured` only when the mass is complete, nothing is a guess, the run is not cut short and the energy closes within 1 %; otherwise `INCOMPLETE`, `GUESSED`, `CUT SHORT` or `COARSE STEP`. No engine or a crash: `{"measured": false, "status": "NOT MEASURED", reasons}`.
+- `joints[]` per degree of freedom: `start`, `end`, `min`, `max`, `speed_peak` (deg or mm, per second); `load_start`, `load_end`, `load_peak` and `load_peak_t_s` in **statics' sign** (the torque or force the joint must hold against everything outboard of it, gravity and inertia together, read about the joint's origin); `carried_peak` and `carried_end` (force along and across the axis, moment across it: what the shaft or bearing carries); `drive_*`; `worst` (the two worst instants, whole, for a load case).
+- `bases`: per base, `mode` (table or fixed), the reaction (start, end, peak, vertical min and max). A base on the table also gets `lifts_off` and its time, `rise_peak_mm` and `tilt_peak_deg`. It lifts off when a support point rises more than 0.1 mm off the table.
+- `contacts`: every contact the engine saw between two parts, re-judged on the exact solids at that pose (`collision`, `touch`, `hull only`, or NOT MEASURED when the pose cannot be made). Table contacts are judged on the exact lowest point. `collisions` is the subset that is real. `excluded` lists the pairs not tested: those joined by a joint or a link, and those whose shapes touch at the start.
+- `energy`: start, end, the work of every non-conservative force, the residual, and `drift_fraction` (the residual over the run's energy scale).
+- `series_path`: the full series (JSON, up to 20,000 points per quantity) beside the export; `samples`: a short table.
+
+## How it works, and why
+
+- **Frames.** Every MuJoCo body sits at the world origin at the as-built pose, joints at their stated origin and axis. So the kernel's sign holds: positive turns the moving part right-handed about the axis, or slides it toward +axis.
+- **Loads** are read from MuJoCo's `cfrc_int` of the moving body, moved to the joint's origin (`M_p = M_c + (c - p) × f`, c being the subtree centre of the tree's root), and split along and across the axis. At rest they equal `statics` to 1e-6.
+- **The integrator is semi-implicit Euler, not RK4.** RK4 conserved a free pendulum's energy to 1e-9, but with MuJoCo's soft constraints (holds, links, contacts) it gave the elbow of an arm raised along a path 2.4 times the inverse-dynamics load at 1 ms and 8.8 times at 0.2 ms: the error grew as the step shrank. Semi-implicit Euler gave 0.1471 N·m at both steps, against MuJoCo's own inverse dynamics' 0.14698. `integrator: "RK4"` is still accepted in a run.
+- **The default step is 0.2 ms.** Euler's energy error is proportional to the step (table below); 0.2 ms is the first step that meets the note's 0.1 % over 100 periods.
+- **Constraint time constant: 10 steps** (holds, links, contacts, loops and the path loop). At 4 steps a light arm raised along a path went unstable below 0.5 ms (errors of 16 N·m).
+- **A path is a stiff position loop with the path's speed fed forward.** Its gains: ω = 1 / (10 dt) on the joint's own inertia at the start, critically damped. A path was first an equality whose target jumped every step, and its forces grew as the step shrank.
+- **Settling.** Every run starts from rest in equilibrium. Before t = 0, 250 steps let the holds, the path loops and the table take the weight. Free, torque and servo joints are locked meanwhile, then put back exactly where they start, and every speed is set to 0. Without it a held arm read 0.026 N·m at t = 0 where statics says 0.103: the soft hold had not yet taken the weight. A base that cannot stand starts to tip during settling, and the answer says it lifts off at t = 0.
+- **Collision shapes.** A body's hull, or CoACD pieces (threshold 0.05, at most 24) when the hull holds over 1.05 times its volume. The pieces are kept beside the export. Without `coacd`, a concave body collides as its hull, and the shape notes say so.
+
+## Every measured validation number
+
+All runs are on this Mac: MuJoCo 4.1.0, CoACD 1.0.14, FreeCAD 1.1.4 kernel, semi-implicit Euler at 0.2 ms unless stated. Each test's tolerance is set from these measured numbers, with room.
+
+| Case | Known answer | Measured | Test |
+|---|---|---|---|
+| Box 10×20×30 steel, inertia | m(b²+c²)/12 etc. | equal to 1e-6 relative (3 axes, products 0) | `test_kernel_dyn_export` |
+| Cylinder r5 h40 | m r²/2, m(3r²+h²)/12 | equal to 1e-6 | " |
+| Box and cylinder in one part | parallel axis by hand | equal to 1e-6, Ixy included | " |
+| Box turned 30° | R I Rᵀ | equal to 1e-6, sign of Ixy right | " |
+| Export mass and centre against `simulate("mass")` | identical | identical to `mass`'s 1e-4 rounding | " |
+| Pendulum 2° (100 g at 100 mm) | elliptic exact 0.634534 s | 0.634534 s | `test_dyn_engine` |
+| Pendulum 90° | 0.748909 s | 0.748909 s; swings to 180° within 2.6e-5° | " |
+| Pendulum 170° | 1.547740 s | 1.547741 s | " |
+| Energy, 100 periods at 30° | drift < 0.1 % | 0.49 % at 1 ms, 0.24 % at 0.5 ms, **0.097 % at 0.2 ms**, 0.049 % at 0.1 ms (13 s wall at 0.2 ms) | " |
+| Held level pendulum | m g L = 0.0980665 N·m | 0.0980665 (load) and −0.0980665 (hold) | " |
+| Gear link r = 1/9 and r = −9, torque on A | α = τ/(J_A + r² J_B) | 2.0e-4 relative (RK4 gave 7.5e-8 and 6.1e-6); B turns r times as far to 1e-4 | " |
+| Arm raised along a path, elbow held | closed form m(d−0.1)(g cos φ + α d) + I α, peak 0.113 N·m | worst error over 4 instants: 6.0e-4 N·m at 0.5 ms, 8.0e-5 at 0.2 ms, 2.3e-5 at 0.1 ms | " |
+| Block 40×40×80 in an accelerating frame | tips at a/g = 0.5 | tips between 0.4922 and 0.4938 (step load, soft contact) | " |
+| `_arm_fixture` held at rest | statics 0.124711 / 0.024634 N·m | 0.124711168 / 0.024634305 | `test_kernel_dyn_motion` |
+| Same, 100 g at the tip | by hand 0.301233 / 0.103088 | 0.301230867 / 0.103087504 | " |
+| `_robot_arm_fixture` (PLA, 9 g servos, 75 g) | statics 0.121178 / 0.030482; scorer 0.12122 / 0.03049 | 0.121177865 / 0.030482259 (statics agrees with the scorer to 4.2e-5, the scorer's own STEP-reading code) | " |
+| `_arm_fixture` standing on the table | `balance` margin −12.4 mm (tips) | lifts off at t = 0 (during settling) | " |
+| Link2 driven down into the table | first contact at 14.597° (geometry) | 14.598°; exact solids confirm 0.024 mm below the table | " |
+| Elbow path 0 → −60° in 1 s, in the clear | ends at −60° | −59.979°, lag 0.043°, no collision | " |
+| Free steel bar 100×10×10, 2° | T = 2π√(I_p/(m g L/2)) = 0.518700 s (small angle) | 0.518739 s (the 2° correction is 7.6e-5); energy 1.2e-3 | " |
+| Cradle (a cup), CoACD | concave | hull 1.88 × its volume; 13 pieces in 1.6–1.9 s; kept for the next run | " |
+| Arm raised 60° in 0.5 s, elbow's worst force onto Link1 | about 2.25 N by hand at the path's peak acceleration | 2.241 N at t = 0.104 s; the real `stress` applies exactly it and balances it | " |
+| Kernel with no engine | NOT MEASURED | NOT MEASURED, "could not be started" | " |
+| Four-bar 30/90/60/100, crank 0 → 90° | analytic position equation | worst rocker error 2.6e-5° over 200 samples; 41.229619° at the end, both | `test_kernel_dyn_loop` |
+
+Each test was broken on purpose and fails:
+- `test_kernel_dyn_export`: density × 1.001 and the parallel-axis term dropped, 11 checks fail.
+- `test_dyn_engine`: the load's sign flipped and the link ratio × 1.01, 5 checks fail.
+- `test_kernel_dyn_motion`: the exact re-check posed at rest, 1 check fails.
+- `test_kernel_dyn_loop`: the loop's `connect` dropped, 4 checks fail.
+
+## Loads into stress: the argument shape
+
+`simulate("stress")` today takes `stress(body, fixed, loads=[{faces, force_n: [fx, fy, fz]} | {faces, pressure_mpa}], gravity, E_gpa, poisson, yield_mpa (each sourced), mesh_mm, ...)`. That is in the AS-BUILT frame of the body, with forces only. A motion's load case (`dyn_loads.load_case`, or `simulate("motion", load_case=...)`) fills in:
+
+```json
+{"stress_args": {"body": "Link1", "fixed": "faces(at=\"min x\")",
+                 "loads": [{"faces": "faces(at=\"max x\")", "force_n": [-0.0292, 0.0, -2.2413]}],
+                 "gravity": true},
+ "force_n": [...], "moment_nm": [...], "moment_along_axis_nm": 0.0,
+ "moment_across_axis_nm": 0.0, "origin_mm": [...], "turned_deg": 0.0,
+ "t_s": 0.1038, "pose": {...}, "ready": true, "missing": [], "not_carried": [...]}
+```
+
+- `force_n` is the force the other part puts on this one at the joint, at the worst instant, turned into this part's as-built frame (Rᵀ F). It includes the inertia of everything outboard.
+- `faces`, `body` and `fixed` are the caller's; nothing guesses a face. Without them the case is not `ready` and `missing` names them.
+- **What `stress` would need to take the rest** (for the stress session):
+  - **The moment.** `load_case(..., moment=True)`, or `"moment": true` in `simulate("motion", load_case=...)`, already puts it on the load in the shape the FEM session proposed: `{faces, force_n, moment_nmm, about_mm}` (N·mm, about the joint's origin in the part's frame, carried by a CalculiX distributing coupling). It is off by default because `stress` reads a moment as NOT MEASURED today.
+  - **The part's own inertia,** as a body force: its acceleration and angular acceleration at the instant (the engine has them, `cacc` of the body).
+  - **`gravity` as a direction** rather than a boolean, for a part that is turned at the instant (`gravity_direction` is given).
+
+## Not verified
+
+- **Bundle and release:** mujoco and coacd in the release bundle (`tools/stage_bundle.py`, `gui/make-release.sh`), and the engine started from `Intuition CAD.app`'s Python.
+- **Live use:** any live agent run, the MCP server or the app calling `simulate("motion")` (only the kernel request and `llm.measure` paths are tested), and the tool text and acceptance kinds (not written here).
+- **Drives:**
+  - A servo drive with a torque limit against a datasheet. The servo path is built but no test drives it.
+  - A torque profile on a real design. Only the gear test uses a constant torque.
+  - Friction and damping at joints. They are accepted and passed to MuJoCo (`frictionloss`, `damping`), but no test checks a known answer.
+- **Joints:** a cylindrical joint, a ball joint, a slider in motion (only revolute joints are tested dynamically), and joint limits being reached.
+- **Gear trains:** a gear train on a real gearbox design; the link test is hand-built.
+- **Contacts:** contacts between two moving parts that are not joined. Only part-against-table contacts were seen. The pair re-check is code-reviewed, not exercised by a test.
+- **Energy:** a run with contacts has a meaningless `drift_fraction` (contact dissipates, and the answer says "or a contact dissipates it"). There is no separate contact-dissipation term.
+- **Loops:**
+  - A loop joint other than revolute (`connect` holds a point only, so a revolute loop pin does not stop the parts from turning about other axes; a planar linkage is fine).
+  - A spatial (non-planar) loop.
+  - `sweep`, `statics` and `held` with a loop joint: they still read the loop's record as an ordinary joint, which in `statics` makes the outboard set include the loop's part twice. The note's "the sweep says it ignored the loop" is not built, because those functions belong to `mechanics.py`, which other sessions are editing.
+- **Speed:** each run builds the MJCF twice (once to find the pairs that touch at the start) and loops in Python per step: about 40 µs a step, so 10,000 steps take 0.5 s. A design with thousands of mesh vertices per body, and CoACD on a gearbox, were not timed.
+- **Long runs:** `time_limit_s` cutting a run short (the CUT SHORT path) is not exercised by a test.
+- **Tipping:** a base on the table whose centre of mass sits exactly at the edge. The "lifts off" threshold (a support point 0.1 mm up) is a stated number, not a measured one.
