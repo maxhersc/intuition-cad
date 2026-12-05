@@ -172,6 +172,59 @@ check("  ...its lag is reported (the hold is a soft constraint: 0.98 deg measure
       and row_e["tracking_error_peak"] < 2.0, str(row_e))
 check("  ...and nothing collides", clear and not clear["collisions"], str(clear and clear["contacts"]))
 
+section("the robot-arm fixture with 75 g: the scorer's, statics' and the motion's shoulder")
+# `_robot_arm_fixture.arm()` built in the kernel from the fixture's own code
+# (its geometry functions, read with ast, so nothing is copied by hand): PLA
+# at 1.24 g/cm3, each servo 9 g, 75 g at the tip x = 160 (the scorer's tip is
+# 161.0 mm out at 6.4 deg, x = 160.0; a load's lever about the shoulder's y
+# axis is x - 30 whatever its y and z). The scorer reads 0.12122 N*m at the
+# shoulder and 0.03049 at the elbow (`test_robot_arm_sheet`).
+import ast  # noqa: E402
+src = (Path(__file__).resolve().parent / "_robot_arm_fixture.py").read_text()
+tree = ast.parse(src)
+keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in
+                                 ("box", "cyl", "servo", "arm"))
+        or (isinstance(n, ast.Assign) and all(
+            isinstance(x, ast.Name) and x.id.isupper() and x.id not in ("OUT", "V", "VARIANTS")
+            for t in n.targets for x in (t.elts if isinstance(t, ast.Tuple) else [t])))]
+code = "\n".join(ast.get_source_segment(src, n) for n in keep)
+fresh()
+built = run(code + """
+bodies, joints = arm()
+for label, shape, part in bodies:
+    add_body(label, shape)
+ops.set_material('pla')
+for p in ('Base', 'Link1', 'Link2', 'Link3'):
+    ops.make_component(component_name=p + 'Part',
+                       body_names=','.join(b[0] for b in bodies if b[2] == p),
+                       grounded='yes' if p == 'Base' else 'no')
+for j in joints:
+    o = j['origin']
+    ops.joint(joint_name=j['name'], component_one=j['part_one'] + 'Part',
+              component_two=j['part_two'] + 'Part', motion=j['motion'],
+              origin_x_mm=o[0], origin_y_mm=o[1], origin_z_mm=o[2], axis=j['axis'])
+""")
+check("the fixture's arm builds in the kernel", built["status"] == "success",
+      str(built.get("error"))[-300:])
+SERVO = {"mass_g": 9, "source": "brief: servos 9 g"}
+MASSES = {n: SERVO for n in ("ServoBase", "ServoShoulder", "ServoElbow")}
+TIP75 = {"mass_g": 75, "source": "brief: 75 g at the tip", "body": "Link3Body",
+         "at": [160, 18, 50]}
+rst, err = ask("statics", masses=MASSES, payload=TIP75)
+rmo, err2 = ask("motion", masses=MASSES, payload=TIP75, base="fixed", duration_s=0.5,
+                drive={"base": "hold", "shoulder": "hold", "elbow": "hold"})
+for j, scorer in (("shoulder", 0.12122), ("elbow", 0.03049)):
+    a, b = srow(rst, j), row(rmo, j)
+    print(f"   {j}: scorer {scorer}, statics {a and a['load']}, motion {b and b['load_end']}")
+    # measured: statics 0.121178 / 0.030482 against the scorer's 0.12122 / 0.03049,
+    # 4.2e-5 and 0.8e-5 N*m apart: the scorer reads its tip and volumes off the
+    # STEP with code of its own (about 0.06 mm of lever)
+    check(f"{j}: statics is within 1e-4 N*m of the scorer's {scorer} (its own code)",
+          a and abs(abs(a["load"]) - scorer) < 1e-4, f"{a and a['load']} {err}")
+    check("  ...and the motion held at rest gives statics' (to 1e-4 relative)",
+          a and b and abs(b["load_end"] - a["load"]) <= 1e-4 * abs(a["load"]),
+          f"{b and b['load_end']} {err2}")
+
 section("a free bar swings at its pendulum period")
 fresh()
 ok("""
@@ -239,4 +292,4 @@ check("a kernel with no engine answers NOT MEASURED with the reason",
       and "could not be started" in got.get("summary", ""), str(reply)[:300])
 K2.stop()
 
-raise SystemExit(report(min_checks=27))
+raise SystemExit(report(min_checks=32))
