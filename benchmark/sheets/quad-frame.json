@@ -3,6 +3,7 @@
   "brief": "quad-frame",
   "kind": "new",
   "max_items": 14,
+  "note": "RETIRED FROM QUALITY A/Bs (2026-12-04, BENCHMARK_SPECS.md): this sheet scores obedience to a drawing (eleven bodies at given sizes and places), not what the frame does; quad-frame-open replaces it there. Kept for judging the agent tree (TREE_BRIEFS.md).",
   "frame": ["longest", "middle", "shortest"],
   "bodies": {"bottom-plate": {"by": "zmin", "rank": 1}},
   "items": [

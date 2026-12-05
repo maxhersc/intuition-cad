@@ -286,14 +286,14 @@ the sign that stays clear furthest (a tie to +) and a joint blocked in BOTH
 signs below 90 deg is what fails; the footprint is axis-aligned and "sits flat
 on the table" is not scored. No model-built arm has been scored.
 
-**`quad-frame-open`** (`benchmark/sheets/quad-frame-open.json`, 9 items,
+**`quad-frame-open`** (`benchmark/sheets/quad-frame-open.json`, 8 items since 2026-12-04, 3.6,
 `tests/test_quad_frame_open_sheet.py`): `quad-frame`'s kinds with no number
 that belongs to a layout: at least five bodies; four motor squares (16 mm of
 3.2-3.6 mm holes); 130 mm discs on them at least 15 mm apart; the 30.5 mm stack
 square through at least two bodies; at least six holes through two or more
 bodies (`bolted`); two slots of at least 16 x 3 mm in the bottommost body's -Z
-face with nothing within 5 mm above; no overlap (0.5 mm3); no wall under 2 mm;
-at most 110 cm3. The sheet is `as_built` (Z is up in the brief; `quad-frame`'s
+face with nothing within 5 mm above; no overlap (0.5 mm3); at most 110 cm3
+(the 2 mm wall was taken out on 2026-12-04, 3.6). The sheet is `as_built` (Z is up in the brief; `quad-frame`'s
 `longest/middle/shortest` frame would move the slots' face), and every pattern
 is tried at each whole degree 0 to 89 because the brief does not turn the
 motors or the stack. `props-over-frame` of `quad-frame` has no equivalent (it
@@ -341,7 +341,7 @@ printed in PETG. The lid swings open at the back and closes flat."
 | `lid-on` | `interference/held` with `across_axis` | the hinge keeps the lid on: the joint's moving side slid 1.5 mm along every axis but the joint's own must meet the base (a lid that rests on bored knuckles lifts off). What the hinge is made of is not asked, and a pin free to slide out along its own axis (which the standing held sheet fails) is not this item's question |
 | `no-overlap` | `interference/pairwise` | no two bodies share more than 1 mm3 |
 
-**What the sheets score, since 2026-12-04 (the owner: "it shouldn't evaluate if an agent follows some path we think is right, it should just evaluate the quality of the output").** An item measures what the brief asks for, or a quality any design is better for (it moves freely, holds its load, stays upright, stays together, nothing overlaps); it never asks for one way of building it. So `jewellery-box` dropped `wall` (1.2 mm, the sheet's own: the brief gives none) and `pin-fit` (a pin in a bore at 0.2 to 0.5 mm: a living, snap or print-in-place hinge is not worse), and `arm-payload` dropped `arm-axes` (parallel shoulder and elbow), `servo-drives-joint` (a servo on each joint's axis: a geared or belt drive is another way) and `wall` (1.2 mm, the sheet's own). The measurements stay in the scorer for a brief that states them (the spec briefs `robot-arm`, `robot-arm-4` and `gearbox` state their walls, axes and servo shafts, and their sheets are unchanged). A sheet may also carry FIGURES (`figures`: a name, the item and the path into its `measured`, `min` or `max` over a list, which way is `better`, what it `says`): numbers read off what its items measured, reported in `score.json` and by `experiment table`, compared between designs and judged by no limit (`arm-payload`: the weight with the payload, the smallest torque margin, the tipping margin). A figure an item could not measure is None, never 0.
+**What the sheets score, since 2026-12-04 (the owner: "it shouldn't evaluate if an agent follows some path we think is right, it should just evaluate the quality of the output").** An item measures what the brief asks for, or a quality any design is better for (it moves freely, holds its load, stays upright, stays together, nothing overlaps); it never asks for one way of building it. So `jewellery-box` dropped `wall` (1.2 mm, the sheet's own: the brief gives none) and `pin-fit` (a pin in a bore at 0.2 to 0.5 mm: a living, snap or print-in-place hinge is not worse), and `arm-payload` dropped `arm-axes` (parallel shoulder and elbow), `servo-drives-joint` (a servo on each joint's axis: a geared or belt drive is another way) and `wall` (1.2 mm, the sheet's own). The measurements stay in the scorer for a brief that states them; since step two (3.6) no brief does. A sheet may also carry FIGURES (`figures`: a name, the item and the path into its `measured`, `min` or `max` over a list, which way is `better`, what it `says`): numbers read off what its items measured, reported in `score.json` and by `experiment table`, compared between designs and judged by no limit (`arm-payload`: the weight with the payload, the smallest torque margin, the tipping margin). A figure an item could not measure is None, never 0.
 
 Approximate: "at the back" is read as "at an edge" (a hinge at the front or a
 side passes); the axis is a declared record, so a joint declared where no pin is
@@ -438,19 +438,20 @@ because no sourced material value exists in the repo (`parts/` has none and
 `structural.py`'s callers always supply theirs). Their texts are in
 `benchmark/briefs.py` word for word.
 
-**`shelf-bracket-load`** (`benchmark/sheets/shelf-bracket-load.json`, 9 items,
+**`shelf-bracket-load`** (`benchmark/sheets/shelf-bracket-load.json`, 8 items since 2026-12-04, 3.6,
 `tests/test_shelf_bracket_load_sheet.py`; not `shelf-bracket.json`, which is
 baseline brief 5's gusseted L bracket and is unchanged). A wall shelf bracket
 in PETG, in one piece: 5 kg at the shelf's front edge, 200 mm from the wall,
 may sink the tip no more than 2 mm and may bend it to no more than half of
 PETG's yield, with the brief's own material (E = 2 GPa, yield 40 MPa); it
 reaches 150 mm, has a 40 x 40 mm flat back on the wall and at least two 4 mm
-screw holes (heads 8 mm); nothing under 3 mm; a 220 x 220 x 250 mm bed. The
+screw holes (heads 8 mm); a 220 x 220 x 250 mm bed (the 3 mm wall was taken
+out on 2026-12-04, 3.6). The
 items: `one-piece` (`count/bodies`), `reach` (`size/depth`), `flat-back`
 (`size/wall_contact`), `screws` (`count/holes`, 4.2 to 7 mm, along X,
 `through`), `screw-heads` (`clearance/edge_distance`, 4 mm, the head's radius),
-`deflection` and `stress` (`size/cantilever`, twice), `wall` (`wall/min`),
-`print-bed` (`size/envelope`).
+`deflection` and `stress` (`size/cantilever`, twice), `print-bed`
+(`size/envelope`); figures `material_mm3`, `sag_mm`, `stress_mpa`.
 
 `size/cantilever` is the beam arithmetic, written in `benchmark/measure.py`
 itself (nothing from `structural.py`). Z is up and the wall is the plane
@@ -504,16 +505,17 @@ model-built bracket has been scored.
 
 ### 3.5 The gearbox (`gearbox`)
 
-**`gearbox`** (`benchmark/sheets/gearbox.json`, 9 items,
+**`gearbox`** (`benchmark/sheets/gearbox.json`, 7 items since 2026-12-04 (3.6; it was 9),
 `tests/test_gearbox_sheet.py`, `tests/test_kernel_gearbox_run.py`). A 3D-printed
 two-stage spur gearbox that slows a motor 9:1 (within 5 %), shafts out of the
 housing by at least 10 mm, real meshing gears, the housing and each turning
 part separate with a revolute joint apiece, nothing running into anything
-when the input turns half a turn, housing walls of 2.5 mm, a 180 x 180 x 100
-mm bed. The items: `gears` (`count/gears`, at least 4), `revolute-joints`
-(`count/joints`, at least 3), `gear-joints`, `meshing`, `ratio`, `shafts-out`,
-`no-collision` (`motion/gear_turn`), `wall` (`wall/min` on the grounded parts),
-`print-bed`.
+when the input turns half a turn, a 180 x 180 x 100 mm bed. The items:
+`revolute-joints` (`count/joints`, at least 2), `gear-joints`, `meshing`,
+`ratio`, `shafts-out`, `no-collision` (`motion/gear_turn`), `print-bed`; the
+figure `material_mm3`. Until 2026-12-04 the brief said "two-stage" and "housing
+walls of 2.5 mm" and the sheet had `gears` (`count/gears`, at least 4) and
+`wall` (`wall/min` on the grounded parts); both measurements stay in the scorer.
 
 **The gears are found, not declared** (`benchmark/measure.py`, `gear_layers`):
 no catalog, no part name and no Intuition CAD stamp is read. Each solid is
@@ -576,6 +578,49 @@ that need an input cannot be measured; a part with no joint jams its
 partner). A box built by the real kernel's `spur_gear`, `stack_gear` and
 `joint` is scored in `tests/test_kernel_gearbox_run.py`. No model-built
 gearbox has been scored.
+
+### 3.6 Briefs as specifications (step two, 2026-12-04, `BENCHMARK_SPECS.md`)
+
+The owner: change the prompts to include specifications the designs have to
+meet, "like an arm that can lift a certain weight, and have a certain range of
+motion". Every brief of `benchmark/briefs.py` now states what the design must
+DO, with numbers, and never how to build it; a sheet item scores a number the
+brief states or a quality every design is better for (no overlap, turns
+without hitting, stays together), and what is better without a limit is a
+FIGURE, compared and never judged.
+
+| brief | what it now asks | sheet |
+|---|---|---|
+| `robot-arm` | three joints, PLA at 1.24 g/cm3, reach at least 150 mm, holds 75 g at the tip straight out without tipping, SG90s taken as 0.15 N.m and 9 g, base 90 deg each way, shoulder and elbow 90 deg each, the 220 x 220 x 250 bed | 10 items: `joint-chain`, `base-axis`, `reach`, `straight-out`, `servos`, `no-collision`, `holds-payload`, `no-tipping`, `rest-interference`, `print-bed`; dropped the parallel axes, the servo on each axis and the 2 mm wall |
+| `robot-arm-4` | the same with four joints, reach at least 230 mm, 20 g, a base within 120 x 120 mm | 11 items, `robot-arm`'s plus `base-footprint` |
+| `arm-payload` | reach at least 180 mm, 50 g straight out, base 90 deg each way, shoulder and elbow 90 deg each | 9 items |
+| `jewellery-box` | the lid opens to at least 90 deg, stays on its hinge, closes flat | 8 items, unchanged since step one |
+| `gearbox` | "two stages" and the 2.5 mm wall taken out | 7 items (3.5) |
+| `quad-frame-open`, `shelf-bracket-load` | the wall taken out | 8 items each (3.2, 3.4) |
+
+The three arm sheets carry the figures `mass_g` (with the payload),
+`torque_margin_nm` (the smallest joint margin against the rating) and
+`tip_margin_mm` (how far inside its footprint the centre of mass is). A
+figure names an `item` and a path into its `measured`, or a `measure` of its
+own (scored as a hidden item `figure:<name>`, `gearbox` and
+`shelf-bracket-load`'s material). The torque check assumes each servo drives
+its joint directly; a geared joint is judged against the rating at the joint,
+which is conservative. The hand-made arms show the lifts can be met (75 g with
+0.029 N.m to spare, 20 g with 0.024); no model-built arm has been scored on
+them.
+
+**Brief versions.** `experiment.py` writes `brief.json` (the text and the first
+8 characters of its SHA-256) into each run folder before launch, and its table
+keeps versions of one brief apart, so runs of the old and new texts are never
+pooled. Runs before this have no `brief.json`; their text is in git.
+
+**Retired from quality A/Bs, not deleted:** `quad-frame` (eleven bodies at
+given sizes: `quad-frame-open` instead; kept for the agent tree), `hinged-box`
+and `shelf-bracket` (2 mm walls and a pin; a 5 mm arm and a gusset:
+`jewellery-box` and `shelf-bracket-load` instead; kept for the Fusion
+baseline). Each sheet's note says so. The baseline sheets `vase`,
+`iphone16-case` and `pi5-case` lost their wall items, which no brief states
+(`BASELINE_BRIEFS.md`).
 
 ## 4. The worked example: the Pi 5 case
 

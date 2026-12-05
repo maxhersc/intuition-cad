@@ -30,8 +30,6 @@
      "kind": "clearance", "of": "ref", "ref": "phone",
      "retains": {"side": "+Z", "inset_mm": 0.8, "min_fraction": 0.5},
      "note": "The note files this item under kind 'present'; the scorer's key for it is clearance/ref."},
-    {"id": "wall", "says": "walls 1.2-2.1 mm (Apple caps the back at 2.1)",
-     "kind": "wall", "of": "faces", "faces": ["X", "Y", "Z"], "range_mm": [1.2, 2.1], "depth_mm": 15},
     {"id": "camera", "says": "the back is open over the lens pair (34.7 x 17.0 mm) and over the flash (7.3 x 7.3 mm)",
      "kind": "position", "of": "opening", "ref": "phone", "tol_mm": 10,
      "ports": [
