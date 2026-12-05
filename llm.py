@@ -672,7 +672,12 @@ def measure(query: str, design: str | None = None, **args) -> dict:
         # own arguments (`print_settings.py`): the kernel never reads the project
         import print_settings
         args = print_settings.for_call(args)
-    if which in ("stress", "print"):
+    if which == "drive":
+        # a motor named by its component takes its sourced ratings from the
+        # project's `electrical.json` (`motor_settings.py`)
+        import motor_settings
+        args = motor_settings.for_call(args)
+    if which in ("stress", "print", "drive"):
         # these keep their own time limit (`time_limit_s`, at most 100 s, default
         # 45): the wait is that, and a margin, never less than the rest
         try:
