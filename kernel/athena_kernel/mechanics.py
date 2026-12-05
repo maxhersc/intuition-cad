@@ -43,7 +43,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import assembly, contact, kinds, measure, model, print_check, structural
+from . import assembly, contact, kinds, measure, model, print_check, structural, transmission
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -590,55 +590,41 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
     items, missing, _ = mass_model(p, masses, extras + _payload(payload, scene))
     pushed = _force(force, scene)
     rating = _ratings(ratings, set(wanted_joints))
-    rows, skipped = [], []
+    loadable = {n: _own_load(scene, p, n, carried_by[n], items, pushed)
+                for n in carried_by if scene.joints[n]["motion"] not in ("ball", "rigid")}
+    links = _drive_links(scene, loadable)
+    through = transmission.reflect({n: o["total"] for n, o in loadable.items()}, links)
+    rows, skipped, linked = [], [], False
     for name in wanted_joints:
         record = scene.joints[name]
         if record["motion"] in ("ball", "rigid"):
             skipped.append(f"{name} ({record['motion']}): "
                            f"{'three torque components, not reported' if record['motion'] == 'ball' else 'a fixed joint holds everything, nothing is asked of it'}")
             continue
-        parent = record["part_two"]
-        origin = _tuple(p.motions[parent].multVec(App.Vector(*record["origin"])))
-        axis = _tuple(p.motions[parent].Rotation.multVec(
-            App.Vector(*assembly.AXES[record["axis"]])))
+        own = loadable[name]
+        origin, axis, loads = own["origin"], own["axis"], own["loads"]
+        unknown, guessed = list(own["unknown"]), list(own["guessed"])
         mine = carried_by[name]
-        unit = "N" if record["motion"] == "slider" else "N*m"
-        terms, loads, unknown = [], [], []
-        for i in items:
-            if i["part"] not in mine:
-                continue
-            if i["mass_g"] is None:
-                unknown.append(i["name"])
-                continue
-            load = (i["com"], (0.0, 0.0, -structural.weight_n(i["mass_g"])))
-            loads.append(load)
-            terms.append({"name": i["name"], "mass_g": _r(i["mass_g"]),
-                          "at_mm": _pt(i["com"]),
-                          "lever_mm": _r(_lever_mm(i["com"], origin, axis), 3),
-                          "load": _r(structural.joint_load(
-                              record["motion"], origin, axis, [load]), 6)})
-        guessed = [i["name"] for i in items
-                   if i["part"] in mine and i.get("tag") == "guess"]
-        if pushed is not None and p.part_of(pushed[0]) in mine:
-            at = p.carried(pushed[1], pushed[0])
-            load = (at, pushed[2])
-            loads.append(load)
-            terms.append({"name": "the stated force", "force_n": _pt(pushed[2]),
-                          "at_mm": _pt(at),
-                          "lever_mm": _r(_lever_mm(at, origin, axis), 3),
-                          "load": _r(structural.joint_load(
-                              record["motion"], origin, axis, [load]), 6)})
-            if pushed[3] == "guess":
-                guessed.append("the stated force")
-        total = structural.joint_load(record["motion"], origin, axis, loads)
+        unit = own["unit"]
+        back = through[name]
+        total = back["load"]
         mass_out = sum(i["mass_g"] for i in items
                        if i["part"] in mine and i["mass_g"] is not None)
         row = {"joint": name, "motion": record["motion"],
                "axis_world": [_r(a, 6) for a in axis],
                "origin_world_mm": _pt(origin), "outboard_parts": sorted(mine),
-               "outboard_mass_g": _r(mass_out), "terms": terms,
-               "load": _r(total, 6), "load_abs": _r(abs(total), 6), "unit": unit,
-               "complete": not unknown, "missing": unknown, "guessed": guessed}
+               "outboard_mass_g": _r(mass_out), "terms": own["terms"]}
+        link_words = ""
+        if back["through"]:
+            linked = True
+            link_words = _carry(row, back, links, loadable, through, unknown, guessed)
+        driven_by = [{"link": k["name"], "joint": k["driver"]}
+                     for k in links if k["driven"] == name]
+        if driven_by:
+            linked = True
+            row["driven_by"] = driven_by
+        row.update({"load": _r(total, 6), "load_abs": _r(abs(total), 6), "unit": unit,
+                    "complete": not unknown, "missing": unknown, "guessed": guessed})
         if name in rating:
             value, tag, text = rating[name]
             row["rating"] = {"value": value, "unit": unit, "source": text,
@@ -648,7 +634,7 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
         held = structural.joint_carried(origin, axis, loads)
         row["carried"] = {k: (_pt(v) if isinstance(v, tuple) else _r(v, 6))
                           for k, v in held.items()}
-        words = (f"{name} ({record['motion']}) holds {abs(total):.4f} {unit}")
+        words = (f"{name} ({record['motion']}) holds {abs(total):.4f} {unit}") + link_words
         at = ", ".join(f"{v:g}" for v in _pt(origin))
         if record["motion"] == "slider":
             m_all = sum(v * v for v in held["moment_nm"]) ** 0.5
@@ -660,6 +646,9 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
                       f"{abs(held['force_along_n']):.3f} N along it and "
                       f"{held['moment_across_nm']:.4f} N*m across the axis "
                       f"about its origin ({at})")
+        for d in driven_by:
+            words += (f"; link {d['link']!r} lets {d['joint']} drive it, so this load "
+                      f"reaches {d['joint']}")
         if unknown:
             words += (f". INCOMPLETE: no mass for {', '.join(unknown)} outboard "
                       f"of it, which can add load of either sign, so this is "
@@ -674,6 +663,18 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
     if not rows:
         raise KernelError("no joint here can be loaded: " + "; ".join(skipped)
                           if skipped else "no joint was asked for")
+    side = ("JOINT-SIDE load: a motor's torque is this divided by the gear "
+            "ratio and efficiency, which are the caller's to state")
+    if linked:
+        side = ("a joint that drives others through motion links holds its own load "
+                "plus each driven joint's load x ratio / efficiency (a slider and a "
+                "revolute joint through the travel per radian), so a motor on it is "
+                "judged at its own shaft; the efficiency is taken in the DRIVING "
+                "direction (back-driving a lossy transmission asks less, and that is "
+                "not computed); a link with none stated is taken as 1. A driven "
+                "joint's own row is the load at that joint. Tooth and belt forces on "
+                "shafts and bearings are not in `carried`. A motor's own gearbox "
+                "that is not a link here is still the caller's to divide by")
     out = {"pose": {k: _r(v) for k, v in p.wanted.items()}, "joints": rows,
            "skipped": skipped, "missing": missing,
            "assumptions": [
@@ -681,8 +682,7 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
                "static only: the weights of the bodies outboard of each joint "
                "and the loads stated; no acceleration, friction, bearing "
                "preload or cable pull",
-               "JOINT-SIDE load: a motor's torque is this divided by the gear "
-               "ratio and efficiency, which are the caller's to state",
+               side,
                "a rating is the caller's, with its source: none is looked up "
                "(no library part holds a sourced torque). A servo's stall "
                "torque is not its continuous torque",
@@ -694,6 +694,119 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
                "moment across depends on where the origin sits along the axis"]}
     out["summary"] = "\n".join(r["summary"] for r in rows)
     return out
+
+
+def _own_load(scene, p, name, mine, items, pushed):
+    """What the weights outboard of joint *name* (and a stated force carried
+    there) put on it, with no motion link counted."""
+    record = scene.joints[name]
+    parent = record["part_two"]
+    origin = _tuple(p.motions[parent].multVec(App.Vector(*record["origin"])))
+    axis = _tuple(p.motions[parent].Rotation.multVec(
+        App.Vector(*assembly.AXES[record["axis"]])))
+    terms, loads, unknown = [], [], []
+    for i in items:
+        if i["part"] not in mine:
+            continue
+        if i["mass_g"] is None:
+            unknown.append(i["name"])
+            continue
+        load = (i["com"], (0.0, 0.0, -structural.weight_n(i["mass_g"])))
+        loads.append(load)
+        terms.append({"name": i["name"], "mass_g": _r(i["mass_g"]),
+                      "at_mm": _pt(i["com"]),
+                      "lever_mm": _r(_lever_mm(i["com"], origin, axis), 3),
+                      "load": _r(structural.joint_load(
+                          record["motion"], origin, axis, [load]), 6)})
+    guessed = [i["name"] for i in items
+               if i["part"] in mine and i.get("tag") == "guess"]
+    if pushed is not None and p.part_of(pushed[0]) in mine:
+        at = p.carried(pushed[1], pushed[0])
+        load = (at, pushed[2])
+        loads.append(load)
+        terms.append({"name": "the stated force", "force_n": _pt(pushed[2]),
+                      "at_mm": _pt(at),
+                      "lever_mm": _r(_lever_mm(at, origin, axis), 3),
+                      "load": _r(structural.joint_load(
+                          record["motion"], origin, axis, [load]), 6)})
+        if pushed[3] == "guess":
+            guessed.append("the stated force")
+    return {"origin": origin, "axis": axis, "terms": terms, "loads": loads,
+            "unknown": unknown, "guessed": guessed,
+            "unit": "N" if record["motion"] == "slider" else "N*m",
+            "total": structural.joint_load(record["motion"], origin, axis, loads)}
+
+
+def _drive_links(scene, loadable):
+    """The motion links as `transmission.reflect` reads them: joint_one drives."""
+    out = []
+    for k in scene.meta.get("links", []):
+        one, two = k.get("joint_one"), k.get("joint_two")
+        if k.get("is_suppressed") or one not in loadable or two not in loadable:
+            continue
+        ratio = (float(k["value_two"]) / float(k["value_one"])
+                 * (-1.0 if k.get("is_reversed") else 1.0))
+        out.append({"name": k.get("name"), "driver": one, "driven": two,
+                    "ratio": ratio,
+                    "k": transmission.si_ratio(scene.joints[one]["motion"],
+                                               scene.joints[two]["motion"], ratio),
+                    "efficiency": k.get("efficiency"),
+                    "efficiency_source": k.get("efficiency_source"),
+                    "efficiency_unused": k.get("efficiency_unused")})
+    return out
+
+
+def _carry(row, back, links, loadable, through, unknown, guessed):
+    """Put on a driver joint's row what comes back to it through its links, and
+    carry what is missing or guessed downstream up to it. Returns the words."""
+    by_name = {k["name"]: k for k in links}
+    unit = loadable[row["joint"]]["unit"]
+    row["own_load"] = _r(back["own"], 6)
+    row["through_links"] = []
+    unstated, words = [], ""
+    for t in back["through"]:
+        link = by_name[t["link"]]
+        eta, source = t["efficiency"], link.get("efficiency_source")
+        child = loadable[t["driven"]]
+        row["through_links"].append({
+            "link": t["link"], "driven": t["driven"], "ratio": _r(link["ratio"], 6),
+            "efficiency": eta, "efficiency_source": source or "not stated: taken as 1",
+            "driven_load": _r(t["driven_load"], 6), "driven_unit": child["unit"],
+            "load": _r(t["load"], 6)})
+        eta_words = (f"efficiency {eta:g} [{source}]" if eta is not None
+                     else "no efficiency stated, taken as 1")
+        words += (f"; of which {t['load']:+.4f} {unit} is {t['driven']}'s "
+                  f"{t['driven_load']:+.4f} {child['unit']} through link {t['link']!r} "
+                  f"(ratio {link['ratio']:g}, {eta_words})")
+        if link.get("efficiency_unused"):
+            words += f"; {link['efficiency_unused']}"
+    reached = back["downstream"]
+    for k in links:                      # every link on the way down, not only the first
+        if k["driver"] not in reached | {row["joint"]} or k["driven"] not in reached:
+            continue
+        if abs(through[k["driven"]]["load"]) < 1e-12:
+            continue                     # nothing comes back through it
+        if k["efficiency"] is None:
+            unstated.append(k["name"])
+        elif str(k.get("efficiency_source", "")).lower().startswith("guess"):
+            guessed.append(f"the efficiency of link {k['name']}")
+    for child in sorted(reached):
+        unknown += [n for n in loadable[child]["unknown"] if n not in unknown]
+        guessed += [n for n in loadable[child]["guessed"] if n not in guessed]
+    if unstated:
+        row["efficiency_not_stated"] = sorted(set(unstated))
+        words += (f". No efficiency stated for link {', '.join(sorted(set(unstated)))}: "
+                  f"taken as 1 (lossless), so driving the load asks more than this")
+    bound = transmission.opposed(back)
+    if bound is not None:
+        row["opposed_load_abs"] = _r(bound, 6)
+        words += (f". Terms of opposite sign cancel in this figure; if the lossy "
+                  f"transmission does not back-drive, this joint may hold up to "
+                  f"{bound:.4f} {unit}")
+    if back["notes"]:
+        row["link_notes"] = back["notes"]
+        words += ". " + ". ".join(back["notes"])
+    return words
 
 
 # ── sweeps and reach ────────────────────────────────────────────────────────
@@ -1558,7 +1671,9 @@ def joint_records():
         ratio = (float(k["value_two"]) / float(k["value_one"])
                  * (-1.0 if k.get("is_reversed") else 1.0))
         links.append({"name": k.get("name"), "joint_one": k.get("joint_one"),
-                      "joint_two": k.get("joint_two"), "ratio": _r(ratio, 6)})
+                      "joint_two": k.get("joint_two"), "ratio": _r(ratio, 6),
+                      **{key: k[key] for key in ("efficiency", "efficiency_source")
+                         if key in k}})
     summary = (f"{len(joints)} joint(s), {len(links)} link(s)")
     return {"joints": joints, "links": links, "summary": summary}
 

@@ -304,7 +304,8 @@ def export():
          "joint_two": k.get("joint_two"), "value_one": k.get("value_one"),
          "value_two": k.get("value_two"),
          "is_reversed": bool(k.get("is_reversed", False)),
-         "is_suppressed": bool(k.get("is_suppressed", False))}
+         "is_suppressed": bool(k.get("is_suppressed", False)),
+         **{key: k[key] for key in ("efficiency", "efficiency_source") if key in k}}
         for k in meta["links"]]
     # Direct modelling draws no sketches: an outline becomes a face and then a
     # solid inside one operation, so there is nothing left behind to report.

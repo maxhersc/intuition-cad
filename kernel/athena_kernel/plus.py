@@ -376,13 +376,33 @@ def resolve_mounts(only=None):
     return [(mt, _waits(mt, pending)) for mt in pending.values()]
 
 
-def link(name, driver, driven, ratio):
+def link(name, driver, driven, ratio=None, efficiency=None, efficiency_source=None,
+         lead_mm=None):
     """Tie two joints together: when `driver` turns (or slides) by 1, `driven`
     turns by `ratio`. Gears that mesh turn together, so a train is linked
     pair by pair; an outside pair turns the other way, so its ratio is
     NEGATIVE: a 12-tooth pinion driving a 36-tooth gear is -12/36. Without a
     link a gear can only be turned alone, and a meshed gear turned alone hits
-    its neighbour: `sweep` and `check` turn linked joints together."""
+    its neighbour: `sweep` and `check` turn linked joints together.
+
+    `efficiency` (above 0, at most 1, with `efficiency_source`) is what a gear
+    pair, belt or screw passes on from `driver` to `driven`; `statics` judges
+    the load at the driver with it, and takes 1 when none is stated. A
+    leadscrew is a revolute `driver` and a slider `driven` with `lead_mm` (mm of
+    travel per turn, negative for the other way) in place of `ratio`."""
+    if lead_mm is not None:
+        if ratio is not None:
+            raise PlusError(f"link {name!r}: give `ratio` or `lead_mm`, not both")
+        from . import assembly
+        kinds = [(assembly.find_joint(j) or {}).get("motion") for j in (driver, driven)]
+        if kinds != ["revolute", "slider"]:
+            raise PlusError(f"link {name!r}: `lead_mm` ties a revolute driver to a slider; "
+                            f"{driver!r} is {kinds[0] or 'no joint'} and {driven!r} is "
+                            f"{kinds[1] or 'no joint'}")
+        try:
+            ratio = float(lead_mm) / 360.0
+        except (TypeError, ValueError):
+            raise PlusError(f"link {name!r}: lead_mm is a number, not {lead_mm!r}")
     try:
         r = float(ratio)
     except (TypeError, ValueError):
@@ -390,8 +410,10 @@ def link(name, driver, driven, ratio):
     if not math.isfinite(r) or r == 0:
         raise PlusError(f"link {name!r}: ratio is a nonzero number")
     from . import gears
-    gears.motion_link(name, driver, driven, value_one=1.0, value_two=abs(r),
-                      reversed="yes" if r < 0 else "no")
+    one, two = (360.0, abs(r) * 360.0) if lead_mm is not None else (1.0, abs(r))
+    gears.motion_link(name, driver, driven, value_one=one, value_two=two,
+                      reversed="yes" if r < 0 else "no", efficiency=efficiency,
+                      efficiency_source=efficiency_source)
     return name
 
 

@@ -23,7 +23,7 @@ import math
 
 import Part
 
-from . import assembly, helpers, model
+from . import assembly, helpers, model, transmission
 from .helpers import V
 from .model import KernelError
 
@@ -725,8 +725,13 @@ def _set_reversed(link_name, value):
 
 
 def motion_link(link_name, joint_one, joint_two, value_one=None,
-                value_two=None, reversed=None):
-    """Tie two joints together at a ratio, so driving one drives the other."""
+                value_two=None, reversed=None, efficiency=None,
+                efficiency_source=None):
+    """Tie two joints together at a ratio, so driving one drives the other.
+
+    `efficiency` (above 0, at most 1) with `efficiency_source` is what the
+    transmission passes on from joint_one to joint_two; `statics` carries torque
+    through the link with it. It changes no motion."""
     m = model.meta()
     j1, j2 = assembly.find_joint(joint_one, m), assembly.find_joint(joint_two, m)
     missing = [n for n, j in ((joint_one, j1), (joint_two, j2)) if j is None]
@@ -786,7 +791,10 @@ def motion_link(link_name, joint_one, joint_two, value_one=None,
         raise KernelError("give both value_one and value_two, neither zero")
     value_one, value_two = float(value_one), float(value_two)
     before = len(m["links"])
+    stated, stated_words = transmission.stated_efficiency(efficiency,
+                                                          efficiency_source)
     m["links"].append({
+        **stated,
         "name": link_name, "joint_one": joint_one, "joint_two": joint_two,
         "value_one": value_one, "value_two": value_two,
         "is_reversed": (reversed == "yes") if reversed is not None
@@ -837,6 +845,11 @@ def motion_link(link_name, joint_one, joint_two, value_one=None,
           f"{joint_two} {value_two:g} {u2}"
           f"{', reversed' if final['is_reversed'] else ''}; links "
           f"{before} -> {after}")
+    if "efficiency" in stated:
+        print(f"  efficiency {stated['efficiency']:g} from {joint_one} to "
+              f"{joint_two} [{stated['efficiency_source']}]")
+    if stated_words:
+        print(f"  {stated_words}")
     if after != before + 1:
         raise KernelError("the motion link was not recorded")
     if pair is not None:
