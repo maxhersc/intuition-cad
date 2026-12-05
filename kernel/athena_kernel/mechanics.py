@@ -22,6 +22,8 @@ protocol.
     thrust              propellers from a stated static thrust table: lift,
                         hover and each motor's force (`aero.py`)
     drag                the silhouette area along a flow, and 1/2 rho v^2 Cd A
+    drive(motors)       whether each motor holds and lifts its load, what it
+                        draws, and the force a tip can push with (`drive.py`)
 
 THEY READ AND NEVER WRITE. A pose is COMPUTED (`assembly.pose_state`) and
 applied to private copies of the shapes, never to the document: no joint value,
@@ -46,8 +48,9 @@ import time
 import FreeCAD as App
 import Part
 
-from . import aero, assembly, contact, fem_modes, kinds, measure, model, print_check, structural, structural
-from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md, transmission
+from . import (aero, assembly, contact, drive, fem_modes, kinds, measure, model, print_check,
+               structural, transmission)
+from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1693,4 +1696,5 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "print": print_check.print_check, "joint_records": joint_records,
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
-           "motion": _refuse(_motion.motion)}
+           "motion": _refuse(_motion.motion),
+           "drive": drive.drive}
