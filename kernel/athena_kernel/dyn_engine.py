@@ -694,6 +694,7 @@ def simulate(export, run, hulls=None, hull_notes=None):
         mag = np.linalg.norm(F, axis=1)
         entry = {"mode": bases[b], "reaction_peak_n": _f(mag.max()),
                  "reaction_start_n": [_f(x) for x in F[0]],
+                 "reaction_end_n": [_f(x) for x in F[-1]],
                  "vertical_min_n": _f(F[:, 2].min()), "vertical_max_n": _f(F[:, 2].max())}
         if b in RISE:
             rise = RISE[b][:n]

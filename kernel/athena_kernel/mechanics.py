@@ -44,6 +44,7 @@ import FreeCAD as App
 import Part
 
 from . import assembly, contact, kinds, measure, model, print_check, structural
+from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1565,4 +1566,5 @@ def joint_records():
 
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
-           "print": print_check.print_check, "joint_records": joint_records}
+           "print": print_check.print_check, "joint_records": joint_records,
+           "motion": _refuse(_motion.motion)}
