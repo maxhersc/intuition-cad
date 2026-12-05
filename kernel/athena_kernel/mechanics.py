@@ -46,7 +46,8 @@ import time
 import FreeCAD as App
 import Part
 
-from . import aero, assembly, contact, fem_modes, kinds, measure, model, print_check, structural, transmission
+from . import aero, assembly, contact, fem_modes, kinds, measure, model, print_check, structural, structural
+from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md, transmission
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1691,4 +1692,5 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
            "print": print_check.print_check, "joint_records": joint_records,
            "thrust": aero.thrust, "drag": aero.drag,
-           "modal": fem_modes.modal, "buckling": fem_modes.buckling}
+           "modal": fem_modes.modal, "buckling": fem_modes.buckling,
+           "motion": _refuse(_motion.motion)}

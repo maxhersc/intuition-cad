@@ -24,7 +24,7 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import (PROTOCOL, assembly, geom, guard, helpers, measure, mesh,  # noqa: E402
+from . import (PROTOCOL, assembly, dyn_export, geom, guard, helpers, measure, mesh,  # noqa: E402
                model, ops, parts, pick, plus, program, render, sandbox, state)
 
 PROGRAM_NAME = "<design program>"      # what program.py compiles a design program as
@@ -589,6 +589,7 @@ HANDLERS = {
     "mesh": handle_mesh,
     "part_mesh": handle_part_mesh,
     "measure": handle_measure,
+    "dynamics_export": dyn_export.handle_request,
     "render": handle_render,
     "describe": handle_describe,
     "lookup": handle_lookup,
@@ -600,7 +601,7 @@ HANDLERS = {
 #: part it reads or changes is that design's and nobody else's.
 ON_A_DESIGN = frozenset({
     "execute_script", "get_state", "revert", "save_document", "export",
-    "export_bodies", "mesh", "measure", "render"})
+    "export_bodies", "mesh", "measure", "render", "dynamics_export"})
 
 
 def _dispatch(kind, request):

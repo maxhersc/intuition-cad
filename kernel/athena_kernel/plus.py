@@ -132,11 +132,13 @@ def _axis_letter(axis):
     raise PlusError(f"axis {axis!r} is not along X, Y or Z; joints turn about a world axis")
 
 
-def joint(name, moving, fixed, kind, origin, axis, range=None):
+def joint(name, moving, fixed, kind, origin, axis, range=None, loop=False):
     """`moving` turns (revolute) or slides (slider) relative to `fixed`,
     about or along `axis` (a world axis or direction) through `origin`. A
     positive angle turns `moving` right-handed about the axis. `range=(lo,
-    hi)` in degrees or mm from the pose as built. Nothing is defaulted."""
+    hi)` in degrees or mm from the pose as built. Nothing is defaulted.
+    `loop=True`: this joint closes a loop of parts; the pose leaves it out and
+    the dynamics model holds it (`assembly.joint`)."""
     if isinstance(kind, str) and kind.strip().lower() == "fixed":
         # the word for it here is `rigid`; the two mean the same, so it is read, and said
         print(f"joint {name!r}: kind 'fixed' read as rigid")
@@ -156,7 +158,7 @@ def joint(name, moving, fixed, kind, origin, axis, range=None):
     if moving in grounded:
         raise PlusError(f"{moving!r} is grounded, so it cannot be the moving part of {name!r}")
     assembly.joint(name, moving, fixed, kind, origin_x_mm=o.x, origin_y_mm=o.y,
-                   origin_z_mm=o.z, axis=letter)
+                   origin_z_mm=o.z, axis=letter, loop=loop)
     rec = assembly.find_joint(name)
     if rec["part_one"] != moving:
         raise PlusError(f"joint {name!r}: the kernel made {rec['part_one']!r} the moving "

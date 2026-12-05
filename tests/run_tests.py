@@ -36,7 +36,11 @@ REQUIRED_IMPORTS = {"anthropic": "anthropic", "openai": "openai",
 #: a result rather than a problem. A runner that refused to start over either
 #: would assert the opposite of what those two modules exist to prove.
 OPTIONAL_IMPORTS = {"PIL": "pillow", "prompt_toolkit": "prompt_toolkit",
-                    "certifi": "certifi"}
+                    "certifi": "certifi",
+                    # the dynamics engine's process (SIMULATION_DYNAMICS.md):
+                    # without them simulate("motion") is NOT MEASURED and its
+                    # tests SKIP
+                    "mujoco": "mujoco", "coacd": "coacd"}
 
 
 def missing_dependencies() -> list[str]:
