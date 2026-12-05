@@ -46,7 +46,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import aero, assembly, contact, kinds, measure, model, print_check, structural, transmission
+from . import aero, assembly, contact, fem_modes, kinds, measure, model, print_check, structural, transmission
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1634,22 +1634,28 @@ def held(pose=None, move_mm=1.5, bonded=None, snap=None):
 def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, poisson=None,
            poisson_source=None, yield_mpa=None, yield_source=None, source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
-           away_mm=None, probes=None, time_limit_s=45.0):
-    """A linear-static finite-element analysis of one body (`stress.py`, GENERATIVE.md
-    section 5): `gmsh` and `ccx` as separate programs on a copy of the solid. `fixed`:
-    face selectors held in all three translations; `loads`: [{faces, force_n: [fx, fy,
-    fz]} (the total, spread over the faces) or {faces, pressure_mpa} (positive pushes
-    in)], and/or `gravity`. `E_gpa`, `poisson`, `yield_mpa` each with a tagged source
-    (`E_source`, ...; or one `source` for all): none is looked up. A point load, a
-    guess, a missing source, a solver that is not here or that fails are answered
-    NOT MEASURED with the reason, never refused."""
+           away_mm=None, probes=None, time_limit_s=45.0, bodies=None, supports=None,
+           print_frame=None, materials=None):
+    """A linear-static finite-element analysis (`stress.py`, GENERATIVE.md section 5):
+    `gmsh` and `ccx` as separate programs on a copy of the solid. `fixed`: face
+    selectors held in all three translations; `supports`: [{faces, directions}] held in
+    those directions only; `loads`: [{faces, force_n: [fx, fy, fz]} (the total, spread
+    over the faces) or {faces, pressure_mpa} (positive pushes in)], and/or `gravity`.
+    `bodies`: other bodies BONDED to `body` where they touch (a selector names its body
+    as `Name:faces(...)`), `materials` {body: {E_gpa, E_source, poisson, ...}} for one
+    that differs. `print_frame`: a printed body's layers (build axis, modulus
+    across them and the interlayer strength, each sourced). `E_gpa`, `poisson`,
+    `yield_mpa` each with a tagged source (`E_source`, ...; or one `source` for all):
+    none is looked up. A point load, a guess, a missing source, a solver that is not
+    here or that fails are answered NOT MEASURED with the reason, never refused."""
     from . import stress as _stress
     return _stress.stress(
         body, fixed, loads=loads, gravity=gravity, E_gpa=E_gpa, E_source=E_source,
         poisson=poisson, poisson_source=poisson_source, yield_mpa=yield_mpa,
         yield_source=yield_source, source=source, density_g_cm3=density_g_cm3,
         density_source=density_source, mesh_mm=mesh_mm, converge=converge, away_mm=away_mm,
-        probes=probes, time_limit_s=time_limit_s)
+        probes=probes, time_limit_s=time_limit_s, bodies=bodies, supports=supports,
+        print_frame=print_frame, materials=materials)
 
 
 def joint_records():
@@ -1684,4 +1690,5 @@ def joint_records():
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
            "print": print_check.print_check, "joint_records": joint_records,
-           "thrust": aero.thrust, "drag": aero.drag}
+           "thrust": aero.thrust, "drag": aero.drag,
+           "modal": fem_modes.modal, "buckling": fem_modes.buckling}
