@@ -1,5 +1,14 @@
-"""`stress`: a real linear-static finite-element analysis of one body
-(GENERATIVE.md section 5, stage a).
+"""`stress`: a real linear-static finite-element analysis of one body, or of several
+bodies bonded where they touch (GENERATIVE.md section 5, stage a; SIMULATION_DYNAMICS.md
+section 6).
+
+`bodies` names other bodies, fragmented together with `body` (copies) so a face they
+share is meshed with shared nodes: bonded exactly, no tie tolerance. `supports` holds
+faces in some directions only (a roller, a pin). `print_frame` makes a printed body
+orthotropic in its print frame (`*ELASTIC, TYPE=ENGINEERING CONSTANTS`) and reports the
+tension ACROSS the layers apart from the stress WITHIN them, each against its own
+stated strength. `Setup` is the model, mesh and boundary `fem_modes` (modal, buckling)
+share.
 
     stress(body, fixed, loads, E_gpa, E_source, poisson, poisson_source, ...)
 
@@ -744,7 +753,7 @@ def parse_print_frame(frame, mat, source):
                               "print_frame.interlayer_mpa", "MPa")
         except NotMeasured as exc:
             strength = ("unsourced", exc.args[0])
-    return {"axis": (a, b), "build": tuple(d),
+    return {"axes": (a, b), "build": tuple(d),
             "constants": (E1, E1, E3, nu, nu, nu, G12, G13, G13),
             "E_across": across, "G_across": G_said, "interlayer": strength,
             "assumptions": assumptions}
