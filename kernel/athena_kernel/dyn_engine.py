@@ -1,0 +1,768 @@
+"""The dynamics engine: a design's export run forward in time with MuJoCo
+(`SIMULATION_DYNAMICS.md` sections 3.2 and 3.4).
+
+THIS FILE RUNS IN A PROCESS OF ITS OWN, never inside the kernel: the kernel
+(`motion.py`) starts it with the harness's Python (`ATHENA_ENGINE_PYTHON`,
+which has `mujoco` and, optionally, `coacd`) on two files:
+
+    python3 -I dyn_engine.py <request.json> <answer.json>
+
+so a crash or a long run never touches the design. It imports no FreeCAD and
+nothing of the kernel's; the tests import it directly.
+
+The request is `{"export": <dyn_export.export()>, "run": {...}}`, the run
+already checked by the kernel (`motion.py`): numbers only, in the export's
+units (mm, deg, g, s, N, N*m). The answer is in the same units.
+
+HOW A DESIGN BECOMES A MODEL. Every frame is the world's at the as-built pose
+(every joint at 0): a part is a MuJoCo body at the origin, its inertia given
+in full (`fullinertia`) about its centre, its joint at the stated origin and
+axis. A positive value turns the moving part right-handed about the axis, or
+slides it toward +axis, as the kernel's pose does. A rigid joint is a body
+nested with no joint. A base stands FREE on the table (a free joint) or is
+fixed in space. A gear link is an equality between the two joints at the
+ratio (lossless: no efficiency is modelled here). A loop joint (section 3.3)
+is an equality `connect` at its origin. Collision shapes are the convex hull of
+each body's mesh, or, for a concave body with `coacd` installed, its convex
+pieces; MuJoCo collides convex shapes only.
+
+THE DRIVES ARE A PLAIN INTERFACE a motor model can sit behind:
+
+    hold     the joint is held where it starts (an equality); the torque it
+             takes is the constraint's
+    path     the joint is made to follow [[t, value], ...] (minimum-jerk
+             between points: zero speed and acceleration at each); the
+             torque it takes is the constraint's
+    torque   a stated torque (N*m, or N on a slider) against time, [[t, v]]
+    servo    a position loop: torque = kp (target - q) - kd q', clipped to
+             +-max; target a value or [[t, v]]
+    (none)   the joint is free
+
+The integrator is RK4 at `dt_s`; contacts are MuJoCo's soft contacts with a
+time constant of `CONTACT_STEPS` steps.
+"""
+import json
+import math
+import os
+import sys
+import time
+
+G = 9.80665
+#: Contacts and holds are soft in MuJoCo: a constraint behaves as a stiff
+#: spring-damper whose time constant is this many steps (MuJoCo needs >= 2).
+CONTACT_STEPS = 4
+#: A body whose convex hull holds this much more volume than it does is
+#: concave, and is split into convex pieces when `coacd` is installed.
+CONCAVE_RATIO = 1.05
+#: CoACD's concavity threshold and the most pieces one body may become.
+COACD_THRESHOLD = 0.05
+COACD_MAX_PIECES = 24
+#: Pairs whose collision shapes are closer than this at the start are not
+#: tested for contact (they touch or overlap by design, or their hulls do).
+START_CLEAR_MM = 0.05
+#: A contact deeper than this is reported. mm.
+DEPTH_MM = 0.01
+#: A support point of a free base higher than this above the table has left
+#: it. mm.
+LIFT_MM = 0.1
+#: The most points the full series file holds per quantity.
+SERIES_POINTS = 20000
+
+
+def _f(x, places=6):
+    return round(float(x), places) + 0.0
+
+
+# ── collision shapes ────────────────────────────────────────────────────────
+
+def _read_mesh(path):
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    return data["v"], data["f"]
+
+
+def _hull_volume_mm3(vertices_mm):
+    """The volume of the convex hull of the points, read from MuJoCo itself
+    (a mesh geom of density 1 kg/m3 weighs its hull's volume in m3)."""
+    import mujoco
+    v = " ".join(f"{x * 1e-3:.9g}" for x in vertices_mm)
+    xml = (f'<mujoco><asset><mesh name="m" vertex="{v}" inertia="convex"/></asset>'
+           f'<worldbody><body><freejoint/><geom type="mesh" mesh="m" density="1"/>'
+           f'</body></worldbody></mujoco>')
+    m = mujoco.MjModel.from_xml_string(xml)
+    return float(m.body_mass[1]) * 1e9
+
+
+def collision_pieces(name, record, folder, budget_s=60.0):
+    """The convex pieces (each a flat list of vertices in mm) a body collides
+    as, kept in `<folder>/hulls/`. Returns (pieces, how)."""
+    mesh = record["mesh"]
+    keep = os.path.join(folder, "hulls", os.path.basename(mesh))
+    if os.path.exists(keep):
+        with open(keep, encoding="utf-8") as fh:
+            got = json.load(fh)
+        return got["pieces"], got["how"]
+    v, f = _read_mesh(mesh)
+    how = {"method": "hull", "volume_mm3": _f(record["volume_mm3"], 3)}
+    pieces = [v]
+    try:
+        hull = _hull_volume_mm3(v)
+        how["hull_volume_mm3"] = _f(hull, 3)
+        ratio = hull / max(record["volume_mm3"], 1e-12)
+        how["hull_ratio"] = _f(ratio, 4)
+    except Exception as exc:          # a mesh MuJoCo cannot hull
+        how["note"] = f"its hull could not be measured ({exc})"
+        ratio = 1.0
+    if ratio > CONCAVE_RATIO:
+        try:
+            import coacd
+            import numpy as np
+            coacd.set_log_level("error")
+            started = time.monotonic()
+            parts = coacd.run_coacd(
+                coacd.Mesh(np.array(v, dtype=float).reshape(-1, 3),
+                           np.array(f, dtype=int).reshape(-1, 3)),
+                threshold=COACD_THRESHOLD, max_convex_hull=COACD_MAX_PIECES)
+            pieces = [[float(x) for x in np.asarray(pv).reshape(-1)]
+                      for pv, _ in parts]
+            how.update(method="coacd", pieces=len(pieces),
+                       seconds=_f(time.monotonic() - started, 2))
+            if time.monotonic() - started > budget_s:
+                how["note"] = "the decomposition took longer than its budget"
+        except ImportError:
+            how["note"] = ("concave, but coacd is not installed, so it collides "
+                           "as its single convex hull, which is bigger than it")
+    os.makedirs(os.path.dirname(keep), exist_ok=True)
+    with open(keep, "w", encoding="utf-8") as fh:
+        json.dump({"pieces": pieces, "how": how}, fh)
+    return pieces, how
+
+
+# ── the model ───────────────────────────────────────────────────────────────
+
+AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1),
+        "-x": (-1, 0, 0), "-y": (0, -1, 0), "-z": (0, 0, -1)}
+
+
+def _axis(name):
+    a = AXES.get(str(name).strip().lower())
+    if a is None:
+        raise ValueError(f"a joint's axis {name!r} is not one of {sorted(AXES)}")
+    return a
+
+
+def _vec(v, scale=1e-3):
+    return " ".join(f"{x * scale:.9g}" for x in v)
+
+
+def dofs(joint):
+    """[(MuJoCo joint name, type, unit scale to SI, unit)] of a joint."""
+    motion = joint["motion"]
+    n = joint["name"]
+    if motion == "revolute":
+        return [(n, "hinge", math.pi / 180, "deg")]
+    if motion == "slider":
+        return [(n, "slide", 1e-3, "mm")]
+    if motion == "cylindrical":
+        return [(n + ":turn", "hinge", math.pi / 180, "deg"),
+                (n + ":slide", "slide", 1e-3, "mm")]
+    if motion == "ball":
+        return [(n, "ball", None, None)]
+    return []
+
+
+def plan(export, run):
+    """Which part sits under which, the bases and how each is held."""
+    joints = [j for j in export["joints"] if not j.get("loop")]
+    parent, via = {}, {}
+    for j in joints:
+        if j["moving"] in parent:
+            continue
+        parent[j["moving"]], via[j["moving"]] = j["fixed"], j
+    parts = {p["name"]: p for p in export["parts"]}
+    children = {}
+    for child, par in parent.items():
+        children.setdefault(par, []).append(child)
+    base_mode = run.get("base", "auto")
+    bases = {}
+    for p in export["parts"]:
+        if p["name"] in parent:
+            continue
+        if base_mode == "fixed":
+            bases[p["name"]] = "fixed"
+        elif base_mode == "table":
+            bases[p["name"]] = "table"
+        else:
+            bases[p["name"]] = "table" if p.get("on_table") else "fixed"
+    return parts, parent, via, children, bases
+
+
+def build_xml(export, run, exclude=(), hulls=None):
+    """The MJCF of *export* under *run*'s drives. *exclude*: part pairs not
+    tested for contact. *hulls*: {body: pieces} (else each body's mesh)."""
+    dt = float(run["dt_s"])
+    tc = max(CONTACT_STEPS * dt, 2 * dt)
+    parts, parent, via, children, bases = plan(export, run)
+    bodies = export["bodies"]
+    drives = run.get("drives", {})
+    friction = run.get("friction", {})
+    damping = run.get("damping", {})
+    mu = float(run.get("table_friction") or 0.0)
+    # An accelerating frame (a machine on a moving vehicle) is the same as
+    # gravity minus that acceleration (d'Alembert): g_eff = g - a.
+    acc = run.get("frame_acceleration_mps2") or [0.0, 0.0, 0.0]
+    gz = -G if run.get("gravity", True) else 0.0
+    gravity = f"{-acc[0]:.9g} {-acc[1]:.9g} {gz - acc[2]:.9g}"
+    collide = run.get("collisions", True)
+    assets, worldbody, actuators, equalities = [], [], [], []
+    mesh_ids = {}
+
+    def geoms(body_names, owner):
+        out = []
+        for b in body_names:
+            pieces = (hulls or {}).get(b)
+            if pieces is None:
+                pieces = [_read_mesh(bodies[b]["mesh"])[0]]
+            for k, piece in enumerate(pieces):
+                mname = f"m{len(mesh_ids)}"
+                mesh_ids[(b, k)] = mname
+                assets.append(f'<mesh name="{mname}" vertex="{_vec(piece)}" '
+                              f'inertia="convex"/>')
+                flags = ('contype="1" conaffinity="1"' if collide
+                         else 'contype="0" conaffinity="0"')
+                out.append(f'<geom name="{owner}|{b}|{k}" type="mesh" mesh="{mname}" '
+                           f'{flags} friction="{mu} 0.005 0.0001" '
+                           f'solref="{tc:.6g} 1" group="1"/>')
+        return out
+
+    def inertial(p):
+        m = p.get("mass_g") or 0.0
+        if m <= 0 or p.get("com_mm") is None:
+            # A part with nothing that weighs: a speck, so MuJoCo can move it.
+            return '<inertial pos="0 0 0" mass="1e-9" diaginertia="1e-15 1e-15 1e-15"/>'
+        i = p["inertia_g_mm2"]
+        k = 1e-9      # g*mm^2 -> kg*m^2
+        full = [i[0][0] * k, i[1][1] * k, i[2][2] * k, i[0][1] * k, i[0][2] * k,
+                i[1][2] * k]
+        # MuJoCo refuses a tensor that is not positive definite by a margin:
+        # a thin or point-like part is lifted to a tiny floor.
+        floor = 1e-15
+        full = [max(full[0], floor), max(full[1], floor), max(full[2], floor)] + full[3:]
+        return (f'<inertial pos="{_vec(p["com_mm"])}" mass="{m * 1e-3:.9g}" '
+                f'fullinertia="{" ".join(f"{x:.9g}" for x in full)}"/>')
+
+    def joint_xml(j):
+        out = []
+        for name, kind, scale, _ in dofs(j):
+            attrs = [f'name="{name}"', f'type="{kind}"', f'pos="{_vec(j["origin_mm"])}"']
+            if kind != "ball":
+                attrs.append(f'axis="{" ".join(str(a) for a in _axis(j["axis"]))}"')
+                lo, hi = j.get("min"), j.get("max")
+                if kind == "hinge" and j["motion"] == "cylindrical":
+                    lo = hi = None      # a cylindrical joint's limits are its slide's
+                if lo is not None or hi is not None:
+                    lo = -1e6 if lo is None else lo
+                    hi = 1e6 if hi is None else hi
+                    attrs.append(f'range="{lo * scale:.9g} {hi * scale:.9g}" '
+                                 f'limited="true" solreflimit="{tc:.6g} 1"')
+            fr = friction.get(j["name"])
+            if fr:
+                attrs.append(f'frictionloss="{fr:.9g}"')
+            dm = damping.get(j["name"])
+            if dm and kind == "hinge":
+                attrs.append(f'damping="{dm * 180 / math.pi:.9g}"')
+            elif dm and kind == "slide":
+                attrs.append(f'damping="{dm * 1e3:.9g}"')
+            out.append(f'<joint {" ".join(attrs)}/>')
+        return out
+
+    def body(name, depth):
+        p = parts[name]
+        lines = [f'<body name="{name}" pos="0 0 0">']
+        if name in bases:
+            if bases[name] == "table":
+                lines.append(f'<freejoint name="{name}:free"/>')
+        else:
+            j = via[name]
+            if j["motion"] != "rigid":
+                lines += joint_xml(j)
+        lines.append(inertial(p))
+        lines += geoms(p["bodies"], name)
+        if run.get("tip") and run["tip"]["part"] == name:
+            lines.append(f'<site name="tip" pos="{_vec(run["tip"]["at_mm"])}" size="0.001"/>')
+        for c in sorted(children.get(name, [])):
+            lines += body(c, depth + 1)
+        lines.append("</body>")
+        return lines
+
+    worldbody.append(f'<geom name="table" type="plane" size="0 0 1" '
+                     f'friction="{mu} 0.005 0.0001" solref="{tc:.6g} 1" '
+                     f'contype="1" conaffinity="1"/>')
+    for loose in export.get("loose", []):
+        worldbody.append(f'<body name="loose:{loose["name"]}" pos="0 0 0">')
+        worldbody += geoms(loose["bodies"], f'loose:{loose["name"]}')
+        worldbody.append("</body>")
+    for b in sorted(bases):
+        worldbody += body(b, 0)
+
+    # gear links: driven = ratio x driver, in SI units of each joint
+    joints = {j["name"]: j for j in export["joints"]}
+    for k in export.get("links", []):
+        a, b = joints.get(k["driver"]), joints.get(k["driven"])
+        if not a or not b or not dofs(a) or not dofs(b):
+            continue
+        da, db = dofs(a)[0], dofs(b)[0]
+        if da[2] is None or db[2] is None:
+            continue
+        r = k["ratio"] * db[2] / da[2]
+        equalities.append(f'<joint name="link:{k["name"]}" joint1="{db[0]}" '
+                          f'joint2="{da[0]}" polycoef="0 {r:.12g} 0 0 0" '
+                          f'solref="{tc:.6g} 1"/>')
+    # loop joints: the two parts held together at the joint's origin
+    for j in export["joints"]:
+        if j.get("loop"):
+            equalities.append(f'<connect name="loop:{j["name"]}" body1="{j["moving"]}" '
+                              f'body2="{j["fixed"]}" anchor="{_vec(j["origin_mm"])}" '
+                              f'solref="{tc:.6g} 1"/>')
+    # drives
+    start = run.get("start", {})
+    for name, d in sorted(drives.items()):
+        j = joints[name]
+        mj, kind, scale, _ = dofs(j)[0]
+        if d["kind"] in ("hold", "path"):
+            q0 = start.get(name, 0.0) * scale
+            equalities.append(f'<joint name="drive:{name}" joint1="{mj}" '
+                              f'polycoef="{q0:.12g} 0 0 0 0" solref="{tc:.6g} 1"/>')
+        elif d["kind"] == "torque":
+            actuators.append(f'<motor name="drive:{name}" joint="{mj}" gear="1" '
+                             f'ctrllimited="false"/>')
+        elif d["kind"] == "servo":
+            kp = d["kp"] / scale
+            kd = d["kd"] / scale
+            lim = (f'forcelimited="true" forcerange="{-d["max"]:.9g} {d["max"]:.9g}"'
+                   if d.get("max") else 'forcelimited="false"')
+            actuators.append(f'<general name="drive:{name}" joint="{mj}" '
+                             f'gaintype="fixed" biastype="affine" '
+                             f'gainprm="{kp:.9g}" biasprm="0 {-kp:.9g} {-kd:.9g}" '
+                             f'ctrllimited="false" {lim}/>')
+    excl = "".join(f'<exclude body1="{a}" body2="{b}"/>' for a, b in sorted(exclude))
+    xml = (f'<mujoco model="design">'
+           f'<compiler angle="radian" inertiafromgeom="false" autolimits="true"/>'
+           f'<option timestep="{dt:.9g}" gravity="{gravity}" integrator="RK4">'
+           f'<flag energy="enable"/></option>'
+           f'<asset>{"".join(assets)}</asset>'
+           f'<worldbody>{"".join(worldbody)}</worldbody>'
+           f'<contact>{excl}</contact>'
+           f'<equality>{"".join(equalities)}</equality>'
+           f'<actuator>{"".join(actuators)}</actuator></mujoco>')
+    return xml, bases
+
+
+# ── profiles ────────────────────────────────────────────────────────────────
+
+def _min_jerk(points, t):
+    """The value of a minimum-jerk path through [[t, v], ...] at *t*: each
+    segment eases from rest to rest (s = 10u^3 - 15u^4 + 6u^5). Returns
+    (value, speed, acceleration)."""
+    if t <= points[0][0]:
+        return points[0][1], 0.0, 0.0
+    for (t0, v0), (t1, v1) in zip(points, points[1:]):
+        if t <= t1:
+            span = t1 - t0
+            if span <= 0:
+                return v1, 0.0, 0.0
+            u = (t - t0) / span
+            s = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            ds = (30 * u ** 2 - 60 * u ** 3 + 30 * u ** 4) / span
+            dds = (60 * u - 180 * u ** 2 + 120 * u ** 3) / span ** 2
+            return v0 + (v1 - v0) * s, (v1 - v0) * ds, (v1 - v0) * dds
+    return points[-1][1], 0.0, 0.0
+
+
+def _linear(points, t):
+    if t <= points[0][0]:
+        return points[0][1]
+    for (t0, v0), (t1, v1) in zip(points, points[1:]):
+        if t <= t1:
+            return v0 if t1 <= t0 else v0 + (v1 - v0) * (t - t0) / (t1 - t0)
+    return points[-1][1]
+
+
+# ── a run ───────────────────────────────────────────────────────────────────
+
+def _compile(xml):
+    import mujoco
+    return mujoco.MjModel.from_xml_string(xml)
+
+
+def _part_of_geom(m, gid):
+    import mujoco
+    name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gid) or ""
+    return name.split("|")[0] if "|" in name else ("table" if name == "table" else name)
+
+
+def _set_start(m, d, export, run):
+    import mujoco
+    for jname, value in (run.get("start") or {}).items():
+        j = next((x for x in export["joints"] if x["name"] == jname), None)
+        if j is None or not dofs(j):
+            continue
+        mj, kind, scale, _ = dofs(j)[0]
+        if scale is None:
+            continue
+        jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, mj)
+        d.qpos[m.jnt_qposadr[jid]] = value * scale
+
+
+def start_contacts(m, d):
+    """Part pairs whose collision shapes are within START_CLEAR_MM at the
+    start: {(a, b): least distance mm}."""
+    out = {}
+    for c in _contacts(d):
+        a, b = _part_of_geom(m, c[0]), _part_of_geom(m, c[1])
+        if a == b:
+            continue
+        key = tuple(sorted((a, b)))
+        out[key] = min(out.get(key, math.inf), c[2] * 1e3)
+    return {k: v for k, v in out.items() if v < START_CLEAR_MM}
+
+
+def _contacts(d):
+    n = d.ncon
+    if n == 0:
+        return []
+    g1, g2, dist = d.contact.geom1[:n], d.contact.geom2[:n], d.contact.dist[:n]
+    return list(zip(g1.tolist(), g2.tolist(), dist.tolist()))
+
+
+def simulate(export, run, hulls=None, hull_notes=None):
+    """Run *export* under *run*. Returns the answer dict (mm, deg, N, N*m, J)."""
+    import mujoco
+    import numpy as np
+
+    started = time.monotonic()
+    dt = float(run["dt_s"])
+    duration = float(run["duration_s"])
+    limit_s = float(run.get("time_limit_s", 30.0))
+    xml, bases = build_xml(export, run, hulls=hulls)
+    m = _compile(xml)
+    d = mujoco.MjData(m)
+    _set_start(m, d, export, run)
+    mujoco.mj_forward(m, d)
+    excluded = {}
+    if run.get("collisions", True):
+        # a base standing free on the table must stand on it: its own contact
+        # with the table is never excluded
+        excluded = {k: v for k, v in start_contacts(m, d).items()
+                    if not ("table" in k and any(bases.get(p) == "table" for p in k))}
+        # parts a joint or a gear link ties together are never tested
+        for j in export["joints"]:
+            excluded.setdefault(tuple(sorted((j["moving"], j["fixed"]))), None)
+        joints_by = {j["name"]: j for j in export["joints"]}
+        for k in export.get("links", []):
+            a, b = joints_by.get(k["driver"]), joints_by.get(k["driven"])
+            if a and b:
+                excluded.setdefault(tuple(sorted((a["moving"], b["moving"]))), None)
+        pairs = [p for p in excluded if "table" not in p]
+        named = [(a.replace("table", "world"), b.replace("table", "world"))
+                 for a, b in excluded if "table" in (a, b)]
+        xml, bases = build_xml(export, run, exclude=pairs + named, hulls=hulls)
+        m = _compile(xml)
+        d = mujoco.MjData(m)
+        _set_start(m, d, export, run)
+        mujoco.mj_forward(m, d)
+
+    joints = [j for j in export["joints"] if not j.get("loop") and dofs(j)
+              and dofs(j)[0][1] != "ball"]
+    jinfo = []
+    for j in joints:
+        for mj, kind, scale, unit in dofs(j):
+            jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, mj)
+            jinfo.append({"name": mj, "joint": j["name"], "kind": kind,
+                          "scale": scale, "unit": unit, "jid": jid,
+                          "qadr": m.jnt_qposadr[jid], "vadr": m.jnt_dofadr[jid],
+                          "body": m.jnt_bodyid[jid]})
+    drives = run.get("drives", {})
+    eq_of, act_of = {}, {}
+    for name, dspec in drives.items():
+        if dspec["kind"] in ("hold", "path"):
+            eq_of[name] = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"drive:{name}")
+        else:
+            act_of[name] = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"drive:{name}")
+    site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "tip") if run.get("tip") else -1
+    free_bases = [b for b, mode in bases.items() if mode == "table"]
+    base_ids = {b: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, b) for b in bases}
+    # the support points of each free base: hull vertices on the table at start
+    supports = {}
+    for b in free_bases:
+        bid = base_ids[b]
+        pts = []
+        for g in range(m.ngeom):
+            if m.geom_bodyid[g] != bid or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+                continue
+            mid = m.geom_dataid[g]
+            va, vn = m.mesh_vertadr[mid], m.mesh_vertnum[mid]
+            local = m.mesh_vert[va:va + vn]
+            world = d.geom_xpos[g] + local @ d.geom_xmat[g].reshape(3, 3).T
+            pts.append(world[world[:, 2] < 0.05e-3])
+        allp = np.vstack(pts) if pts else np.zeros((0, 3))
+        # in the base body's own frame (identity at the start)
+        supports[b] = allp - d.xpos[bid]
+
+    nsteps = int(round(duration / dt))
+    nj = len(jinfo)
+    times = np.zeros(nsteps + 1)
+    Q = np.zeros((nsteps + 1, nj))
+    QD = np.zeros((nsteps + 1, nj))
+    LOAD = np.zeros((nsteps + 1, nj))
+    DRIVE = np.full((nsteps + 1, nj), np.nan)
+    FACROSS = np.zeros((nsteps + 1, nj))
+    FALONG = np.zeros((nsteps + 1, nj))
+    MACROSS = np.zeros((nsteps + 1, nj))
+    TIP = np.zeros(nsteps + 1)
+    BASEF = {b: np.zeros((nsteps + 1, 3)) for b in bases}
+    RISE = {b: np.full(nsteps + 1, -np.inf) for b in free_bases}
+    TILT = {b: np.zeros(nsteps + 1) for b in free_bases}
+    KE = np.zeros(nsteps + 1)
+    PE = np.zeros(nsteps + 1)
+    POWER = np.zeros(nsteps + 1)
+    contacts = {}
+    res6 = np.zeros(6)
+
+    def apply_controls(t):
+        for name, dspec in drives.items():
+            j = next(x for x in jinfo if x["joint"] == name)
+            if dspec["kind"] == "path":
+                v, _, _ = _min_jerk(dspec["points"], t)
+                m.eq_data[eq_of[name], 0] = v * j["scale"]
+            elif dspec["kind"] == "torque":
+                d.ctrl[act_of[name]] = _linear(dspec["points"], t)
+            elif dspec["kind"] == "servo":
+                tgt = dspec["target"]
+                v = _min_jerk(tgt, t)[0] if isinstance(tgt, list) else tgt
+                d.ctrl[act_of[name]] = v * j["scale"]
+
+    def record(k):
+        mujoco.mj_rnePostConstraint(m, d)
+        times[k] = d.time
+        for c, j in enumerate(jinfo):
+            Q[k, c] = d.qpos[j["qadr"]] / j["scale"]
+            QD[k, c] = d.qvel[j["vadr"]] / j["scale"]
+            b = j["body"]
+            root = m.body_rootid[b]
+            cf = d.cfrc_int[b]
+            p = d.xanchor[j["jid"]]
+            ax = d.xaxis[j["jid"]]
+            f = cf[3:]
+            mom = cf[:3] + np.cross(d.subtree_com[root] - p, f)
+            if j["kind"] == "hinge":
+                along = float(ax @ mom)
+                LOAD[k, c] = -along
+                macross = mom - along * ax
+                MACROSS[k, c] = float(np.linalg.norm(macross))
+                fal = float(ax @ f)
+                FALONG[k, c] = fal
+                FACROSS[k, c] = float(np.linalg.norm(f - fal * ax))
+            else:
+                fal = float(ax @ f)
+                LOAD[k, c] = -fal
+                FALONG[k, c] = fal
+                FACROSS[k, c] = float(np.linalg.norm(f - fal * ax))
+                MACROSS[k, c] = float(np.linalg.norm(mom))
+            name = j["joint"]
+            if name in eq_of:
+                DRIVE[k, c] = 0.0
+            elif name in act_of:
+                DRIVE[k, c] = float(d.actuator_force[act_of[name]])
+        if eq_of and d.nefc:
+            types = d.efc_type[:d.nefc]
+            ids = d.efc_id[:d.nefc]
+            forces = d.efc_force[:d.nefc]
+            for c, j in enumerate(jinfo):
+                e = eq_of.get(j["joint"])
+                if e is None:
+                    continue
+                sel = (types == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (ids == e)
+                DRIVE[k, c] = float(forces[sel].sum())
+        if site >= 0:
+            mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_SITE, site, res6, 0)
+            TIP[k] = float(np.linalg.norm(res6[3:])) * 1e3
+        for b, bid in base_ids.items():
+            if bases[b] == "table":
+                BASEF[b][k] = d.cfrc_ext[bid][3:]
+            else:
+                BASEF[b][k] = d.cfrc_int[bid][3:]
+        for b in free_bases:
+            bid = base_ids[b]
+            R = d.xmat[bid].reshape(3, 3)
+            if len(supports[b]):
+                z = (d.xpos[bid] + supports[b] @ R.T)[:, 2]
+                RISE[b][k] = float(z.max()) * 1e3
+            TILT[b][k] = math.degrees(math.acos(max(-1.0, min(1.0, R[2, 2]))))
+        PE[k], KE[k] = d.energy[0], d.energy[1]
+        POWER[k] = float((d.qfrc_actuator + d.qfrc_applied + d.qfrc_constraint
+                          + d.qfrc_passive) @ d.qvel)
+        if run.get("collisions", True):
+            for g1, g2, dist in _contacts(d):
+                if dist * 1e3 > -DEPTH_MM:
+                    continue
+                a, b = _part_of_geom(m, g1), _part_of_geom(m, g2)
+                if a == b:
+                    continue
+                key = tuple(sorted((a, b)))
+                hit = contacts.get(key)
+                if hit is None:
+                    contacts[key] = {"parts": list(key), "t_s": _f(d.time, 5),
+                                     "depth_mm": _f(-dist * 1e3, 4),
+                                     "joints": {jj["name"]: _f(d.qpos[jj["qadr"]] / jj["scale"], 5)
+                                                for jj in jinfo},
+                                     "base": {bb: {"pos_mm": [_f(x * 1e3) for x in d.xpos[base_ids[bb]]],
+                                                   "quat": [_f(x, 9) for x in d.xquat[base_ids[bb]]]}
+                                              for bb in free_bases},
+                                     "deepest_mm": _f(-dist * 1e3, 4)}
+                else:
+                    hit["deepest_mm"] = max(hit["deepest_mm"], _f(-dist * 1e3, 4))
+
+    apply_controls(0.0)
+    mujoco.mj_forward(m, d)
+    record(0)
+    done, cut = 0, False
+    for k in range(1, nsteps + 1):
+        apply_controls(d.time)
+        mujoco.mj_step(m, d)
+        apply_controls(d.time)
+        mujoco.mj_forward(m, d)
+        record(k)
+        done = k
+        if not np.all(np.isfinite(d.qpos)):
+            cut = "the model blew up (a position went to infinity)"
+            break
+        if k % 200 == 0 and time.monotonic() - started > limit_s:
+            cut = f"the run took longer than its {limit_s:g} s limit"
+            break
+    n = done + 1
+    times, Q, QD, LOAD, DRIVE = times[:n], Q[:n], QD[:n], LOAD[:n], DRIVE[:n]
+
+    # energy: dE = the work of every non-conservative force (trapezoid)
+    W = np.concatenate(([0.0], np.cumsum(0.5 * (POWER[1:n] + POWER[:n - 1]) * dt)))
+    E = PE[:n] + KE[:n]
+    resid = (E - E[0]) - W
+    scale = max(float(np.max(KE[:n])), float(np.max(np.abs(W))), 1e-12)
+    energy = {"start_j": _f(E[0], 9), "end_j": _f(E[-1], 9),
+              "kinetic_peak_j": _f(np.max(KE[:n]), 9),
+              "work_j": _f(W[-1], 9), "drift_j": _f(resid[-1], 9),
+              "drift_peak_j": _f(np.max(np.abs(resid)), 9),
+              "scale_j": _f(scale, 9),
+              "drift_fraction": _f(np.max(np.abs(resid)) / scale, 9)
+              if scale > 1e-9 else None}
+
+    out_joints = {}
+    for c, j in enumerate(jinfo):
+        load = LOAD[:, c]
+        kpk = int(np.argmax(np.abs(load)))
+        row = {"joint": j["joint"], "dof": j["name"], "unit": j["unit"],
+               "load_unit": "N*m" if j["kind"] == "hinge" else "N",
+               "start": _f(Q[0, c]), "end": _f(Q[-1, c]),
+               "min": _f(Q[:, c].min()), "max": _f(Q[:, c].max()),
+               "speed_peak": _f(np.max(np.abs(QD[:, c]))),
+               "load_start": _f(load[0], 9), "load_end": _f(load[-1], 9),
+               "load_peak": _f(load[kpk], 9), "load_peak_t_s": _f(times[kpk], 5),
+               "carried_peak": {
+                   "force_across_n": _f(FACROSS[:n, c].max(), 6),
+                   "force_along_n": _f(np.max(np.abs(FALONG[:n, c])), 6),
+                   "moment_across_nm": _f(MACROSS[:n, c].max(), 6)},
+               "carried_end": {"force_across_n": _f(FACROSS[n - 1, c], 6),
+                               "force_along_n": _f(FALONG[n - 1, c], 6),
+                               "moment_across_nm": _f(MACROSS[n - 1, c], 6)},
+               "at_peak": {"force_across_n": _f(FACROSS[kpk, c], 6),
+                           "force_along_n": _f(FALONG[kpk, c], 6),
+                           "moment_across_nm": _f(MACROSS[kpk, c], 6),
+                           "pose": {jj["joint"]: _f(Q[kpk, cc]) for cc, jj in enumerate(jinfo)}}}
+        drv = DRIVE[:, c]
+        if np.all(np.isfinite(drv)):
+            dk = int(np.argmax(np.abs(drv)))
+            row.update(drive_peak=_f(drv[dk], 9), drive_peak_t_s=_f(times[dk], 5),
+                       drive_start=_f(drv[0], 9), drive_end=_f(drv[-1], 9))
+        if j["joint"] in drives and drives[j["joint"]]["kind"] == "path":
+            want = np.array([_min_jerk(drives[j["joint"]]["points"], t)[0] for t in times])
+            row["tracking_error_peak"] = _f(np.max(np.abs(Q[:, c] - want)))
+        out_joints.setdefault(j["joint"], []).append(row)
+
+    base_out = {}
+    for b in bases:
+        F = BASEF[b][:n]
+        mag = np.linalg.norm(F, axis=1)
+        entry = {"mode": bases[b], "reaction_peak_n": _f(mag.max()),
+                 "reaction_start_n": [_f(x) for x in F[0]],
+                 "vertical_min_n": _f(F[:, 2].min()), "vertical_max_n": _f(F[:, 2].max())}
+        if b in RISE:
+            rise = RISE[b][:n]
+            lifted = np.nonzero(rise > LIFT_MM)[0]
+            entry.update(rise_peak_mm=_f(rise.max(), 4) if np.isfinite(rise.max()) else None,
+                         tilt_peak_deg=_f(TILT[b][:n].max(), 4),
+                         lifts_off=bool(len(lifted)),
+                         lifts_off_t_s=_f(times[lifted[0]], 5) if len(lifted) else None,
+                         support_points=int(len(supports[b])))
+        base_out[b] = entry
+
+    # the series, decimated to SERIES_POINTS
+    step = max(1, n // SERIES_POINTS)
+    series = {"t_s": [_f(x, 6) for x in times[::step]],
+              "joints": {j["name"]: {"value": [_f(x) for x in Q[::step, c]],
+                                     "speed": [_f(x) for x in QD[::step, c]],
+                                     "load": [_f(x, 9) for x in LOAD[::step, c]]}
+                         for c, j in enumerate(jinfo)},
+              "energy_j": [_f(x, 9) for x in E[::step]],
+              "work_j": [_f(x, 9) for x in W[::step]]}
+    if site >= 0:
+        series["tip_speed_mm_s"] = [_f(x, 4) for x in TIP[:n:step]]
+    samples = int(run.get("samples", 21))
+    pick = np.unique(np.linspace(0, n - 1, max(2, samples)).round().astype(int))
+    table = {"t_s": [_f(times[i], 5) for i in pick],
+             "joints": {j["name"]: [_f(Q[i, c], 4) for i in pick] for c, j in enumerate(jinfo)},
+             "loads": {j["name"]: [_f(LOAD[i, c], 6) for i in pick] for c, j in enumerate(jinfo)}}
+    out = {"ok": not cut, "cut_short": cut or None, "steps": done, "steps_wanted": nsteps,
+           "dt_s": dt, "duration_s": _f(times[-1], 6), "duration_wanted_s": duration,
+           "integrator": "RK4", "contact_time_constant_s": max(CONTACT_STEPS * dt, 2 * dt),
+           "wall_s": _f(time.monotonic() - started, 3),
+           "joints": out_joints, "bases": base_out, "energy": energy,
+           "contacts": list(contacts.values()),
+           "excluded": [{"parts": list(k), "start_gap_mm": None if v is None else _f(v, 4),
+                         "why": "joined by a joint or a gear link" if v is None
+                         else "their collision shapes touch or overlap at the start"}
+                        for k, v in sorted(excluded.items())],
+           "table_samples": table, "series": series,
+           "hulls": hull_notes or {}, "mujoco": mujoco.__version__}
+    if site >= 0:
+        k = int(np.argmax(TIP[:n]))
+        out["tip"] = {"speed_peak_mm_s": _f(TIP[k], 4), "t_s": _f(times[k], 5)}
+    return out
+
+
+def run_request(request):
+    export, run = request["export"], request["run"]
+    hulls, notes = None, {}
+    if run.get("collisions", True):
+        hulls = {}
+        for name, record in export["bodies"].items():
+            pieces, how = collision_pieces(name, record, export["folder"])
+            hulls[name], notes[name] = pieces, how
+    return simulate(export, run, hulls=hulls, hull_notes=notes)
+
+
+def main(argv):
+    with open(argv[1], encoding="utf-8") as fh:
+        request = json.load(fh)
+    try:
+        answer = run_request(request)
+    except Exception as exc:          # said to the kernel, which says it on
+        import traceback
+        answer = {"ok": None, "error": f"{type(exc).__name__}: {exc}",
+                  "traceback": traceback.format_exc()[-2000:]}
+    with open(argv[2], "w", encoding="utf-8") as fh:
+        json.dump(answer, fh)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

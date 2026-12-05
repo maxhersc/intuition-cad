@@ -1,0 +1,228 @@
+"""The dynamics engine against answers known in closed form
+(`kernel/athena_kernel/dyn_engine.py`, SIMULATION_DYNAMICS.md section 8).
+
+No kernel: each model is an export written here by hand (parts with a mass,
+a centre and an inertia, joints, links), so what is tested is the engine
+alone. The kernel's own export is tested in `test_kernel_dyn_export`, and the
+two together in `test_kernel_motion`.
+
+Every expected number is worked here from the stated inputs, NOT read off the
+answer. The tolerances are the measured series (`docs/sim/dynamics.md` lists
+them), with room of about an order of magnitude, never a number chosen first:
+
+    pendulum      a 100 g mass, its centre 100 mm from a pivot about +y, its
+                  own inertia 10 g*mm^2: I = 10 + 100 x 100^2 g*mm^2,
+                  T0 = 2 pi sqrt(I / (m g L)) = 0.634478 s;
+                  at amplitude A the exact period is (2 / pi) K(sin(A/2)) T0,
+                  K the complete elliptic integral of the first kind
+    held          the same pendulum held level: m g L = 0.0980665 N*m
+    gear          two wheels, J_A = J_B = 1000 g*mm^2 about their axles, linked
+                  driven = r x driver; a torque tau on A turns it at
+                  tau / (J_A + r^2 J_B), and B turns r times as far
+    tipping       a 40 x 40 x 80 block standing on the table, in a frame
+                  accelerating along x: it tips when a / g passes
+                  (half-width) / (height of its centre) = 20 / 40 = 0.5
+
+SKIPS when mujoco is not installed.
+"""
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+from _harness import check, report, section
+
+try:
+    import mujoco  # noqa: F401
+except ImportError:
+    print("SKIP  mujoco is not installed (pip install mujoco)")
+    raise SystemExit(0)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel" / "athena_kernel"))
+import dyn_engine as E  # noqa: E402
+
+G = 9.80665
+TMP = Path(tempfile.mkdtemp(prefix="athena-dyn-engine-"))
+
+
+def ellipk(k):
+    """K(k) by the arithmetic-geometric mean: pi / (2 AGM(1, sqrt(1 - k^2)))."""
+    a, b = 1.0, math.sqrt(1 - k * k)
+    for _ in range(60):
+        a, b = (a + b) / 2, math.sqrt(a * b)
+    return math.pi / (2 * a)
+
+
+def part(name, mass=0.0, com=None, inertia=None, base=False, bodies=(), on_table=False):
+    return {"name": name, "bodies": list(bodies), "mass_g": mass, "com_mm": com,
+            "inertia_g_mm2": inertia, "base": base, "on_table": on_table}
+
+
+def joint(name, moving, fixed, axis="y", origin=(0, 0, 0), motion="revolute"):
+    return {"name": name, "motion": motion, "moving": moving, "fixed": fixed,
+            "axis": axis, "origin_mm": list(origin), "min": None, "max": None}
+
+
+def model(parts, joints, links=(), bodies=None):
+    return {"folder": str(TMP), "bodies": bodies or {}, "loose": [], "links": list(links),
+            "parts": parts, "joints": joints}
+
+
+def crossings(series, name):
+    """Upward zero crossings of a joint's value about its centre of swing."""
+    q, t = series["joints"][name]["value"], series["t_s"]
+    mid = (max(q) + min(q)) / 2
+    return [t[i - 1] + (t[i] - t[i - 1]) * (mid - q[i - 1]) / (q[i] - q[i - 1])
+            for i in range(1, len(q)) if q[i - 1] < mid <= q[i]]
+
+
+def period(answer, name):
+    c = crossings(answer["series"], name)
+    return (c[-1] - c[0]) / (len(c) - 1) if len(c) > 1 else None
+
+
+M, L, IC = 100.0, 100.0, 10.0
+I_P = IC + M * L * L                               # g*mm^2
+T0 = 2 * math.pi * math.sqrt(I_P * 1e-9 / (M * 1e-3 * G * L * 1e-3))
+PENDULUM = model([part("Frame", base=True),
+                  part("Bob", M, [L, 0, 0], [[IC, 0, 0], [0, IC, 0], [0, 0, IC]])],
+                 [joint("Pivot", "Bob", "Frame")])
+# A positive turn about +y takes +x toward -z: the bob hangs at +90 deg.
+
+
+def swing(amplitude, periods, dt=0.001):
+    run = {"dt_s": dt, "duration_s": periods * T0 * 1.2 if amplitude > 60 else periods * T0,
+           "collisions": False, "start": {"Pivot": 90.0 - amplitude}}
+    if amplitude > 60:
+        run["duration_s"] = periods * T0 * (2 / math.pi) * ellipk(
+            math.sin(math.radians(amplitude) / 2)) + 0.2
+    return E.simulate(PENDULUM, run)
+
+
+section("a pendulum: its period at small and large swings")
+small = swing(2.0, 20)
+t_small = period(small, "Pivot")
+exact_2 = (2 / math.pi) * ellipk(math.sin(math.radians(2.0) / 2)) * T0
+print(f"   T0 = {T0:.6f} s; 2 deg: measured {t_small:.6f}, exact {exact_2:.6f}")
+check("at 2 deg the period is the exact one to 2e-5", t_small and
+      abs(t_small - exact_2) / exact_2 < 2e-5, f"{t_small} vs {exact_2}")
+check("  ...and the small-angle 2 pi sqrt(I / m g L) to 1e-4 (2 deg is not zero)",
+      t_small and abs(t_small - T0) / T0 < 1e-4, f"{t_small} vs {T0}")
+for amp in (90.0, 170.0):
+    big = swing(amp, 4)
+    tb = period(big, "Pivot")
+    exact = (2 / math.pi) * ellipk(math.sin(math.radians(amp) / 2)) * T0
+    print(f"   {amp:g} deg: measured {tb:.6f}, exact {exact:.6f}")
+    check(f"at {amp:g} deg the period is the elliptic integral's to 2e-5",
+          tb and abs(tb - exact) / exact < 2e-5, f"{tb} vs {exact}")
+    check(f"  ...and it swings to {90 + amp:g} deg and back to {90 - amp:g}",
+          abs(big["joints"]["Pivot"][0]["max"] - (90 + amp)) < 1e-3
+          and abs(big["joints"]["Pivot"][0]["min"] - (90 - amp)) < 1e-6,
+          str(big["joints"]["Pivot"][0]))
+
+section("energy over 100 periods at the default step")
+long = E.simulate(PENDULUM, {"dt_s": 0.001, "duration_s": 100 * T0, "collisions": False,
+                             "start": {"Pivot": 60.0}})
+drift = long["energy"]["drift_fraction"]
+print(f"   100 periods, 30 deg, dt 1 ms: drift {drift:.3e} of the peak kinetic energy, "
+      f"{long['wall_s']} s")
+check("the energy drifts under 0.1 % over 100 periods (RK4, 1 ms)",
+      long["ok"] and drift is not None and drift < 1e-3, str(long["energy"]))
+check("  ...no work is done on a free pendulum", abs(long["energy"]["work_j"]) < 1e-9,
+      str(long["energy"]["work_j"]))
+check("  ...and the run is not cut short", long["steps"] == long["steps_wanted"])
+
+section("a held pendulum takes m g L")
+held = E.simulate(PENDULUM, {"dt_s": 0.001, "duration_s": 0.5, "collisions": False,
+                             "drives": {"Pivot": {"kind": "hold"}}})
+row = held["joints"]["Pivot"][0]
+mgl = M * 1e-3 * G * L * 1e-3
+print(f"   held level: load {row['load_end']:.9f} N*m (m g L = {mgl:.9f}), "
+      f"drive {row['drive_end']:.9f}")
+check("held level, the joint holds m g L (statics' sign: the load on it)",
+      abs(row["load_end"] - mgl) / mgl < 1e-4, f"{row['load_end']} vs {mgl}")
+check("  ...and the hold supplies it, opposite", abs(row["drive_end"] + mgl) / mgl < 1e-4,
+      str(row.get("drive_end")))
+check("  ...and it barely moves (a soft constraint sags, by under 0.01 deg)",
+      abs(row["end"]) < 0.01 and abs(row["min"]) < 0.01, str(row))
+check("  ...and its pin carries the weight across the axis",
+      abs(row["carried_end"]["force_across_n"] - M * 1e-3 * G) < 1e-4 * M * 1e-3 * G,
+      str(row["carried_end"]))
+
+section("a gear link: reflected inertia, and a 9:1 train turns nine to one")
+J = 1000.0
+WHEEL = [[J / 2, 0, 0], [0, J / 2, 0], [0, 0, J]]
+
+
+def gear(ratio, tau=1e-3, t=1.0):
+    ex = model([part("Frame", base=True), part("A", 50, [0, 0, 0], WHEEL),
+                part("B", 50, [50, 0, 0], WHEEL)],
+               [joint("JA", "A", "Frame", "z"), joint("JB", "B", "Frame", "z", (50, 0, 0))],
+               [{"name": "mesh", "driver": "JA", "driven": "JB", "ratio": ratio}])
+    return E.simulate(ex, {"dt_s": 0.001, "duration_s": t, "collisions": False,
+                           "drives": {"JA": {"kind": "torque", "points": [[0, tau], [t, tau]]}}})
+
+
+for r in (1 / 9, -9.0):
+    got = gear(r)
+    qa = got["joints"]["JA"][0]["end"]
+    qb = got["joints"]["JB"][0]["end"]
+    alpha = 1e-3 / ((J + r * r * J) * 1e-9)        # rad/s2
+    want = math.degrees(0.5 * alpha * 1.0 ** 2)
+    print(f"   ratio {r:g}: A turned {qa:.6f} deg (expected {want:.6f}), B {qb:.6f}; "
+          f"energy drift {got['energy']['drift_fraction']:.2e}")
+    check(f"ratio {r:g}: A accelerates at tau / (J_A + r^2 J_B), to 2e-5 (measured 7.5e-8 at 1/9, 6.1e-6 at -9)",
+          abs(qa - want) / want < 2e-5, f"{qa} vs {want}")
+    check(f"  ...and B turns {r:g} times as far, to 1e-4", abs(qb - r * qa) / abs(r * qa) < 1e-4,
+          f"{qb} vs {r * qa}")
+    check("  ...and the work of the torque went into motion (drift under 1e-3)",
+          got["energy"]["drift_fraction"] < 1e-3, str(got["energy"]))
+
+section("a block in an accelerating frame tips at a / g = half-width / height")
+
+
+def box_mesh(path, x0, y0, z0, x1, y1, z1):
+    v = [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+    flat = [c for p in v for c in p]
+    faces = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1,
+             2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]
+    path.write_text(json.dumps({"v": flat, "f": faces}))
+    return str(path)
+
+
+W, H, Dp = 40.0, 80.0, 40.0
+m_b = W * Dp * H * 1.24e-3
+I_b = [[m_b * (Dp ** 2 + H ** 2) / 12, 0, 0], [0, m_b * (W ** 2 + H ** 2) / 12, 0],
+       [0, 0, m_b * (W ** 2 + Dp ** 2) / 12]]
+mesh = box_mesh(TMP / "block.json", -W / 2, -Dp / 2, 0, W / 2, Dp / 2, H)
+BLOCK = model([part("Block", m_b, [0, 0, H / 2], I_b, base=True, bodies=["B"], on_table=True)],
+              [], bodies={"B": {"part": "Block", "mesh": mesh, "volume_mm3": W * Dp * H}})
+
+
+def tips(a_over_g):
+    got = E.simulate(BLOCK, {"dt_s": 0.0005, "duration_s": 1.0, "table_friction": 1.5,
+                             "frame_acceleration_mps2": [a_over_g * G, 0, 0]})
+    return got["bases"]["Block"], got
+
+
+rest, got0 = tips(0.0)
+check("at rest the block stays on the table", rest["lifts_off"] is False
+      and rest["tilt_peak_deg"] < 0.01, str(rest))
+check("  ...on four support points", rest["support_points"] == 4, str(rest))
+check("  ...and the table carries its weight",
+      abs(rest["vertical_max_n"] - m_b * 1e-3 * G) / (m_b * 1e-3 * G) < 0.05, str(rest))
+lo, hi = 0.40, 0.60
+check("at a / g = 0.40 it does not tip", tips(lo)[0]["lifts_off"] is False)
+check("at a / g = 0.60 it tips", tips(hi)[0]["lifts_off"] is True)
+for _ in range(7):
+    mid = (lo + hi) / 2
+    if tips(mid)[0]["lifts_off"]:
+        hi = mid
+    else:
+        lo = mid
+print(f"   tips between a / g = {lo:.4f} and {hi:.4f} (half-width / height 0.5)")
+check("it tips within 0.01 of a / g = 0.5 (a step load, so a little early)",
+      0.49 <= lo and hi <= 0.51, f"{lo}..{hi}")
+
+raise SystemExit(report(min_checks=23))
