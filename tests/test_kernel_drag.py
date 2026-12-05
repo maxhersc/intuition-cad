@@ -17,6 +17,7 @@ SKIPS when no kernel is installed.
 """
 import math
 import os
+import time
 
 os.environ["AI_CAD_BACKEND"] = "kernel"     # before llm is imported
 
@@ -120,6 +121,22 @@ got = area([0, 0, 1])
 check("a tube end on is a ring", close(got, math.pi * 36), got)
 check("across, it is a rectangle", close(area([1, 0, 0]), 800))
 
+section("many curved bodies stay quick")
+fresh()
+ok("add_body('A', Part.makeSphere(15))\n"
+   "for i in range(1, 40):\n"
+   "    add_body('S%d' % i, Part.makeSphere(15, V(40 * (i % 8), 40 * (i // 8), 0)))")
+started = time.monotonic()
+got = area([0, 0, 1])
+took = time.monotonic() - started
+print(f"   40 spheres: {got} against {40 * math.pi * 225:.1f} in {took:.1f} s")
+check("forty discs apart", close(got, 40 * math.pi * 225), got)
+check("inside the time a measure is given", took < 60, took)
+fresh()
+ok("add_body('Twin', Part.makeCompound([Part.makeBox(10, 10, 10), Part.makeBox(10, 10, 10)]))")
+check("two solids lying on each other in one body count once",
+      close(area([0, 0, 1]), 100, 1e-6))
+
 section("a part at a pose")
 fresh()
 ok("add_body('Base', Part.makeBox(10, 10, 10, V(-5, -5, -30)))\n"
@@ -135,4 +152,4 @@ check("flat it shows its edge, raised its face", close(flat, 40, 1e-6) and close
 
 if SLOW:
     print("slow scripts:", SLOW)
-raise SystemExit(report(min_checks=26))
+raise SystemExit(report(min_checks=29))

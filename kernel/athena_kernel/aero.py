@@ -33,9 +33,9 @@ THRUST_ASSUMPTIONS = (
 MOTOR_FIELDS = ("name", "body", "at", "axis", "table", "faces")
 
 #: Chord deflection of the tessellation the silhouette is read from, mm.
-SILHOUETTE_DEFLECTION_MM = 0.01
-#: Coordinates of the projected triangles are snapped to this before their union, mm.
-SILHOUETTE_GRID_MM = 1e-6
+SILHOUETTE_DEFLECTION_MM = 0.02
+#: Projected corners closer than this (decimals of a mm) are one point.
+SILHOUETTE_DECIMALS = 7
 
 DRAG_ASSUMPTIONS = (
     "drag = 1/2 x air density x speed^2 x Cd x A, along the flow; it is exactly as good as "
@@ -287,9 +287,28 @@ def _ideal(hover, used, density, words, guessed, warnings):
 
 # ── drag ────────────────────────────────────────────────────────────────────
 
+def _outline_union(shapely, numpy, corners):
+    """The region covered by the front-facing triangles of ONE solid, from the
+    edges only one of them uses: the region's boundary lies on those, so the
+    cells they cut the plane into are tested rather than every triangle unioned
+    (a million triangles take seconds, not a minute)."""
+    q = numpy.round(corners, SILHOUETTE_DECIMALS)
+    seg = numpy.concatenate([q[:, [0, 1]], q[:, [1, 2]], q[:, [2, 0]]])
+    swap = (seg[:, 0, 0] > seg[:, 1, 0]) | ((seg[:, 0, 0] == seg[:, 1, 0])
+                                            & (seg[:, 0, 1] > seg[:, 1, 1]))
+    seg[swap] = seg[swap][:, ::-1]
+    lines, count = numpy.unique(seg.reshape(len(seg), 4), axis=0, return_counts=True)
+    net = shapely.union_all(shapely.linestrings(lines[count == 1].reshape(-1, 2, 2)))
+    cells = shapely.get_parts(shapely.polygonize([net]))
+    tree = shapely.STRtree(shapely.polygons(corners))
+    covered = numpy.unique(tree.query(shapely.point_on_surface(cells),
+                                      predicate="intersects")[0])
+    return shapely.union_all(cells[covered])
+
+
 def _silhouette(shapes, direction, deflection):
-    """The union of the bodies' triangles seen along *direction*: (all, {body: its
-    own}, the plane's two axes). Shapely regions in the plane's coordinates."""
+    """The union of the bodies seen along *direction*: (all, {body: its own}, the
+    plane's two axes). Shapely regions in the plane's coordinates."""
     try:
         import numpy
         import shapely
@@ -301,20 +320,31 @@ def _silhouette(shapes, direction, deflection):
     v = structural.cross(direction, u)
     own = {}
     for name, shape in shapes.items():
-        points, triangles = shape.copy().tessellate(deflection)
-        if not triangles:
-            continue
-        flat = numpy.array([(p.x, p.y, p.z) for p in points]) @ numpy.array([u, v]).T
-        corners = flat[numpy.array(triangles)]
-        e1, e2 = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
-        seen = corners[numpy.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) > 1e-9]
-        if len(seen):
-            own[name] = shapely.union_all(shapely.polygons(seen),
-                                          grid_size=SILHOUETTE_GRID_MM)
+        regions = []
+        for piece in (shape.Solids or [shape]):
+            points, triangles = piece.copy().tessellate(deflection)
+            if not triangles:
+                continue
+            xyz = numpy.array([(p.x, p.y, p.z) for p in points])
+            tri = numpy.array(triangles)
+            corners = (xyz @ numpy.array([u, v]).T)[tri]
+            normal = numpy.cross(xyz[tri[:, 1]] - xyz[tri[:, 0]],
+                                 xyz[tri[:, 2]] - xyz[tri[:, 0]])
+            facing = normal @ numpy.array(direction)
+            e1, e2 = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+            flat = numpy.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) <= 1e-9
+            if shape.Solids:
+                # a closed solid's front faces cover its whole silhouette
+                front = corners[(facing < 0) & ~flat]
+                if len(front):
+                    regions.append(_outline_union(shapely, numpy, front))
+            elif (~flat).any():
+                regions.append(shapely.union_all(shapely.polygons(corners[~flat])))
+        if regions:
+            own[name] = shapely.union_all(regions)
     if not own:
         raise inputs.NotMeasured("no body has a surface to see along the flow")
-    whole = shapely.union_all(list(own.values()), grid_size=SILHOUETTE_GRID_MM)
-    return whole, own, (u, v)
+    return shapely.union_all(list(own.values())), own, (u, v)
 
 
 def drag(direction=None, cd=None, cd_source=None, speed_m_s=None, speed_source=None,
