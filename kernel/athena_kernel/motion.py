@@ -391,9 +391,9 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
         load_case if isinstance(load_case, list) else [load_case])
     for n, c in enumerate(cases):
         if not isinstance(c, dict) or c.get("joint") not in joints:
-            raise ValueError(f"`load_case` is {{joint, side, instant, faces, body, fixed}} "
+            raise ValueError(f"`load_case` is {{joint, side, instant, faces, body, fixed, moment}} "
                              f"naming a joint (one of {sorted(joints)})")
-        stray = set(c) - {"joint", "side", "instant", "faces", "body", "fixed"}
+        stray = set(c) - {"joint", "side", "instant", "faces", "body", "fixed", "moment"}
         if stray:
             raise ValueError(f"`load_case` has no field {sorted(stray)[0]!r}")
     extras = list(extra or [])

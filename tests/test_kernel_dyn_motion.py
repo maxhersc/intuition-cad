@@ -30,7 +30,6 @@ SKIPS when no kernel is installed or mujoco is missing.
 import json
 import math
 import os
-import sys
 from pathlib import Path
 
 os.environ["AI_CAD_BACKEND"] = "kernel"     # before llm is imported
@@ -46,8 +45,11 @@ except ImportError:
 from _arm_fixture import ARM  # noqa: E402
 from _kernel_harness import K, fresh, ok, run  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel" / "athena_kernel"))
-import dyn_engine  # noqa: E402
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location(
+    "athena_dyn_engine", Path(__file__).resolve().parent.parent / "kernel" / "athena_kernel" / "dyn_engine.py")
+dyn_engine = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(dyn_engine)
 
 G = 9.80665
 PAYLOAD = {"mass_g": 100, "source": "brief: 100 g at the tip", "body": "Link2",

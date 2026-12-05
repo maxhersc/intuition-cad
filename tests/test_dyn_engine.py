@@ -27,7 +27,6 @@ SKIPS when mujoco is not installed.
 """
 import json
 import math
-import sys
 import tempfile
 from pathlib import Path
 
@@ -39,8 +38,11 @@ except ImportError:
     print("SKIP  mujoco is not installed (pip install mujoco)")
     raise SystemExit(0)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel" / "athena_kernel"))
-import dyn_engine as E  # noqa: E402
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location(
+    "athena_dyn_engine", Path(__file__).resolve().parent.parent / "kernel" / "athena_kernel" / "dyn_engine.py")
+E = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(E)
 
 G = 9.80665
 TMP = Path(tempfile.mkdtemp(prefix="athena-dyn-engine-"))

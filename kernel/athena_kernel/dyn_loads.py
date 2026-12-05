@@ -9,7 +9,8 @@ one of them into the arguments `simulate("stress")` takes, on either part, IN
 THAT PART'S AS-BUILT FRAME, because `stress` analyses the body as built.
 
     load_case(motion_answer, joint, side="moving" | "fixed",
-              instant="force" | "load", faces=None, body=None, fixed=None)
+              instant="force" | "load", faces=None, body=None, fixed=None,
+              moment=False)
 
 PURE: no FreeCAD, no kernel and no model; a dict in, a dict out.
 
@@ -60,7 +61,11 @@ def _r(v, places=6):
 
 
 def load_case(motion_answer, joint, side="moving", instant="force", faces=None,
-              body=None, fixed=None):
+              body=None, fixed=None, moment=False):
+    """`moment=True` also puts the joint's moment on the load, in the shape the
+    FEM session proposed (`moment_nmm`, N*mm, `about_mm`, the joint's origin in
+    the part's frame); `stress` reads that as NOT MEASURED until it carries
+    moments, so it is off by default."""
     if side not in ("moving", "fixed"):
         raise ValueError("`side` is \"moving\" (the part the joint turns) or \"fixed\"")
     if instant not in ("force", "load"):
@@ -93,14 +98,18 @@ def load_case(motion_answer, joint, side="moving", instant="force", faces=None,
     load = {"faces": faces or "<the caller's selector: the faces of the part at the "
                               "joint that carry it (its bore or boss)>",
             "force_n": [_r(x) for x in f_b]}
+    if moment:
+        load["moment_nmm"] = [_r(x * 1e3, 4) for x in m_b]
+        load["about_mm"] = [_r(x, 4) for x in origin]
     args = {"body": body or f"<a body of {part}>",
             "fixed": fixed or f"<the caller's selector: the faces that hold {part} still>",
             "loads": [load], "gravity": level}
-    not_carried = [
+    not_carried = [] if moment else [
         f"the moment at the joint: {abs(along):.4g} N*m along its axis (the drive's "
         f"torque) and {_norm(across):.4g} N*m across it (through the bearing), about "
         f"its origin; `stress` takes no moment, so it is left out unless put on as a "
-        f"couple of face forces",
+        f"couple of face forces"]
+    not_carried += [
         f"{part}'s own inertia at t = {snap['t_s']:g} s (the joint's force holds "
         f"everything outboard, inertia included; `stress` adds only gravity)"]
     if not level:

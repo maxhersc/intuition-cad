@@ -24,13 +24,15 @@ What the tests keep true:
   gravity when the part is turned.
 """
 import math
-import sys
 from pathlib import Path
 
 from _harness import check, report, section
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel" / "athena_kernel"))
-import dyn_loads as D  # noqa: E402
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location(
+    "athena_dyn_loads", Path(__file__).resolve().parent.parent / "kernel" / "athena_kernel" / "dyn_loads.py")
+D = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(D)
 
 RZ90 = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
 I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -82,6 +84,15 @@ check("with faces, body and fixed named the case is ready, in stress's shape",
           "loads": [{"faces": 'faces(at="max x")', "force_n": [-1.0, 0.0, 2.0]}],
           "gravity": True}, str(f["stress_args"]))
 
+section("with moment=True, the moment rides on the load in the FEM session's shape")
+w = D.load_case(ANSWER, "Elbow", moment=True)
+load = w["stress_args"]["loads"][0]
+check("moment_nmm is R^T M in N*mm: [300, 0, 50]", near(load["moment_nmm"], [300, 0, 50], 1e-6),
+      str(load))
+check("  ...about the joint's origin in the part's frame", near(load["about_mm"], [100, 0, 25]))
+check("  ...and the moment is no longer named as left out",
+      not any("takes no moment" in x for x in w["not_carried"]), str(w["not_carried"]))
+
 section("a joint or an instant that is not there is said")
 for bad, args in (("no joint", {"joint": "Wrist"}),
                   ("no side", {"joint": "Elbow", "side": "left"}),
@@ -93,4 +104,4 @@ for bad, args in (("no joint", {"joint": "Wrist"}),
         said = str(exc)
     check(f"{bad}: refused in a sentence", bool(said), said)
 
-raise SystemExit(report(min_checks=16))
+raise SystemExit(report(min_checks=19))
