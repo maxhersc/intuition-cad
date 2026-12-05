@@ -234,6 +234,42 @@ check("a sheet with no figures adds no lines", experiment.figure_rows(
     {("gearbox", "a"): [{"figures": {}}]}) == [])
 
 section("Each run records the text of the brief it ran")
+# The real launcher refuses a run folder that is not empty (benchmark_launch,
+# "a run folder is never reused"). brief.json was first written BEFORE the
+# launch, so on 2026-12-05 all 40 runs of an A/B were refused at once; this
+# stand-in refuses the same way, and the record must be written after.
+import types  # noqa: E402
+launched = []
+
+
+def _fake_launch(text, model, folder, **kw):
+    folder = Path(folder)
+    if folder.exists() and any(folder.iterdir()):
+        raise RuntimeError(f"{folder} is not empty")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "claude_run.json").write_text("{}")
+    launched.append(folder)
+    return types.SimpleNamespace(stopped="", turns=1, elapsed=1.0, refused="")
+
+
+_real = sys.modules.get("benchmark_launch")
+sys.modules["benchmark_launch"] = types.SimpleNamespace(launch=_fake_launch)
+_saved_prompt, experiment.product_prompt = experiment.product_prompt, lambda arm: "system"
+try:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "gearbox" / "program-held" / "r1"
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            experiment._one("gearbox", "program-held", run, "sonnet", 10, 60)
+        check("a run is launched into an EMPTY folder (the launcher refuses any other)",
+              launched == [run] and "FAIL" not in said.getvalue(), said.getvalue())
+        check("...and brief.json is written once it is over",
+              json.loads((run / "brief.json").read_text())["brief"] == "gearbox")
+finally:
+    experiment.product_prompt = _saved_prompt
+    if _real is None:
+        sys.modules.pop("benchmark_launch", None)
+    else:
+        sys.modules["benchmark_launch"] = _real
 with tempfile.TemporaryDirectory() as tmp:
     run = Path(tmp) / "gearbox" / "program-held" / "r1"
     experiment.record_brief(run, "gearbox")

@@ -259,7 +259,6 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
             say(f"skip  {brief}/{arm}/{folder.name} (already run)")
             return
         say(f"start {brief}/{arm}/{folder.name}")
-        record_brief(folder, brief)
         try:
             r = _competitor(briefs()[brief], model, folder, max_turns, max_seconds,
                             checks=arm == COMPETITOR_CHECKS)
@@ -267,6 +266,8 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
             say(f"end   {brief}/{arm}/{folder.name}: stopped={r.stopped or 'ended'} turns={r.turns}")
         except Exception as exc:   # noqa: BLE001
             say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
+        finally:
+            _record_after(folder, brief)
         return
     if (folder / "claude_run.json").exists():
         say(f"skip  {brief}/{arm}/{folder.name} (already run)")
@@ -275,7 +276,6 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
         say(f"skip  {brief}/{arm}/{folder.name}: a half-written folder; move it away to rerun")
         return
     say(f"start {brief}/{arm}/{folder.name}")
-    record_brief(folder, brief)
     if arm in PRODUCT_ARMS:
         env = {**PRODUCT_ARMS[arm], "ATHENA_ARM": ""}
         system = product_prompt(arm)
@@ -289,6 +289,8 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
     except Exception as exc:   # noqa: BLE001 — one run's refusal never stops the rest
         say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
         return
+    finally:
+        _record_after(folder, brief)
     _limit_hit(brief, arm, folder)
     say(f"end   {brief}/{arm}/{folder.name}: stopped={result.stopped or 'ended'} "
         f"turns={result.turns} {result.elapsed:.0f}s refused={result.refused or '-'}")
@@ -299,6 +301,14 @@ def brief_version(text: str) -> str:
     are comparable only when they ran the same words."""
     import hashlib
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+
+
+def _record_after(folder: Path, brief: str) -> None:
+    """`brief.json` once the run is over (or refused): the launcher refuses a
+    run folder that is not empty, so it cannot be written before. A launch that
+    made no folder leaves none."""
+    if folder.is_dir():
+        record_brief(folder, brief)
 
 
 def record_brief(folder: Path, brief: str) -> None:
