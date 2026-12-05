@@ -715,8 +715,12 @@ def simulate(export, run, hulls=None, hull_notes=None):
         mujoco.mj_forward(m, d)
         record(k)
         done = k
-        if not np.all(np.isfinite(d.qpos)):
-            cut = "the model blew up (a position went to infinity)"
+        if not np.all(np.isfinite(d.qpos)) or \
+                d.warning[mujoco.mjtWarning.mjWARN_BADQACC].number > 0:
+            # MuJoCo resets an unstable model and carries on: nothing after
+            # this step is the design's motion
+            cut = ("the model went unstable (an acceleration was not finite): "
+                   "the step is too coarse for it, try a smaller dt_s")
             break
         if k % 200 == 0 and time.monotonic() - started > limit_s:
             cut = f"the run took longer than its {limit_s:g} s limit"

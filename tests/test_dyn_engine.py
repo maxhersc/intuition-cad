@@ -27,6 +27,7 @@ SKIPS when mujoco is not installed.
 """
 import json
 import math
+import os
 import tempfile
 from pathlib import Path
 
@@ -46,6 +47,7 @@ _spec.loader.exec_module(E)
 
 G = 9.80665
 TMP = Path(tempfile.mkdtemp(prefix="athena-dyn-engine-"))
+os.chdir(TMP)        # MuJoCo writes MUJOCO_LOG.TXT where it runs
 
 
 def ellipk(k):
@@ -226,6 +228,44 @@ for dt in (0.0005, 0.0002, 0.0001):
     check(f"dt {dt:g}: the elbow's load in motion is the closed form's to 2e-3 N*m "
           f"(1.8 % of its 0.113 peak)", max(errs) < 2e-3, str(errs))
 
+section("a servo: its sag, its torque limit, and a gain too stiff for the step")
+# The level pendulum held by a servo at 0 with kp = 0.1 N*m/deg: it sags until
+# kp e = m g L cos(e), e = 0.98052 deg (solved here); limited to 0.05 N*m,
+# under the 0.0981 it needs, it cannot hold and falls to hang at 90 deg.
+e = 0.0
+for _ in range(50):
+    e = mgl * math.cos(math.radians(e)) / 0.1
+sv = E.simulate(PENDULUM, {"dt_s": DT, "duration_s": 3.0, "collisions": False,
+                           "drives": {"Pivot": {"kind": "servo", "target": 0.0,
+                                                "kp": 0.1, "kd": 0.01}}})
+r = sv["joints"]["Pivot"][0]
+print(f"   servo kp 0.1: sags to {r['end']:.5f} deg (solved {e:.5f}), gives {r['drive_end']:.6f} N*m")
+check("a servo holding the level pendulum sags to kp e = m g L cos e (to 1e-3 deg)",
+      abs(r["end"] - e) < 1e-3, f"{r['end']} vs {e}")
+check("  ...and gives m g L cos e (the drive's sign is opposite to the load's)",
+      abs(abs(r["drive_end"]) - mgl * math.cos(math.radians(e))) < 1e-5,
+      str(r.get("drive_end")))
+weak = E.simulate(PENDULUM, {"dt_s": DT, "duration_s": 6.0, "collisions": False,
+                             "damping": {"Pivot": 2e-4},
+                             "drives": {"Pivot": {"kind": "servo", "target": 0.0, "kp": 0.1,
+                                                  "kd": 0.01, "max": 0.05}}})
+w = weak["joints"]["Pivot"][0]
+print(f"   limited to 0.05 N*m: ends at {w['end']:.3f} deg, gave at most {abs(w['drive_peak']):.6f}")
+q_lim = math.degrees(math.acos(0.05 / mgl))
+check(f"limited to 0.05 N*m it cannot hold level: it settles where m g L cos q = 0.05, "
+      f"q = {q_lim:.3f} deg (to 0.05 deg)",
+      abs(w["end"] - q_lim) < 0.05 and abs(w["drive_peak"]) <= 0.05 + 1e-9, f"{w['end']} vs {q_lim}")
+# A gain of 1e3 N*m/deg on this light arm at 5 ms is far too stiff: MuJoCo
+# finds an acceleration that is not finite, resets the model and carries on.
+# The engine reads MuJoCo's own warning and stops there.
+bad = E.simulate(ARM2, {"dt_s": 0.005, "duration_s": 1.0, "collisions": False,
+                        "drives": {"Shoulder": {"kind": "servo", "target": -60,
+                                                "kp": 1e3, "kd": 0}}})
+print(f"   kp 1e3 at 5 ms: ok {bad['ok']}: {bad['cut_short']}")
+check("an unstable run is cut short with the reason, and not ok",
+      bad["ok"] is False and "unstable" in (bad["cut_short"] or "")
+      and bad["duration_s"] < 1.0, str((bad["ok"], bad["cut_short"], bad["duration_s"])))
+
 section("a block in an accelerating frame tips at a / g = half-width / height")
 
 
@@ -272,4 +312,4 @@ print(f"   tips between a / g = {lo:.4f} and {hi:.4f} (half-width / height 0.5)"
 check("it tips within 0.01 of a / g = 0.5 (a step load, so a little early)",
       0.49 <= lo and hi <= 0.51, f"{lo}..{hi}")
 
-raise SystemExit(report(min_checks=26))
+raise SystemExit(report(min_checks=30))

@@ -426,7 +426,8 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
             json.dump({"export": export, "run": run}, fh)
         try:
             done = subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
-                                  text=True, timeout=limit + 180, stdin=subprocess.DEVNULL)
+                                  text=True, timeout=limit + 180, stdin=subprocess.DEVNULL,
+                                  cwd=work)    # MuJoCo writes its log where it runs
         except subprocess.TimeoutExpired:
             return _not_measured([f"the engine did not finish within {limit + 180:g} s"])
         except OSError as exc:

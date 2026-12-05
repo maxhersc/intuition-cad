@@ -79,6 +79,7 @@ starting with a tag (`datasheet | brief | measured | calculated | guess`), is KE
 - **Constraint time constant: 10 steps** (holds, links, contacts, loops and the path loop). At 4 steps a light arm raised along a path went unstable below 0.5 ms (errors of 16 N·m).
 - **A path is a stiff position loop with the path's speed fed forward.** Its gains: ω = 1 / (10 dt) on the joint's own inertia at the start, critically damped. A path was first an equality whose target jumped every step, and its forces grew as the step shrank.
 - **Settling.** Every run starts from rest in equilibrium. Before t = 0, 250 steps let the holds, the path loops and the table take the weight. Free, torque and servo joints are locked meanwhile, then put back exactly where they start, and every speed is set to 0. Without it a held arm read 0.026 N·m at t = 0 where statics says 0.103: the soft hold had not yet taken the weight. A base that cannot stand starts to tip during settling, and the answer says it lifts off at t = 0.
+- **Instability is caught.** MuJoCo resets a model whose acceleration is not finite and carries on as if nothing happened; the engine reads MuJoCo's own warning counter and cuts the run there (CUT SHORT, with the reason). It runs in its temp folder, where MuJoCo writes `MUJOCO_LOG.TXT`.
 - **Collision shapes.** A body's hull, or CoACD pieces (threshold 0.05, at most 24) when the hull holds over 1.05 times its volume. The pieces are kept beside the export. Without `coacd`, a concave body collides as its hull, and the shape notes say so.
 
 ## Every measured validation number
@@ -99,6 +100,9 @@ All runs are on this Mac: MuJoCo 4.1.0, CoACD 1.0.14, FreeCAD 1.1.4 kernel, semi
 | Held level pendulum | m g L = 0.0980665 N·m | 0.0980665 (load) and −0.0980665 (hold) | " |
 | Gear link r = 1/9 and r = −9, torque on A | α = τ/(J_A + r² J_B) | 2.0e-4 relative (RK4 gave 7.5e-8 and 6.1e-6); B turns r times as far to 1e-4 | " |
 | Arm raised along a path, elbow held | closed form m(d−0.1)(g cos φ + α d) + I α, peak 0.113 N·m | worst error over 4 instants: 6.0e-4 N·m at 0.5 ms, 8.0e-5 at 0.2 ms, 2.3e-5 at 0.1 ms | " |
+| Servo holding the level pendulum, kp 0.1 N·m/deg | sags until kp e = m g L cos e, e = 0.98052° | 0.98052°, gives 0.098052 N·m | " |
+| Same servo limited to 0.05 N·m | settles where m g L cos q = 0.05, q = 59.35° | 59.346°, never over 0.050000 N·m | " |
+| A gain of 1e3 N·m/deg on a light arm at 5 ms | unstable | cut short with "went unstable", `ok` false (MuJoCo resets an unstable model and carries on, so its own warning is read) | " |
 | Block 40×40×80 in an accelerating frame | tips at a/g = 0.5 | tips between 0.4922 and 0.4938 (step load, soft contact) | " |
 | `_arm_fixture` held at rest | statics 0.124711 / 0.024634 N·m | 0.124711168 / 0.024634305 | `test_kernel_dyn_motion` |
 | Same, 100 g at the tip | by hand 0.301233 / 0.103088 | 0.301230867 / 0.103087504 | " |
@@ -143,7 +147,7 @@ Each test was broken on purpose and fails:
 - **Bundle and release:** mujoco and coacd in the release bundle (`tools/stage_bundle.py`, `gui/make-release.sh`), and the engine started from `Intuition CAD.app`'s Python.
 - **Live use:** any live agent run, the MCP server or the app calling `simulate("motion")` (only the kernel request and `llm.measure` paths are tested), and the tool text and acceptance kinds (not written here).
 - **Drives:**
-  - A servo drive with a torque limit against a datasheet. The servo path is built but no test drives it.
+  - A servo against a real datasheet servo. The servo is tested only on the hand-made pendulum (its sag and its torque limit, below).
   - A torque profile on a real design. Only the gear test uses a constant torque.
   - Friction and damping at joints. They are accepted and passed to MuJoCo (`frictionloss`, `damping`), but no test checks a known answer.
 - **Joints:** a cylindrical joint, a ball joint, a slider in motion (only revolute joints are tested dynamically), and joint limits being reached.
@@ -155,5 +159,5 @@ Each test was broken on purpose and fails:
   - A spatial (non-planar) loop.
   - `sweep`, `statics` and `held` with a loop joint: they still read the loop's record as an ordinary joint, which in `statics` makes the outboard set include the loop's part twice. The note's "the sweep says it ignored the loop" is not built, because those functions belong to `mechanics.py`, which other sessions are editing.
 - **Speed:** each run builds the MJCF twice (once to find the pairs that touch at the start) and loops in Python per step: about 40 µs a step, so 10,000 steps take 0.5 s. A design with thousands of mesh vertices per body, and CoACD on a gearbox, were not timed.
-- **Long runs:** `time_limit_s` cutting a run short (the CUT SHORT path) is not exercised by a test.
+- **Long runs:** `time_limit_s` cutting a run short is not exercised by a test (an unstable run's CUT SHORT is). An oscillation that stays finite (a loop too stiff for the step, but not divergent) is not caught as unstable; only the energy balance (COARSE STEP) would say it.
 - **Tipping:** a base on the table whose centre of mass sits exactly at the edge. The "lifts off" threshold (a support point 0.1 mm up) is a stated number, not a measured one.
