@@ -18,6 +18,8 @@
 #                                  mujoco, coacd and ruff: the harness Python,
 #                                  which also runs the dynamics engine
 #                                  (kernel_client sets ATHENA_ENGINE_PYTHON to it).
+#   ~/athena-bench/_venvs/b123d    build123d on Python 3.13, for the research
+#                                  arm b123d-python (research_arms.B123D_PYTHON).
 #   ~/.local/bin/python3, micromamba
 #                                  `python3` is a wrapper that runs the
 #                                  venv's Python, so
@@ -28,7 +30,7 @@
 #
 # Measured on a cloud container (Ubuntu 24.04, 4 cores), 2026-12-08: about
 # 35 s for the kernel environment, 4 s for Python 3.14, 15 s for the venv;
-# a second run about 3 s.
+# 57 s in all with build123d; a second run about 7 s.
 #
 # Usage: bash tools/cloud_setup.sh        (from anywhere; finds the checkout
 #                                          beside this file for requirements.txt)
@@ -120,6 +122,25 @@ else
   VIRTUAL_ENV="$VENV" "$UV" pip install -q -r "$HERE/requirements.txt" mujoco coacd ruff
 fi
 
+# ── build123d, for the research arm b123d-python ──────────────────────────
+# research_arms.B123D_PYTHON runs a build123d program in a Python of its own
+# (never beside FreeCAD's OpenCascade): ~/athena-bench/_venvs/b123d unless
+# ATHENA_BD_PYTHON names one. Without it test_kernel_research_arms SKIPS that
+# section. Python 3.13: build123d's OpenCascade wheels (cadquery-ocp) are what
+# decide the version, and 3.13 is the one that installed here.
+BD="$HOME/athena-bench/_venvs/b123d"
+if [ -z "${ATHENA_BD_PYTHON:-}" ]; then
+  if "$BD/bin/python" -c 'import build123d' 2>/dev/null; then
+    say "build123d already installed at $BD"
+  else
+    say "installing build123d (Python 3.13) at $BD"
+    "$UV" python install 3.13
+    rm -rf "$BD"
+    "$UV" venv -q -p "$("$UV" python find --managed-python 3.13)" "$BD"
+    VIRTUAL_ENV="$BD" "$UV" pip install -q build123d
+  fi
+fi
+
 # ── python3 means the venv's Python ───────────────────────────────────────
 # Only `python3`: uv owns ~/.local/bin/python3.14 (a symlink INTO its managed
 # interpreter, which the venv also points at), and writing a wrapper through
@@ -143,6 +164,9 @@ say "gmsh         $("$KERNEL/bin/gmsh" --version 2>&1 | tail -1)  $KERNEL/bin/gm
 say "ccx          $("$KERNEL/bin/ccx" -v 2>&1 | tr -d '\000' | grep -o 'Version [0-9.]*' | head -1)  $KERNEL/bin/ccx"
 say "python       $("$VENV/bin/python" -c 'import sys; print(sys.version.split()[0])')  $VENV/bin/python"
 say "  packages   $("$VENV/bin/python" -c 'import mujoco, coacd, anthropic; print("mujoco", mujoco.__version__, "anthropic", anthropic.__version__)' 2>/dev/null)"
+if [ -z "${ATHENA_BD_PYTHON:-}" ]; then
+  say "build123d    $("$BD/bin/python" -c 'import build123d, sys; print(build123d.__version__, "on Python", sys.version.split()[0])' 2>/dev/null)  $BD/bin/python"
+fi
 say "python3 on PATH -> $(command -v python3 || echo none)  ($(python3 -c 'import sys; print(sys.executable)' 2>/dev/null || echo '?'))"
 if [ -f "$HERE/kernel_client.py" ]; then
   say "find_kernel  $(cd "$HERE" && "$VENV/bin/python" -c 'import kernel_client as k; print(k.find_kernel())')"
