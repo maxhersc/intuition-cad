@@ -221,13 +221,21 @@ long = {"measured": True, "settings": {}, "missing": [],
         "summary": "\n".join(f"body {i}: would not print 1 mm3 at z 0-1" for i in range(60)),
         "bodies": [{"body": f"B{i}", "filler": "x" * 50} for i in range(60)]}
 text = one_agent.simulate_text(long)
-check("a print answer has room for a line per body, and is still cut inside its own limit",
-      one_agent.SIMULATE_CHARS < len(text) <= one_agent.PRINT_CHARS + 60
-      and "body 59:" in text, len(text))
+check("a print answer is WHOLE from its handler: every body's line and every number "
+      "(FULL_ANSWERS.md §1; it was cut to PRINT_CHARS before the agent read it)",
+      len(text) > one_agent.PRINT_CHARS and "body 59:" in text and '"B59"' in text
+      and "(numbers cut)" not in text, len(text))
+app = one_agent.simulate_text(long, one_agent.app_shorter("simulate", {"query": "print"}))
+check("  ...and the app's loop, the caller, sizes it: room for a line per body, still "
+      "inside the print limit",
+      one_agent.SIMULATE_CHARS < len(app) <= one_agent.PRINT_CHARS + 60
+      and "body 59:" in app and "(numbers cut)" in app, len(app))
 check("  ...and `simulate`'s result limit does not clip the front off it",
       agent_tools.RESULT_CHARS["simulate"] >= one_agent.PRINT_CHARS + 60)
 other = {"summary": "s " * 3000}
-check("every other query keeps the length it had",
-      len(one_agent.simulate_text(other)) <= one_agent.SIMULATE_CHARS + 60)
+check("every other query is whole from its handler and keeps its old length in the app",
+      len(one_agent.simulate_text(other)) > 6000
+      and len(one_agent.simulate_text(
+          other, one_agent.app_shorter("simulate", {"query": "sweep"}))) <= one_agent.SIMULATE_CHARS + 60)
 
 raise SystemExit(report(min_checks=35))

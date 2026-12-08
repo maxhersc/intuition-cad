@@ -71,7 +71,8 @@ def fake_script(script):
     SCRIPTS.append(script)
     if FAIL_NEXT["on"]:
         FAIL_NEXT["on"] = False
-        return {"status": "failure", "stdout": "", "error": "boom: nothing cut",
+        return {"status": "failure", "stdout": "",
+                "error": FAIL_NEXT.pop("error", "boom: nothing cut"),
                 "state": LIVE["state"]}
     n = len(LIVE["state"].get("timeline") or []) + 1
     LIVE["state"] = body_state(n)
@@ -211,6 +212,32 @@ try:
           results[0].get("is_error") is True and "boom" in results[0]["content"])
     check("  ...and records no recipe entry (the part is unchanged)",
           len(sess.recipe) == 1, str(len(sess.recipe)))
+
+    # FULL_ANSWERS.md §1: an operation's handler answers with the WHOLE error and
+    # everything printed; the app's loop is the caller that sizes them.
+    long_error = "START-OF-TRACEBACK\n" + "frame line\n" * 600 + "ValueError: the end"
+    whole = one_agent._failed("FAILED, and the part is unchanged: ", long_error)
+    check("a failed operation's handler text holds the WHOLE error, start and end",
+          whole == "FAILED, and the part is unchanged: " + long_error, len(whole))
+    app = one_agent.fit(whole, one_agent.app_limit("extrude_rectangle"))
+    check("  ...and the app sizes it to its limit, keeping the error's END as before",
+          len(app) <= one_agent.RESULT_CHARS and app.endswith("ValueError: the end")
+          and "START-OF-TRACEBACK" not in app, len(app))
+    printed = "line\n" * 400 + "LAST PRINTED"
+    ok_text = one_agent._ok("FIRST PRINTED\n" + printed, "\nDIGEST")
+    check("a built operation's handler text holds EVERYTHING the program printed",
+          ok_text.startswith("OK. FIRST PRINTED") and ok_text.endswith("LAST PRINTED\nDIGEST"),
+          len(ok_text))
+    check("  ...and the app keeps the last 600 characters printed, as it always did",
+          one_agent.fit(ok_text, 1800) == "OK. …" + ("FIRST PRINTED\n" + printed)[-599:] + "\nDIGEST")
+    FAIL_NEXT["on"], FAIL_NEXT["error"] = True, long_error
+    result, client, sess = run(reply(BOX), reply(("done", {"summary": "x"})), sess_id="oa-fail-long")
+    got = [b for m in client.requests[-1]["messages"] if m["role"] == "user"
+           and isinstance(m["content"], list) for b in m["content"]
+           if b.get("type") == "tool_result"][0]
+    check("  ...and through the app's turn loop the model reads the sized error",
+          got.get("is_error") is True and got["content"].endswith("ValueError: the end")
+          and len(got["content"]) <= one_agent.RESULT_CHARS, len(got["content"]))
 
     # ═══════════════════════════════════════════════════════════════════════
     section("done on an empty design; a reply with no tool is a chat answer")
@@ -822,18 +849,43 @@ try:
     huge = {"summary": "COLLISION: A meets B from about Swing = 12.01", "assumptions": ["a"] * 3,
             "bodies": [{"name": f"B{i}", "mass_g": i, "com_mm": [i, i, i]} for i in range(400)]}
     text = one_agent.simulate_text(huge)
-    check("a huge answer is cut inside the limit, from its NUMBERS, never the summary",
-          len(text) <= one_agent.SIMULATE_CHARS + 60 and text.startswith("COLLISION: A meets B")
-          and "(numbers cut)" in text, len(text))
+    check("a huge answer is WHOLE from the handler: every number, nothing cut "
+          "(FULL_ANSWERS.md §1)",
+          text.startswith("COLLISION: A meets B") and '"B399"' in text
+          and "(numbers cut)" not in text, len(text))
+    sized = one_agent.fit(one_agent.Sized(text, lambda n: one_agent.simulate_text(huge, n)),
+                          one_agent.app_limit("simulate"), one_agent.app_shorter("simulate", {"query": "sweep"}))
+    check("  ...and the app's loop sizes it inside its limit, from its NUMBERS, never the summary",
+          len(sized) <= one_agent.SIMULATE_CHARS + 60 and sized.startswith("COLLISION: A meets B")
+          and "(numbers cut)" in sized, len(sized))
+    whole, _ = (llm.__setattr__("measure", lambda q, **a: huge),
+                one_agent.simulate_answer({"query": "sweep", "args": {}}))[1]
+    llm.measure = real_llm_measure
+    check("the `simulate` HANDLER answers whole; only a caller sizes it",
+          len(whole) == len(text) and '"B399"' in whole and isinstance(whole, one_agent.Sized), len(whole))
+    llm.measure = lambda q, **a: huge
+    try:
+        result, client, sess = run(
+            reply(("simulate", {"query": "sweep", "args": {}})),
+            reply(("done", {"summary": "x"})), sess_id="oa-sim-huge")
+    finally:
+        llm.measure = real_llm_measure
+    got = tool_results(client)[0]["content"]
+    check("  ...and the app's turn loop is that caller: the model reads it sized to "
+          "SIMULATE_CHARS, summary first, numbers cut",
+          len(got) <= one_agent.SIMULATE_CHARS + 60 and got.startswith("COLLISION: A meets B")
+          and "(numbers cut)" in got, len(got))
     fem = {"measured": True, "summary": "max von Mises 1.6 MPa", "assumptions": ["a"] * 4,
            "warnings": ["w"], "mesh": {"size_mm": 3.0}, "filler": "x" * 3000,
            "probes": [{"label": f"p{i}", "point_mm": [i, 0, 1], "node_distance_mm": 0.1,
                        "von_mises_mpa": 1.5 + i, "s_xx_mpa": 1.0, "displacement_mm": [0, 0, -0.2],
                        "near": True} for i in range(24)]}
-    text = one_agent.simulate_text(fem)
-    check("probe readings the model asked for survive the length cut (dropped until 2026-12-04)",
+    text = one_agent.simulate_text(fem, one_agent.SIMULATE_CHARS)
+    check("probe readings the model asked for survive the app's length cut (dropped until 2026-12-04)",
           "(numbers cut)" in text and all(f"p{i} at" in text for i in range(24))
           and "von Mises 24.5" in text, text[-300:])
+    check("  ...and the whole answer holds the filler the app cut",
+          "x" * 3000 in one_agent.simulate_text(fem))
     check("an answer that is not an object is still returned",
           one_agent.simulate_text([1, 2]) == "[1, 2]")
 

@@ -794,6 +794,62 @@ def _clip(text, n: int = RESULT_CHARS) -> str:
     return text if len(text) <= n else "…" + text[-(n - 1):]
 
 
+class Sized(str):
+    """A tool's WHOLE answer that can also say itself in fewer characters
+    (FULL_ANSWERS.md §1). A handler returns its whole text; only the caller
+    sizes a reply: over MCP `athena_mcp._fit` (20,000 characters, then a file),
+    and the app's loop through `fit`, which asks `shorter(n)` for the form the
+    answer had when its handler cut it itself (the summary kept, the numbers
+    cut). Any string operation on it gives a plain `str`, the whole text."""
+
+    def __new__(cls, text, shorter):
+        made = super().__new__(cls, str(text))
+        made.shorter = shorter
+        return made
+
+
+def fit(text, n: int, shorter_n: int | None = None) -> str:
+    """*text* sized to *n* characters for a caller with a limit (the app's
+    loop, a worker): whole when it fits, else its own shorter form if it has
+    one (`Sized`, asked for *shorter_n* characters, else *n*), clipped from
+    the front at *n* as every result is."""
+    if isinstance(text, Sized) and len(text) > n:
+        return _clip(text.shorter(shorter_n or n), n)
+    return _clip(text, n)
+
+
+def _failed(head: str, error) -> Sized:
+    """A failed operation's answer: the whole error; its shorter form is the
+    one the app always had (the error's END, where a traceback says what)."""
+    error = str(error or "")
+    return Sized(head + error, lambda n: head + _clip(error))
+
+
+def _ok(stdout, tail: str) -> Sized:
+    """A built operation's answer: everything the program printed, whole, then
+    *tail*; its shorter form keeps the last 600 characters printed, as before."""
+    out = str(stdout or "ok")
+    return Sized(f"OK. {out}{tail}", lambda n: f"OK. {_clip(out, 600)}{tail}")
+
+
+def app_limit(name: str) -> int:
+    """The app's limit for one tool's result (the MCP server has its own)."""
+    return (delegate.RESULT_CHARS if name == "delegate"
+            else reviewer.RESULT_CHARS if name == reviewer.TOOL
+            else agent_tree.RESULT_CHARS if name in agent_tree.TOOL_NAMES
+            else agent_tools.RESULT_CHARS.get(name, RESULT_CHARS))
+
+
+def app_shorter(name: str, args) -> int | None:
+    """The size the app asks a `Sized` answer's shorter form for: a `simulate`
+    answer keeps its summary and cuts its numbers to SIMULATE_CHARS (a print
+    check to PRINT_CHARS); None is the tool's own limit."""
+    if name != "simulate":
+        return None
+    query = str(args.get("query") or "").strip() if isinstance(args, dict) else ""
+    return PRINT_CHARS if query == "print" else SIMULATE_CHARS
+
+
 def _pairs(args: dict) -> list[tuple[str, float]]:
     """(name, value_mm) from a `user_parameters` call's slots."""
     def items(v):
@@ -854,7 +910,7 @@ def simulate_answer(args) -> tuple[str, bool]:
         raise
     except llm.PipelineError as exc:
         return f"Could not simulate: {exc}", True
-    return simulate_text(answer), False
+    return Sized(simulate_text(answer), lambda n: simulate_text(answer, n)), False
 
 
 class _Run:
@@ -942,7 +998,8 @@ class _Run:
             rows.append((at, ranges.verdict_of(query, answer),
                          ranges.headline(query, answer)))
             warnings += [w for w in (answer.get("warnings") or []) if w not in warnings]
-        return ranges.report(query, rows, warnings, given, SIMULATE_CHARS), False
+        return Sized(ranges.report(query, rows, warnings, given),
+                     lambda n: ranges.report(query, rows, warnings, given, n)), False
 
     def study(self, args):
         """Values of `P` against test results, on copies (`study.py`)."""
@@ -1252,7 +1309,7 @@ class _Run:
                      {**response, "script": script})
         if status != "success":
             self.failures += 1
-            return (f"FAILED, and the part is unchanged: {_clip(error)}"), True
+            return _failed("FAILED, and the part is unchanged: ", error), True
         self.actions += 1
         self.built()
         steps = ctx.plan["steps"]
@@ -1274,9 +1331,8 @@ class _Run:
                 else:
                     ctx.plan["parameters"].append(
                         {"name": name, "value_mm": value, "description": ""})
-        out = _clip(response.get("stdout") or "ok", 600)
-        return (f"OK. {out}\n{llm.state_digest(ctx.state)}"
-                + self.acceptance_line()), False
+        tail = f"\n{llm.state_digest(ctx.state)}" + self.acceptance_line()
+        return _ok(response.get("stdout"), tail), False
 
     def script(self, args):
         """A free-form kernel script, guarded by what it declares (MAX-45)."""
@@ -1311,7 +1367,8 @@ class _Run:
                            expect=expect, violated=post.get("violated"),
                            outcome=("ok" if ok else "rolled_back" if post.get("violated")
                                     else "error"))
-        text, bad = guarded_script.result_text(response)
+        text, bad = guarded_script.result_text(response, clip=lambda s, n=0: str(s or ""))
+        text = Sized(text, lambda n, r=response: guarded_script.result_text(r)[0])
         if not ok:
             self.failures += 1
             return text, True
@@ -1328,7 +1385,8 @@ class _Run:
                            "params_before": before_params, "plan_step": number})
         if before_len is not None:
             ctx.rewind_points[number] = (before_len, before_params, seq)
-        return f"{text}\n{llm.state_digest(ctx.state)}" + self.acceptance_line(), False
+        tail = f"\n{llm.state_digest(ctx.state)}" + self.acceptance_line()
+        return Sized(text + tail, lambda n, s=text.shorter: s(n) + tail), False
 
     def program(self, args, keep_history=True):
         """The whole design as one FreeCAD Part program (`program_recipe.py`).
@@ -1366,8 +1424,8 @@ class _Run:
                      {**response, "script": code})
         if not ok:
             self.failures += 1
-            return (f"FAILED, and the design is as it was: "
-                    f"{_clip(str(error or '').replace('<fusion_script>', '<harness>'))}"), True
+            return _failed("FAILED, and the design is as it was: ",
+                           str(error or "").replace("<fusion_script>", "<harness>")), True
         self.actions += 1
         self.built()
         st = ctx.state or {}
@@ -1396,10 +1454,10 @@ class _Run:
                                   for k, v in stated.items()]
         if before_len is not None:
             ctx.rewind_points = {number: (before_len, before_params, seq)}
-        out = _clip(response.get("stdout") or "ok", 600)
         wrote = self.write_file(code)
-        return (f"OK. {out}\n{llm.state_digest(ctx.state)}"
-                + (f"\n{wrote}" if wrote else "") + self.acceptance_line()), False
+        tail = (f"\n{llm.state_digest(ctx.state)}"
+                + (f"\n{wrote}" if wrote else "") + self.acceptance_line())
+        return _ok(response.get("stdout"), tail), False
 
     def write_file(self, code: str) -> str:
         """Make the design's file hold *code* (it just built). A sentence for
@@ -1485,12 +1543,17 @@ SIMULATE_CHARS = 1700
 PRINT_CHARS = 3600
 
 
-def simulate_text(answer) -> str:
+def simulate_text(answer, limit: int | None = None) -> str:
     """A machine-test answer for the model: the summary, the assumptions, then
-    the numbers, all inside SIMULATE_CHARS so nothing is clipped off the top."""
+    every number. With no *limit* (the handler's answer) it is WHOLE; a caller
+    with a limit (the app's loop: SIMULATE_CHARS, PRINT_CHARS) gets the summary
+    and assumptions whole and the numbers cut to fit, so nothing is clipped off
+    the top."""
     if not isinstance(answer, dict):
-        return json.dumps(answer, default=str)[:SIMULATE_CHARS]
-    limit = PRINT_CHARS if "missing" in answer and "settings" in answer else SIMULATE_CHARS
+        text = json.dumps(answer, default=str)
+        return text if limit is None else text[:limit]
+    if limit is None:
+        limit = float("inf")
     head = [str(answer.get("summary") or "")]
     keep = ["summary", "assumptions"]
     if "measured" in answer and answer.get("warnings"):
@@ -1783,11 +1846,10 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
                 text, bad = call.error, True      # arguments that were not valid JSON
             else:
                 text, bad = state.dispatch(call)
-            results.append(AC.tool_result(call.id, _clip(
-                text, delegate.RESULT_CHARS if call.name == "delegate"
-                else reviewer.RESULT_CHARS if call.name == reviewer.TOOL
-                else agent_tree.RESULT_CHARS if call.name in agent_tree.TOOL_NAMES
-                else agent_tools.RESULT_CHARS.get(call.name, RESULT_CHARS)), bad,
+            # The handlers answer whole (FULL_ANSWERS.md §1); the app's loop
+            # is the caller that sizes them, to the limits it always had.
+            results.append(AC.tool_result(call.id, fit(
+                text, app_limit(call.name), app_shorter(call.name, call.input)), bad,
                 image_path=state.take_picture() if call.name in ("look", "photo") else None))
         messages.append({"role": "user", "content": results})
     if not state.finished:

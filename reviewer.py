@@ -171,7 +171,8 @@ class _Reviewer(delegate._Worker):
         self.unstructured = True
 
     def tool_result(self, call, text, bad):
-        block = AC.tool_result(call.id, delegate._clip(text, ANSWER_CHARS), bad)
+        import one_agent    # one_agent imports this module
+        block = AC.tool_result(call.id, one_agent.fit(text, ANSWER_CHARS), bad)
         images = [b for b in (AC.image_block(p) for p in self.pictures) if b]
         self.pictures = []
         if images:

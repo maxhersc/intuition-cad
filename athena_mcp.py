@@ -1272,17 +1272,22 @@ class AthenaServer(StdioServer):
         return [text_block(text)], bad
 
     def _fit(self, text: str, name: str, slot: _Slot) -> str:
-        """An answer as a reply. Claude Code cuts a result at 25,000 tokens and
-        the one agent's own limit (1,800 characters) is for a small model, so
-        over MCP a reply holds up to `BIG_ANSWER_CHARS`; a longer one is written
-        whole under `build/` in the project and the reply names the file."""
+        """An answer as a reply: the ONE place a reply over MCP is sized
+        (FULL_ANSWERS.md §1; every handler answers whole). Claude Code cuts a
+        result at 25,000 tokens, so a reply holds up to `BIG_ANSWER_CHARS`; a
+        longer one is written whole under `build/` in the project and the reply
+        names the file."""
         limit = max(agent_tools.RESULT_CHARS.get(name, 0), project_files.BIG_ANSWER_CHARS)
         if len(text) <= limit:
             return text
         root = project_files.project_root(self._project_folder())
         if root is not None:
             return project_files.big_answer(root, f"{name}-{slot.label}.txt", text)
-        return one_agent._clip(text, limit)
+        # No project to write it to: the head is kept (an answer says its
+        # summary first) and the cut is said.
+        return (text[:limit] + f"\n...(cut at {limit:,} of {len(text):,} characters: "
+                "start the server in a project folder to have the whole answer "
+                "written under build/)")
 
     # tools that read a design and say so when its file has moved on
     _NOTES_STALE = ("state", "measure", "simulate", "check")

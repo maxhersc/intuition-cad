@@ -319,7 +319,7 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
     if kind not in KINDS:
         problems.append(f"{label}: `kind` must be one of {', '.join(KINDS)}")
         return None, problems
-    item: dict = {"id": ident, "says": says[:240], "kind": kind}
+    item: dict = {"id": ident, "says": says, "kind": kind}
     body = raw.get("body")
     if body is not None and not isinstance(body, str):
         problems.append(f"{label}: `body` is a body's name")
@@ -553,9 +553,9 @@ def _kept_as_is(raw, problems: list[str]) -> dict | None:
             or ident in (CHECK_ID, HELD_ID)):
         return None
     says = " ".join(str(raw.get("says") or "").split()) or ident
-    return {"id": ident, "says": says[:240], "kind": "stated",
+    return {"id": ident, "says": says, "kind": "stated",
             "asked_kind": str(raw.get("kind") or "")[:40],
-            "problem": "; ".join(problems)[:400]}
+            "problem": "; ".join(problems)}
 
 
 def merge(current: list[dict], declared) -> tuple[list[dict] | None, list[str], list[str]]:
@@ -1164,8 +1164,7 @@ def _ranged_item(item, state, measure) -> Result:
         judged = {PASS: True, FAIL: False}.get(got.status)
         if got.measured.startswith("could not be measured"):
             judged = None               # the kernel refused: that end proves nothing
-        text = got.measured if len(got.measured) <= 220 else got.measured[:219] + "…"
-        rows.append((ranges.label(end), judged, text))
+        rows.append((ranges.label(end), judged, got.measured))
     word, said = ranges.combine(rows)
     status = {"holds": PASS, "fails": FAIL}.get(word, UNMEASURED)
     return out(status, f"{said} {ranges.footer(raw, found)}")
@@ -1221,7 +1220,7 @@ def evaluate(items: list[dict], state, *, measure=None,
         results.append(Result(
             CHECK_ID, "no blocking finding from `check`", "check",
             FAIL if blocking else PASS,
-            f"{len(blocking)} blocking: " + "; ".join(t[:140] for t in blocking[:3])
+            f"{len(blocking)} blocking: " + "; ".join(blocking)
             if blocking else "none"))
     if held and not any(i["kind"] == "held" for i in items):
         items = [{"id": HELD_ID, "kind": "held", "sim": {},

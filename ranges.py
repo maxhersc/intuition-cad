@@ -221,11 +221,14 @@ PASSES = {"statics": "every rated joint within its rating", "sweep": "no collisi
           "balance": "the centre of mass over the support", "held": "everything held"}
 
 
-def report(query: str, rows: list[tuple], warnings: list[str], value, limit: int) -> str:
-    """A query's answers at the ends, within *limit* characters. *rows* is
-    `(label, verdict, headline)`; the verdict is None where nothing judged."""
+def report(query: str, rows: list[tuple], warnings: list[str], value,
+           limit: int | None = None) -> str:
+    """A query's answers at the ends: WHOLE with no *limit* (a handler's answer,
+    FULL_ANSWERS.md §1), else within *limit* characters (a caller that sizes
+    it, the app's loop). *rows* is `(label, verdict, headline)`; the verdict is
+    None where nothing judged."""
     many = len(rows) > 4
-    per = max(48, limit // 2 // len(rows))
+    per = None if limit is None else max(48, limit // 2 // len(rows))
     mark = {True: "[passes] ", False: "[fails] ", None: ""}
     lines = [f"{query} at the ends of the ranges:"]
     lines += [f"- at {lab}: {mark[v] if many else ''}{_clip(text, per)}"
@@ -247,10 +250,10 @@ def report(query: str, rows: list[tuple], warnings: list[str], value, limit: int
     else:
         _, said = combine([(lab, v, "") for lab, v, _ in rows])
         tail = f"{said} (passes = {PASSES[query]})"
-    lines += [tail, _clip(footer(value), max(200, limit // 4))]
+    lines += [tail, _clip(footer(value), None if limit is None else max(200, limit // 4))]
     body = "\n".join(lines)
-    room = limit - len(body) - 12
-    if warnings and room > 80:
+    room = None if limit is None else limit - len(body) - 12
+    if warnings and (room is None or room > 80):
         lines.insert(1, "Warnings: " + _clip("; ".join(warnings), room))
         body = "\n".join(lines)
     return body
@@ -262,9 +265,10 @@ def _num(x) -> str:
     return f"{x:.4g}" if _finite(x) else str(x)
 
 
-def _clip(text, n=160) -> str:
+def _clip(text, n: int | None = None) -> str:
+    """*text* on one line; cut to *n* characters only when a caller asks."""
     text = " ".join(str(text or "").split())
-    return text if len(text) <= n else text[:n - 1] + "…"
+    return text if n is None or len(text) <= n else text[:n - 1] + "…"
 
 
 def dig(answer, path: str):
@@ -377,4 +381,4 @@ def headline(query: str, answer, read=None) -> str:
         marks.append("GUESSED")
     if answer.get("reliable") is False:
         marks.append("past the theory's limits")
-    return _clip(", ".join(parts) + (f" [{', '.join(marks)}]" if marks else ""), 220)
+    return _clip(", ".join(parts) + (f" [{', '.join(marks)}]" if marks else ""))

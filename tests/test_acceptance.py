@@ -287,6 +287,15 @@ if True:
           r[A.CHECK_ID].status == A.FAIL and "too thin" in r[A.CHECK_ID].measured)
     check("no blocking finding passes it",
           one([], vase, blocking=[])[A.CHECK_ID].status == A.PASS)
+    findings = [f"D{i}: " + "a long finding " * 20 + f"END{i}" for i in range(5)]
+    r = one([], vase, blocking=findings)[A.CHECK_ID].measured
+    check("EVERY blocking finding is in the item, whole (FULL_ANSWERS.md §1: the first "
+          "3, each cut to 140 characters, before)",
+          r.startswith("5 blocking: ") and all(f"END{i}" in r for i in range(5)), r)
+    long_says = "the lid " + "really " * 60 + "closes"
+    check("an item's `says` is kept whole, and a kept-as-is item's problem too",
+          item(id="lid", says=long_says, kind="bodies", count=1)["says"] == long_says
+          and A._kept_as_is({"id": "odd", "says": long_says}, ["p" * 600])["problem"] == "p" * 600)
     check("left out when the caller has no findings to give",
           A.CHECK_ID not in one([], vase))
 

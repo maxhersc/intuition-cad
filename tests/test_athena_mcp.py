@@ -348,4 +348,30 @@ check("the description names every view, the section, the pose, and that it read
       all(v in desc for v in athena_mcp.RENDER_VIEWS) and "section" in desc
       and "pose" in desc and "Reads only" in desc)
 
+section("A reply is sized only by the server (FULL_ANSWERS.md §1)")
+import llm  # noqa: E402
+import project_files  # noqa: E402
+was = llm.measure
+huge = {"summary": "COLLISION: A meets B", "assumptions": ["positions only"],
+        "bodies": [{"name": f"B{i}", "m": i} for i in range(300)]}
+llm.measure = lambda q, **a: huge
+try:
+    sized = athena_mcp.AthenaServer(session_id="mcp-sized")
+    blocks, bad = sized.call_tool("simulate", {"query": "sweep", "args": {}})
+    text = blocks[0]["text"]
+    check("a `simulate` answer over MCP is WHOLE: every number, nothing cut to the "
+          "app's 1,700 characters", not bad and len(text) > one_agent.SIMULATE_CHARS
+          and '"B299"' in text and "(numbers cut)" not in text
+          and text.startswith("COLLISION: A meets B"), len(text))
+    huge["bodies"] = [{"name": f"B{i}", "m": "x" * 80} for i in range(400)]
+    blocks, bad = sized.call_tool("simulate", {"query": "sweep", "args": {}})
+    text = blocks[0]["text"]
+    check("  ...and one past the reply's limit is still never cut by its handler: the "
+          "server alone sizes it (a file under build/ in a project, else 20,000 characters)",
+          not bad and len(text) <= project_files.BIG_ANSWER_CHARS + 200
+          and text.startswith("COLLISION: A meets B")
+          and ("build/" in text[-300:]), text[-300:])
+finally:
+    llm.measure = was
+
 raise SystemExit(report(min_checks=36))

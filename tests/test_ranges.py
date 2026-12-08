@@ -311,6 +311,14 @@ try:
     check("with the range, its source, the warnings and that only the ends ran",
           "payload.mass_g 50..80 [guess: a cup]" in text and "static only" in text
           and "Only the ends were run" in text, text)
+    long_warn = "W-START " + "a long warning " * 40 + "W-END"
+    rows = [("a=1", True, "H-START " + "number " * 60 + "H-END"), ("a=2", False, "short")]
+    whole = R.report("statics", rows, [long_warn], {"a": {"range": [1, 2]}})
+    check("a ranged report is WHOLE from its handler: every headline and warning "
+          "(FULL_ANSWERS.md §1)", "H-END" in whole and "W-END" in whole, whole)
+    check("  ...and a caller with a limit still gets it inside the limit",
+          len(R.report("statics", rows, [long_warn], {"a": {"range": [1, 2]}}, 600)) <= 600
+          and len(whole) > 600)
     text, _ = simulate({"range": [50, 200]})
     check("a rating only one end meets depends on the value",
           "DEPENDS ON THE VALUE: passes at payload.mass_g=50" in text

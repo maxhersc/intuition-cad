@@ -32,8 +32,6 @@ MAX_VARIANTS = 40
 #: Seconds a study runs for when the call does not say, and at most.
 TIME_LIMIT = 300.0
 TIME_CAP = 900.0
-#: Characters the table is held to, about (the tool's result limit is above it).
-TABLE_CHARS = 6000
 #: The id of a test that was given as the harness's own `held` item.
 HELD = acceptance.HELD_ID
 
@@ -187,9 +185,9 @@ def built(entries: list, plan: dict | None, material: str, values: dict):
                 pass
 
 
-def _clip(text, n: int) -> str:
-    text = " ".join(str(text).split())
-    return text if len(text) <= n else text[:n - 1] + "…"
+def _clip(text) -> str:
+    """A cell on one line, whole: the caller sizes the reply (FULL_ANSWERS.md §1)."""
+    return " ".join(str(text).split())
 
 
 def _item_cell(results) -> tuple[bool | None, str]:
@@ -304,22 +302,21 @@ def passing(rows: list[Row], tests: list[Test]) -> tuple[list[int], list[Row]]:
 
 def table(names: list[str], rows: list[Row], tests: list[Test], seconds: float) -> str:
     ran = [r for r in rows if r.ran]
-    width = max(40, min(160, TABLE_CHARS // (max(1, len(ran)) * max(1, len(tests)))))
     lines = [f"Study of {', '.join(names)}: each variant is the design rebuilt with that "
              f"value on a copy. The design is unchanged. * = the design as it is.",
              " | ".join([", ".join(names), "volume mm3", *[t.id for t in tests], "s"])]
     for row in ran:
         mark = ("*" if row.as_is else "") + ", ".join(f"{row.values[n]:g}" for n in names)
         if row.error:
-            lines.append(f"{mark} | did not build: {_clip(row.error, 220)} | {row.seconds:.1f}")
+            lines.append(f"{mark} | did not build: {_clip(row.error)} | {row.seconds:.1f}")
             continue
         volume = "-" if row.volume_mm3 is None else f"{row.volume_mm3:.0f}"
-        lines.append(" | ".join([mark, volume, *[_clip(text, width) for _, text in row.cells],
+        lines.append(" | ".join([mark, volume, *[_clip(text) for _, text in row.cells],
                                  f"{row.seconds:.1f}"]))
     left = [r for r in rows if not r.ran]
     if left:
         lines.append(f"NOT RUN ({len(left)}, by the time limit or the {MAX_VARIANTS} "
-                     f"variant limit): " + _clip("; ".join(_values(r.values) for r in left), 400))
+                     f"variant limit): " + _clip("; ".join(_values(r.values) for r in left)))
     judging, good = passing(rows, tests)
     if not tests:
         lines.append("No tests: the table shows what built and its volume.")
@@ -329,7 +326,7 @@ def table(names: list[str], rows: list[Row], tests: list[Test], seconds: float) 
         which = ", ".join(tests[i].id for i in judging)
         lines.append(f"Every judging test ({which}) passed at: "
                      + (_clip("; ".join(_values(r.values) + (" (as it is)" if r.as_is else "")
-                                        for r in good), 600)
+                                        for r in good))
                         if good else "none of the variants run"))
     lines.append(f"{len(ran)} variant(s) in {seconds:.1f} s.")
     return "\n".join(lines)

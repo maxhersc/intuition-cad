@@ -202,7 +202,20 @@ check("no more than the variant limit runs", sum(r.ran for r in rows) == S.MAX_V
 many = S.tests_of([{"id": f"q{i}", "query": "mass"} for i in range(4)], [], False)
 rows = S.run(ENTRIES, {}, "", combos, many, measure=measure, build=build)
 text = S.table(names, rows, many, 1.0)
-check("a full table stays under the tool's result limit", len(text) <= 8000, len(text))
+check("a full table of whole cells fits one MCP reply (a longer one goes to build/ "
+      "through `athena_mcp._fit`, as any answer does)", len(text) <= 20000, len(text))
+
+
+@contextlib.contextmanager
+def broken(entries, plan, material, values):
+    yield "START " + "a very long reason " * 40 + "END", None
+
+
+rows = S.run(ENTRIES, {}, "", S.variants(CODE, {"wall": [3]})[1], [], measure=measure,
+             build=broken)
+text = S.table(["wall"], rows, [], 1.0)
+check("a cell is WHOLE (FULL_ANSWERS.md §1; it was cut to 220 characters before): "
+      "a variant's whole build error", "START " in text and " END |" in text, text)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The tool on an agent's run")
