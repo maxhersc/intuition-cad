@@ -83,4 +83,19 @@ check("a judge that ranks the other way is not", not looks.compare(owner, far)["
 check("parts the owner did not rate are not compared",
       looks.compare({"p0": {"score": 3}}, {"p0": {"score": 3}, "p9": {"score": 1}})["n"] == 1)
 
-raise SystemExit(report(min_checks=22))
+section("where the benchmark lives (docs/LINUX.md)")
+import importlib as _il, sys as _sys  # noqa: E401,E402
+_saved = _sys.platform
+try:
+    _sys.platform = "darwin"
+    check("on macOS it is the shared folder it always was",
+          _il.reload(looks).BENCH_DEFAULT == "/Users/Shared/athena-bench")
+    _sys.platform = "linux"
+    _linux = _il.reload(looks).BENCH_DEFAULT
+    check("on Linux, where there is no /Users, a folder outside home everyone may write",
+          _linux == "/var/tmp/athena-bench" and not _linux.startswith(str(_P.home())), _linux)
+finally:
+    _sys.platform = _saved
+    _il.reload(looks)
+
+raise SystemExit(report(min_checks=24))

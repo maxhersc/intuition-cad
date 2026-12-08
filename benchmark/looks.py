@@ -39,6 +39,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+#: Where benchmark folders live: outside the home folder, because a run there
+#: would read the project context above it. macOS's shared folder there;
+#: Linux has no /Users, so /var/tmp, which every user may write (docs/LINUX.md).
+BENCH_DEFAULT = ("/Users/Shared/athena-bench" if sys.platform == "darwin"
+                 else "/var/tmp/athena-bench")
+
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -127,8 +133,8 @@ def judge_images(images: dict, brief: str | None, model: str = JUDGE_MODEL) -> d
     if claude is None:
         return {"error": "no `claude` on PATH"}
     # The run folder must live outside the home folder (benchmark_launch's rule:
-    # project context above it), so the judge works in /Users/Shared.
-    base = Path(os.environ.get("ATHENA_LOOKS_DIR", "/Users/Shared/athena-bench/_looks"))
+    # project context above it), so the judge works in BENCH_DEFAULT.
+    base = Path(os.environ.get("ATHENA_LOOKS_DIR", f"{BENCH_DEFAULT}/_looks"))
     base.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="judge-", dir=base))
     for name, src in images.items():
@@ -277,7 +283,7 @@ def main(argv=None) -> int:
     c = sub.add_parser("calibrate")
     c.add_argument("ratings", help="owner ratings JSON: {part: {score, marks...}}")
     c.add_argument("key", help="rating key JSON: {part: 'expN/brief/arm/rN'}")
-    c.add_argument("--bench", default="/Users/Shared/athena-bench")
+    c.add_argument("--bench", default=BENCH_DEFAULT)
     c.add_argument("--model", default=JUDGE_MODEL)
     args = p.parse_args(argv)
     if args.cmd == "judge":
