@@ -5,7 +5,9 @@ The kernel's part of it. Read-only, like every query in `mechanics.py`:
 
 1. the arguments are read, each physical number with its source (`datasheet |
    brief | measured | calculated | guess`); a number with no source is KEPT and
-   tagged `guess`, and everything resting on it says so;
+   tagged `guess` (the caller's own estimate), USED like any other and listed in
+   the answer (`guessed`, the summary), never a reason to withhold a result
+   (SOURCES_INFORM.md);
 2. the design is exported (`dyn_export.export`), as built, into a folder kept
    by the design state;
 3. the ENGINE (`dyn_engine.py`, MuJoCo) runs in A PROCESS OF ITS OWN with the
@@ -20,9 +22,10 @@ The kernel's part of it. Read-only, like every query in `mechanics.py`:
    series in a file.
 
 THE HARNESS INFORMS AND NEVER REFUSES on a result: no engine, a crash, a run
-cut by its time limit, an incomplete mass, a guess, an energy drift over 1 %
-are each said, and an answer that rests on one is not `measured` cleanly (an
-acceptance item reading it would say NOT MEASURED). Only an argument that
+cut by its time limit, an incomplete mass, an energy drift over 1 % are each
+said, and an answer that rests on one is not `measured` cleanly (an acceptance
+item reading it would say NOT MEASURED). A figure that is the caller's own
+estimate is not one of them: it is used and named. Only an argument that
 names nothing there (a joint, a body) or is the wrong shape is refused, in a
 sentence naming what exists.
 
@@ -41,7 +44,7 @@ session's): per joint, one of
 
 A hold and a path report the torque they took (`drive_*`): what a motor would
 have to give. Servo gains are published nowhere, so a servo's tracking rests on
-them and the answer says so when they are a guess.
+them and the answer names them when they are the caller's own estimate.
 """
 import hashlib
 import json
@@ -527,7 +530,7 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
                         f"either way")
     guessed = sorted(set(inputs.guessed) | set(export.get("guessed", [])))
     if guessed:
-        warnings.append("GUESSED: " + "; ".join(guessed))
+        lines.append("resting on the caller's own estimate of: " + "; ".join(guessed))
     if any(d.get("kind") == "servo" for d in run["drives"].values()):
         warnings.append("a servo's tracking (lag, overshoot, settling) rests on its "
                         "gains kp and kd; whether it can hold the load at all rests "
@@ -536,12 +539,11 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         warnings.append(f"CUT SHORT at t = {got['duration_s']:g} s of "
                         f"{got['duration_wanted_s']:g}: {got['cut_short']}; nothing after "
                         f"it is known")
-    clean = (got["ok"] and export["complete"] and not guessed
+    clean = (got["ok"] and export["complete"]
              and (drift is None or drift <= DRIFT_WARN))
     status = ("measured" if clean else
               "CUT SHORT" if got.get("cut_short") else
-              "INCOMPLETE" if not export["complete"] else
-              "GUESSED" if guessed else "COARSE STEP")
+              "INCOMPLETE" if not export["complete"] else "COARSE STEP")
     assumptions = [
         "gravity acts along -Z (Z is up); g = 9.80665 m/s2" if run["gravity"]
         else "no gravity",

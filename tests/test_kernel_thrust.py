@@ -92,7 +92,7 @@ got, _ = ask(motors=CORNERS, table={"rows": TABLE["rows"]},
              extra=[{"name": "battery", "mass_g": 43, "source": "guess", "at": [0, 0, 5]}])
 check("an unsourced table and a guessed mass are named",
       "the thrust table of m1" in got["guessed"] and "battery" in got["guessed"]
-      and "GUESSED" in got["summary"], got["guessed"])
+      and "own estimate" in got["summary"], got["guessed"])
 check("the extra mass is carried", near(got["mass_g"], 200) and near(got["hover"]["setting"], 50))
 ok("add_body('Blob', Part.makeBox(5, 5, 5, V(0, 0, 10)))")
 got, _ = ask(motors=CORNERS, table=TABLE)

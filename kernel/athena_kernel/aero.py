@@ -237,7 +237,7 @@ def thrust(motors=None, table=None, setting=None, pose=None, masses=None, extra=
                          + ("" if at["total_current_a"] is None else
                             f", {at['total_current_a']:.3f} A"))
     if guessed:
-        words.append(f"GUESSED: {', '.join(guessed)}")
+        words.append(f"The caller's own estimate: {', '.join(guessed)}")
     out.update(guessed=guessed, warnings=warnings,
                assumptions=list(THRUST_ASSUMPTIONS)
                + ["each load's `force_n` is the force ON the body at `at_mm`; `stress_load` "
@@ -413,7 +413,7 @@ def drag(direction=None, cd=None, cd_source=None, speed_m_s=None, speed_source=N
                      f"{stated['cd']['value']:g} [{stated['cd']['source']}], "
                      f"{power:.3f} W to move against it")
     if guessed:
-        words.append(f"GUESSED: {', '.join(guessed)}")
+        words.append(f"The caller's own estimate: {', '.join(guessed)}")
     out.update(guessed=guessed,
                assumptions=list(DRAG_ASSUMPTIONS)
                + [f"the silhouette is read from the exact solids tessellated to {deflection:g} "

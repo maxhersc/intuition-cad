@@ -420,7 +420,7 @@ def beam(case, length_mm, section, e_gpa, source, load_n=None,
         f"max bending stress M c / I = {stress:.4g} MPa (nominal)"
         + (f"; safety factor {sy / stress:.2f} against yield {sy:g} MPa"
            if sy else "; no yield given, so no safety factor")
-        + (". GUESSED material values" if tag == "guess" else "")
+        + (". The material values are the caller's own estimate" if tag == "guess" else "")
         + ("".join(". " + x[0].upper() + x[1:] for x in warnings)))
     return out
 
@@ -496,5 +496,5 @@ def buckle(length_mm, section, e_gpa, source, end="pinned", k=None,
                           f"critical load and is not given; the yield load "
                           f"{yield_load:.5g} N is an upper bound only")
     if tag == "guess":
-        out["summary"] += ". GUESSED material values"
+        out["summary"] += ". The material values are the caller's own estimate"
     return out

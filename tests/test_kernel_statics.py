@@ -235,7 +235,7 @@ check("a stated mass completes it: the servo's 9 g sits at x = 155, adding g x 0
 got, err = ask("statics", payload=PAYLOAD,
                masses={"Servo": {"mass_g": 9, "source": "guess"}})
 check("a guessed mass is named in the joint's summary",
-      joint(got, "Shoulder")["guessed"] == ["Servo"] and "GUESSED" in joint(got, "Shoulder")["summary"],
+      joint(got, "Shoulder")["guessed"] == ["Servo"] and "own estimate" in joint(got, "Shoulder")["summary"],
       got or err)
 check("a rigid joint is skipped with a reason, not loaded",
       got and any("ServoMount" in s for s in got["skipped"]), got)

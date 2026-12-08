@@ -135,10 +135,13 @@ check("  ...and the motion stands it free on the table and sees it leave the tab
       and free["bases"]["BasePart"]["lifts_off"], str(free and free["bases"]))
 check("  ...soon (within 0.1 s of letting go)",
       free and free["bases"]["BasePart"]["lifts_off_t_s"] < 0.1, str(free and free["bases"]))
-check("  ...and the friction's guess is named", free and free["status"] == "GUESSED"
-      and any("friction" in g for g in free["guessed"]), str(free and free["guessed"]))
-check("a payload with no source is kept as a guess, and the answer says so",
-      nosrc and nosrc["status"] == "GUESSED" and "the payload's mass" in nosrc["guessed"],
+check("  ...and the friction's guess is named, the run still `measured` (SOURCES_INFORM.md)",
+      free and free["status"] in ("measured", "COARSE STEP") and free["status"] != "GUESSED"
+      and any("friction" in g for g in free["guessed"])
+      and "own estimate" in free["summary"], str(free and (free["status"], free["guessed"])))
+check("a payload with no source is kept as a guess, used, and the answer says so",
+      nosrc and nosrc["status"] != "GUESSED" and "the payload's mass" in nosrc["guessed"]
+      and "own estimate" in nosrc["summary"],
       str(nosrc and (nosrc["status"], nosrc["guessed"])))
 
 section("the elbow driven down into the table: a collision on the exact solids")

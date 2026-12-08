@@ -16,9 +16,12 @@ For a pose, or every sample of a sweep:
 and, at one pose, the force a tip can push with, from the motors' stall torques
 through the Jacobian of the joint chain.
 
-READS AND NEVER WRITES, as `statics` does. A missing or guessed number never
-refuses: the answer says INCOMPLETE or NOT MEASURED and names it. A figure that
-is only a bound can say a motor CANNOT hold, never that it can.
+READS AND NEVER WRITES, as `statics` does. Every figure stated is USED and the
+verdict (HOLDS, CANNOT HOLD) is given on the numbers, whatever their source; a
+figure that is the caller's own estimate (`guess`), and an efficiency not stated
+(taken as 1), are named in `why` as information (SOURCES_INFORM.md). A MISSING
+number never refuses: the answer says INCOMPLETE (no mass) or NOT MEASURED (no
+motor figures) and names it, and a sweep cut short never says it holds.
 
 Nothing here reads a project: the harness (`motor_settings.py`) turns a
 component of `electrical.json` into its figures before the call arrives.
@@ -272,7 +275,6 @@ def _hold(train, rows):
                 (math.inf if abs(at_joint) > ZERO else 0.0)
     missing = [m for j in train.carried if j in rows for m in rows[j]["missing"]]
     guesses = [g for j in train.carried if j in rows for g in rows[j]["guessed"]]
-    loads_guessed = bool(guesses)
     used = _used_links(train.carried, loads)
     guesses += [f"link {n} efficiency" for n in used if train.links[n]["guessed"]]
     unstated = [f"link {n}" for n in used if train.links[n]["efficiency"] is None]
@@ -298,15 +300,13 @@ def _hold(train, rows):
         status = INCOMPLETE
         why.append(f"no mass for {', '.join(sorted(set(missing)))}, which can add load of "
                    f"either sign, so neither verdict is proved")
-    elif nothing and not loads_guessed:
+    elif nothing:
         status = HOLDS                   # nothing to hold, whatever the motor is
     elif together > 1 + 1e-9:
         bound = all(mm.one_signed(train.own[d.joint], loads) for d in train.drives)
         if without:
             status = NOT_MEASURED
             why += [f"another motor of this train has no figures: {d.problem}" for d in without]
-        elif guesses or (unstated and not bound):
-            status, would = INCOMPLETE, CANNOT
         else:
             status = CANNOT
         if unstated:
@@ -314,16 +314,13 @@ def _hold(train, rows):
                        + ("only reads the demand low" if bound else
                           "can read the demand either way, since the loads oppose"))
     else:
-        if guesses or unstated:
-            status, would = INCOMPLETE, HOLDS
-        else:
-            status = HOLDS
+        status = HOLDS
         if unstated:
             why.append(f"efficiency not stated for {', '.join(unstated)}: taken as 1, so the "
                        f"demand is a lower bound; it still holds if those efficiencies "
                        f"multiply to at least {together:.2f}")
     if guesses and status != NOT_MEASURED:
-        why.append(f"GUESSED: {', '.join(guesses)}")
+        why.append(f"the caller's own estimate: {', '.join(guesses)}")
     return {"loads": loads, "demand": demand, "util": util, "together": together,
             "status": status, "would": would, "why": why, "guesses": guesses,
             "unstated": unstated, "complete": not missing}
@@ -511,10 +508,8 @@ def _push(scene, tip, pose, rows, trains, motions, links):
             status = INCOMPLETE
             row["why"].append(f"no mass for {', '.join(sorted(set(missing)))}")
         if guesses:
-            status = INCOMPLETE
-            row["why"].append(f"GUESSED: {', '.join(sorted(set(guesses)))}")
+            row["why"].append(f"the caller's own estimate: {', '.join(sorted(set(guesses)))}")
         if unstated:
-            status = INCOMPLETE
             row["why"].append(f"efficiency not stated for {', '.join(sorted(set(unstated)))}: "
                               f"taken as 1, so the force is an upper bound")
         row["status"] = status
@@ -534,8 +529,8 @@ def _push(scene, tip, pose, rows, trains, motions, links):
                 words += (f"; the motors cannot hold this pose with the tip free: they need "
                           f"at least {found['least']:.3f} N of push against a surface "
                           f"({found['least_by']})")
-        if status == INCOMPLETE:
-            words += ". INCOMPLETE: " + "; ".join(row["why"])
+        if row["why"]:
+            words += (". INCOMPLETE: " if status == INCOMPLETE else ". ") + "; ".join(row["why"])
         row["says"] = words
         out.append(row)
     return {"body": body, "at_mm": [_r(c, 4) for c in p], "chain": chain, "pushes": out}
@@ -587,20 +582,20 @@ def _motor_row(train, d, result, pose, rows):
                    current_why="no `stall_current_a` (with `no_load_current_a`), so no "
                                "current is worked out")
     else:
-        why = []
+        why, said = [], []
         if result["status"] == INCOMPLETE and result["why"]:
             why += result["why"]
         guessed = m.guessed(*m.current_fields())
         if guessed:
-            why.append(f"GUESSED: {', '.join(guessed)}")
+            said.append(f"the caller's own estimate: {', '.join(guessed)}")
         if m.no_load_current is None:
             why.append("no `no_load_current_a`: taken as 0, so the current reads low")
         if over:
             why.append("over stall: the current shown is the stall current")
         row.update(current_a=_r(current, 4), current_total_a=_r(current * d.count, 4),
                    current_status=INCOMPLETE if why else "measured")
-        if why:
-            row["current_why"] = "; ".join(why)
+        if why or said:
+            row["current_why"] = "; ".join(why + said)
         if m.resistance is not None:
             row["heat_w"] = _r(current * current * m.resistance, 4)
     gains = m.gains()

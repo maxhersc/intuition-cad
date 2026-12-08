@@ -22,8 +22,9 @@ and the robot arm of `_robot_arm_fixture.py` with its 75 g at the tip, whose
 shoulder holds 0.1212 N*m in the scorer (g = 9.81), so 0.12118 here.
 
 What the tests exist to keep true: demand IS `statics`' load; holding does not
-depend on gains; a guess, an unstated efficiency or a missing mass never reads
-as holding; a bound may say it cannot; it reads and never writes.
+depend on gains; a stated figure gives a verdict whatever its source, and a guess
+or an efficiency taken as 1 is NAMED (SOURCES_INFORM.md); a missing mass never
+reads as holding; a bound may say it cannot; it reads and never writes.
 
 SKIPS when no kernel is installed.
 """
@@ -95,7 +96,7 @@ amps = SH / (0.5 / (2.0 - 0.1)) + 0.1
 check("holding current = torque / Kt + the running current",
       near(sh["current_a"], amps) and sh["current_status"] == "measured", (sh, amps))
 track = sh["tracking"]
-check("the sag rests on guessed gains and names them: 5 degrees x the share of stall",
+check("the sag rests on guessed gains (the code's own estimate) and names them: 5 degrees x the share of stall",
       near(track["holding_error"], 5 * SH / 0.5, 1e-3) and "GUESSED GAINS" in track["says"]
       and "kp_nm_per_rad" in track["says"]
       and track["guessed"] == ["kp_nm_per_rad", "kd_nm_s_per_rad"], track)
@@ -119,14 +120,15 @@ check("it draws no more than its stall current, and says it is over",
       and w["tracking"]["holding_error"] is None, w)
 guess, _ = ask("drive", motors={"Shoulder": motor(0.5, "guess"), "Elbow": motor(0.2)})
 g = row(guess, "Shoulder")
-check("a guessed stall torque is INCOMPLETE, named, never a pass",
-      guess["holds"] is None and g["verdict"] == "incomplete" and g["would"] == "holds"
-      and "Shoulder motor stall_torque_nm" in g["says"], g)
+check("a guessed stall torque gives the verdict on its number (HOLDS), and is named as the caller's estimate",
+      guess["holds"] is True and g["verdict"] == "holds" and g["would"] is None
+      and "own estimate: Shoulder motor stall_torque_nm" in g["says"], g)
 guess, _ = ask("drive", motors={"Shoulder": {"type": "servo", "stall_torque_nm": 0.1},
                                 "Elbow": motor(0.2)})
 g = row(guess, "Shoulder")
-check("a number with no source is a guess: it cannot fail firmly either",
-      g["verdict"] == "incomplete" and g["would"] == "cannot_hold" and guess["holds"] is None, g)
+check("a number with no source is a guess: it fails firmly on its number, and is named",
+      g["verdict"] == "cannot_hold" and g["would"] is None and guess["holds"] is False
+      and "own estimate" in g["says"], g)
 check("with no stall current the current is NOT MEASURED and says what to state",
       g["current_a"] is None and g["current_status"] == "not_measured"
       and "stall_current_a" in g["current_why"], g)
@@ -168,8 +170,8 @@ check("the sag at the joint is the motor's over the reduction",
 bare, _ = ask("drive", motors={"Shoulder": motor(0.1, transmission={"reduction": 3, "source": "brief"}),
                                "Elbow": motor(0.2)})
 r = row(bare, "Shoulder")
-check("with no efficiency it is taken as 1, said, and does not read as holding",
-      r["verdict"] == "incomplete" and r["would"] == "holds" and near(r["demand_motor_nm"], SH / 3, 2e-6)
+check("with no efficiency it is taken as 1, said, and judged on that number (HOLDS)",
+      r["verdict"] == "holds" and r["would"] is None and near(r["demand_motor_nm"], SH / 3, 2e-6)
       and "taken as 1" in r["says"] and f"at least {SH / 0.3:.2f}" in r["says"], r["says"])
 short, _ = ask("drive", motors={"Shoulder": motor(0.03, transmission={"reduction": 3, "source": "brief"}),
                                 "Elbow": motor(0.2)})
@@ -248,7 +250,8 @@ p = ask("drive", motors={"Shoulder": motor(0.1), "Elbow": motor(0.2)},
 check("and cannot push up at all", p["force_n"] == 0.0 and "Shoulder" in p["limited_by"], p)
 p = ask("drive", motors={"Shoulder": motor(0.5, "guess"), "Elbow": motor(0.2)},
         tip=dict(TIP, direction=[0, 0, 1]))[0]["tip"]["pushes"][0]
-check("a force resting on a guess is INCOMPLETE", p["status"] == "incomplete" and "GUESSED" in p["says"], p)
+check("a force resting on a guess is measured and names the estimate",
+      p["status"] == "measured" and p["force_n"] is not None and "own estimate" in p["says"], p)
 _, err = ask("drive", motors=BOTH, tip={"body": "Base", "at": [0, 0, 0]})
 check("a tip no motor moves is said", "no joint lies between" in err, err)
 
@@ -291,8 +294,8 @@ geo, err = ask("drive", motors={"Input": motor(0.02)})
 r = row(geo, "Input")
 check("a motor on the pinion holds a third of the bar's torque",
       r and near(r["demand_joint"], BAR / 3, 2e-6) and [u for u in geo["unpowered"]] == [], r or err)
-check("the link with no efficiency is taken as 1, said, and is not a pass",
-      r["verdict"] == "incomplete" and r["would"] == "holds" and "link mesh" in r["says"]
+check("the link with no efficiency is taken as 1, said, and judged on that number",
+      r["verdict"] == "holds" and r["would"] is None and "link mesh" in r["says"]
       and "taken as 1" in r["says"] and r["train"]["Out"]["links"] == ["mesh"], r["says"])
 check("a demand over stall at efficiency 1 cannot hold",
       row(ask("drive", motors={"Input": motor(0.012)})[0], "Input")["verdict"] == "cannot_hold")
@@ -316,8 +319,8 @@ check("pushing up at the end of the bar: (stall x 3 x 0.8 - bar's torque) / 0.1 
 ok("m = model.meta()\nm['links'][0]['efficiency'] = 0.8\n"
    "m['links'][0]['efficiency_source'] = 'guess: test'\nmodel.set_meta(m)")
 r = row(ask("drive", motors={"Input": motor(0.02)})[0], "Input")
-check("a guessed link efficiency is named and is not a pass",
-      r["verdict"] == "incomplete" and "link mesh efficiency" in r["says"], r["says"])
+check("a guessed link efficiency is named and judged on its number",
+      r["verdict"] == "holds" and "own estimate: link mesh efficiency" in r["says"], r["says"])
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A slider")
