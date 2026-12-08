@@ -127,6 +127,21 @@ with tempfile.TemporaryDirectory() as tmp:
             check("a read-only folder", raises(lambda: projects.export_run(run, locked), "Could not save"))
         finally:
             locked.chmod(stat.S_IRWXU)
+    else:
+        # Root writes through any mode bits (a Claude Code cloud container
+        # runs as root, docs/LINUX.md), so there the copy is made to fail the
+        # way a read-only folder fails it: the check still runs and the floor
+        # still holds.
+        real_copy = projects.shutil.copy2
+
+        def denied(*_args, **_kw):
+            raise PermissionError(13, "Permission denied")
+
+        projects.shutil.copy2 = denied
+        try:
+            check("a read-only folder", raises(lambda: projects.export_run(run, project), "Could not save"))
+        finally:
+            projects.shutil.copy2 = real_copy
 
     # ──────────────────────────────────────────────────────────────────────
     section("the bridge exports in _run's finally, and reports instead of raising")
