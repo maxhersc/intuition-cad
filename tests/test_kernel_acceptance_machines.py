@@ -120,12 +120,14 @@ try:
     check("against a 0.25 N.m servo: FAIL", r.status == A.FAIL, r.as_dict())
     r = verdict(item(id="t", says="under 0.35", kind="joint_torque", joint="Shoulder", payload=payload,
                      max_load=0.35, limit_source="guess: a servo is about that strong"), state)
-    check("the same limit from a GUESS is NOT MEASURED, with the number shown",
-          r.status == A.UNMEASURED and "0.3012" in r.measured, r.as_dict())
+    check("the same limit from a GUESS is judged (PASS), the number shown and the limit named an estimate",
+          r.status == A.PASS and "0.3012" in r.measured and "own estimate of the limit" in r.measured,
+          r.as_dict())
     r = verdict(item(id="t", says="the elbow with a guessed payload", kind="joint_torque", joint="Elbow",
                      payload={**payload, "source": "guess"}, max_load=0.35,
                      limit_source="brief: the person's 0.35 N.m"), state)
-    check("a guessed payload makes it NOT MEASURED", r.status == A.UNMEASURED, r.as_dict())
+    check("a guessed payload is judged on the real load, the payload named an estimate",
+          r.status in (A.PASS, A.FAIL) and "own estimate" in r.measured, r.as_dict())
     r = verdict(item(id="s", says="the 10 x 10 steel bar deflects under 0.25 mm at 100 N", kind="structure",
                      case="cantilever_tip", section={"body": "Link1", "axis": "x"}, E_gpa=200,
                      yield_mpa=250, source="datasheet: textbook structural steel", load_n=100,

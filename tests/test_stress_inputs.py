@@ -329,10 +329,15 @@ check("a finite-element stress item is declared with a limit and its source (a m
       and "problem" not in item and "fem_stress" in A.DEEP, item)
 check("  ...and it is described in words", "von Mises stress away from the supports of bar" in A.describe(item)
       and "[limit: brief" in A.describe(item), A.describe(item))
+for kwargs, raw, label in ((dict(max_stress_mpa=100), None, "a limit with no source"),
+                           (dict(max_stress_mpa=100, limit_source="my hunch"), "my hunch",
+                            "a source that is not a tag")):
+    kept = declare(**{**COMMON, **kwargs, "id": "ok", "says": "x", "kind": "fem_stress"})
+    check(f"{label} is a measured item, its limit kept as the caller's own estimate (SOURCES_INFORM.md)",
+          kept["kind"] == "fem_stress" and kept["limit_source"].startswith("guess")
+          and (raw is None or raw in kept["limit_source"]), kept)
 for kwargs, wanted, label in (
-        (dict(max_stress_mpa=100), "limit_source", "a limit with no source"),
         (dict(limit_source="brief: x"), "give a limit", "no limit"),
-        (dict(max_stress_mpa=100, limit_source="my hunch"), "limit_source", "a source that is not a tag"),
         (dict(min_safety_factor=2, limit_source="brief: x", E_gpa=None), "yield_mpa", "a safety factor with no yield")):
     fields = {**COMMON, **kwargs, "id": "bad", "says": "x", "kind": "fem_stress"}
     if "min_safety_factor" in kwargs:
@@ -393,8 +398,8 @@ check("  ...but a peak away from any constraint is judged", r.status == A.PASS)
 guess = declare(id="s3", says="x", kind="fem_stress", max_stress_mpa=100, limit_source="guess",
                 **COMMON)
 r, _ = read(guess, answer())
-check("a limit whose source is a GUESS proves nothing either way", r.status == A.UNMEASURED
-      and "GUESS" in r.measured, r.measured)
+check("a limit whose source is a GUESS is judged on the number (PASS), named an estimate",
+      r.status == A.PASS and "own estimate of the limit" in r.measured, r.measured)
 r, _ = read(item, answer(warnings=["the reaction does not equal the load (off by 9 N of 100 N): the "
                                    "setup is not what was meant, do not trust the numbers"]))
 check("a reaction that does not equal the load is NOT MEASURED", r.status == A.UNMEASURED
@@ -405,8 +410,17 @@ check("a safety factor is the yield over the stress away from the supports (250 
       r.status == A.PASS and "4.62" in r.measured, r.measured)
 r, _ = read(factor, answer(peak_away_from_constraints={"von_mises_mpa": 100.0, "min_distance_mm": 10.0}))
 check("  ...and below its minimum it FAILS", r.status == A.FAIL and "2.5" in r.measured, r.measured)
-r, _ = read(factor, answer(guessed=True))
-check("  ...and with a GUESSED yield stress it is NOT MEASURED", r.status == A.UNMEASURED, r.measured)
+r, _ = read(factor, answer(guessed=True, yield_guessed=True, estimates=["yield_mpa"]))
+check("  ...and with a GUESSED yield stress it is judged (PASS), the yield named an estimate",
+      r.status == A.PASS and "own estimate of yield_mpa" in r.measured, r.measured)
+A.AGENT_FIGURES_PASS = False
+r, _ = read(factor, answer(guessed=True, yield_guessed=True, estimates=["yield_mpa"]))
+check("  ...with AGENT_FIGURES_PASS off it reads NOT MEASURED, as before 2026-12-08",
+      r.status == A.UNMEASURED and "own estimate of yield_mpa" in r.measured, r.measured)
+r, _ = read(item, answer(estimates=["E_gpa"], E_guessed=True))
+check("  ...and so does a guessed modulus (the solve itself is made either way)",
+      r.status == A.UNMEASURED, r.measured)
+A.AGENT_FIGURES_PASS = True
 r, _ = read(factor, answer(inputs={}))
 check("  ...and with no yield stress given it is NOT MEASURED", r.status == A.UNMEASURED
       and "yield_mpa" in r.measured, r.measured)

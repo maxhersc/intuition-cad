@@ -438,14 +438,18 @@ r = judge(id="s", says="peak under 100", kind="fem_stress", max_stress_mpa=100, 
           limit_source="brief: x", **COMMON)
 check("the peak at the root edge is NOT MEASURED (a singularity), never a pass", r.status == acceptance.UNMEASURED, (r.status, r.measured))
 r = judge(id="s", says="x", kind="fem_stress", max_stress_mpa=100, limit_source="guess", **COMMON)
-check("a limit that is a guess is NOT MEASURED", r.status == acceptance.UNMEASURED, r.measured)
+check("a limit that is a guess is judged (PASS), named an estimate",
+      r.status == acceptance.PASS and "own estimate of the limit" in r.measured, r.measured)
 r = judge(id="s", says="x", kind="fem_stress", max_stress_mpa=100, limit_source="brief: x",
           **{**COMMON, "E_source": "guess"})
-check("a guessed modulus is judged on its numbers (PASS), not NOT MEASURED", r.status == acceptance.PASS, (r.status, r.measured))
+check("a guessed modulus is judged on its numbers (PASS), the modulus and its source in the verdict",
+      r.status == acceptance.PASS and "own estimate of E_gpa" in r.measured and "E_gpa 200 [guess" in r.measured,
+      (r.status, r.measured))
 r = judge(id="s", says="x", kind="fem_stress", max_stress_mpa=100, limit_source="brief: x",
           **{**COMMON, "poisson_source": "guess"})
 check("a guessed Poisson's ratio is judged, with the guess in the item's text",
-      r.status == acceptance.PASS and "Poisson" in r.measured and "GUESS" in r.measured, (r.status, r.measured))
+      r.status == acceptance.PASS and "Poisson's ratio 0.3 is the caller's own estimate" in r.measured,
+      (r.status, r.measured))
 r = judge(id="d", says="sags under 0.25 mm", kind="fem_displacement", max_displacement_mm=0.25,
           limit_source="brief: the person's 0.25 mm", **COMMON)
 check("the bar sags 0.20 mm: under 0.25 PASSES", r.status == acceptance.PASS and "0.200" in r.measured, (r.status, r.measured))

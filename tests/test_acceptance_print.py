@@ -99,11 +99,11 @@ check("a figure below 0 is no limit",
                              limit_source=BRIEF)
       and "0 or more" in refused(id="a", says="s", kind="print_islands", max=-1,
                                  limit_source=BRIEF))
-check("each needs where its limit came from, tagged",
-      all("`limit_source`" in refused(id="a", says="s", kind=k,
-                                      **{A.PRINT_KINDS[k][2]: 1}) for k in KINDS)
-      and "`limit_source`" in refused(id="a", says="s", kind="print_islands",
-                                      limit_source="I reckon"))
+check("a limit with no source, or an untagged one, is kept as a guess (nothing refused)",
+      all(refused(id="a", says="s", kind=k, **{A.PRINT_KINDS[k][2]: 1}) == "" for k in KINDS)
+      and refused(id="a", says="s", kind="print_islands", limit_source="I reckon") == ""
+      and A.normalise_item({"id": "a", "says": "s", "kind": "print_islands",
+                            "limit_source": "I reckon"})[0]["limit_source"].startswith("guess"))
 check("a field that is not the query's is refused",
       "no field 'infill'" in refused(id="a", says="s", kind="print_islands", infill=20,
                                      limit_source=BRIEF))
@@ -185,7 +185,13 @@ guess = item(id="g", says="s", kind="print_unprinted", max_mm3=2, limit_source="
 check("a limit that is a guess is judged both ways, and said to be an estimate",
       result(guess, answer()).status == A.PASS
       and result(guess, answer(unprinted=15.0)).status == A.FAIL
-      and "limit is the caller's own estimate" in result(guess, answer()).measured)
+      and "own estimate of the limit" in result(guess, answer()).measured)
+A.AGENT_FIGURES_PASS = False
+check("  ...with AGENT_FIGURES_PASS off a guess under the limit is NOT MEASURED, over it still FAILS",
+      result(guess, answer()).status == A.UNMEASURED
+      and result(guess, answer(unprinted=15.0)).status == A.FAIL
+      and result(THIN, answer(guessed=("line_width_mm",))).status == A.UNMEASURED)
+A.AGENT_FIGURES_PASS = True
 check("a kernel that cannot answer is NOT MEASURED",
       result(THIN, A.Unavailable("no kernel here")).status == A.UNMEASURED)
 

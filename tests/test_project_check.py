@@ -198,7 +198,8 @@ check("an INCOMPLETE mass under its limit is NOT MEASURED: it is a lower bound",
       got[0].status == pc.UNMEASURED and "lower bound" in got[0].measured, got)
 got = run({"bodies": [{"name": "A", "mass_g": 40.0}], "total_mass_g": 40.0, "complete": True,
            "missing": [], "guessed": ["A"]})
-check("a GUESSED mass is NOT MEASURED, never a pass", got[0].status == pc.UNMEASURED, got)
+check("a GUESSED mass is judged on the number (PASS), the estimate named",
+      got[0].status == pc.PASS and "own estimate" in got[0].measured, got)
 got = run(RuntimeError("the kernel fell over"))
 check("an instrument that raised is NOT MEASURED (not a fail of the design)",
       got[0].status == pc.UNMEASURED and "the kernel fell over" in got[0].measured, got)

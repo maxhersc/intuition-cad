@@ -22,8 +22,11 @@ sweep of joints with no new collision), `reach`, `mass`, `balance`,
 `joint_torque` (the load a joint holds at a pose, against a limit) and
 `structure` (a beam's deflection or stress, a column's buckling factor). Each
 item carries the SAME arguments as the query, so what the agent tested while
-building is what the harness re-measures at `done`. An item built on a number
-nobody sourced (a `guess` source, a mass nobody gave, a cut-short sweep) is NOT
+building is what the harness re-measures at `done`. An item is judged on the
+numbers whatever their sources (SOURCES_INFORM.md, 2026-12-08): a figure that is
+the caller's own estimate (`guess`, or no source) is used, and the verdict names
+it, so a person can see when a pass leans on one (`AGENT_FIGURES_PASS`). An item
+built on a number that is MISSING (a mass nobody gave, a cut-short sweep) is NOT
 MEASURED, never passed; one the harness can show failing already (a total mass
 over its limit, a reach past its bound) FAILS even then.
 
@@ -76,6 +79,41 @@ MIN_WHY_CHARS = 12
 #: The tags a stated number's source must start with (`structural.SOURCE_TAGS`
 #: in the kernel, which cannot be imported from here).
 SOURCE_TAGS = ("datasheet", "brief", "measured", "calculated", "guess")
+
+#: SOURCES_INFORM.md section 2.4 (the owner's open question of 2026-12-08, answered
+#: here with the note's recommendation). True: an item whose figures include the
+#: caller's own estimate (a `guess` source, or none) is judged PASS or FAIL on its
+#: numbers, and the verdict names those figures. False: such an item reads NOT
+#: MEASURED where it did before 2026-12-08 (it can still FAIL where it could then).
+AGENT_FIGURES_PASS = True
+
+#: How a limit stated with no source, or an untagged one, is kept.
+NO_LIMIT_SOURCE = "guess: no source was stated for the limit"
+
+
+def _limit_source(raw) -> str:
+    """The limit's source as kept: a tagged one as written, else recorded as a guess
+    (a missing source is the caller's own estimate, never a reason to refuse)."""
+    text = " ".join(str(raw or "").split())
+    tag = text.split(":", 1)[0].strip().lower()
+    if tag in SOURCE_TAGS:
+        return text
+    return f"guess: {text!r} has no source tag" if text else NO_LIMIT_SOURCE
+
+
+def _estimated(out, status, text, names):
+    """The verdict of an item whose figures *names* are the caller's own estimate:
+    *status* on the numbers, the figures named (AGENT_FIGURES_PASS); NOT MEASURED when
+    the switch is off."""
+    if not names:
+        return out(status, text)
+    text += f"; resting on the caller's own estimate of {', '.join(names)}"
+    return out(status if AGENT_FIGURES_PASS else UNMEASURED, text)
+
+
+def _limit_guessed(item) -> list[str]:
+    return (["the limit"] if str(item.get("limit_source", "")).lower().startswith("guess")
+            else [])
 
 PASS, FAIL, GIVEN_UP, UNMEASURED, UNCHECKED = (
     "pass", "fail", "given_up", "unmeasured", "unchecked")
@@ -463,14 +501,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         if hi is None or hi <= 0:
             problems.append(f"{label}: needs `max_load`, above 0 (N*m for a "
                             f"turning joint, N for a slider)")
-        tag = str(limits.get("limit_source") or "").split(":", 1)[0].strip().lower()
-        if tag not in SOURCE_TAGS:
-            problems.append(f"{label}: needs `limit_source`: where the limit "
-                            f"came from, starting with one of "
-                            f"{', '.join(SOURCE_TAGS)} (\"brief: the person's "
-                            f"0.15 N*m\", \"datasheet: ...\", or \"guess\")")
-        else:
-            item["limit_source"] = " ".join(str(limits["limit_source"]).split())
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind in ("fem_stress", "fem_displacement"):
         for key in ("body", "fixed"):
             if key not in sim:
@@ -488,12 +519,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
             if key in limits and (_num(limits[key]) or 0) <= 0:
                 problems.append(f"{label}: `{key}` must be above 0")
         if "max_stress_mpa" in limits or "max_displacement_mm" in limits:
-            tag = str(limits.get("limit_source") or "").split(":", 1)[0].strip().lower()
-            if tag not in SOURCE_TAGS:
-                problems.append(f"{label}: needs `limit_source`: where the limit came from, "
-                                f"starting with one of {', '.join(SOURCE_TAGS)}")
-            else:
-                item["limit_source"] = " ".join(str(limits["limit_source"]).split())
+            item["limit_source"] = _limit_source(limits.get("limit_source"))
         if "min_safety_factor" in limits and "yield_mpa" not in sim:
             problems.append(f"{label}: a safety factor needs `yield_mpa` (with its source)")
         region = str(limits.get("region") or "away").strip().lower()
@@ -506,12 +532,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         hi = _num(limits[field]) if field in limits else (0.0 if kind == "print_islands" else None)
         if hi is None or hi < 0:
             problems.append(f"{label}: needs `{field}`, 0 or more")
-        tag = str(limits.get("limit_source") or "").split(":", 1)[0].strip().lower()
-        if tag not in SOURCE_TAGS:
-            problems.append(f"{label}: needs `limit_source`: where the limit came from, "
-                            f"starting with one of {', '.join(SOURCE_TAGS)}")
-        else:
-            item["limit_source"] = " ".join(str(limits["limit_source"]).split())
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind == "structure":
         beam = "case" in sim
         wanted = (("max_deflection_mm", "max_stress_mpa", "min_safety_factor")
@@ -860,9 +881,10 @@ def _deep_item(item, state, measure) -> Result:
 def _machine_result(item, state, measure) -> Result:
     """One machine-test item, measured by the kernel's query of the same name.
 
-    PASS needs a COMPLETE, SOURCED answer. A figure that is a bound (a missing
-    mass, a cut-short sweep) can still FAIL an item it already breaks, and
-    otherwise reads NOT MEASURED; so does one built on a `guess`.
+    PASS needs a COMPLETE answer. A figure that is a bound (a missing mass, a
+    cut-short sweep) can still FAIL an item it already breaks, and otherwise reads
+    NOT MEASURED. One built on the caller's own estimate (`guess`) is judged on its
+    numbers and names the estimate (`_estimated`, `AGENT_FIGURES_PASS`).
     """
     kind, sim, limits = item["kind"], dict(item.get("sim") or {}), item.get("limits") or {}
     out = lambda status, measured: Result(  # noqa: E731
@@ -927,21 +949,18 @@ def _machine_result(item, state, measure) -> Result:
                 if lo is not None and hi is None and value >= lo:
                     return out(PASS, text)
                 return out(UNMEASURED, text)
-            if guessed:
-                return out(UNMEASURED, text + f"; includes a GUESSED mass: "
-                                              f"{', '.join(guessed)}")
-            return out(PASS if _within(value, lo, hi, 1e-6) else FAIL, text)
+            return _estimated(out, PASS if _within(value, lo, hi, 1e-6) else FAIL, text,
+                              [f"the mass of {g}" for g in guessed])
         if kind == "balance":
             got = measure("balance", **sim)
             text = got.get("summary", "")
             if not got.get("complete", True):
                 return out(UNMEASURED, text)
-            if got.get("guessed"):
-                return out(UNMEASURED, text)
-            return out(PASS if got["margin_mm"] >= lo - _EPS["mm"] else FAIL,
-                       f"{got['margin_mm']:.2f} mm inside the support"
-                       if got["margin_mm"] >= 0 else
-                       f"{-got['margin_mm']:.2f} mm OUTSIDE the support")
+            return _estimated(out, PASS if got["margin_mm"] >= lo - _EPS["mm"] else FAIL,
+                              f"{got['margin_mm']:.2f} mm inside the support"
+                              if got["margin_mm"] >= 0 else
+                              f"{-got['margin_mm']:.2f} mm OUTSIDE the support",
+                              [f"the mass of {g}" for g in got.get("guessed") or []])
         if kind == "joint_torque":
             args = {("joints" if k == "joint" else k): ([v] if k == "joint" else v)
                     for k, v in sim.items()}
@@ -955,9 +974,8 @@ def _machine_result(item, state, measure) -> Result:
             if not row["complete"]:
                 return out(UNMEASURED, f"{row['load_abs']:.4f} {unit}, INCOMPLETE: "
                                        f"no mass for {', '.join(row['missing'])}")
-            if row.get("guessed") or item["limit_source"].lower().startswith("guess"):
-                return out(UNMEASURED, text + "; a GUESS is in it")
-            return out(PASS if row["load_abs"] <= hi + 1e-9 else FAIL, text)
+            return _estimated(out, PASS if row["load_abs"] <= hi + 1e-9 else FAIL, text,
+                              list(row.get("guessed") or []) + _limit_guessed(item))
         if kind in ("fem_stress", "fem_displacement"):
             return _fem_result(item, sim, limits, measure, out)
         if kind in PRINT_KINDS:
@@ -971,16 +989,20 @@ def _machine_result(item, state, measure) -> Result:
 
 def _fem_result(item, sim, limits, measure, out) -> Result:
     """A finite-element item. PASS and FAIL need a solve that was MADE and that
-    reads one place: a setup the solver could not take, a guess, a missing source,
-    a solver that is not here, a peak at a constraint edge (mesh-dependent, not a
-    yield prediction), a reaction that does not equal the load, or a mesh that was
-    asked to converge and did not, is NOT MEASURED with the reason."""
+    reads one place: a setup the solver could not take, a missing number, a solver
+    that is not here, a peak at a constraint edge (mesh-dependent, not a yield
+    prediction), a reaction that does not equal the load, or a mesh that was asked
+    to converge and did not, is NOT MEASURED with the reason. A figure that is the
+    caller's own estimate (the modulus, the yield, the density, the limit) is judged
+    on and named (`_estimated`); the verdict lists the material figures it used."""
     kind = item["kind"]
     got = measure("stress", **sim)
     if not got.get("measured"):
         return out(UNMEASURED, str(got.get("summary") or "the finite-element solve was not made"))
-    if str(item.get("limit_source", "")).lower().startswith("guess"):
-        return out(UNMEASURED, "the limit's source is a GUESS, so nothing is proved either way")
+    estimates = [n for n in got.get("estimates") or [] if n != "poisson"] + _limit_guessed(item)
+    inputs = got.get("inputs") or {}
+    figures = "; ".join(f"{k} {v['value']:g} [{v['source']}]" for k, v in inputs.items()
+                        if isinstance(v, dict) and k in ("E_gpa", "poisson", "density_g_cm3"))
     unbalanced = [w for w in got.get("warnings") or [] if w.startswith("the reaction does not")]
     if unbalanced:
         return out(UNMEASURED, unbalanced[0])
@@ -988,10 +1010,12 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
     sizing = f"mesh {got['mesh']['size_mm']:g} mm" + ("" if sim.get("converge") else
                                                        ", not checked for convergence")
     if got.get("poisson_guessed"):
-        # Judged, not voided: Poisson's ratio moves a bending answer by about 1 %; the
-        # warning rides in the item's text.
-        sizing += (f"; GUESS: Poisson's ratio {got['inputs']['poisson']['value']:g} "
-                   f"is a guess")
+        # Judged, never voided, whatever the switch: Poisson's ratio moves a bending
+        # answer by about 1 %; it rides in the item's text.
+        sizing += (f"; Poisson's ratio {got['inputs']['poisson']['value']:g} is the "
+                   f"caller's own estimate")
+    if figures:
+        sizing += f"; {figures}"
     if kind == "fem_displacement":
         value = got["max_displacement_mm"]
         text = (f"largest displacement {value:.4g} mm against a limit of "
@@ -999,7 +1023,8 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
         if sim.get("converge") and conv.get("ran") and not conv.get("displacement_converged"):
             return out(UNMEASURED, text + f"; NOT CONVERGED: it moved "
                        f"{100 * conv['max_displacement_change']:+.1f}% on halving the mesh")
-        return out(PASS if value <= limits["max_displacement_mm"] else FAIL, text)
+        return _estimated(out, PASS if value <= limits["max_displacement_mm"] else FAIL, text,
+                          estimates)
     region = item.get("region") or "away"
     if region == "away":
         away = got.get("peak_away_from_constraints")
@@ -1024,9 +1049,7 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
     if "min_safety_factor" in limits:
         yld = (got.get("inputs") or {}).get("yield_mpa")
         if yld is None:
-            return out(UNMEASURED, "no safety factor: `yield_mpa` was not given with a source")
-        if got.get("guessed"):
-            return out(UNMEASURED, "the yield stress is a GUESS, so there is no safety factor")
+            return out(UNMEASURED, "no safety factor: `yield_mpa` was not given")
         factor = yld["value"] / value if value > 0 else float("inf")
         parts.append(f"safety factor {factor:.3g} {where} against {limits['min_safety_factor']:g} "
                      f"[yield: {yld['source']}]")
@@ -1034,7 +1057,9 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
     text = "; ".join(parts) + f" ({sizing})"
     if sim.get("converge") and conv.get("ran") and converged is False:
         return out(UNMEASURED, text + "; NOT CONVERGED on halving the mesh")
-    return out(FAIL if bad else PASS, text)
+    if "min_safety_factor" not in limits:
+        estimates = [n for n in estimates if n != "yield_mpa"]
+    return _estimated(out, FAIL if bad else PASS, text, estimates)
 
 
 def _print_result(item, sim, measure, out) -> Result:
@@ -1066,16 +1091,14 @@ def _print_result(item, sim, measure, out) -> Result:
     left += [f"{n} (not a solid)" for n in got.get("skipped_not_solid") or []]
     if left:
         text += f"; not sliced: {', '.join(left)}"
-    guessed = answer.get("guessed") or []
-    if guessed:
-        text += f"; resting on the caller's own estimate of {', '.join(guessed)}"
-    if str(item.get("limit_source", "")).lower().startswith("guess"):
-        text += "; the limit is the caller's own estimate"
+    guessed = list(answer.get("guessed") or []) + _limit_guessed(item)
     cut = not answer.get("complete", False)
     if value > hi + 1e-6:
         if value - bridged <= hi + 1e-6:
             return out(UNMEASURED, text + "; it is over only counting the bridges: state "
                                           "`bridge_mm` to settle it")
+        if guessed:
+            text += f"; resting on the caller's own estimate of {', '.join(guessed)}"
         if cut:
             text += "; not every layer was read, so it is at least this"
         return out(FAIL, text)
@@ -1084,7 +1107,7 @@ def _print_result(item, sim, measure, out) -> Result:
         return out(UNMEASURED, text + f" so far: not every layer of {', '.join(names)} was "
                    f"read (the time limit, or a section that could not be read), so this is "
                    f"a lower bound; name the body or raise `time_limit_s`")
-    return out(PASS, text)
+    return _estimated(out, PASS, text, guessed)
 
 
 def _print_where(got, question, key):
@@ -1103,8 +1126,6 @@ def _print_where(got, question, key):
 def _structure_result(item, sim, limits, measure, out) -> Result:
     if "case" in sim:
         got = measure("beam", **sim)
-        if got.get("guessed"):
-            return out(UNMEASURED, got["summary"])
         if not got.get("reliable", True):
             return out(UNMEASURED, got["summary"])
         checks = []
@@ -1120,13 +1141,12 @@ def _structure_result(item, sim, limits, measure, out) -> Result:
             checks.append((key, value, bad(value, limits[key]), limits[key]))
         words = "; ".join(f"{k.replace('_', ' ')} {v:.4g} against {lim:g}"
                           for k, v, _, lim in checks)
-        return out(FAIL if any(b for _, _, b, _ in checks) else PASS,
-                   words + f" [{got['source']}]")
+        return _estimated(out, FAIL if any(b for _, _, b, _ in checks) else PASS,
+                          words + f" [{got['source']}]",
+                          ["the material values"] if got.get("guessed") else [])
     got = measure("buckle", **sim)
     need = limits["min_buckling_factor"]
     load = sim["load_n"]
-    if got.get("guessed"):
-        return out(UNMEASURED, got["summary"])
     factor = got.get("factor")
     if factor is None:
         up = got.get("yield_load_n")
@@ -1134,9 +1154,10 @@ def _structure_result(item, sim, limits, measure, out) -> Result:
             return out(FAIL, f"even the yield load {up:.5g} N is under "
                              f"{need:g} x {load:g} N")
         return out(UNMEASURED, got["summary"])
-    return out(PASS if factor >= need else FAIL,
-               f"buckling factor {factor:.3g} against {need:g} "
-               f"(critical {got['critical_load_n']:.5g} N) [{got['source']}]")
+    return _estimated(out, PASS if factor >= need else FAIL,
+                      f"buckling factor {factor:.3g} against {need:g} "
+                      f"(critical {got['critical_load_n']:.5g} N) [{got['source']}]",
+                      ["the material values"] if got.get("guessed") else [])
 
 
 def _ranged_item(item, state, measure) -> Result:

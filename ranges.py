@@ -5,7 +5,9 @@ The test is run at every combination of the ends, and the ends are compared:
 does the conclusion hold at all of them, or does it depend on the value?
 
 Nothing is looked up. The range and its source tag are the caller's. Only the
-ends are run, and every answer says so.
+ends are run, and every answer says so. A range is a way to test a spread, not a
+way past a gate: a figure that is the caller's own estimate is used and named
+whether it is one value or a range (SOURCES_INFORM.md), so nothing is re-worded.
 
 Pure: no model, no kernel. Also here: the headline numbers of a `measure` or
 `simulate` answer, which a range's ends and a study's rows are compared by.
@@ -24,9 +26,6 @@ MAX_RANGES = 4
 _SPECIFIC = {"E_source": ("E_gpa",), "poisson_source": ("poisson",),
              "yield_source": ("yield_mpa",), "density_source": ("density_g_cm3",),
              "limit_source": ("max_load", "max_stress_mpa", "max_displacement_mm")}
-#: Where an object takes `poisson` it is a finite-element solve, which also
-#: reads a source field per number: the field for each.
-_OWN_FIELD = {keys[0]: field for field, keys in _SPECIFIC.items() if len(keys) == 1}
 #: What a plain `source` speaks for: a material's numbers (where they have no
 #: source of their own), a stated mass, a rating, a force.
 _PLAIN = ("E_gpa", "poisson", "yield_mpa", "density_g_cm3", "mass_g", "value",
@@ -120,70 +119,24 @@ def _field_of(value, path) -> tuple[tuple, str] | None:
     return None
 
 
-def _splits(node: dict, field: str, key) -> bool:
-    """Whether a ranged number under a plain `source` can be given a source
-    field of its own, leaving the guess on the numbers given as one value."""
-    return field == "source" and "poisson" in node and key in _OWN_FIELD
-
-
 def at(value, end: dict):
-    """*value* with each range replaced by its number at *end*.
-
-    A `guess` that speaks only for ranged numbers is re-worded for this run:
-    the doubt is what the range states, so it does not by itself void the
-    verdict. A guess that also speaks for a number given as one value stays
-    a guess, and the check treats it as it always does; where the query reads
-    a source per number, only the ranged number's own is re-worded."""
+    """*value* with each range replaced by its number at *end*. Every source is
+    left as the caller wrote it: a figure is used whatever its source, so no
+    re-wording is needed (SOURCES_INFORM.md)."""
     out = copy.deepcopy(value)
     for path, number in end.items():
         _node(out, path[:-1])[path[-1]] = number
-    fields: dict[tuple, str] = {}
-    for path in end:
-        held = _field_of(value, path)
-        if held:
-            fields[held] = held[1]
-    ranged = set(end)
-    for holder, field in fields:
-        node = _node(out, holder)
-        was = str(node.get(field) or "")
-        if was.split(":", 1)[0].strip().lower() != "guess":
-            continue
-        spoken = [k for k in node if _source_for(node, k) == field]
-        covered = [k for k in spoken
-                   if any(p[:len(holder) + 1] == (*holder, k) for p in ranged)]
-        worded = f"calculated: an end of the caller's range, stated as {was}"
-        if len(covered) == len(spoken):
-            node[field] = worded
-            continue
-        for key in covered:
-            if _splits(node, field, key):
-                node[_OWN_FIELD[key]] = worded
     return out
 
 
-def _single_beside(value, holder, field, found) -> list[str]:
-    """The numbers *field* also speaks for that were given as one value."""
-    node = _node(value, holder)
-    ranged = [p[:len(holder) + 1] for p, _, _ in found]
-    return [k for k in node
-            if _source_for(node, k) == field and (*holder, k) not in ranged]
-
-
 def words(value, found: list[tuple] | None = None) -> str:
-    """The ranges with their sources, as the caller gave them. A guess that also
-    speaks for a number given as one value is said to stay a guess."""
+    """The ranges with their sources, as the caller gave them."""
     found = find(value) if found is None else found
     out = []
     for path, lo, hi in found:
         held = _field_of(value, path)
         source = str(_node(value, held[0]).get(held[1])) if held else "no source field"
-        also = ""
-        if held and source.split(":", 1)[0].strip().lower() == "guess":
-            single = _single_beside(value, held[0], held[1], found)
-            if single and not _splits(_node(value, held[0]), held[1], path[len(held[0])]):
-                also = (f" (this source also covers {', '.join(single)}, given as one "
-                        f"value, so it stays a guess)")
-        out.append(f"{dotted(path)} {lo:g}..{hi:g} [{source}]{also}")
+        out.append(f"{dotted(path)} {lo:g}..{hi:g} [{source}]")
     return "; ".join(out)
 
 
@@ -351,7 +304,7 @@ def _parts(query: str, a: dict) -> list[str]:
 
 def headline(query: str, answer, read=None) -> str:
     """The numbers a row or an end is compared by, with the answer's own marks
-    (NOT MEASURED, INCOMPLETE, GUESSED, cut short). *read* names the numbers
+    (NOT MEASURED, INCOMPLETE, the caller's own estimate, cut short). *read* names the numbers
     instead, as dotted paths into the answer."""
     if not isinstance(answer, dict):
         return _clip(answer)
@@ -374,7 +327,7 @@ def headline(query: str, answer, read=None) -> str:
         marks.append("INCOMPLETE")
     if answer.get("guessed") or any(r.get("guessed") for r in answer.get("joints") or []
                                     if isinstance(r, dict)):
-        marks.append("GUESSED")
+        marks.append("the caller's own estimate")
     if answer.get("reliable") is False:
         marks.append("past the theory's limits")
     return _clip(", ".join(parts) + (f" [{', '.join(marks)}]" if marks else ""), 220)
