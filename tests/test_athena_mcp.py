@@ -11,6 +11,7 @@ import io
 import os
 import json
 import re
+from pathlib import Path
 
 from _harness import ROOT, check, report, section
 
@@ -355,8 +356,12 @@ was = llm.measure
 huge = {"summary": "COLLISION: A meets B", "assumptions": ["positions only"],
         "bodies": [{"name": f"B{i}", "m": i} for i in range(300)]}
 llm.measure = lambda q, **a: huge
+import runtime  # noqa: E402
+import tempfile  # noqa: E402
+was_project = getattr(runtime, "_project_folder", None)
 try:
     sized = athena_mcp.AthenaServer(session_id="mcp-sized")
+    runtime.use_project(None)       # no project folder: the reply itself is cut
     blocks, bad = sized.call_tool("simulate", {"query": "sweep", "args": {}})
     text = blocks[0]["text"]
     check("a `simulate` answer over MCP is WHOLE: every number, nothing cut to the "
@@ -366,12 +371,20 @@ try:
     huge["bodies"] = [{"name": f"B{i}", "m": "x" * 80} for i in range(400)]
     blocks, bad = sized.call_tool("simulate", {"query": "sweep", "args": {}})
     text = blocks[0]["text"]
-    check("  ...and one past the reply's limit is still never cut by its handler: the "
-          "server alone sizes it (a file under build/ in a project, else 20,000 characters)",
+    check("  ...and one past the reply's limit is still never cut by its handler: with no "
+          "project the server keeps its head and says where it cut",
           not bad and len(text) <= project_files.BIG_ANSWER_CHARS + 200
           and text.startswith("COLLISION: A meets B")
           and ("build/" in text[-300:]), text[-300:])
+    folder = Path(tempfile.mkdtemp(prefix="athena-sized-"))
+    runtime.use_project(str(folder))
+    blocks, bad = sized.call_tool("simulate", {"query": "sweep", "args": {}})
+    text, kept = blocks[0]["text"], list((folder / "build").glob("simulate-*.txt"))
+    check("  ...and in a project the WHOLE answer is written under build/ and named",
+          not bad and len(kept) == 1 and '"B399"' in kept[0].read_text()
+          and kept[0].name in text, (text[-300:], kept))
 finally:
     llm.measure = was
+    runtime.use_project(was_project)
 
 raise SystemExit(report(min_checks=36))
