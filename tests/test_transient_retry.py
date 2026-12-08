@@ -17,7 +17,6 @@ the bottom of the module.
 """
 
 import dataclasses
-import sys
 import types
 
 import openai
