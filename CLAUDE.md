@@ -324,6 +324,10 @@ Several test modules pin figures stated in those notes (catalog size and id list
 
 - **Python 3.14.** Deps in `requirements.txt`: `anthropic`, `openai`, `python-dotenv`, `rich`,
   and `pillow` (optional — only the review sheet needs it).
+- **Linux and cloud sessions:** `tools/cloud_setup.sh` installs the kernel
+  (FreeCAD 1.1 from conda-forge), gmsh, ccx, Python 3.14 and MuJoCo where the
+  code finds them with no variable set; `docs/LINUX.md` has the setup script to
+  paste, what runs off macOS, and the suite's result there with every difference.
 - **Lint before done:** `python -m ruff check . --select F,E9`.
 - **Tests:** `python tests/run_tests.py` (or `... run_tests.py backend` to
   filter). **A fresh clone must `pip install -r requirements.txt` first, and
