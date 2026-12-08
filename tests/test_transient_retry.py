@@ -24,8 +24,12 @@ import openai
 
 # The openai SDK's own httpx — it is what builds these exceptions' responses,
 # and reaching it through the SDK keeps this test from adding a dependency
-# requirements.txt does not list.
-httpx = sys.modules["httpx"]
+# requirements.txt does not list. The SDK names it: `httpx` up to openai 2.x,
+# `httpx2` in 3.x (found 2026-12-08 on a fresh Linux install, openai 3.66,
+# where sys.modules had no "httpx" and the module died with a KeyError).
+import openai._exceptions as _sdk_exceptions  # noqa: E402
+
+httpx = getattr(_sdk_exceptions, "httpx", None) or getattr(_sdk_exceptions, "httpx2")
 
 from _harness import check, report, section
 
