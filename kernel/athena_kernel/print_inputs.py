@@ -8,8 +8,9 @@ EVERY SETTING IS STATED WITH A SOURCE AND NONE IS WRITTEN HERE. There is no defa
 layer height, line width, perimeter count or overhang angle anywhere: a setting the
 caller did not state is MISSING, and each question that needs it reads NOT MEASURED
 naming it. A value with no source, or with a source that starts with no known tag, is
-KEPT as a `guess` and says so (as `kinds.source` does): it is used, and an acceptance
-item that leans on it may fail but never pass. A value that cannot be one (a layer of
+KEPT as a `guess` and says so (as `kinds.source` does): it is used like any other, and
+an acceptance item that leans on it is judged both ways on the figure, the setting and
+its source listed in the verdict (SOURCES_INFORM.md). A value that cannot be one (a layer of
 0 mm, half a perimeter, an angle of 90 degrees) is not used, and a sentence says why.
 Nothing is refused.
 

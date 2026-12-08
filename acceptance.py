@@ -1039,9 +1039,9 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
 
 def _print_result(item, sim, measure, out) -> Result:
     """A print item. Every figure only grows with what is read, so a slice cut short
-    can FAIL an item it already breaks; PASS needs every layer read and no setting
-    under the figure a guess. A setting that was not stated, or a limit that is a
-    guess, is NOT MEASURED."""
+    can FAIL an item it already breaks; PASS needs every layer read. A setting or a
+    limit that is the caller's own estimate is judged both ways on the numbers and named
+    in the verdict (SOURCES_INFORM.md). A setting that was not stated is NOT MEASURED."""
     question, key, _, words = PRINT_KINDS[item["kind"]]
     got = measure("print", **sim)
     if not got.get("measured"):
@@ -1049,8 +1049,6 @@ def _print_result(item, sim, measure, out) -> Result:
     answer = got["answers"][question]
     if not answer.get("measured"):
         return out(UNMEASURED, str(answer.get("why") or "not measured"))
-    if str(item.get("limit_source", "")).lower().startswith("guess"):
-        return out(UNMEASURED, "the limit's source is a GUESS, so nothing is proved either way")
     value, hi = answer[key], item["hi"]
     text = f"{value:g} {words} against at most {hi:g} [{item.get('limit_source')}]"
     # with no bridge length stated every bridge counts as unsupported, so a figure
@@ -1069,13 +1067,15 @@ def _print_result(item, sim, measure, out) -> Result:
     if left:
         text += f"; not sliced: {', '.join(left)}"
     guessed = answer.get("guessed") or []
+    if guessed:
+        text += f"; resting on the caller's own estimate of {', '.join(guessed)}"
+    if str(item.get("limit_source", "")).lower().startswith("guess"):
+        text += "; the limit is the caller's own estimate"
     cut = not answer.get("complete", False)
     if value > hi + 1e-6:
         if value - bridged <= hi + 1e-6:
             return out(UNMEASURED, text + "; it is over only counting the bridges: state "
                                           "`bridge_mm` to settle it")
-        if guessed:
-            text += f"; on a GUESS ({', '.join(guessed)})"
         if cut:
             text += "; not every layer was read, so it is at least this"
         return out(FAIL, text)
@@ -1084,9 +1084,6 @@ def _print_result(item, sim, measure, out) -> Result:
         return out(UNMEASURED, text + f" so far: not every layer of {', '.join(names)} was "
                    f"read (the time limit, or a section that could not be read), so this is "
                    f"a lower bound; name the body or raise `time_limit_s`")
-    if guessed:
-        return out(UNMEASURED, text + f"; it leans on a GUESS ({', '.join(guessed)}), which "
-                                      f"can fail an item but never pass it")
     return out(PASS, text)
 
 

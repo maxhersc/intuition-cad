@@ -3,11 +3,12 @@ fake `measure` returns the shape of answer `simulate print` gives
 (`kernel/athena_kernel/print_check.py`; `test_kernel_print.py` holds the real one to
 it), and what is checked is what the HARNESS decides from it.
 
-* PASS needs every layer read and no GUESS among the settings under the figure.
-* Every figure only grows with what is read, so a slice cut short, or one on a
-  guessed setting, can FAIL an item it already breaks and never pass it.
-* A setting nobody stated, a limit that is a guess, or a check that was not made is
-  NOT MEASURED.
+* PASS needs every layer read. A setting or a limit that is the caller's own
+  estimate (`guess`) is judged both ways on the numbers and named in the verdict
+  (SOURCES_INFORM.md).
+* Every figure only grows with what is read, so a slice cut short can FAIL an item it
+  already breaks and never pass it.
+* A setting nobody stated, or a check that was not made, is NOT MEASURED.
 * With no `bridge_mm`, an overhang over its limit only by what bridges is NOT
   MEASURED, naming the setting.
 """
@@ -150,15 +151,14 @@ check("what was not sliced is named beside a pass",
       result(THIN, left).measured)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("A guess or a cut slice can fail an item and never pass it")
+section("A guessed setting is judged both ways; a cut slice can fail and never pass")
 
 r = result(THIN, answer(guessed=("line_width_mm",)))
-check("under the limit on a guessed setting is NOT MEASURED, naming it",
-      r.status == A.UNMEASURED and "GUESS" in r.measured and "line_width_mm" in r.measured,
-      r.as_dict())
+check("under the limit on a guessed setting PASSES, naming the estimate",
+      r.status == A.PASS and "own estimate of line_width_mm" in r.measured, r.as_dict())
 r = result(THIN, answer(unprinted=15.0, guessed=("line_width_mm",)))
-check("over the limit on a guessed setting fails, and says it is on a guess",
-      r.status == A.FAIL and "on a GUESS (line_width_mm)" in r.measured, r.as_dict())
+check("over the limit on a guessed setting fails, and names the estimate",
+      r.status == A.FAIL and "own estimate of line_width_mm" in r.measured, r.as_dict())
 for it, under, over in ((THIN, answer(complete=False), answer(unprinted=15.0, complete=False)),
                         (HANG, answer(complete=False),
                          answer(unsupported=96.0, complete=False)),
@@ -182,9 +182,10 @@ r = result(THIN, {"measured": False, "summary": "no made body to slice"})
 check("a check that was not made is NOT MEASURED with its summary",
       r.status == A.UNMEASURED and "no made body" in r.measured, r.as_dict())
 guess = item(id="g", says="s", kind="print_unprinted", max_mm3=2, limit_source="guess")
-check("a limit that is a guess proves nothing, over it or under it",
-      result(guess, answer()).status == A.UNMEASURED
-      and result(guess, answer(unprinted=15.0)).status == A.UNMEASURED)
+check("a limit that is a guess is judged both ways, and said to be an estimate",
+      result(guess, answer()).status == A.PASS
+      and result(guess, answer(unprinted=15.0)).status == A.FAIL
+      and "limit is the caller's own estimate" in result(guess, answer()).measured)
 check("a kernel that cannot answer is NOT MEASURED",
       result(THIN, A.Unavailable("no kernel here")).status == A.UNMEASURED)
 

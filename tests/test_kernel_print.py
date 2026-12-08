@@ -202,7 +202,8 @@ check("without a layer height nothing is measured: no figure, the exact volume o
 m = ask(body="Rib", layer_mm=0.2, line_width_mm=0.45)
 check("an unsourced setting is a guess, and said", m["settings"]["layer_mm"]["source"].startswith("guess")
       and m["answers"]["unprinted"]["guessed"] == ["layer_mm", "line_width_mm"]
-      and any("GUESS" in w for w in m["warnings"]), (m.get("settings"), m.get("warnings")))
+      and any("own estimate" in w and "layer_mm" in w for w in m["warnings"]),
+      (m.get("settings"), m.get("warnings")))
 m = ask(body="Rib", layer_mm=0, source=SRC)
 check("a layer of 0 is not used and is said", m.get("measured") is False and "above 0" in m["summary"], m.get("summary"))
 
@@ -297,8 +298,8 @@ check("the rib fails a limit of 1 mm3 with the kernel's 15, its place, on the pr
 got = judged(kind="print_unprinted", body="Rib", max_mm3=20)
 check("  ...and passes one of 20", got.status == acceptance.PASS, got.as_dict())
 got = judged(kind="print_unprinted", body="Rib", max_mm3=20, line_width_mm=0.45)
-check("  ...but a line width the item states with no source is a guess: NOT MEASURED",
-      got.status == acceptance.UNMEASURED and "GUESS (line_width_mm)" in got.measured,
+check("  ...and a line width the item states with no source is a guess: judged (PASS), named",
+      got.status == acceptance.PASS and "own estimate of line_width_mm" in got.measured,
       got.as_dict())
 got = judged(kind="print_overhang", body="Rib", max_mm2=0)
 check("an overhang item on a printer with no angle is NOT MEASURED, naming it",
