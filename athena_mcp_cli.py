@@ -142,8 +142,7 @@ def install(client: str, workspace_dir: str | None, dev: bool,
                   + " ".join(entry["args"]))
         return done.returncode
     if client == "claude-desktop":
-        target = (Path.home() / "Library" / "Application Support" / "Claude"
-                  / "claude_desktop_config.json")
+        target = desktop_config()
         try:
             current = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
         except ValueError:
@@ -158,9 +157,23 @@ def install(client: str, workspace_dir: str | None, dev: bool,
               "Desktop. Whichever folder Claude Desktop starts the server in becomes the "
               "project (not verified here which that is); Claude Code starts it in the "
               "folder you opened, which is the better fit.")
+        if sys.platform != "darwin":
+            print("Off macOS this is ~/.config/Claude, where an Electron app named Claude "
+                  "keeps its settings (not verified: no Claude Desktop on this system has been seen to "
+                  "read it, docs/LINUX.md). If yours reads another file, use "
+                  "--client print and paste the entry there.")
         return 0
     print(f"Unknown client {client!r}.")
     return 2
+
+
+def desktop_config() -> Path:
+    """Claude Desktop's config file: macOS's own place, else `~/.config/Claude`
+    (Electron's settings folder off macOS; not verified, docs/LINUX.md)."""
+    if sys.platform == "darwin":
+        return (Path.home() / "Library" / "Application Support" / "Claude"
+                / "claude_desktop_config.json")
+    return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
 
 
 def swarm(root: str, count: int, out: str | None, dev: bool) -> int:

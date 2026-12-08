@@ -43,10 +43,16 @@ code, out, _ = cli("install", "--client", "print")
 check("without them it is the plain server", "--dev" not in out and "--workspace" not in out)
 
 section("install --client claude-desktop: merged, never clobbered")
-target = HOME / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+# macOS's own place; off macOS, Electron's settings folder (docs/LINUX.md).
+target = (HOME / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+          if sys.platform == "darwin"
+          else HOME / ".config" / "Claude" / "claude_desktop_config.json")
 target.parent.mkdir(parents=True)
 target.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}))
 code, out, _ = cli("install", "--client", "claude-desktop")
+check("it says, off macOS only, that the place is not verified",
+      ("not verified" in out.split("Restart Claude Desktop")[-1].split("better fit.")[-1])
+      == (sys.platform != "darwin"), out)
 merged = json.loads(target.read_text())
 check("athena is added, the other server and setting are kept",
       code == 0 and "athena" in merged["mcpServers"] and merged["mcpServers"]["other"] == {"command": "x"}
@@ -114,4 +120,4 @@ check("  ...and it answers the protocol", json.loads(out)["result"] == {}, out)
 
 import shutil  # noqa: E402
 shutil.rmtree(TMP, ignore_errors=True)
-raise SystemExit(report(min_checks=21))
+raise SystemExit(report(min_checks=22))
