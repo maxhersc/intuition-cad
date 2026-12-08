@@ -36,7 +36,7 @@ HARNESS_FILES = ("pipeline.py", "runtime.py", "recipe_runs.py", "research_pass.p
 #: Every module that emits events to a front end (PIPELINE_REMOVAL.md: the one
 #: agent, its tools and the no-model edits emit through `runtime.emit`).
 EMITTER_FILES = HARNESS_FILES + ("one_agent.py", "agent_tools.py", "workspace_tools.py",
-                                 "face_edit.py", "hand_edit.py", "shadow.py",
+                                 "face_edit.py", "shadow.py",
                                  "delegate.py", "agent_tree.py")
 PIPELINE_SRC_REF = "\n".join((ROOT / f).read_text() for f in HARNESS_FILES)
 

@@ -570,8 +570,7 @@ check("/cad athena says it is already in use",
       "already building in Intuition CAD's own CAD" in said(tui.run_cad("athena", running=False)))
 
 # The call sites. Every check above passes with `/cad` wired to nothing, so
-# both front ends are driven: the plain loop here, the bridge in
-# test_gui_bridge, and the full-screen shell's dispatch by source below.
+# the plain loop is driven here, and the full-screen shell's dispatch by source below.
 import io  # noqa: E402
 
 from rich.console import Console  # noqa: E402

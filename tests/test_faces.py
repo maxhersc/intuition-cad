@@ -6,15 +6,12 @@ name that is a paragraph of instructions. And `describe` is held to the case
 that can fail — two faces that agree on everything but position, which is what
 the two holes of the first live canvas run's bracket are.
 """
-import inspect
 import json
 import re
-from pathlib import Path
 
 from _harness import check, report, section
 
 import faces
-import gui_bridge
 import one_agent  # noqa: E402
 import pipeline
 import rewind_edit
@@ -247,18 +244,7 @@ bad = kept.to_dict()
 bad["selected_faces"] = "all of them"
 check("a selection of the wrong JSON type is not a session we can read",
       design_session.DesignSession.from_dict(bad) is None)
-params = inspect.signature(gui_bridge.Bridge._run).parameters
-src = inspect.getsource(gui_bridge.Bridge._run)
-check("the bridge's _run takes a selection, defaulting to none",
-      "selection" in params and params["selection"].default is None)
-check("a message with no selection is called exactly as before",
-      "if selection:" in src and 'kind["selection"] = selection' in src)
-check("the protocol documents the field", '"selection"' in (gui_bridge.__doc__ or ""))
-check("only a list is taken off the wire",
-      'isinstance(cmd.get("selection"), list)' in inspect.getsource(gui_bridge.Bridge.start)
-      if hasattr(gui_bridge.Bridge, "start") else
-      'isinstance(cmd.get("selection"), list)' in Path(gui_bridge.__file__).read_text())
-
 # 11 checks of the lead's prompt, the stages' words and the lead's `recipe`
 # were deleted with them (PIPELINE_REMOVAL.md).
-raise SystemExit(report(min_checks=47))
+# 4 checks of the Mac app's bridge went with the app (MCP_ONLY.md).
+raise SystemExit(report(min_checks=43))

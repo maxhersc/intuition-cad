@@ -38,7 +38,6 @@ if kernel_client.find_kernel() is None:
 os.environ["AI_CAD_BACKEND"] = "kernel"
 
 import fusion_actions  # noqa: E402
-import hand_edit  # noqa: E402
 import llm  # noqa: E402
 import parts_library  # noqa: E402
 import pipeline  # noqa: E402
@@ -352,10 +351,11 @@ sess.gated = pipeline._plan_substance(sess.plan)
 sess.ended, sess.stage = "completed", "finished"
 sess.snapshot = design_session.snapshot(state())
 sess.sync = design_session.MATCH
-result = hand_edit.serve(pipeline, sess, "parameter", {"name": "plate_t", "value": 6})
+summary = pipeline.run_from(sess, "rewind", "plate_t 5 -> 6 mm", user_words="plate_t 5 -> 6 mm",
+                             changes=[{"change": "number", "parameter": "plate_t", "to": 6}])
 b = box("Screw")
-check("plate_t 5 -> 6 by hand: rewind replays with no model and the screw rises 1 mm with the plate it sits on",
-      result.ok and MODEL_CALLS == [] and near(b["min"][2], -2.0, 1e-3) and near(b["max"][2], 9.0, 1e-3), (result, b))
+check("plate_t 5 -> 6 by rewind: replays with no model and the screw rises 1 mm with the plate it sits on",
+      not summary.startswith(pipeline.REWIND_FAILED) and MODEL_CALLS == [] and near(b["min"][2], -2.0, 1e-3) and near(b["max"][2], 9.0, 1e-3), (summary, b))
 f = fit("Screw", min_engagement_mm=5.5)
 check("  fit on the rebuilt part: 6 mm of shank in a 6 mm plate",
       f["fits"] is True and f["engagement"]["engagement_mm"] == 6.0, f["engagement"])

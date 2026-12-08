@@ -12,14 +12,12 @@ the lead and the stages read is exactly what it was, and the default image kind
 is still a photo.
 """
 import copy
-import inspect
 import json
 from pathlib import Path
 
 from _harness import check, report, section
 
 import board
-import gui_bridge
 import one_agent  # noqa: E402
 import pipeline
 import session as design_session
@@ -485,35 +483,5 @@ for name in ("design_checks", "revise", "ledger", "budget", "acceptance"):
     mod_src = Path(__file__).resolve().parents[1].joinpath(f"{name}.py").read_text()
     check(f"{name} has no board in it: a board can never silence a check",
           "import board" not in mod_src and "board_mod" not in mod_src, name)
-
-params = inspect.signature(gui_bridge.Bridge._run).parameters
-check("the bridge's _run takes a board, defaulting to none",
-      "board" in params and params["board"].default is None)
-check("the protocol documents the field", '"board"' in (gui_bridge.__doc__ or ""))
-check("a message with no board is called exactly as before",
-      'if board:' in inspect.getsource(gui_bridge.Bridge._run)
-      and 'kind["board"] = board' in inspect.getsource(gui_bridge.Bridge._run))
-check("the command only passes a dict through",
-      'isinstance(cmd.get("board"), dict)' in Path(gui_bridge.__file__).read_text())
-
-sent, calls = [], []
-bridge = gui_bridge.Bridge()
-bridge.send = lambda kind, **kw: sent.append((kind, kw))
-bridge.keep_awake = False
-real_handle = pipeline.handle_input
-try:
-    pipeline.handle_input = lambda text, history, **kw: calls.append(kw)
-    bridge._run("br-1", "a case", None, [], False, None, None, "photo", None, many)
-    bridge._run("br-2", "a case", None, [], False, None, None, "photo", None, dict(BOARD, format=7))
-    bridge._run("br-3", "a case", None, [], False, None, None, "photo", None, None)
-finally:
-    pipeline.handle_input = real_handle
-notices = [kw["text"] for kind, kw in sent if kind == "notice"]
-check("a board that lost items to the caps tells the user how many",
-      "(+5 notes, +1 photo not sent to the agent)" in notices, notices)
-check("a board in a format it cannot read tells the user, and is not passed on",
-      any("format 7" in t for t in notices) and "board" not in calls[1], (notices, calls))
-check("the first is passed on; a call with no board has no board argument at all",
-      bool(calls[0].get("board")) and "board" not in calls[2], calls)
 
 raise SystemExit(report(min_checks=100))

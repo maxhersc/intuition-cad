@@ -21,7 +21,6 @@ from pathlib import Path
 
 from _harness import check, report, section
 
-import gui_bridge
 import one_agent  # noqa: E402
 import pipeline
 import session as design_session
@@ -141,18 +140,7 @@ ctx_new, made_new = one_agent.begin_turn(pipeline, "new part", fresh, HERE)
 check("the one agent reads the kind BEFORE start_new_design resets the session",
       made_new and ctx_new.image_kind == "annotation", ctx_new.image_kind)
 
-section("the bridge")
-run_src = inspect.getsource(gui_bridge.Bridge._run) if hasattr(
-    gui_bridge, "Bridge") else ""
-params = inspect.signature(gui_bridge.Bridge._run).parameters
-check("_run takes the kind and defaults it, so an older app still works",
-      "image_kind" in params and params["image_kind"].default == "photo")
-check("a photo is called exactly as before: no new argument for a caller that "
-      "predates the canvas",
-      'image_kind != "photo"' in run_src)
-check("the protocol documents the field",
-      '"image_kind"' in (gui_bridge.__doc__ or ""))
-
 # The stage prompts' checks were deleted with the stages and the one agent's
 # added in their place (PIPELINE_REMOVAL.md): 37 checks became 27.
-raise SystemExit(report(min_checks=25))
+# 3 checks of the Mac app's bridge went with the app (MCP_ONLY.md).
+raise SystemExit(report(min_checks=22))

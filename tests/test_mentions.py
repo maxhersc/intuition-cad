@@ -14,7 +14,6 @@ What is load-bearing:
     with a scripted `handle_input` and reads what the lead is handed.
 """
 
-import os
 import struct
 import tempfile
 import zlib
@@ -165,50 +164,6 @@ with tempfile.TemporaryDirectory() as tmp:
               f"- {mentions.token(kind, name)}" in many.text, many.text)
 
     # ──────────────────────────────────────────────────────────────────────
-    section("the bridge hands the lead the resolved text")
-
-    os.environ.setdefault("NVIDIA_API_KEY", "nvapi-test")
-    import gui_bridge  # noqa: E402
-    import llm  # noqa: E402
-    import pipeline  # noqa: E402
-
-    # The bridge copies a reference photo to this path; not into the repo.
-    llm.REFERENCE_PATH = tmp / "reference_photo.png"
-
-    seen: dict = {}
-
-    def fake_handle(text, history, reference_image=None, session=None):
-        seen["text"], seen["image"] = text, reference_image
-        return None
-
-    sent: list = []
-    bridge = gui_bridge.Bridge.__new__(gui_bridge.Bridge)
-    bridge.send = lambda kind, **kw: sent.append((kind, kw))
-    bridge.keep_awake = False
-    bridge.keeper = type("K", (), {"start": lambda s: None, "stop": lambda s: None})()
-    bridge.sink = lambda ev: None
-    bridge._export_to_project = lambda session: None
-    bridge._timeline = None
-    bridge._run_dirs = []
-    bridge._project = None
-    bridge.session = bridge.worker = None
-    real = pipeline.handle_input
-    pipeline.handle_input = fake_handle
-    try:
-        bridge._run("s1", "make [file notes.txt] real", None, [], False, str(project),
-                    [{"kind": "file", "path": "notes.txt"}, {"kind": "file", "path": "ref.png"},
-                     {"kind": "file", "path": "../secret.txt"}])
-    finally:
-        pipeline.handle_input = real
-    check("the lead reads the user's words first", seen.get("text", "").startswith("make [file notes.txt] real"),
-          seen.get("text"))
-    check("and the file's contents after", "make it 3 mm thick" in seen.get("text", ""))
-    check("a mentioned picture reaches the lead as the reference photo", seen.get("image") is not None)
-    check("the refused path is a notice, not a crash",
-          any(k == "notice" and "secret.txt" in kw.get("text", "") for k, kw in sent), sent)
-    check("the run still finished", any(k == "finished" for k, _ in sent))
-
-    # ──────────────────────────────────────────────────────────────────────
     section("a project board, @-mentioned, is told in words")
 
     board = {"format": 1, "items": [
@@ -253,4 +208,5 @@ with tempfile.TemporaryDirectory() as tmp:
     got = mentions.resolve([{"kind": "comment", "text": "y" * 5000, "at_mm": [0, 0, 0]}], project)
     check("one comment is bounded", len(got.text) < mentions.MAX_COMMENT_CHARS + len(mentions.COMMENT_HEADER) + 100)
 
-raise SystemExit(report(min_checks=53))
+# 5 checks of the Mac app's bridge went with the app (MCP_ONLY.md).
+raise SystemExit(report(min_checks=48))

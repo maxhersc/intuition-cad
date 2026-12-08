@@ -16,9 +16,13 @@ Sections in this file:
 
 ## The Mac app
 
-`gui/` is the primary front end: a SwiftUI app styled after the Codex app
+**Removed 2026-12-08 (`MCP_ONLY.md`): the Mac app, `gui_bridge.py` and the
+terminal UI were deleted and Intuition CAD is its MCP server only. What follows is
+the history, kept as it was written.**
+
+`gui/` was the primary front end: a SwiftUI app styled after the Codex app
 (monochrome, a plain-text sidebar of designs, runs drawn as cards in a
-conversation). It never imports Python. It launches `python gui_bridge.py`
+conversation). It never imports Python. It launched the bridge script
 from the project folder and talks JSON Lines; `tui.py` keeps working beside it
 over the same hooks.
 

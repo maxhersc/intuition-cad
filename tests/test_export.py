@@ -310,57 +310,6 @@ check("the line-based shell is handed the pipeline",
       "run_command(text, renderer, attachment, keeper, pipeline)"
       in inspect.getsource(tui._plain_main))
 
-# ═════════════════════════════════════════════════════════════════════════════
-section("The Mac app's export command")
-
-import gui_bridge  # noqa: E402 — claims stdout; every check above has printed
-
-events = []
-bridge = gui_bridge.Bridge()
-bridge.send = lambda kind, **data: events.append({"kind": kind, **data})
-app_dir = folder("app project")
-pipeline._sessions["APP-1"] = mug_session("APP-1")
-
-fake = with_fake(FakeKernel())
-
-with on_kernel():
-    bridge.handle({"cmd": "export", "session": "APP-1", "format": "3mf",
-                   "name": "Mug", "project": str(app_dir)})
-    ev = events[-1]
-    check("on the kernel the part is written beside the design in its project",
-          ev.get("ok") is True and ev.get("path") == str((app_dir / "Mug.3mf").resolve())
-          and (app_dir / "Mug.3mf").is_file(), ev)
-    check("and the event names the format and the size",
-          ev.get("format") == "3mf" and ev.get("bytes") > 0, ev)
-    check("stamped with the design it is about", ev.get("session") == "APP-1")
-
-    panel = folder("app save panel")
-    bridge.handle({"cmd": "export", "session": "APP-1", "format": "stl",
-                   "name": "Mug", "project": None,
-                   "path": str(panel / "Mine.stl")})
-    check("a path from the save panel is written there",
-          events[-1].get("ok") is True and (panel / "Mine.stl").is_file(),
-          events[-1])
-
-    fake = with_fake(FakeKernel(state=OTHER_STATE))
-    bridge.handle({"cmd": "export", "session": "APP-1", "format": "step",
-                   "name": "Mug", "project": str(app_dir)})
-    check("the session the app names is the one checked against the kernel",
-          events[-1].get("ok") is False
-          and "another design's part" in events[-1].get("message", ""),
-          events[-1])
-
-    bridge.worker = object()
-    with_fake(FakeKernel())
-    bridge.handle({"cmd": "export", "session": "APP-1", "format": "step",
-                   "name": "Mug", "project": str(app_dir)})
-    check("mid-run the app is refused", events[-1].get("ok") is False
-          and "half built" in events[-1].get("message", ""), events[-1])
-    bridge.worker = None
-pipeline._sessions.pop("APP-1", None)
-check("the command is documented in the bridge's protocol list",
-      '{"cmd": "export"' in gui_bridge.__doc__ and "`exported`" in gui_bridge.__doc__)
-
 kernel_client.shared = REAL_SHARED
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -369,7 +318,7 @@ section("A real round trip: built in the kernel, exported, read back")
 if kernel_client.find_kernel() is None:
     print("SKIP  no CAD kernel installed: the round trip is not driven")
     shutil.rmtree(WORK, ignore_errors=True)
-    raise SystemExit(report(min_checks=68))
+    raise SystemExit(report(min_checks=61))
 
 # the round trip reads the exported files back through the kernel (`Part.read`,
 # `Mesh`), which is exactly what the script fence refuses an agent (server.UNFENCED)
@@ -442,4 +391,5 @@ finally:
     if SAVED is not None:
         os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=70))
+# 7 checks of the Mac app's export command went with the app (MCP_ONLY.md).
+raise SystemExit(report(min_checks=63))
