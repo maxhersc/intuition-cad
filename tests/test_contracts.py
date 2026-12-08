@@ -240,48 +240,16 @@ check("  ...and the one agent's tool hands it the agent's question unchanged",
       "runtime.ask_user(question" in inspect.getsource(_one._Run.ask_user))
 
 
-section("every event the pipeline emits is handled by the renderer")
-# An event kind the renderer has no handler for does not error — it vanishes,
-# and the stage it described never reaches the screen with nothing anywhere
-# saying why. This seam fails silently in exactly the way that is hardest to
-# notice, which is why it is pinned rather than trusted.
-#
-# This used to read `gui/index.html` for `case "..."` arms. The GUI is gone and
-# `tui.py` is the only renderer, so the same contract is now checked against
-# its `_on_<kind>` handlers.
-TUI_SRC = (ROOT / "tui.py").read_text()
-PIPELINE_SRC = PIPELINE_SRC_REF
-
+# "every event the pipeline emits is handled by the renderer" went with the
+# terminal UI, the last renderer (MCP_ONLY.md): 3 checks.
 EMITTER_SRC = "\n".join((ROOT / f).read_text() for f in EMITTER_FILES)
 emitted = set(re.findall(r'emit\(\s*"([a-z_]+)"', EMITTER_SRC))
-handled = set(re.findall(r'def _on_([a-z_]+)\(', TUI_SRC)) - {"unknown"}
-
-check("pipeline emits a non-trivial number of kinds", len(emitted) >= 15,
-      f"{len(emitted)}")
-missing = sorted(emitted - handled)
-check("every emitted kind has a renderer handler", not missing,
-      f"unhandled: {missing}")
-# The scripted `--demo` is a sender too (the Mac app's Design > Run a Demo
-# Design is the same script), so a handler only it reaches is not dead.
-import time as _time_d  # noqa: E402
-import types as _types_d  # noqa: E402
-import tui as _tui_d  # noqa: E402
-_demo_events: list[dict] = []
-_slept_d = _time_d.sleep
-_time_d.sleep = lambda *_a, **_k: None
-try:
-    _tui_d.run_demo("a demo bracket", _demo_events.append, _types_d.SimpleNamespace(
-        ask_user=lambda q: "yes",
-        _credit_pause=lambda *_a, **_k: None))
-finally:
-    _time_d.sleep = _slept_d
-demo_sent = {e.get("kind") for e in _demo_events} | {"pause", "pause_answered"}
-dead = sorted(handled - emitted - demo_sent)
-check("no renderer handler for an event nothing sends", not dead, f"dead: {dead}")
+PIPELINE_SRC = PIPELINE_SRC_REF
 
 section("the pipeline emits — it never draws")
-# `tui.py` is "the only place that decides what a user sees", and the whole
-# point of the event stream is that the restraint is enforceable in one file.
+# The front end was "the only place that decides what a user sees" (now the MCP
+# client; over stdio, stdout belongs to the protocol), and the whole point of
+# the event stream is that the restraint is enforceable in one file.
 # It was not enforced: `run_builder` called `llm._print_script_panel(script)`
 # on the line ABOVE `emit("script", ...)`, so every generated Fusion script was
 # syntax-highlighted straight into the transcript — while `_on_script` sat
@@ -289,10 +257,6 @@ section("the pipeline emits — it never draws")
 # Reported twice, and the second report is what found it: `_on_script` doing
 # nothing looks like a fix, and the grep that "confirmed" it (`console.print`
 # in pipeline.py) came back clean because the call is spelled `llm._print_*`.
-#
-# --demo cannot reach this, which is why the documented way of verifying the
-# UI missed it too: `run_demo` scripts the event stream directly and never
-# enters `run_builder` at all.
 #
 # Checked against llm.py's OWN helper names rather than a hardcoded list, so a
 # new presentation helper is covered the day it is added.
@@ -305,7 +269,7 @@ drawn = sorted(set(re.findall(r"llm\.(_print_\w+)\(", PIPELINE_SRC))
 check("pipeline.py calls none of them", not drawn, f"draws via: {drawn}")
 check("  and prints to the console directly nowhere",
       "console.print" not in PIPELINE_SRC,
-      "pipeline.py must emit an event and let tui.py decide")
+      "pipeline.py must emit an event and let the front end decide")
 # `console.input` is the exception and stays: it COLLECTS the answer when no
 # ask handler is registered, and `ask_user` already documents that the question
 # itself is displayed by the renderer off the `pause` event.
@@ -313,110 +277,8 @@ check("  ...except the documented console.input fallback in ask_user",
       PIPELINE_SRC.count("console.input") == 1
       and "The question itself is DISPLAYED by the renderer" in PIPELINE_SRC)
 
-section("every stage label the pipeline can raise has a user-facing name")
-# `_STAGE_NAMES` turns the pipeline's engineering labels into the words the
-# user reads. A miss is not fatal — the raw label falls through — but it
-# leaks agent vocabulary into the UI and overflows the label column, which is
-# how "Re-building geometry" shipped as "Re-building ge…".
-stage_labels = (set(re.findall(r'_stage_banner\(\s*"([^"]+)"', EMITTER_SRC))
-                | set(re.findall(r'emit\("stage", label="([^"]+)"', EMITTER_SRC)))
-for prefix in re.findall(r'_stage_banner\(f"\{label\} \{phase\}"', PIPELINE_SRC):
-    stage_labels |= {f"{a} {b}" for a in ("Building", "Re-building")
-                     for b in ("geometry", "materials")}
-for verb in re.findall(r'_stage_banner\(f"(\w+) \{phase\}"', PIPELINE_SRC):
-    stage_labels |= {f"{verb} geometry", f"{verb} materials"}
-named = set(re.findall(r'^\s+"([^"]+)":\s*"', TUI_SRC, re.M))
-check("stage labels were actually found in the harness", len(stage_labels) >= 3,
-      f"{len(stage_labels)}")
-unnamed = sorted(stage_labels - named)
-check("every stage label has a short name", not unnamed, f"unnamed: {unnamed}")
-longest = max((len(n) for n in re.findall(r'^\s+"[^"]+":\s*"([^"]+)"', TUI_SRC, re.M)
-               if n in ("Build", "Rebuild", "Inspect", "Critique", "Material",
-                        "Design", "Redesign", "Requirements", "Design check",
-                        "Finish", "Refinish", "Inspect finish", "Critique finish")),
-              default=0)
-check("no short name overflows the label column", longest <= 15, f"longest {longest}")
-
-section("--demo covers the flows it is meant to verify")
-demo_src = TUI_SRC[TUI_SRC.index("def run_demo"):]
-demo_kinds = set(re.findall(r'"kind":\s*"([a-z_]+)"', demo_src))
-if "ask_user" in demo_src:                 # the real pause path, not faked
-    demo_kinds |= {"pause", "pause_answered"}
-# A one-agent turn's events (PIPELINE_REMOVAL.md): the ten agents' stage
-# events (requirements, verdicts, proposals, materials) went with them.
-for kind in ("pipeline_start", "stage", "thought", "tool", "script", "script_result",
-             "state", "render", "context", "note", "edit", "pipeline_done", "pause"):
-    check(f"  demo exercises `{kind}`", kind in demo_kinds)
-check("  ...and only kinds a real turn sends, so it teaches no view the harness "
-      "does not produce", demo_kinds - {"pause", "pause_answered"} <= emitted,
-      sorted(demo_kinds - emitted - {"pause", "pause_answered"}))
-check("  demo drives the real ask_user, so the answer path runs too",
-      "pipeline.ask_user" in demo_src)
-
-# One tool call, SEVERAL scripts — the shape `run_actions` puts on screen. Every
-# other turn in the demo is one tool event followed by one script and one
-# result, so a renderer that quietly assumed that pairing would look perfectly
-# healthy under --demo and break the moment a real marked plan batched its
-# steps. `--demo` is the documented way to verify the GUI, and a shape it
-# cannot draw is a shape nobody checks.
-# DRIVEN, not grepped. The batch emits its three scripts from a `for` loop, so
-# a source scan counts ONE `script_result` literal and reports the un-batched
-# shape — which is the same mistake as counting a check that runs zero times.
-# `run_demo` takes its sink as an argument, so the real sequence is available
-# for the asking; `time.sleep` is the only thing between here and it.
-import time as _time  # noqa: E402
-import types as _types  # noqa: E402
-
-_events: list[dict] = []
-_slept = _time.sleep
-_time.sleep = lambda *_a, **_k: None
-try:
-    import tui as _tui
-    _tui.time.sleep = lambda *_a, **_k: None
-    _tui.run_demo("a demo bracket", _events.append,
-                  _types.SimpleNamespace(
-                      ask_user=lambda q: "yes",
-                      _credit_pause=lambda *_a, **_k: None))
-finally:
-    _time.sleep = _slept
-
-check("  the demo really runs, or every check below it is vacuous",
-      len(_events) > 40, f"{len(_events)} event(s)")
-_tool_at = [i for i, e in enumerate(_events) if e.get("kind") == "tool"]
-# One MODEL CALL carrying several actions: the tool events of one call share
-# its step number (`one_agent`'s `self.calls`).
-_by_step: dict = {}
-for _i in _tool_at:
-    _by_step.setdefault(_events[_i].get("step"), []).append(_i)
-_batched = [idxs for idxs in _by_step.values() if len(idxs) >= 3]
-check("  demo exercises a batched turn: one model call, several tool calls",
-      bool(_batched),
-      f"steps raised: {sorted((k, len(v)) for k, v in _by_step.items())}")
-if _batched:
-    _start = _batched[0][0]
-    _stop = next((i for i in _tool_at
-                  if i > _batched[0][-1] and _events[i].get("step") != _events[_start].get("step")),
-                 len(_events))
-    _results = sum(1 for e in _events[_start:_stop]
-                   if e.get("kind") == "script_result")
-    check("  ...that really carries several scripts under the one call",
-          _results >= 3,
-          f"{_results} result(s) in that call — one is the un-batched shape "
-          f"the rest of the demo already shows")
-    check("  ...and moves the timeline on each of them, or the counter is untested",
-          sum(1 for e in _events[_start:_stop] if e.get("kind") == "state") >= 3)
-_failed = [e for e in _events if e.get("kind") == "script_result" and not e.get("ok")]
-check("  demo exercises failed scripts, so a red row is reachable",
-      len(_failed) >= 1, len(_failed))
-_lens = [len(e["state"].get("timeline") or []) for e in _events if e.get("kind") == "state"]
-check("  ...and the timeline falls as well as grows (a rollback)",
-      any(b < a for a, b in zip(_lens, _lens[1:])), _lens)
-
-# Every label the demo raises must also be named, or the demo teaches a view
-# the real pipeline would not produce.
-demo_labels = set(re.findall(r'"label":\s*"([^"]+)"', demo_src))
-check("  every stage label the demo raises has a short name",
-      not (demo_labels - named), f"unnamed: {sorted(demo_labels - named)}")
+# The stage labels' short names and `--demo` went with the terminal UI
+# (MCP_ONLY.md): 13 checks.
 
 section("configuration and dependencies are documented")
 # Three cheap seams, each of which breaks a fresh install rather than a run,
@@ -426,8 +288,8 @@ section("configuration and dependencies are documented")
 ENV_EXAMPLE = (ROOT / ".env.example").read_text()
 documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
 #: Read, but NOT configuration — these are set by the desktop session itself,
-#: and `filepicker` reads them to answer "is there a display to open a file
-#: dialog on?". Documenting them in .env.example would be worse than leaving
+#: and `filepicker` read them to answer "is there a display to open a file
+#: dialog on?" (it went with the terminal UI, MCP_ONLY.md). Documenting them in .env.example would be worse than leaving
 #: them out: it would tell a user that setting DISPLAY in a dotenv file is a
 #: thing this project expects, which is how you get a picker that fails on a
 #: box that never had a session. The check above is about a var the code
@@ -777,12 +639,12 @@ check("  ...and nothing is classified that is not a requirement",
 
 # The direction that would break a working configuration: an enhancement
 # promoted to required stops the suite on a machine that is fine.
-_promoted = sorted({"pillow", "prompt_toolkit"}
+_promoted = sorted({"pillow"}
                    & {d.lower() for d in _runner.REQUIRED_IMPORTS.values()})
 check("no enhancement is treated as required",
       not _promoted,
       f"{_promoted} would refuse to run the suite on a working setup — "
-      f"test_review_sheet and test_tui_shell exist to SKIP instead")
+      f"test_review_sheet exists to SKIP instead")
 
 # The probe has to actually answer, or the pre-check is decoration.
 check("the missing-dependency probe finds nothing here, since the suite ran",

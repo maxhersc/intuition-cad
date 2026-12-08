@@ -11,8 +11,8 @@ Three layers, each driven here:
   holding ANOTHER design's part. One bridge serves every design in the app's
   sidebar, so writing whatever the kernel holds under this design's name
   would be a wrong file with the right name.
-* The terminal's `/export` (`tui.run_export`, both shells) and the bridge's
-  `export` command, which the Mac app's File > Export sends.
+* (The terminal's `/export` and the Mac app's File > Export, which called
+  `exports.export`, were removed with them, MCP_ONLY.md.)
 
 Everything above the last section fakes the kernel at `kernel_client.shared`,
 as `test_backend` does, so it runs on a machine with neither CAD. The last
@@ -20,7 +20,6 @@ section is a real round trip: a body built in the real kernel, exported to all
 three formats through `exports.export`, and each file read back. It SKIPs when
 no kernel is installed.
 """
-import inspect
 import os
 import shutil
 import struct
@@ -32,9 +31,7 @@ from _harness import check, report, section
 import exports
 import kernel_client
 import llm
-import pipeline
 import session as design_session
-import tui
 
 SAVED = os.environ.pop("AI_CAD_BACKEND", None)
 WORK = Path(tempfile.mkdtemp(prefix="athena-export-test-"))
@@ -260,57 +257,7 @@ with on_kernel():
           not result.ok and result.message.endswith("there is nothing to export"),
           result)
 
-# ═════════════════════════════════════════════════════════════════════════════
-section("The terminal's /export")
-
-
-def said(text):
-    return text.plain.strip()
-
-
-check("/export is offered in the terminal", "/export" in tui.COMMANDS
-      and "/export stl" in tui.COMMANDS["/export"], tui.COMMANDS.get("/export"))
-
-fake = with_fake(FakeKernel())
-
-with on_kernel():
-    cwd = os.getcwd()
-    term = folder("terminal")
-    os.chdir(term)
-    try:
-        line = said(tui.run_export(" stl", False, mug_session()))
-        check("on the kernel it writes the design's file where the user is",
-              (term / "Coffee mug.stl").is_file()
-              and line == f"Exported Coffee mug.stl to {term.resolve()}.", line)
-        line = said(tui.run_export("", False, mug_session()))
-        check("a bare /export writes STEP", (term / "Coffee mug.step").is_file(),
-              line)
-        check("mid-run it is refused", said(tui.run_export("", True, mug_session()))
-              .startswith("not exported — Wait for the run"))
-
-        class _Idle:
-            running = False
-
-        pipeline._sessions[pipeline._PROCESS_SESSION] = mug_session(
-            pipeline._PROCESS_SESSION)
-        (term / "Coffee mug.3mf").unlink(missing_ok=True)
-        keep_going = tui.run_command("/export 3mf", _Idle(), pipeline=pipeline)
-        check("the line-based shell runs it, with the conversation's design",
-              keep_going is True and (term / "Coffee mug.3mf").is_file(),
-              sorted(p.name for p in term.iterdir()))
-    finally:
-        os.chdir(cwd)
-        pipeline._sessions.pop(pipeline._PROCESS_SESSION, None)
-
-shell_src = inspect.getsource(tui.Shell._command)
-check("and the full-screen shell runs it too, with its own pipeline's session",
-      '"/export"' in shell_src and "run_export(" in shell_src
-      and "self.pipeline.get_session()" in shell_src)
-check("the line-based shell is handed the pipeline",
-      "run_command(text, renderer, attachment, keeper, pipeline)"
-      in inspect.getsource(tui._plain_main))
-
-kernel_client.shared = REAL_SHARED
+# The terminal's `/export` went with the terminal UI (MCP_ONLY.md): 7 checks.
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A real round trip: built in the kernel, exported, read back")
@@ -318,7 +265,7 @@ section("A real round trip: built in the kernel, exported, read back")
 if kernel_client.find_kernel() is None:
     print("SKIP  no CAD kernel installed: the round trip is not driven")
     shutil.rmtree(WORK, ignore_errors=True)
-    raise SystemExit(report(min_checks=61))
+    raise SystemExit(report(min_checks=54))
 
 # the round trip reads the exported files back through the kernel (`Part.read`,
 # `Mesh`), which is exactly what the script fence refuses an agent (server.UNFENCED)
@@ -392,4 +339,4 @@ finally:
         os.environ["AI_CAD_BACKEND"] = SAVED
 
 # 7 checks of the Mac app's export command went with the app (MCP_ONLY.md).
-raise SystemExit(report(min_checks=63))
+raise SystemExit(report(min_checks=56))

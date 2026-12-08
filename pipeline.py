@@ -7,7 +7,8 @@ tree of agents when `AI_CAD_AGENT=tree` (`agent_tree.py`). What is left here:
 
   * `handle_input`, one user turn: the parametric fast path and the face edit
     (no model), then the one agent;
-  * `main`, `python pipeline.py`: the terminal UI (`tui.py`);
+  * `main`, `python pipeline.py`: a sentence saying the terminal UI was
+    removed and the MCP server is the product (MCP_ONLY.md);
   * the re-export of the run machinery (`runtime.py`: events, the run,
     sessions), the recipe's runs (`recipe_runs.py`: replay, rewind, undo, edit
     decisions, the fast path) and the research pass `/part` uses
@@ -173,7 +174,7 @@ def handle_input(user_input: str, history: list[dict],
                  board: dict | None = None) -> str | None:
     """One user turn: the fast path, then the one agent. Returns a reply, or None.
 
-    Emits rather than prints: the shell in `tui.py` owns every character that
+    Emits rather than prints: the front end owns every character that
     reaches the screen. The one exception is the lead's reply, which is
     returned so the caller can render it — it is the agent's answer to the
     user, not pipeline progress, and it has no event of its own. A turn that
@@ -256,15 +257,16 @@ def handle_input(user_input: str, history: list[dict],
     return None
 
 
+#: What `python pipeline.py` says: the terminal UI it used to start was removed
+#: (MCP_ONLY.md, 2026-12-08); Intuition CAD is its MCP server.
+MCP_ONLY = ("Intuition CAD runs as an MCP server only: the terminal UI and the Mac app "
+            "were removed (MCP_ONLY.md). Register the server with "
+            "`python3 athena_mcp.py install`, then use it from Claude Code.")
+
+
 def main():
-    # The terminal UI lives in tui.py, imported here rather than at module
-    # scope so `pipeline` stays importable by the test suite without dragging
-    # in a console renderer. This module is handed to tui by reference: under
-    # `python pipeline.py` it is `__main__`, and letting tui `import pipeline`
-    # would build a second copy whose event sink nothing reads.
-    import sys
-    import tui
-    tui.main(sys.modules[__name__])
+    print(MCP_ONLY)
+
 
 # ─── Re-export ────────────────────────────────────────────────────────────────
 #: The run's state. It lives only in `runtime`; `pipeline.<name>` reads it there.
