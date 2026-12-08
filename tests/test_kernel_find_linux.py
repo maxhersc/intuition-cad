@@ -78,6 +78,9 @@ saved_platform = sys.platform
 saved_search = kernel_client._SEARCH
 try:
     sys.platform = "linux"
+    # The macOS folders are searched on every platform; on a Mac that has a
+    # kernel they would answer first, so the Linux cases search none of them.
+    kernel_client._SEARCH = ()
     support = home / ".local" / "share" / "Athena" / "kernel"
 
     section("nothing installed")
@@ -102,8 +105,9 @@ try:
     mamba_root = work / "mroot"
     rooted = _exe(mamba_root / "envs" / "cad" / "bin" / "FreeCADCmd")
     with E(MAMBA_ROOT_PREFIX=str(mamba_root)):
+        got = kernel_client.find_kernel()
         check("MAMBA_ROOT_PREFIX's envs come before the home folder's, FreeCADCmd too",
-              kernel_client.find_kernel() == rooted, kernel_client.find_kernel())
+              got is not None and os.path.samefile(got, rooted), got)
     active = _exe(work / "active" / "bin" / "freecadcmd")
     with E(CONDA_PREFIX=str(work / "active"),
              MAMBA_ROOT_PREFIX=str(mamba_root)):
@@ -142,8 +146,11 @@ try:
         check("a file", kernel_client.find_kernel() == named)
     unpacked = _exe(work / "img" / "squashfs-root" / "usr" / "bin" / "FreeCADCmd")
     with E(AI_CAD_KERNEL=str(work / "img")):
+        got = kernel_client.find_kernel()
+        # samefile: a case-insensitive disk (a Mac's) answers the lowercase
+        # name first for the same file.
         check("a folder holding an unpacked AppImage",
-              kernel_client.find_kernel() == unpacked, kernel_client.find_kernel())
+              got is not None and os.path.samefile(got, unpacked), got)
     with E(AI_CAD_KERNEL=str(work / "absent")):
         check("one that is not there is None, not a search",
               kernel_client.find_kernel() is None)
