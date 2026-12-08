@@ -132,8 +132,14 @@ that pinned removed names, and passes the touched modules' tests and
    `agent_tree`, `reviewer`, `tool_backend`, `anthropic_client`,
    `research_pass` and its prompt. The tests that drove `_Run` through the
    scripted loop drive it through `dispatch`, as the MCP server does.
-5. **The model client** in `llm.py` and what only it used in `providers.py`;
-   `requirements.txt` loses a package only if nothing left imports it.
+5. **The model client** in `llm.py` and what only it used in `providers.py`
+   (`tree_models`, `worker_model`); `requirements.txt` loses a package only if
+   nothing left imports it. **Done as ONE commit with step 4**, as it turned
+   out: the loop's tests and the client's are the same tests (every one that
+   drove the loop scripted the client), so neither commit could pass alone.
+   The tests that drove a turn now use `tests/_tool_driver.py`, a scripted
+   loop that opens a run as the MCP server does and dispatches each tool call
+   through `_Run.dispatch`.
 6. **The docs**: `CLAUDE.md` (the product is the MCP server; the entry
    points; the Layout bullets of removed modules), `README.md`, the hook,
    `docs/LINUX.md`.
@@ -146,6 +152,10 @@ that pinned removed names, and passes the touched modules' tests and
 - Every way of paying for a model through Intuition CAD (an API key, the
   provider list, NVIDIA, any OpenAI-compatible host). The client's model is
   the only model.
+- **Export as STEP, STL or 3MF**: `exports.py` is kept, but its only callers
+  were `/export` and the app's File > Export; the MCP server has no export
+  tool (a benchmark run folder still gets `part.step` through `--run-dir`).
+  Adding one is a small change, left to the owner.
 - What only the app offered: the whiteboard, picked faces and the face-edit
   grammar, hand edits, the Library and Git pages, pills, comments pinned on the
   part, the mascot, automatic updates, the condition-B2 workers, the agent
@@ -187,6 +197,27 @@ note cannot make from imports alone:
    `SIGNIN.md`, `VISION_AGENT_TREE.md`, `GITHUB.md`, `gui/RELEASE.md`'s
    content, ...): left as history except `gui/RELEASE.md`, which goes with
    `gui/`.
+
+9. **Code the product no longer reaches, left in place** (found while
+   removing, each a decision rather than a dead import):
+   - the parametric fast path (`recipe_runs.try_parametric_edit`, `revise.py`):
+     its caller was `handle_input`. Over MCP a number in `P` is changed by
+     editing the file and `build`, or by `rewind`;
+   - the run budget's check (`runtime._check_budget`, `budget.py`): its
+     callers were the model loop and the research pass. `_metered_run` still
+     starts a meter and records the ending, but nothing over MCP buys a model
+     call to stop before; the client meters its own;
+   - `llm`'s review sheet (`build_review_sheet`, `review_image`) and its pause
+     flag, which only the app's loop and the pipeline's reviewers read;
+   - `DesignSession.selected_faces` and `.board`: kept so a saved session
+     still loads;
+   - the `note` tool's notes: `note` is in `LEFT_OUT`, so over MCP nothing
+     writes them, and the context that showed them to the agent went with the
+     loop.
+   - **page text is no longer framed as untrusted anywhere**:
+     `research.page_block` and `UNTRUSTED_FRAME` had one caller, the research
+     pass. The MCP tool `fetch` returned the page bare before this change too
+     (`agent_tools.fetch`); whether it should wrap it is the owner's call.
 
 ## 7. Result
 
