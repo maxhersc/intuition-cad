@@ -675,7 +675,13 @@ PROGRAM_HELP = (
     "Build the WHOLE design as one FreeCAD Part program; it replaces the design "
     "every call (a program that raises changes nothing); to change a few lines of "
     "it, `program_edit`. Millimetres, Z up. Names: "
-    "`App`, `Part`, `V(x, y, z)`, `math`; `add_body(name, shape)` puts a solid in "
+    "`App`, `Part`, `V(x, y, z)`, `math`; it may import `numpy`, `scipy`, `re`, "
+    "`random` (seed it: an unseeded draw is said, since the design would differ "
+    "each build), `statistics`, `fractions`, `decimal`, `itertools`, `functools`, "
+    "`collections`, `heapq`, `bisect`, `operator`, `copy`, `string`, `dataclasses`, "
+    "`enum`, `typing`, `json`, and nothing that reads or writes a file, runs a "
+    "program or reaches the network (numpy's and scipy's file functions are "
+    "refused). `add_body(name, shape)` puts a solid in "
     "the design, `body(name)` reads one back. Parts and joints, nothing defaulted: "
     "`make_part(name, [bodies], grounded=)`, `joint(name, moving=, fixed=, kind=, "
     "origin=, axis=, range=(lo, hi))` (positive turns `moving` right-handed about "
@@ -825,11 +831,13 @@ def _failed(head: str, error) -> Sized:
     return Sized(head + error, lambda n: head + _clip(error))
 
 
-def _ok(stdout, tail: str) -> Sized:
+def _ok(stdout, tail: str, notes=()) -> Sized:
     """A built operation's answer: everything the program printed, whole, then
-    *tail*; its shorter form keeps the last 600 characters printed, as before."""
+    what the kernel said of it (*notes*, never cut), then *tail*; its shorter
+    form keeps the last 600 characters printed, as before."""
     out = str(stdout or "ok")
-    return Sized(f"OK. {out}{tail}", lambda n: f"OK. {_clip(out, 600)}{tail}")
+    said = "".join(f"\n{n}" for n in notes or ())
+    return Sized(f"OK. {out}{said}{tail}", lambda n: f"OK. {_clip(out, 600)}{said}{tail}")
 
 
 def app_limit(name: str) -> int:
@@ -919,6 +927,10 @@ class _Run:
     def __init__(self, pl, ctx, run, sess):
         self.pl, self.ctx, self.run, self.sess = pl, ctx, run, sess
         self.calls = self.actions = self.failures = 0
+        # what the last program printed and what the kernel said of it
+        # (`notes`: an unseeded random draw, an operation caught), for
+        # `build` over MCP, which answers in a shape of its own
+        self.printed, self.notes = "", []
         self.summary = ""
         self.finished = False
         self.refusals = 0
@@ -1332,7 +1344,7 @@ class _Run:
                     ctx.plan["parameters"].append(
                         {"name": name, "value_mm": value, "description": ""})
         tail = f"\n{llm.state_digest(ctx.state)}" + self.acceptance_line()
-        return _ok(response.get("stdout"), tail), False
+        return _ok(response.get("stdout"), tail, response.get("notes")), False
 
     def script(self, args):
         """A free-form kernel script, guarded by what it declares (MAX-45)."""
@@ -1385,7 +1397,8 @@ class _Run:
                            "params_before": before_params, "plan_step": number})
         if before_len is not None:
             ctx.rewind_points[number] = (before_len, before_params, seq)
-        tail = f"\n{llm.state_digest(ctx.state)}" + self.acceptance_line()
+        tail = ("".join(f"\n{n}" for n in response.get("notes") or ())
+                + f"\n{llm.state_digest(ctx.state)}" + self.acceptance_line())
         return Sized(text + tail, lambda n, s=text.shorter: s(n) + tail), False
 
     def program(self, args, keep_history=True):
@@ -1457,7 +1470,9 @@ class _Run:
         wrote = self.write_file(code)
         tail = (f"\n{llm.state_digest(ctx.state)}"
                 + (f"\n{wrote}" if wrote else "") + self.acceptance_line())
-        return _ok(response.get("stdout"), tail), False
+        self.printed = str(response.get("stdout") or "")
+        self.notes = [str(n) for n in response.get("notes") or ()]
+        return _ok(response.get("stdout"), tail, self.notes), False
 
     def write_file(self, code: str) -> str:
         """Make the design's file hold *code* (it just built). A sentence for

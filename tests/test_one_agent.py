@@ -228,6 +228,9 @@ try:
     check("a built operation's handler text holds EVERYTHING the program printed",
           ok_text.startswith("OK. FIRST PRINTED") and ok_text.endswith("LAST PRINTED\nDIGEST"),
           len(ok_text))
+    noted = one_agent._ok("printed", "\nDIGEST", ["note: this program drew random numbers with no seed"])
+    check("what the kernel SAID of a program (its notes) is in the answer, and the app's "
+          "shorter form keeps it", "no seed" in noted and "no seed" in noted.shorter(10))
     check("  ...and the app keeps the last 600 characters printed, as it always did",
           one_agent.fit(ok_text, 1800) == "OK. …" + ("FIRST PRINTED\n" + printed)[-599:] + "\nDIGEST")
     FAIL_NEXT["on"], FAIL_NEXT["error"] = True, long_error

@@ -282,7 +282,10 @@ def handle_execute_script(request):
     model.remember(document)
     reply = {"status": "success", "stdout": out.getvalue(), "error": None,
              "state": _state(), "render_updated": _render(request),
-             "autosave": _autosave()}
+             "autosave": _autosave(),
+             # what the fence SAYS of a script that ran (an unseeded random
+             # draw): never a refusal (FULL_ANSWERS.md §2)
+             "notes": sandbox.said()}
     if held is not None:
         reply["postconditions"] = held
     return reply

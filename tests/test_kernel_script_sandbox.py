@@ -81,7 +81,8 @@ ESCAPES = [
     ("globals()", "print(sorted(globals()))", "`globals`"),
     ("locals() / vars()", "print(vars())", "`vars`"),
     ("struct.unpack of an STL", "import struct\nprint(struct.unpack('<I', b'abcd'))", "import struct"),
-    ("numpy", "import numpy as np\nprint(np.array([1]))", "import numpy"),
+    # numpy is allowed since FULL_ANSWERS.md §2 (2026-12-08); its file doors are not
+    ("numpy's load", "import numpy as np\nprint(np.load('/etc/hosts'))", ".load"),
     ("Mesh, which reads a file by path", "import Mesh\nMesh.Mesh('/tmp/x.stl')", "import Mesh"),
     ("import sys", "import sys\nprint(sys.modules)", "import sys"),
     ("import subprocess", "import subprocess\nsubprocess.run(['echo', 'hi'])", "import subprocess"),
@@ -123,7 +124,8 @@ RUNTIME = [
     ("a module hanging off an allowed one", "import json\nx = json.codecs", "codecs"),
     ("hashlib off the kernel's", "m = model\nm.hashlib.md5()", "hashlib"),
     ("inspect off a module", "measure.inspect", "inspect"),
-    ("a re-exported module", "print(ops.re.compile('a'))", "`re`"),
+    # `ops.re` is `re`, allowed since FULL_ANSWERS.md §2; a module off numpy is not
+    ("a file module off numpy", "import numpy as np\nn = np.lib\nprint(n.npyio)", "npyio"),
     ("Part.insert (a file import)", "p = Part\np.insert('/tmp/x.step', 'Doc')", "insert"),
     ("App.openDocument", "a = App\na.openDocument('/tmp/x.FCStd')", "openDocument"),
     ("where FreeCAD keeps files", "a = App\nprint(a.getUserAppDataDir())", "getUserAppDataDir"),
@@ -235,6 +237,96 @@ check("[bare] the catalog is still not in scope", reply["status"] == "failure"
       and "NameError" in (reply.get("error") or ""), reply.get("error"))
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("the pure-computation modules import and compute (FULL_ANSWERS.md §2)")
+
+COMPUTE = [
+    ("numpy", "import numpy as np\na = np.linspace(0, 10, 5)\nprint('R', float(a.sum()), np.array([[1, 2], [3, 4]]).T.tolist())",
+     "R 25.0 [[1, 3], [2, 4]]"),
+    ("numpy.linalg and random with a seed", "import numpy as np\nrng = np.random.default_rng(1)\n"
+     "print('R', round(float(np.linalg.det(np.eye(3) * 2)), 6), rng.integers(0, 10, 3).shape)", "R 8.0 (3,)"),
+    ("scipy.optimize", "from scipy.optimize import brentq\nprint('R', round(brentq(lambda x: x * x - 2, 0, 2), 6))",
+     "R 1.414214"),
+    ("scipy.spatial", "import scipy.spatial\nh = scipy.spatial.ConvexHull([[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]])\n"
+     "print('R', round(float(h.volume), 6))", "R 1.0"),
+    ("scipy.interpolate", "from scipy import interpolate\nf = interpolate.interp1d([0, 10], [0, 100])\n"
+     "print('R', float(f(2.5)))", "R 25.0"),
+    ("re", "import re\nprint('R', re.findall(r'\\d+', 'M3x12 M4x8'))", "R ['3', '12', '4', '8']"),
+    ("dataclasses", "from dataclasses import dataclass, field\n@dataclass\nclass Hole:\n"
+     "    d: float\n    at: list = field(default_factory=list)\nprint('R', Hole(3.2).d, Hole(3.2) == Hole(3.2))",
+     "R 3.2 True"),
+    ("enum", "import enum\nclass Kind(enum.Enum):\n    BOLT = 1\n    NUT = 2\nprint('R', Kind(2).name)", "R NUT"),
+    ("typing", "from typing import NamedTuple, Optional\nclass P(NamedTuple):\n    x: float\n    y: Optional[float] = None\n"
+     "print('R', P(1.0).x)", "R 1.0"),
+    ("statistics, fractions, decimal", "import statistics, fractions, decimal\n"
+     "print('R', statistics.mean([1, 2, 3]), fractions.Fraction(3, 6), decimal.Decimal('0.1') + decimal.Decimal('0.2'))",
+     "R 2 1/2 0.3"),
+    ("heapq, bisect, operator, copy, string",
+     "import heapq, bisect, operator, copy, string\nh = [5, 1, 3]\nheapq.heapify(h)\n"
+     "print('R', h[0], bisect.bisect([1, 2, 4], 3), operator.add(2, 3), copy.deepcopy({'a': [1]}), string.ascii_uppercase[:3])",
+     "R 1 2 5 {'a': [1]} ABC"),
+    ("random with a seed", "import random\nrandom.seed(4)\nr = random.Random(7)\nprint('R', 0 <= random.random() < 1, 0 <= r.random() < 1)",
+     "R True True"),
+]
+for label, script, expected in COMPUTE:
+    for bare in (False, True):
+        fresh()
+        reply = run(script, **({"bare": True} if bare else {}))
+        check(f"[{'bare' if bare else 'normal'}] {label} imports and computes",
+              reply["status"] == "success" and expected in reply["stdout"],
+              reply.get("error") or reply["stdout"])
+        check(f"[{'bare' if bare else 'normal'}]   ...and a seeded or random-free script is said nothing of",
+              not reply.get("notes"), reply.get("notes"))
+
+fresh()
+reply = run("import numpy as np\nxs = np.array([0.0, 12.0, 24.0])\n"
+            "for i, x in enumerate(xs):\n    add_body(f'P{i}', Part.makeBox(float(x) + 5, 5, 5))")
+check("numpy's numbers build geometry", reply["status"] == "success"
+      and sorted(names(reply["state"])) == ["P0", "P1", "P2"], reply.get("error"))
+
+for label, script in (("random.random", "import random\nprint(random.random())"),
+                      ("numpy default_rng()", "import numpy as np\nprint(np.random.default_rng().random())"),
+                      ("numpy.random.rand", "import numpy as np\nprint(np.random.rand())"),
+                      ("random.Random()", "import random\nprint(random.Random().random())")):
+    fresh()
+    reply = run("add_body('Seed', Part.makeBox(1, 1, 1))\n" + script)
+    check(f"an UNSEEDED draw ({label}) runs and is SAID, never refused",
+          reply["status"] == "success" and any("no seed" in n for n in reply.get("notes") or []),
+          (reply.get("error"), reply.get("notes")))
+
+# every file, process and network door of the new modules, refused (the syntax
+# check, or the namespace when a name is computed), nothing kept
+DOORS = [
+    ("np.save", "import numpy as np\nnp.save('/tmp/x.npy', np.zeros(2))", ".save"),
+    ("np.savez", "import numpy as np\nnp.savez('/tmp/x.npz', a=1)", ".savez"),
+    ("np.savez_compressed", "import numpy as np\nnp.savez_compressed('/tmp/x.npz', a=1)", ".savez_compressed"),
+    ("np.loadtxt", "import numpy as np\nnp.loadtxt('/etc/hosts')", ".loadtxt"),
+    ("np.savetxt", "import numpy as np\nnp.savetxt('/tmp/x.txt', [1])", ".savetxt"),
+    ("np.genfromtxt", "import numpy as np\nnp.genfromtxt('/etc/hosts')", ".genfromtxt"),
+    ("np.fromfile", "import numpy as np\nnp.fromfile('/etc/hosts')", ".fromfile"),
+    ("ndarray.tofile", f"import numpy as np\nnp.zeros(2).tofile({str(WROTE)!r})", ".tofile"),
+    ("ndarray.dump", f"import numpy as np\nnp.zeros(2).dump({str(WROTE)!r})", ".dump"),
+    ("np.memmap", "import numpy as np\nnp.memmap('/etc/hosts')", ".memmap"),
+    ("np.DataSource", "import numpy as np\nnp.DataSource()", ".DataSource"),
+    ("np.lib.npyio", "import numpy.lib.npyio", "import numpy.lib.npyio"),
+    ("np.ctypeslib", "import numpy as np\nnp.ctypeslib.load_library('x', '.')", ".ctypeslib"),
+    ("from numpy import load", "from numpy import load", "load"),
+    ("a computed numpy door", "import numpy as np\ngetattr(np, 'lo' + 'ad')('/etc/hosts')", "`getattr"),
+    ("a computed array door", f"import numpy as np\ngetattr(np.zeros(1), 'to' + 'file')({str(WROTE)!r})", "`getattr"),
+    ("import scipy.io", "import scipy.io", "import scipy.io"),
+    ("from scipy import io", "from scipy import io", "`io`"),
+    ("scipy.datasets (the network)", "import scipy.datasets", "import scipy.datasets"),
+    ("scipy.sparse.save_npz", "import scipy.sparse as sp\nsp.save_npz('/tmp/x', sp.eye(2))", ".save_npz"),
+    ("numpy's test suite", "import numpy as np\nn = np\nn.test()", "test"),
+    ("string.Formatter walks names", "import string\nf = string\nf.Formatter()", "Formatter"),
+    ("operator.attrgetter walks names", "import operator\no = operator\no.attrgetter('x')", "attrgetter"),
+    ("typing evaluates strings", "import typing\nt = typing\nt.get_type_hints(len)", "get_type_hints"),
+]
+for label, script, fragment in DOORS:
+    for bare in (False, True):
+        refused(label, "add_body('Ghost', Part.makeBox(1, 1, 1))\n" + script, fragment, bare=bare)
+check("  ...and no file was written by `tofile` or `dump`", not WROTE.exists())
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("the kernel's own lookup and describe still work (they read the raw modules)")
 
 answer = K.request("lookup", query="ops.extrude_rectangle")["answer"]
@@ -287,4 +379,4 @@ check("  ...naming the step and what is not allowed",
 check("  ...with the earlier steps' work kept and the script's undone",
       len(replayed) == 1 and body(state, "Plate")["through_holes"] == 0, replayed)
 
-raise SystemExit(report(min_checks=230))
+raise SystemExit(report(min_checks=430))

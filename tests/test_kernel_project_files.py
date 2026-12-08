@@ -248,10 +248,20 @@ try:
     check("the file is the same but the kernel lost its part: it is REBUILT",
           not bad and "Built parts/base.py" in text and "unchanged" not in text, text[:200])
     check("  ...and says what the part is again", "Base  55 x 30 x 10 mm" in text, text[:300])
+    # FULL_ANSWERS.md §2: what the kernel says of a program (an unseeded random
+    # draw) and what the program printed are in `build`'s answer, which had neither
+    (PROJECT / "parts" / "noisy.py").write_text(
+        "import random\nimport numpy as np\nP = {'w': 20}\n"
+        "w = P['w'] + random.random() * 0.001\nprint('width chosen', round(float(np.round(w)), 1))\n"
+        "add_body('Plate', Part.makeBox(w, 10, 2))\n")
+    bad, text = rpc("build", design="noisy")
+    check("a program may import numpy and random, and `build` says an unseeded draw "
+          "and shows what the program printed",
+          not bad and "no seed" in text and "The program printed:\nwidth chosen 20.0" in text, text)
 finally:
     server.close()
 
 import shutil  # noqa: E402
 os.chdir(ROOT)
 shutil.rmtree(TMP, ignore_errors=True)
-raise SystemExit(report(min_checks=44))
+raise SystemExit(report(min_checks=45))

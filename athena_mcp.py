@@ -1440,6 +1440,13 @@ class AthenaServer(StdioServer):
         else:
             lines.append("No body changed since the last build of this file.")
         lines += [f"note {f}" for f in record["findings"]]
+        # what the kernel said of the program (an unseeded random draw, an
+        # operation that raised and was caught) and what it printed, whole
+        # (FULL_ANSWERS.md §§1-3): `build` dropped both before
+        lines += list(getattr(state, "notes", None) or ())
+        printed = str(getattr(state, "printed", "") or "").strip()
+        if printed:
+            lines.append("The program printed:\n" + printed)
         return "\n".join(lines) + state.acceptance_line(), False
 
     @staticmethod

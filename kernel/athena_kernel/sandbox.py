@@ -6,9 +6,15 @@ Gemini) built no geometry at all: they called `os.getcwd`, `os.listdir`,
 `open()` and `struct.unpack` to find an STL on the disk, and every one ended
 `ok`, because `exec` with no `__builtins__` hands a script the whole of Python.
 
-This module narrows that to `math` (and a few pure-computation modules, `json` among them),
-FreeCAD's `App` and `Part`, and the kernel's own namespace (`ops`, `model`, `helpers`, ...). Three layers, each
-catching what the one before cannot:
+This module narrows that to the pure-computation modules (`math`, `json`, and
+since 2026-12-08 `numpy`, `scipy`, `re`, `random` and the rest of
+`ALLOWED_IMPORTS`, FULL_ANSWERS.md §2), FreeCAD's `App` and `Part`, and the
+kernel's own namespace (`ops`, `model`, `helpers`, ...). A design is a
+self-contained, repeatable program: numpy's and scipy's file doors (`np.load`,
+`np.save`, `np.loadtxt`, `np.fromfile`, `ndarray.tofile`, `np.memmap`,
+`scipy.io`, `scipy.datasets`, ...) are refused as `Part.read` is, and a random
+number drawn with no seed is SAID after the script (`NOTES`), not refused.
+Three layers, each catching what the one before cannot:
 
 1. `check(source)` reads the script's syntax tree BEFORE it runs and names
    everything it may not do, so the refusal is a sentence with a line number
@@ -48,7 +54,12 @@ import types
 #: ...) are already in scope and are NOT importable: one copy, in the script's
 #: namespace, wrapped.
 ALLOWED_IMPORTS = ("math", "cmath", "itertools", "functools", "collections",
-                   "json", "FreeCAD", "Part")
+                   "json", "FreeCAD", "Part",
+                   # FULL_ANSWERS.md §2 (2026-12-08): computation a frontier
+                   # model reaches for, with their file doors refused below
+                   "numpy", "scipy", "re", "dataclasses", "enum", "typing",
+                   "statistics", "fractions", "decimal", "heapq", "bisect",
+                   "operator", "copy", "string", "random")
 
 #: Of those, the ones written in C with nothing to reach through, handed over
 #: as they are. The rest are wrapped (`Namespace`): `json.codecs` is a module
@@ -60,11 +71,15 @@ KERNEL_MODULES = ("ops", "model", "helpers", "assembly", "measure", "pick",
                   "surface", "core", "gears", "parts")
 
 #: Where a script must look instead, said with every refusal.
-ALLOWED_SAY = ("A script can use `math`, `cmath`, `itertools`, `functools`, "
-               "`collections`, `json`, FreeCAD's `App` and `Part`, and the "
-               "kernel's own names (`ops`, `model`, `helpers`, `assembly`, `measure`, "
-               "`pick`, `V`, `body`, `add_body`, ...). It cannot touch files, "
-               "run programs or reach Python's internals.")
+ALLOWED_SAY = ("A script can import `math`, `cmath`, `numpy`, `scipy`, `re`, "
+               "`random`, `statistics`, `fractions`, `decimal`, `itertools`, "
+               "`functools`, `collections`, `heapq`, `bisect`, `operator`, `copy`, "
+               "`string`, `dataclasses`, `enum`, `typing` and `json`, and use "
+               "FreeCAD's `App` and `Part` and the kernel's own names (`ops`, "
+               "`model`, `helpers`, `assembly`, `measure`, `pick`, `V`, `body`, "
+               "`add_body`, ...). It cannot touch files (numpy's and scipy's file "
+               "functions included), run programs, reach the network or reach "
+               "Python's internals.")
 
 
 class SandboxError(Exception):
@@ -76,8 +91,30 @@ class SandboxError(Exception):
 REFUSED = []
 
 
+#: What is SAID after a script that ran (a random number drawn with no seed),
+#: in order; cleared by `begin()`. Never a refusal.
+NOTES = []
+
+#: Random draws in this script: whether the module-level generators were
+#: seeded, and whether anything was drawn unseeded.
+_RANDOM = {"seeded": False, "unseeded": False}
+
+
 def begin():
     del REFUSED[:]
+    del NOTES[:]
+    _RANDOM.update(seeded=False, unseeded=False)
+
+
+def said():
+    """The lines to print after a script that ran: its `NOTES`, and a random
+    number drawn with no seed (the design would differ on each build)."""
+    lines = list(NOTES)
+    if _RANDOM["unseeded"]:
+        lines.append("note: this program drew random numbers with no seed, so it may "
+                     "build a different design each time; seed it (`random.seed(1)`, "
+                     "`numpy.random.default_rng(1)`) for a repeatable design.")
+    return lines
 
 
 def refuse(message):
@@ -111,7 +148,9 @@ _DENIED_ATTRS = {
     **{m: f"is a module (`{m}`)" for m in (
         "os", "sys", "subprocess", "importlib", "builtins", "shutil", "pathlib",
         "io", "tempfile", "socket", "ctypes", "inspect", "pickle", "marshal",
-        "multiprocessing", "threading", "signal", "glob", "urllib", "http")},
+        "multiprocessing", "threading", "signal", "glob", "urllib", "http",
+        # numpy's and scipy's ways out (FULL_ANSWERS.md §2)
+        "ctypeslib", "npyio", "f2py", "distutils", "datasets")},
     # files and processes
     **{m: "reads or writes a file" for m in (
         "read", "write", "readline", "readlines", "writelines", "open",
@@ -119,7 +158,11 @@ _DENIED_ATTRS = {
         "getTempFileName", "exportGraphviz", "exportBinary", "exportBrep",
         "exportIges", "exportStep", "exportStl", "importBinary", "importBrep",
         "writeInventor", "listdir", "scandir", "getcwd", "chdir",
-        "unlink", "rmdir", "mkdir", "makedirs", "startfile")},
+        "unlink", "rmdir", "mkdir", "makedirs", "startfile",
+        # numpy and scipy (FULL_ANSWERS.md §2): `load` and `save` are above
+        "savez", "savez_compressed", "loadtxt", "savetxt", "genfromtxt",
+        "fromfile", "tofile", "fromregex", "memmap", "open_memmap", "DataSource",
+        "dump", "load_npz", "save_npz", "imread", "imsave", "loadmat", "savemat")},
     **{m: "runs a program or reads the environment" for m in (
         "system", "popen", "getenv", "environ")},
     # a frame or a traceback leads back to the real namespace
@@ -144,6 +187,16 @@ _DENIED_ON_NAMESPACE = {
     **{m: "changes how FreeCAD reads and writes files" for m in (
         "addExportType", "addImportType", "changeExportModule",
         "changeImportModule", "getExportType", "getImportType")},
+    # a module a design has no use for that reaches files or the network
+    **{m: "is a module that reads files or the network" for m in (
+        "misc", "testing")},
+    **{m: "runs a test suite in the kernel" for m in ("test",)},
+    # a name given as a string, turned into an object: `string.Formatter`'s
+    # `get_field`, `operator.attrgetter("__globals__")`, `typing`'s evaluation
+    # of a string annotation all walk past the syntax check
+    **{m: "looks up an object by a name given as a string, past the fence" for m in (
+        "Formatter", "attrgetter", "methodcaller", "get_type_hints", "ForwardRef",
+        "evaluate_forward_ref", "get_annotations")},
 }
 
 #: The one dunder a script has a use for.
@@ -158,6 +211,16 @@ def _no(what, why):
     """`what` is quoted unless it already is; `why` is a verb phrase."""
     what = what if what.startswith(("a ", "`")) else f"`{what}`"
     return f"{what} {why}, which a script may not use"
+
+
+def _bad_submodule(name):
+    """Why a dotted import of an allowed module is refused (`scipy.io`,
+    `numpy.lib.npyio`), or ''."""
+    for part in name.split(".")[1:]:
+        why = _bad_attr(part) or _DENIED_ON_NAMESPACE.get(part, "")
+        if why:
+            return why
+    return ""
 
 
 def _bad_attr(name):
@@ -191,12 +254,18 @@ class _Checker(ast.NodeVisitor):
                                    "you import"))
             elif alias.name in _DENIED_ATTRS:
                 self.add(node, _no(alias.name, _DENIED_ATTRS[alias.name]))
+            elif alias.name in _DENIED_ON_NAMESPACE:
+                self.add(node, _no(alias.name, _DENIED_ON_NAMESPACE[alias.name]))
 
     def _module(self, node, name):
         if name.split(".")[0] not in ALLOWED_IMPORTS:
             self.add(node, _no(f"import {name}", "is not available (the kernel's "
                                "names, `ops`, `model`, ..., are already in "
                                "scope and need no import)"))
+            return
+        why = _bad_submodule(name)
+        if why:
+            self.add(node, _no(f"import {name}", why))
 
     # names and attributes ---------------------------------------------------
     def visit_Name(self, node):
@@ -236,9 +305,10 @@ def check(source):
 
 
 def refusal(problems):
+    # what was refused comes LAST: an error is read (and condensed) from its end
     return ("the script was NOT run, and the design is unchanged: it reaches "
-            "for what a script may not use. " + "; ".join(problems) + ". "
-            + ALLOWED_SAY)
+            "for what a script may not use. " + ALLOWED_SAY + " Refused: "
+            + "; ".join(problems) + ".")
 
 
 # ─── at run time ────────────────────────────────────────────────────────────
@@ -287,6 +357,8 @@ class Namespace:
         value = getattr(self._ns_module, attr)
         if isinstance(value, types.ModuleType):
             return _wrap(value, self._ns_c)
+        if getattr(self._ns_module, "__name__", "") in _RANDOM_MODULES:
+            return _watched(attr, value)
         return value
 
     def __setattr__(self, attr, value):
@@ -303,6 +375,56 @@ class Namespace:
 
     def __repr__(self):
         return f"<module {self._ns_name}>"
+
+
+#: The modules whose draws are watched for a seed (a design is repeatable).
+_RANDOM_MODULES = ("random", "numpy.random")
+#: Seed the module-level generator.
+_SEEDERS = ("seed", "setstate", "set_state")
+#: Make a generator of its own: seeded when given a seed.
+_MAKERS = ("default_rng", "Random", "RandomState")
+_MADE = {}
+
+
+def _seeded(args, kwargs):
+    given = args[0] if args else kwargs.get("seed", kwargs.get("a"))
+    return given is not None
+
+
+def _watched(attr, value):
+    """A name read off `random` or `numpy.random`: drawing from the module's
+    own generator before it is seeded, or making a generator with no seed, is
+    noted (`said`), never refused."""
+    if attr in _SEEDERS and callable(value):
+        def seeder(*args, **kwargs):
+            if attr != "seed" or _seeded(args, kwargs):
+                _RANDOM["seeded"] = True
+            else:
+                _RANDOM["unseeded"] = True
+            return value(*args, **kwargs)
+        return seeder
+    if attr in _MAKERS and isinstance(value, type):
+        # a class stays a class (subclassing and isinstance still work)
+        if value not in _MADE:
+            def __init__(self, *args, _cls=value, **kwargs):
+                if not _seeded(args, kwargs):
+                    _RANDOM["unseeded"] = True
+                _cls.__init__(self, *args, **kwargs)
+            _MADE[value] = builtins.type(value.__name__, (value,), {"__init__": __init__})
+        return _MADE[value]
+    if attr in _MAKERS and callable(value):
+        def maker(*args, **kwargs):
+            if not _seeded(args, kwargs):
+                _RANDOM["unseeded"] = True
+            return value(*args, **kwargs)
+        return maker
+    if callable(value) and not isinstance(value, type):
+        def draw(*args, **kwargs):
+            if not _RANDOM["seeded"]:
+                _RANDOM["unseeded"] = True
+            return value(*args, **kwargs)
+        return draw
+    return value
 
 
 def wrap(module):
@@ -323,6 +445,9 @@ def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
     root = name.split(".")[0]
     if level or root not in ALLOWED_IMPORTS:
         refuse(_no(f"import {name}", "is not available") + ".")
+    why = _bad_submodule(name)
+    if why:
+        refuse(_no(f"import {name}", why) + ".")
     real = builtins.__import__(name, globals, locals, fromlist, level)
     if root in _PLAIN_MODULES:
         return real
@@ -330,7 +455,7 @@ def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
     target = sys.modules.get(name, real) if fromlist else \
         sys.modules.get(root, real)
     for item in fromlist or ():
-        if item in _DENIED_ATTRS or item.startswith("_"):
+        if item in _DENIED_ATTRS or item in _DENIED_ON_NAMESPACE or item.startswith("_"):
             refuse(_no(f"from {name} import {item}", "reaches what scripts may not") + ".")
     return Namespace(target)
 
