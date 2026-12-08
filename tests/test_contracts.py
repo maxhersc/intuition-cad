@@ -36,7 +36,7 @@ HARNESS_FILES = ("pipeline.py", "runtime.py", "recipe_runs.py", "research_pass.p
 #: Every module that emits events to a front end (PIPELINE_REMOVAL.md: the one
 #: agent, its tools and the no-model edits emit through `runtime.emit`).
 EMITTER_FILES = HARNESS_FILES + ("one_agent.py", "agent_tools.py", "workspace_tools.py",
-                                 "face_edit.py", "shadow.py",
+                                 "shadow.py",
                                  "delegate.py", "agent_tree.py")
 PIPELINE_SRC_REF = "\n".join((ROOT / f).read_text() for f in HARNESS_FILES)
 
@@ -218,15 +218,9 @@ check("every tool the one agent has is told to it: its own description is non-tr
       [t["name"] for t in _one.tools() if len(t["description"]) <= 40])
 
 
-section("the turn runs the no-model edits first, then the one agent")
-# The lead's prompt promised that a one-parameter edit never reached it; the
-# lead was removed (PIPELINE_REMOVAL.md), and the order is the same for the
-# one agent: a named parameter or a picked face needs no model.
-_handle_src = inspect.getsource(pipeline.handle_input)
-check("handle_input tries the fast path and the face edit before the agent's turn",
-      _handle_src.index("try_parametric_edit(") < _handle_src.index("face_edit.serve(")
-      < _handle_src.index("one_agent.turn(")
-      and "lead_turn(" not in _handle_src)
+section("a rewind is a replay onto the part")
+# `handle_input`, the app's and the terminal's turn (the fast path, the face
+# edit, then the agent), went with them (MCP_ONLY.md): 1 check.
 check("a rewind's run is not in a new document and its build puts the part back",
       "clean_document=False" in inspect.getsource(pipeline._run_rewind)
       and "return put_back(" in inspect.getsource(pipeline.build_rewind))

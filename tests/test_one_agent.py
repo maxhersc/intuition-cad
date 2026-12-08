@@ -276,23 +276,7 @@ try:
     check("the budget is checked before EVERY model call",
           asked == [one_agent.AGENT, one_agent.AGENT], str(asked))
 
-    pipeline.try_parametric_edit = lambda *a, **k: None
-    taken = []
-    real_turn = one_agent.turn
-    one_agent.turn = lambda *a, **k: (taken.append("one"),
-                                      pipeline.LeadResult("chat", "one"))[1]
-    try:
-        pipeline.handle_input("hi", [], session="oa-sel")
-        os.environ.pop("AI_CAD_AGENT")
-        pipeline.handle_input("hi", [], session="oa-sel")
-        os.environ["AI_CAD_AGENT"] = "pipeline"
-        said = pipeline.handle_input("hi", [], session="oa-sel")
-        os.environ["AI_CAD_AGENT"] = "one"
-    finally:
-        one_agent.turn = real_turn
-    check("handle_input gives every turn to the one agent; AI_CAD_AGENT=pipeline is told it was removed",
-          taken == ["one", "one"] and said == providers.PIPELINE_REMOVED
-          and "removed" in said, str((taken, said)))
+    # `handle_input` (the app's turn) went with the app (MCP_ONLY.md): 1 check.
 
     # The Mac app's context gauge was fed by the lead (`context`); the one agent
     # feeds it now, from the API's own count for each call.

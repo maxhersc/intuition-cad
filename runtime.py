@@ -1,8 +1,8 @@
 """The run machinery: events, the run, sessions.
 
 Moved out of `pipeline.py` (PIPELINE_REMOVAL.md, commit 1) under the same
-names, so the one agent, the bridge and the terminal UI need none of the ten
-agents to drive a turn. What is here:
+names, so the one agent and the MCP server need none of the ten agents to
+drive a turn. What is here:
 
 * **events** — `emit`, `set_event_sink`, `set_ask_handler`, `ask_user`,
   `clean_options`, `quiet`; the one channel to a front end.
@@ -10,8 +10,9 @@ agents to drive a turn. What is here:
   `PipelineContext`, `BuildOutcome`, `LeadResult`, `STAGES`, `_write_outcome`,
   `_save_between_runs`.
 * **sessions** — `get_session`, `_context_from_session`, `sync_session`,
-  `start_in_clean_document`, `_close_session`, `use_project`, `_rules_block`,
-  `_lead_faces_block`, `_board_block`.
+  `start_in_clean_document`, `_close_session`, `use_project`, `_rules_block`.
+  (`_lead_faces_block` and `_board_block`, what the Mac app's picked faces and
+  whiteboard put in front of the model, went with the app, MCP_ONLY.md.)
 
 `pipeline.py` re-exports every name, and assigning one there (`pipeline.emit =
 fake`, as the tests do) assigns it here too; see the end of `pipeline.py`.
@@ -33,12 +34,9 @@ from pathlib import Path
 import budget as run_budget
 import edit_record
 import edit_stream
-import face_origin
-import faces as face_picks
 import fusion_actions
 import ledger
 import llm
-import board as board_mod
 import project_rules
 import workspace_tools
 import session as design_session
@@ -217,10 +215,6 @@ class PipelineContext:
     #: make the right one (see `_photo_origin`). Read only for a user-supplied
     #: image; a fetched one is `photo_is_researched`.
     image_kind: str = "photo"
-    #: The user's whiteboard (`board.normalize`), when the app sent one. Its
-    #: words reach every stage that reads the brief (`_board_block`); the
-    #: picture of it is `reference_image` with `image_kind` "board".
-    board: dict | None = None
     # Design-gate findings that survived the replan budget — carried to the
     # builder so an unresolved defect is never silently dropped.
     design_notes: list[str] = field(default_factory=list)
@@ -670,17 +664,6 @@ def _hr(title: str) -> str:
     return "\n" + "═" * 60 + f"\n{title}\n" + "═" * 60
 
 
-def _board_block(board: dict | None) -> str:
-    """The user's whiteboard in words, for the stages that read the brief; ""
-    when they sent none (CANVAS_BOARD.md section 6.2). Sits with the brief and
-    the notes because it is the same kind of thing: the user's words about the
-    design, which never override the spec and never silence a check."""
-    if not board:
-        return ""
-    text = board_mod.digest(board, _project_folder, LEAD_BOARD_BLOCK_CHARS)
-    return (_hr("THE USER'S BOARD") + "\n" + text) if text else ""
-
-
 def _using_reference_note(ctx: PipelineContext) -> str:
     """The transcript's one line saying the run has the user's image — and which
     kind it is, because the first live run from a sketch said "photo"."""
@@ -976,7 +959,6 @@ def _context_from_session(sess: "design_session.DesignSession",
                              or str(reference_image) == str(sess.reference_image)
                              else False),
         image_kind=sess.image_kind,
-        board=sess.board,
         design_notes=list(sess.design_notes or []),
         acceptance=[dict(i) for i in (sess.acceptance or []) if isinstance(i, dict)],
         gated=sess.gated,
@@ -1277,72 +1259,3 @@ def _clip(text, limit: int) -> str:
     """*text* on one line, at most *limit* characters, marked when cut."""
     flat = " ".join(str(text or "").split())
     return flat if len(flat) <= limit else flat[: max(0, limit - 1)] + "…"
-
-
-#: Faces the lead is shown. Each is one line of at most `LEAD_FACE_LINE_CHARS`,
-#: so the block is bounded without being cut off at its end.
-LEAD_FACES_SHOWN = 8
-
-
-#: A face in words (clipped to `LEAD_FACE_WORDS_CHARS`), then — when an action of
-#: the recipe is found to have made it (`face_origin`) — which one, clipped to
-#: `LEAD_FACE_ORIGIN_CHARS`.
-LEAD_FACE_WORDS_CHARS = 260
-
-
-LEAD_FACE_ORIGIN_CHARS = 300
-#: A face's whole line, and the whole block: the bound `_lead_faces_block`
-#: holds (`tests/test_faces.py` drives the worst case against both).
-LEAD_FACE_LINE_CHARS = LEAD_FACE_WORDS_CHARS + LEAD_FACE_ORIGIN_CHARS + 4
-LEAD_FACES_BLOCK_CHARS = 5200
-
-
-#: The user's board as the lead (and every stage that reads the brief) is shown
-#: it, `board.digest`'s `limit`. A section of its own, so `LEAD_DESIGN_BLOCK_CHARS`
-#: is untouched; what does not fit is cut from the end and the cut is said.
-LEAD_BOARD_BLOCK_CHARS = 6000
-
-
-def _lead_faces_block(sess: "design_session.DesignSession") -> str:
-    """What the user pointed at, for the lead, or "" when they pointed at nothing.
-
-    Not part of `_lead_design_block`, whose budget every lead call pays: this is
-    there only on a turn that has a selection. The faces are evidence of WHICH
-    feature is meant — match them to the recipe's actions by position and size —
-    and the user's words say what to do about them. Nothing here changes the
-    part, and nothing starts a run.
-    """
-    body = _face_lines(sess)
-    if not body:
-        return ""
-    return "\n".join([_hr("FACES THE USER SELECTED"),
-                      "The user clicked these faces on the part as it stands now. Body, then what "
-                      "the face is, where, and how big, in millimetres (Z is up, the front is -Y). "
-                      "Their message says what to do with them: the faces say WHICH feature they "
-                      "mean. Where two faces are alike, the position tells them apart. Where a line ends "
-                      "with an action, the harness matched the face to that action's own "
-                      "position and size, and the number is the one `recipe` shows."] + body)
-
-
-def _face_lines(sess: "design_session.DesignSession") -> list[str]:
-    """One clipped line per selected face, `LEAD_FACES_SHOWN` at most, then a count
-    of the rest. Empty when nothing is selected.
-
-    A line says what the face is and where, then — only when the harness has
-    found it by arithmetic (`face_origin`) — which action of the recipe made it.
-    Nothing here asks a model which action that is.
-    """
-    chosen = list(getattr(sess, "selected_faces", None) or [])[:LEAD_FACES_SHOWN]
-    origins = face_origin.lines(sess.recipe, chosen, face_origin.parameter_table(sess.plan)) \
-        if getattr(sess, "recipe", None) else [""] * len(chosen)
-    lines = []
-    for n, (face, origin) in enumerate(zip(chosen, origins), start=1):
-        text = _clip(f"{n}. body '{face.get('body', '?')}': {face_picks.describe(face)}",
-                     LEAD_FACE_WORDS_CHARS)
-        if origin:
-            text += " — " + _clip(origin, LEAD_FACE_ORIGIN_CHARS)
-        lines.append(text)
-    total = len(getattr(sess, "selected_faces", None) or [])
-    if total > LEAD_FACES_SHOWN:
-        lines.append(f"(+{total - LEAD_FACES_SHOWN} more)")
-    return lines

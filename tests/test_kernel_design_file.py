@@ -112,7 +112,7 @@ def build_plate(sid):
 def rewind(sess, change):
     """Change the design by rewind, with no model reachable. (ok, why, ctx);
     the result is folded back into the session."""
-    pipeline._direct_kernel_at(sess)         # what handle_input does first
+    pipeline._direct_kernel_at(sess)         # what a turn does first
     ctx = pipeline._context_from_session(sess)
     ctx.refresh_state()
     rewound = rewind_edit.apply(copy(sess.recipe), copy(sess.plan), [change])

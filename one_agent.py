@@ -1595,9 +1595,6 @@ def _context_text(pl, user_input, history, sess) -> str:
                      "`done` is held to it):\n" + "\n".join(
                          f"- {i['id']}: {i['says']} [{acceptance.describe(i)}]"
                          for i in sess.acceptance))
-    faces = runtime._lead_faces_block(sess)
-    if faces:
-        parts.append(faces)
     # What the lead was given and the one agent was not (2026-11-29): the
     # decisions noted with the person, their board, the project's components
     # and notes, and where the reference photo came from.
@@ -1605,9 +1602,6 @@ def _context_text(pl, user_input, history, sess) -> str:
     if notes:
         parts.append("DECISIONS MADE WITH THE PERSON (`note` adds one):\n"
                      + "\n".join(f"- {n}" for n in notes[-20:]))
-    board_text = runtime._board_block(getattr(sess, "board", None)).strip()
-    if board_text:
-        parts.append(board_text)
     workspace = agent_tools.workspace_tools.workspace_block(
         runtime._project_folder, runtime._chat_kind).strip()
     if workspace:

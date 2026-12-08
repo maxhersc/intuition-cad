@@ -14,7 +14,7 @@ and both are the user's to read and edit:
                            line each, offered the next time the same question
                            comes up instead of asking it again.
 
-No model and no CAD, like ``projects.py`` and ``mentions.py``. A design with no
+No model and no CAD, like ``projects.py``. A design with no
 project folder has neither file and behaves exactly as before.
 
 Rules that are load-bearing:
@@ -27,7 +27,7 @@ Rules that are load-bearing:
     preference. A line cannot reach the harness's own checks either way: the
     acceptance list (`acceptance.py`) and the `held` gate never read this file.
   * SIZE-BOUNDED, AND READ ONLY FROM INSIDE THE PROJECT FOLDER, the way
-    ``mentions.py`` reads a file: the path is resolved (symlinks included) and
+    the Mac app's ``mentions.py`` did: the path is resolved (symlinks included) and
     refused unless it lands under the project root, and a file over
     ``MAX_FILE_BYTES`` is not read at all.
   * ONLY A PREFERENCE IS REMEMBERED. "What material?" is the same question next
@@ -44,7 +44,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import mentions
 
 RULES_FILE = "ATHENA.md"
 ANSWERS_FILE = "ATHENA-answers.md"
@@ -83,6 +82,35 @@ def _root(project: str | Path | None) -> Path | None:
     return root if root.is_dir() else None
 
 
+def _inside(root: Path, candidate: Path) -> Path | None:
+    """*candidate* resolved, if it is *root* or under it; otherwise None.
+
+    (Moved here from `mentions.py`, which went with the Mac app, MCP_ONLY.md.)
+    """
+    try:
+        resolved = candidate.resolve(strict=True)
+        resolved.relative_to(root)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return resolved
+
+
+def _read_text(path: Path) -> str | None:
+    """The file's text, or None when it is too big, binary or unreadable."""
+    try:
+        if path.stat().st_size > MAX_FILE_BYTES:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in data[:4096]:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def _read(project: str | Path | None, name: str) -> str | None:
     """The text of *name* in the project folder, or None.
 
@@ -92,7 +120,7 @@ def _read(project: str | Path | None, name: str) -> str | None:
     root = _root(project)
     if root is None:
         return None
-    path = mentions._inside(root, root / name)
+    path = _inside(root, root / name)
     if path is None or not path.is_file():
         return None
     try:
@@ -100,7 +128,7 @@ def _read(project: str | Path | None, name: str) -> str | None:
             return None
     except OSError:
         return None
-    return mentions._read_text(path)
+    return _read_text(path)
 
 
 # ── the rules ────────────────────────────────────────────────────────────────
@@ -216,7 +244,7 @@ def remember(project: str | Path | None, question: str, answer: str) -> bool:
     if not question or not answer:
         return False
     path = root / ANSWERS_FILE
-    if path.is_symlink() or (path.exists() and mentions._inside(root, path) is None):
+    if path.is_symlink() or (path.exists() and _inside(root, path) is None):
         return False
     pairs = [(q, a) for q, a in load_answers(root) if not same_question(q, question)]
     pairs.append((question, answer))

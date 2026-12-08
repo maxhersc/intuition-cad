@@ -111,28 +111,7 @@ pipeline._absorb(absorbed, ctx("annotation"), "completed")
 check("  ...and the session takes it back when the run ends",
       absorbed.image_kind == "annotation")
 
-section("handle_input sets the kind, and only a new image does")
-real_lead = one_agent.turn
-try:
-    one_agent.turn = lambda _pl, text, hist, sess, ref=None: pipeline.LeadResult(
-        "chat", "ok", tool="chat")
-    pipeline.get_session("kind-a")
-    pipeline.handle_input("hi", [], reference_image=HERE, session="kind-a",
-                          image_kind="sketch")
-    check("an attached sketch is recorded on the session",
-          pipeline.get_session("kind-a").image_kind == "sketch")
-    pipeline.handle_input("make it taller", [], session="kind-a")
-    check("a turn with NO image leaves it: the stored sketch is still a sketch",
-          pipeline.get_session("kind-a").image_kind == "sketch")
-    pipeline.handle_input("hi", [], reference_image=HERE, session="kind-a")
-    check("a new image with no kind is a photo, as /image always was",
-          pipeline.get_session("kind-a").image_kind == "photo")
-    pipeline.handle_input("hi", [], reference_image=HERE, session="kind-a",
-                          image_kind="hologram")
-    check("an unknown kind is a photo, never an error and never trusted",
-          pipeline.get_session("kind-a").image_kind == "photo")
-finally:
-    one_agent.turn = real_lead
+# "handle_input sets the kind" went with the app's turn (MCP_ONLY.md): 4 checks.
 
 section("a fresh design keeps the kind through start_new_design")
 fresh = design_session.DesignSession(id="fresh", brief="old", image_kind="annotation")
@@ -143,4 +122,5 @@ check("the one agent reads the kind BEFORE start_new_design resets the session",
 # The stage prompts' checks were deleted with the stages and the one agent's
 # added in their place (PIPELINE_REMOVAL.md): 37 checks became 27.
 # 3 checks of the Mac app's bridge went with the app (MCP_ONLY.md).
-raise SystemExit(report(min_checks=22))
+# 4 checks of handle_input went with the app's turn (MCP_ONLY.md).
+raise SystemExit(report(min_checks=18))
