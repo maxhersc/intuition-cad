@@ -1,43 +1,45 @@
 """
-one_agent.py — ONE agent with native tool use (FRONTIER.md section 5, condition B).
+one_agent.py — the one agent's TOOLS, as the MCP server offers them.
 
-The ten-agent pipeline decides the order of work: requirements, plan, gate,
-build, review. This is the other runtime. One frontier model has the tools that
-already exist and chooses its own order:
+One model (since 2026-12-08 always the MCP client's, MCP_ONLY.md) has the
+tools that already exist and chooses its own order:
 
     state       the part as measured, now
+    program     the design as one FreeCAD program (the default authoring mode)
     <action>    each catalog action, a typed tool (slots from `fusion_actions`)
     check       the part's measured facts and the acceptance list
     rewind      a change as numbers on the recipe, replayed with no model
-    ask_user    a question to the person
     done        end the run
 
-What the HARNESS keeps, and the agent does not decide: the budgets (checked
-before every model call, `pipeline._check_budget`), a transaction per call (an
-action is one bridge request; a failure rolls the document back), the run log,
-the ledger row (condition `B`, the model), cancellation, and the session — the
-design is saved at the end of the turn, so a later turn, `rewind` and the Mac
-app work on what this built exactly as on a pipeline build. It no longer
-decides ORDER: there is no plan stage, no gate, no review loop, and a stalled
-or repeated call is the model's to notice.
+The tool specs are `tools()` and the handlers `_Run`; `athena_mcp.py` opens a
+run with `begin_turn`, `_metered_run` and `start_stage`, hands each call to
+`_Run.dispatch`, and closes it with `conclude`. The model loop that ran these
+tools on an API key for the Mac app and the terminal (`turn`), and what only it
+offered (the `delegate` workers, the agent tree, the app's reviewer), were
+removed with them (MCP_ONLY.md).
+
+What the HARNESS keeps, and the agent does not decide: a transaction per call
+(an action is one bridge request; a failure rolls the document back), the run
+log, the ledger row, cancellation, and the session — the design is saved at
+the end of the run, so a later run and `rewind` work on what this built. It
+does not decide ORDER: there is no plan stage, no gate, no review loop.
 
 THE PLAN IS DERIVED, NOT WRITTEN. `rewind_edit` and `amend_refusal` need a plan
 whose steps the recipe's entries point at. The agent writes none, so each
 action it runs adds one step (`[action] why`) and the entry carries that step's
 number. The recipe is the record; the plan is its index.
 
-`pipeline` is passed in (`turn(pl, ...)`), never imported: under
-`python pipeline.py` it is `__main__`, and importing it again would build a
-second copy whose event sink nothing reads (CLAUDE.md, tui hand-off).
+`pipeline` is passed in (`_Run(pl, ...)`), never imported: it is the
+re-export of `runtime` and `recipe_runs` whose names the tests reassign.
 
 THE CONTRACT FOR "DONE" (FRONTIER.md 6.2, MAX-44, `acceptance.py`). Before it
 builds, the agent declares the acceptance list with `accept`: checkable items
 with the numbers from the brief. Every build step and `check` report how many
-pass; `done` is REFUSED while a measured item fails, naming the item and its
-number, unless the agent gives that item up by name with a reason. The summary
-the run ends with carries each item's result as the harness measured it, and a
-run that gave an item up (or built and never said `done`) ends `not done` in
-`summary.txt`, the ledger and the UI, not `completed`.
+pass. Over MCP `done` only REPORTS what fails (`client_decides`); a research
+arm's `done` is REFUSED while a measured item fails, naming the item and its
+number, unless the agent gives that item up by name with a reason. A run that
+gave an item up (or built and never said `done`) ends `not done` in
+`summary.txt` and the ledger, not `completed`.
 
 THE GUARDED SCRIPT (FRONTIER.md 6.1, MAX-45, `guarded_script.py`). When no
 action fits, `script` runs kernel Python as one step, with the change it makes
@@ -48,9 +50,6 @@ and the refusal carries the numbers. A script that holds is a recipe entry
 (action `script`), replayed, with its postconditions, by `rewind`, `undo` and a
 reopened design file; its shape is logged so a recurring one becomes a candidate
 catalog action.
-
-THE MCP SERVER (FRONTIER.md 6.3, MAX-46, `athena_mcp.py`) offers these same tools
-to any MCP client: it reuses `tools()`, `_Run` and `begin_turn`/`conclude` here.
 """
 
 from __future__ import annotations
@@ -61,10 +60,6 @@ import os
 
 import acceptance
 import agent_tools
-import agent_tree
-import anthropic_client as AC
-import tool_backend as TB
-import delegate
 import design_checks
 import fusion_actions
 import guarded_script
@@ -72,9 +67,7 @@ import llm
 import print_settings
 import program_recipe
 import parts_library
-import providers
 import ranges
-import reviewer
 import rewind_edit
 import recipe_runs
 import runtime
@@ -82,15 +75,9 @@ import study
 
 AGENT = "oneAgent"
 
-#: Model calls in one turn. A ceiling for a run that is not converging, under
-#: the wall-clock and token budgets (`budget.py`), which are the real limits.
-MAX_AGENT_CALLS = 80
-
 #: Tool results are clipped: a Fusion traceback is long and its end is the part
 #: that matters (`llm._condense_error` keeps the end for the same reason).
 RESULT_CHARS = 1800
-
-HISTORY_TURNS = 8
 
 #: The sides `look` draws the part from (the kernel's render views).
 LOOK_VIEWS = ("iso", "front", "right", "top")
@@ -292,22 +279,6 @@ def _program_system() -> str:
                      "  a replay) rather than building a second copy.\n",
                      "- To change a part, run the changed program again; `rewind` changes a\n"
                      "  number in `P` with no model call.\n"))
-
-
-def enabled() -> bool:
-    """True when `AI_CAD_AGENT=one`."""
-    return providers.agent_selected() == "one"
-
-
-def ensure_provider() -> None:
-    """Prove the client of the provider in force builds, whichever it is.
-
-    The one agent runs on any provider (`tool_backend.py`), so the provider is
-    left as the person chose it (Settings > Models, `AI_CAD_PROVIDER`). Raises
-    `llm.PipelineError` (with that provider's key hint) before a run is opened,
-    so a missing key is a message rather than a run that died on its first call.
-    """
-    llm._get_client()
 
 
 # ─── the tools the model is shown ───────────────────────────────────────────
@@ -902,9 +873,6 @@ class _Run:
         #: for a scratch design and for the app's one agent.
         self.file = None
         self.history: list = []
-        #: Condition T: the tree this turn is the root of (`agent_tree.py`).
-        self.tree = None
-        agent_tree.attach(self)
 
     # each handler returns (text, is_error)
 
@@ -1436,23 +1404,7 @@ class _Run:
         n = len(args.get("edits") or [])
         return (f"Edited {n} place(s). " + text), bad
 
-    def delegate(self, args):
-        """Condition B2: bounded jobs to cheap workers on copies (`delegate.py`)."""
-        return delegate.handle(self, args)
-
-    def review(self, args):
-        """A reader that did not build the design looks at a copy of it
-        (`reviewer.py`)."""
-        return reviewer.handle(self, args)
-
     def dispatch(self, call):
-        if call.name in agent_tree.TOOL_NAMES and self.tree is not None:
-            try:
-                return agent_tree.call(self, call.name, call.input)
-            except (llm.PipelineCancelled, llm.PipelineError):
-                raise
-            except Exception as exc:    # noqa: BLE001 — a tool's bug is the model's result
-                return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "measure": self.measure, "simulate": self.simulate,
                    "study": self.study,
@@ -1460,7 +1412,6 @@ class _Run:
                    "script": self.script, "program": self.program,
                    PROGRAM_EDIT: self.program_edit,
                    "intent": self.intent_, "critique": self.critique,
-                   "delegate": self.delegate, reviewer.TOOL: self.review,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
         try:
@@ -1541,108 +1492,6 @@ def _measure(query: str, **args):
     return llm.measure(query, **args)
 
 
-#: What a picture the person drew or marked is for, in place of what a photo
-#: is. Carried over from the pipeline's stage prompts (`_photo_origin`,
-#: `_photo_use`) when they were removed (PIPELINE_REMOVAL.md): the app sends a
-#: sketch, a marked-up render and a board picture, and each is a wrong
-#: instruction read as a photograph.
-IMAGE_USE = {
-    "sketch": ("The attached image is a SKETCH the person drew: a rough drawing of "
-               "the part they want. Take its outline, EVERY feature drawn on it "
-               "(count the holes, slots and openings, and say where each is) and "
-               "what each view shows: a feature that is drawn is a feature the "
-               "part has. Read it as INTENT, not measurements: a hand drawing is "
-               "not to scale, and a number written on it is a label to check "
-               "against their words, which win on every dimension and on the "
-               "material."),
-    "annotation": ("The attached image is a render of the part AS IT NOW STANDS, "
-                   "with marks the person drew over it. It is NOT a part to build "
-                   "and NOT the form to match: do not rebuild what it shows. The "
-                   "marks say WHERE the change goes (what they circle, point at or "
-                   "label); the person's words say what the change is."),
-    "board": ("The attached image is the person's BOARD: notes, lines joining "
-              "things, and any photos, sketches and pictures of parts they put on "
-              "it. It is NOT a part to build and NOT the form to match. THE "
-              "USER'S BOARD above (when there is one) is the exact statement of "
-              "its notes and lines; the picture shows how they are arranged. A "
-              "size typed in a note is theirs, and their words win on every "
-              "dimension and on the material."),
-}
-
-
-def image_note(sess) -> str:
-    """What the attached image is, in one paragraph for the agent's context."""
-    if getattr(sess, "photo_is_researched", False):
-        return ("A REFERENCE PHOTO is attached to this design (found by research "
-                "with `photo`, not chosen by the person).")
-    return IMAGE_USE.get(getattr(sess, "image_kind", "photo"),
-                         "A REFERENCE PHOTO is attached to this design (the person's).")
-
-
-def _context_text(pl, user_input, history, sess) -> str:
-    """The volatile part of the first message: the part now, and the words."""
-    parts = []
-    rules = runtime._rules_block().strip()
-    if rules:
-        parts.append(rules)
-    if sess.recipe:
-        parts.append("THE PART SO FAR (the actions that built it; `rewind` "
-                     "names them by these numbers):\n" + rewind_edit.numbered(sess.recipe))
-    else:
-        parts.append("NOTHING IS BUILT YET.")
-    if sess.acceptance:
-        parts.append("THE ACCEPTANCE LIST SO FAR (`accept` adds or revises; "
-                     "`done` is held to it):\n" + "\n".join(
-                         f"- {i['id']}: {i['says']} [{acceptance.describe(i)}]"
-                         for i in sess.acceptance))
-    # What the lead was given and the one agent was not (2026-11-29): the
-    # decisions noted with the person, their board, the project's components
-    # and notes, and where the reference photo came from.
-    notes = sess.note_texts() if hasattr(sess, "note_texts") else []
-    if notes:
-        parts.append("DECISIONS MADE WITH THE PERSON (`note` adds one):\n"
-                     + "\n".join(f"- {n}" for n in notes[-20:]))
-    workspace = agent_tools.workspace_tools.workspace_block(
-        runtime._project_folder, runtime._chat_kind).strip()
-    if workspace:
-        parts.append(workspace)
-    if getattr(sess, "reference_image", None):
-        parts.append(image_note(sess))
-    if history:
-        parts.append("CONVERSATION SO FAR:\n" + "\n".join(
-            f"User: {t.get('user', '')}\nAssistant: {t.get('assistant', '')}"
-            for t in history[-HISTORY_TURNS:]))
-    parts.append("USER:\n" + user_input)
-    return "\n\n".join(parts)
-
-
-def turn(pl, user_input: str, history: list, sess, reference_image=None):
-    """One user turn handled by the one agent. Returns a `runtime.LeadResult`.
-
-    Every turn runs inside `_metered_run`: the add-in check, the log, the budget,
-    the outcome on every exit and the ledger row are the harness's, exactly as
-    for a pipeline run. A new design starts in a clean document; a change is
-    built onto the open part.
-    """
-    ensure_provider()
-    ctx, new_design = begin_turn(pl, user_input, sess, reference_image)
-
-    with runtime._metered_run(ctx.brief, reference_image, session=sess, ctx=ctx,
-                         clean_document=new_design) as run:
-        state = _Run(pl, ctx, run, sess)
-        state.history = list(history or [])
-        try:
-            start_stage(pl, ctx)
-            reply = _loop(pl, state, user_input, history, sess, reference_image)
-            conclude(pl, state, ctx)
-        finally:
-            agent_tree.close(state)     # children stopped, kernels returned
-        run.summary = state.summary or reply
-    if not state.actions and not state.finished:
-        return runtime.LeadResult("chat", run.summary, tool="chat")
-    return runtime.LeadResult("run", run.summary, tool="one_agent")
-
-
 def begin_turn(pl, user_input: str, sess, reference_image=None):
     """The context for a turn, before the run opens: `(ctx, new_design)`.
 
@@ -1712,79 +1561,3 @@ def _end_word(state, ctx) -> None:
     ctx.acceptance_tally = acceptance.tally(results) if results else {}
     word = acceptance.ended_word(results, finished=state.finished, built=built)
     ctx.ended_word = "" if word == "completed" else word
-
-
-def _loop(pl, state, user_input, history, sess, reference_image) -> str:
-    """The model/tool loop. Returns the last plain text the model said."""
-    client = llm._get_client()
-    content: list = []
-    block = AC.image_block(reference_image) if reference_image else None
-    if block is not None:
-        content.append(block)
-    content.append({"type": "text",
-                    "text": _context_text(pl, user_input, history, sess)})
-    messages: list = [{"role": "user", "content": content}]
-    # Condition B2 adds one tool and one paragraph; B is exactly as it was.
-    b2 = delegate.enabled()
-    # Condition T adds the tree tools and a paragraph; neither B nor B2 sees them.
-    tree = state.tree is not None
-    # The design review (`AI_CAD_REVIEWER=1`) adds one tool and no paragraph.
-    tool_list = (tools() + ([delegate.tool()] if b2 else [])
-                 + ([reviewer.tool()] if reviewer.enabled() else [])
-                 + (agent_tree.tools(agent_tree.ROOT) if tree else []))
-    system = (system_text() + (delegate.LEAD_NOTE if b2 else "")
-              + (agent_tree.ROOT_NOTE if tree else ""))
-    said = ""
-    while state.calls < MAX_AGENT_CALLS and not state.finished:
-        llm.raise_if_cancelled()
-        runtime._check_budget(AGENT)
-        agent_tree.check_budget(state)
-        state.calls += 1
-        with llm.usage_scope(AGENT):
-            message = llm.call_with_gateway_retry(
-                lambda: TB.create(client, llm.MODEL, system, tool_list, messages),
-                what="agent call")
-            llm.note_usage(message)
-        used = llm.last_call_tokens(AGENT)
-        if used:
-            # The Mac app's context gauge, which the lead fed until it was
-            # removed: the API's own count for the call that just returned.
-            runtime.emit("context", agent=AGENT, used=used,
-                         window=llm.CONTEXT_WINDOW_TOKENS, estimated=False)
-        turn_ = TB.read(message)
-        state.run.log(AGENT, {"call": state.calls, "model": llm.MODEL},
-                      {"stop_reason": turn_.stop_reason,
-                       "content": AC.block_dicts(turn_.content),
-                       "tokens": {"in": turn_.input_tokens, "out": turn_.output_tokens,
-                                  "cache_read": turn_.cache_read,
-                                  "cache_write": turn_.cache_write}})
-        if turn_.text:
-            said = turn_.text
-            runtime.emit("thought", text=turn_.text)
-        if turn_.stop_reason == "refusal":
-            raise llm.PipelineError(f"`{llm.MODEL}` declined the request")
-        # The assistant turn goes back WHOLE (thinking blocks included) and the
-        # list is only ever appended to.
-        messages.append({"role": "assistant", "content": turn_.content})
-        if not turn_.calls:
-            return said
-        results = []
-        for call in turn_.calls:
-            if turn_.stop_reason == "max_tokens":
-                text, bad = ("Your answer was cut off before this call finished; "
-                             "send it again, smaller.", True)
-            elif call.error:
-                text, bad = call.error, True      # arguments that were not valid JSON
-            else:
-                text, bad = state.dispatch(call)
-            results.append(AC.tool_result(call.id, _clip(
-                text, delegate.RESULT_CHARS if call.name == "delegate"
-                else reviewer.RESULT_CHARS if call.name == reviewer.TOOL
-                else agent_tree.RESULT_CHARS if call.name in agent_tree.TOOL_NAMES
-                else agent_tools.RESULT_CHARS.get(call.name, RESULT_CHARS)), bad,
-                image_path=state.take_picture() if call.name in ("look", "photo") else None))
-        messages.append({"role": "user", "content": results})
-    if not state.finished:
-        state.summary = (f"Stopped after {state.calls} model call(s) without "
-                         f"`done`; the part is as it stands.")
-    return said

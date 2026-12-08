@@ -404,35 +404,6 @@ def _credit_pause(seconds: float) -> None:
 llm.set_pause_credit_hook(_credit_pause)
 
 
-def _gateway_retry_note(text: str) -> bool:
-    """Put a gateway-retry notice in front of the user, as a `note` event.
-
-    Returns False when no front end is listening, so `llm` prints it instead:
-    a run that goes quiet for ninety seconds must say why wherever it runs,
-    and this file emits rather than draws.
-    """
-    if _event_sink is None:
-        return False
-    emit("note", text=text)
-    return True
-
-
-def _gateway_retry_remaining() -> float | None:
-    """The run's remaining wall clock, for `llm.call_with_gateway_retry`.
-
-    None outside a metered run, which the retry layer reads as "no reason to
-    hold back" — the parametric fast path, `model_bench` and the single-agent
-    loop keep their retries.
-    """
-    if _spend is None:
-        return None
-    return run_budget.remaining(_spend, BUDGET)
-
-
-llm.set_gateway_retry_hooks(note=_gateway_retry_note,
-                            remaining=_gateway_retry_remaining)
-
-
 def _check_budget(agent_name: str) -> None:
     """Stop the run if it has spent a ceiling — BEFORE buying another call.
 

@@ -11,9 +11,9 @@ module to `one_agent._Run` as `pl`. What is left here:
     removed and the MCP server is the product (MCP_ONLY.md);
   * the re-export of the run machinery (`runtime.py`: events, the run,
     sessions), the recipe's runs (`recipe_runs.py`: replay, rewind, undo, edit
-    decisions, the fast path) and the research pass `/part` uses
-    (`research_pass.py`), so `pipeline.<name>` still reads them, and through
-    `_Reexport` assigns them, where they live.
+    decisions, the fast path), so `pipeline.<name>` still reads them, and
+    through `_Reexport` assigns them, where they live. (The research pass the
+    Mac app's `/part` ran, `research_pass.py`, went with it, MCP_ONLY.md.)
 
 """
 
@@ -33,13 +33,12 @@ from llm import (  # noqa: F401 — re-exported: the CAD bridge's names are the 
 )
 
 # The run machinery lives in `runtime.py`, the recipe's runs in
-# `recipe_runs.py` and the research pass in `research_pass.py`
+# `recipe_runs.py`
 # (PIPELINE_REMOVAL.md). Every name is re-exported, and `_Reexport` below
 # makes an assignment here (`pipeline.emit = fake`) reach the module that owns
 # the name.
 import runtime  # noqa: E402
 import recipe_runs  # noqa: E402
-import research_pass  # noqa: E402
 from runtime import (  # noqa: F401 — re-exported
     RENDER_PATH,
     SYNC_READ_SECONDS,
@@ -50,8 +49,6 @@ from runtime import (  # noqa: F401 — re-exported
     start_budget,
     clear_budget,
     _credit_pause,
-    _gateway_retry_note,
-    _gateway_retry_remaining,
     _check_budget,
     set_event_sink,
     set_ask_handler,
@@ -132,22 +129,6 @@ from recipe_runs import (  # noqa: F401 — re-exported
     entry_refusal,
     run_from,
 )
-from research_pass import (  # noqa: F401 — re-exported
-    BUILDER_AGENTS,
-    REVIEW_AGENTS,
-    model_for,
-    MAX_RESEARCH_STEPS,
-    MAX_RESEARCH_STEPS_DEVICE,
-    MAX_DEVICE_GAP_ROUNDS,
-    RESEARCH_PREFETCH,
-    RESEARCH_CARRIED_DOCS,
-    AGENT_TOOL_SPECS,
-    AGENT_OPTIONAL_FIELDS,
-    call_vision_model,
-    parse_agent_output,
-    get_agent_decision,
-    _run_research,
-)
 
 #: What `python pipeline.py` says: the terminal UI it used to start was removed
 #: (MCP_ONLY.md, 2026-12-08); Intuition CAD is its MCP server.
@@ -179,13 +160,13 @@ class _Reexport(_types.ModuleType):
     """
 
     def __getattr__(self, name):
-        for module in (runtime, recipe_runs, research_pass):
+        for module in (runtime, recipe_runs):
             if name in vars(module):
                 return vars(module)[name]
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
     def __setattr__(self, name, value):
-        for module in (runtime, recipe_runs, research_pass):
+        for module in (runtime, recipe_runs):
             if name in vars(module):
                 setattr(module, name, value)
         if name not in _RUNTIME_STATE:

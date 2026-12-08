@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs Intuition CAD's Python dependencies so Claude Code can actually run the
-# software (tests/run_tests.py, pipeline.py --demo) rather than only reading
+# software (tests/run_tests.py, athena_mcp.py) rather than only reading
 # it. CLAUDE.md's own words: "A fresh clone must pip install -r
 # requirements.txt first" — this hook is what makes that true automatically,
 # on a local checkout as well as a fresh remote container, so a session never
@@ -21,40 +21,25 @@ if [ ! -f requirements.txt ]; then
   exit 0
 fi
 
-# requirements.txt pins anthropic/openai/python-dotenv/rich as required, and
-# prompt_toolkit/pillow as optional enhancements the code already degrades
-# without (per CLAUDE.md: tui.py's pinned input box, llm.py's review sheet).
-# Installing everything anyway is what lets --demo run with the real TUI and
-# lets test_review_sheet / test_tui_shell run instead of skip.
+# requirements.txt pins python-dotenv/rich as required, and pillow, certifi,
+# mujoco and coacd as optional enhancements the code already degrades without.
+# Installing everything anyway is what lets the tests that need them run
+# instead of skip.
 "$PYTHON_BIN" -m pip install --disable-pip-version-check -q -r requirements.txt
 
 "$PYTHON_BIN" - <<'PYEOF'
 import importlib.util
-missing = [m for m in ("anthropic", "openai", "dotenv", "rich") if importlib.util.find_spec(m) is None]
+missing = [m for m in ("dotenv", "rich") if importlib.util.find_spec(m) is None]
 if missing:
     raise SystemExit(f"session-start: still missing required modules after install: {missing}")
-print("session-start: Intuition CAD's required dependencies (anthropic, openai, python-dotenv, rich) are installed.")
-for m in ("prompt_toolkit", "PIL"):
+print("session-start: Intuition CAD's required dependencies (python-dotenv, rich) are installed.")
+for m in ("PIL",):
     if importlib.util.find_spec(m) is None:
         print(f"session-start: optional dependency {m!r} not installed — Intuition CAD degrades gracefully without it.")
 PYEOF
 
-# .env is gitignored (it holds ANTHROPIC_API_KEY) so it never exists on a
-# fresh checkout, local or remote. .env.example is written to be copied
-# verbatim — scaffold it once so the only thing left to do is paste in a real
-# key, never overwriting one that's already there.
-if [ ! -f .env ] && [ -f .env.example ]; then
-  cp .env.example .env
-  echo "session-start: created .env from .env.example — add your ANTHROPIC_API_KEY to it (https://console.anthropic.com)."
-fi
-
-if [ -f .env ] && grep -qE '^ANTHROPIC_API_KEY=sk-ant-your-key-here\s*$' .env; then
-  echo "session-start: ANTHROPIC_API_KEY in .env is still the placeholder — python3 pipeline.py will run but can't call any model until a real key is set."
-elif [ -n "${ANTHROPIC_API_KEY:-}" ] || { [ -f .env ] && grep -qE '^ANTHROPIC_API_KEY=sk-ant-' .env; }; then
-  echo "session-start: ANTHROPIC_API_KEY is configured."
-else
-  echo "session-start: no ANTHROPIC_API_KEY found (env var or .env) — add one before running python3 pipeline.py for real."
-fi
+# No API key is needed: Intuition CAD is an MCP server on the person's own
+# Claude login and calls no model itself (MCP_ONLY.md).
 
 # Every design is built in Intuition CAD's own CAD kernel (Fusion was removed on
 # 2026-11-11). It is a headless FreeCAD 1.1 that Intuition CAD starts itself; the
@@ -63,4 +48,4 @@ if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
   "$PYTHON_BIN" -c "import kernel_client as k; f = k.find_kernel(); print('session-start: CAD kernel found at ' + str(f) if f else 'session-start: no CAD kernel found — ' + k.install_hint())" 2>/dev/null || true
 fi
 
-echo "session-start: ready — run 'python3 tests/run_tests.py' or 'python3 pipeline.py --demo' with no key or CAD needed. 'python3 pipeline.py' for a real design run additionally needs a real ANTHROPIC_API_KEY in .env and the CAD kernel."
+echo "session-start: ready — run 'python3 tests/run_tests.py' (no key or CAD needed); 'python3 athena_mcp.py doctor' says whether the server can run, and 'python3 athena_mcp.py install' registers it with Claude Code."

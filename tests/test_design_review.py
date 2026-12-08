@@ -20,7 +20,8 @@ os.environ.pop("AI_CAD_AUTHORING", None)
 os.environ.pop("AI_CAD_DELEGATE", None)
 
 import llm  # noqa: E402
-import one_agent  # noqa: E402
+import one_agent
+import _tool_driver as driver  # noqa: E402
 import pipeline  # noqa: E402
 import providers  # noqa: E402
 
@@ -66,9 +67,8 @@ llm.send_request_to_fusion = fake_request
 def run(*replies, sess_id="dr"):
     llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "medium"}))
     client = FakeClient(*replies)
-    llm._client = client
     LIVE["state"] = STATE0
-    return one_agent.turn(pipeline, "a jewellery box", [], pipeline.get_session(sess_id)), client
+    return driver.turn(pipeline, "a jewellery box", [], pipeline.get_session(sess_id), client)[0], client
 
 
 def results(client):

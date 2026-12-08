@@ -31,7 +31,6 @@ import urllib.error
 
 from _harness import ROOT, check, report, section
 
-import pipeline
 import research
 
 #: The real search, before any section below stubs it.
@@ -54,17 +53,9 @@ research.cross_check = lambda facts, *_a, **_k: facts
 
 # ═══════════════════════════════════════════════════════════════════════════
 
-def _research_pass(ctx, log=None, **_):
-    """The research pass on *ctx*'s brief: the trigger, then the real loop
-    (`research_pass._run_research`), as `library_add` runs it. The research
-    STAGE that wrapped it (applying the result to the run, its blanket except)
-    went with the pipeline (PIPELINE_REMOVAL.md)."""
-    targets = research.should_research(ctx.brief)
-    if targets is None:
-        return None
-    result = pipeline._run_research(ctx, targets, log)
-    ctx.research = result
-    return result
+# The research pass this drove (`research_pass._run_research`, the researchAgent
+# loop) went with the model client (MCP_ONLY.md). What is left here is
+# `research.py` itself, which the MCP tools `search`, `fetch` and `facts` use.
 
 
 section("the trigger stays silent on briefs with nothing to look up")
@@ -235,34 +226,7 @@ check("  ...but a short keyword may NOT match inside a word",
       design_knowledge.describes("a cupboard door") is False,
       "'cup' inside 'cupboard' would silence a real unknown object")
 
-# `unfamiliar` has to reach the researcher, and the prompt has to say what it
-# means. Asserted at the CALL SITE: every check written against the Targets
-# dataclass alone passes with the field never rendered, which is the miss
-# CLAUDE.md records for the settled-row chip and for format_history.
-_task = pipeline._research_task_block(
-    research.targets("Design a tape dispenser"), [], [], [], 3)
-check("the researcher's prompt carries the unfamiliar object",
-      "tape dispenser" in _task, _task[:200])
-check("  ...and says the harness looked and found no entry",
-      "No dimension table for" in _task)
-check("  ...and points at the job that wants a different search",
-      "job B" in _task or "job b" in _task.lower())
-_known = pipeline._research_task_block(
-    research.targets("Design a standard coffee mug"), [], [], [], 3)
-check("  ...and says nothing of the sort on an object the tables cover",
-      "(none)" in _known and "why you were called" not in _known)
-
-# The agent is told what to do with it. Its prompt used to describe exactly one
-# job — a link or a product name — and told it to skip a generic brief, which
-# is the job it is now handed.
-_ra = pipeline.agents.INSTRUCTIONS["researchAgent"]
-check("researchAgent's prompt distinguishes the jobs it can be given",
-      "THE THREE JOBS" in _ra)
-check("  ...and says a generic brief wants the CLASS, not one product",
-      "not the object the user asked for" in _ra or "one example of the class" in _ra)
-check("  ...and tells it the article's size is the prize",
-      "ARTICLE" in _ra and "built around" in _ra)
-
+# The research loop's the researcher's task block and prompt went with it (`research_pass.py`, MCP_ONLY.md): 7 check(s).
 _saved_mode = research.RESEARCH_MODE
 research.RESEARCH_MODE = "off"
 check("AI_CAD_RESEARCH=off skips the stage even with a link in the brief",
@@ -1327,36 +1291,7 @@ for _q in ("What lip around the screen does the iPhone 16 case need?",
     check(f"  still the user's, the part is the subject: {_q!r}",
           not research.pause_is_researchable(_q, "iPhone 16"))
 
-def _sees_drawing(agent, prompt, image_path=None, status=""):
-    _images.append(image_path)
-    return {"thought": "t", "tool": "skip", "reason": "x"}
-
-
-_saved_r = (research.search, research.fetch, pipeline.get_agent_decision,
-            research.IMAGES)
-_fetched_pdf: list[str] = []
-research.search = lambda q: [("Drawing", "https://example.com/pi5.pdf")]
-research.fetch = lambda url, **_kw: (_fetched_pdf.append(url) or research.Source(
-    url=url, final_url=url, title="PDF: pi5.pdf", pdf=True,
-    text="29 3.5 11.2 25.8 39.2 6"))
-research.IMAGES = True
-_saved_decision = pipeline.get_agent_decision
-pipeline.get_agent_decision = _sees_drawing
-try:
-    _research_pass(pipeline.PipelineContext(
-        brief="Design a case for a Jetson Nano."))
-finally:
-    (research.search, research.fetch, pipeline.get_agent_decision,
-     research.IMAGES) = _saved_r
-check("a PDF search result is read, not skipped",
-      _fetched_pdf == ["https://example.com/pi5.pdf"], _fetched_pdf)
-check("  ...and NO picture is attached: the call stays on the text model, "
-      "which labels a drawing's numbers correctly where the vision model did not",
-      _images == [None], _images)
-check("the researcher is told how to use a mechanical drawing",
-      "A DEVICE'S MECHANICAL DRAWING" in pipeline.agents.INSTRUCTIONS["researchAgent"]
-      and "bare numbers shows that a figure is on the drawing, NOT what it"
-      in " ".join(pipeline.agents.INSTRUCTIONS["researchAgent"].split()))
+# The research loop's a PDF result read by the loop, and the drawing instructions went with it (`research_pass.py`, MCP_ONLY.md): 3 check(s).
 
 section("a PDF in a font with its own encoding is refused, not shown as soup")
 # The Raspberry Pi 5 product brief decodes as '!"#$ %&' and '4%3."4/15%':
@@ -1421,53 +1356,7 @@ check("'make an sd card holder' names an 'sd card holder', not 'n sd card holder
       == ["sd card holder"])
 check("an article alone does not trigger research",
       not research.Targets(article="coffee"))
-_asked: list[str] = []
-pipeline.get_agent_decision = lambda *a, **k: {"thought": "t", "tool": "skip",
-                                               "reason": "x"}
-_saved_search6 = research.search
-research.search = lambda q: (_asked.append(q) or [])
-try:
-    _research_pass(pipeline.PipelineContext(
-        brief="Design a wall-mounted holder for a TV remote control."))
-finally:
-    research.search = _saved_search6
-check("the harness's first search is for the ARTICLE",
-      _asked[:1] == ["TV remote control dimensions mm"], _asked)
-
-_g = {"n": 0, "prompts": []}
-
-
-def _looks_on_its_last_turn(agent, prompt, image_path=None, status=""):
-    _g["n"] += 1
-    _g["prompts"].append(prompt)
-    if _g["n"] < pipeline.MAX_RESEARCH_STEPS + 1:
-        return {"thought": "t", "tool": "search", "query": f"remote size {_g['n']}"}
-    return {"thought": "t", "tool": "findings", "subject": "a TV remote",
-            "summary": "s", "facts": [{
-                "field": "length", "value": "170 mm", "value_mm": 170,
-                "source": "https://example.com/remote",
-                "quote": "A typical remote control is 170 mm long"}]}
-
-
-pipeline.get_agent_decision = _looks_on_its_last_turn
-_saved_search7, _saved_fetch7 = research.search, research.fetch
-research.search = lambda q: [("Remote", "https://example.com/remote")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Remote",
-    text="A typical remote control is 170 mm long")
-try:
-    _gc = pipeline.PipelineContext(brief="Design a holder for a TV remote control.")
-    _research_pass(_gc)
-finally:
-    research.search, research.fetch = _saved_search7, _saved_fetch7
-check("a last turn spent searching, with a page in hand, earns ONE answer turn",
-      _g["n"] == pipeline.MAX_RESEARCH_STEPS + 1, _g["n"])
-check("  ...which is told it is for answering only",
-      "it is for answering only" in _g["prompts"][-1])
-check("  ...and the answer it gives is kept, verified against the page",
-      _gc.research is not None and [f.field for f in _gc.research.verified()]
-      == ["length"], _gc.research and _gc.research.facts)
-pipeline.get_agent_decision = _saved_decision
+# The research loop's the article's search and the last-turn answer went with it (`research_pass.py`, MCP_ONLY.md): 4 check(s).
 
 section("a case for a named device researches where its connectors are")
 # Every Pi 5 case on record researched its outline and guessed its port
@@ -1486,25 +1375,8 @@ check("  ...while a holder for an unnamed article, a mug, an SD holder do not "
       and not research.targets("Design a phone stand").device
       and not research.targets("make an sd card holder").device
       and not research.targets("Design a standard coffee mug").device)
-_dq: list[str] = []
-_dp: list[str] = []
-_saved_d = (research.search, pipeline.get_agent_decision)
-research.search = lambda q: (_dq.append(q) or [])
-pipeline.get_agent_decision = lambda agent, prompt, **k: (
-    _dp.append(prompt) or {"thought": "t", "tool": "skip", "reason": "x"})
-try:
-    _research_pass(pipeline.PipelineContext(
-        brief="Design a protective case for a Jetson Nano."))
-finally:
-    research.search, pipeline.get_agent_decision = _saved_d
-check("the harness searches for the device's connector layout beside its size",
-      any("ports connectors layout" in q and "Jetson Nano" in q for q in _dq), _dq)
-check("  ...and asks for EVERY class of feature on the device, located and sized",
-      _dp and all(f"- {k}:" in _dp[0] for k in
-                  ("ports", "controls", "optics", "audio", "face"))
-      and "WHERE on it" in _dp[0] and "its SIZE" in _dp[0])
-check("  ...and a second search for cut-outs, buttons and the camera",
-      any("case cutout dimensions button camera" in q for q in _dq), _dq)
+# The research loop's the device layout search and its prompt went with it (`research_pass.py`, MCP_ONLY.md): 3 check(s).
+
 section("a device the knowledge already holds gets no layout search")
 # Where design_knowledge carries board footprints (`board_named`), a case for
 # one of those boards needs no search for where its connectors are.
@@ -1573,134 +1445,7 @@ check("an 'unstated' class is carried to every later stage as NOT FOUND",
 check("  ...a class reported found or none is not listed there",
       "connectors and ports" not in research.render(_r))
 
-_asked: list[str] = []
-_answers: list[dict] = []
-_OUTLINE = [{"field": "height", "value": "147.6 mm", "value_mm": 147.6,
-             "source": "https://example.com/p", "quote": "Height: 147.6 mm"}]
-_FULL = _OUTLINE + [
-    {"field": f, "value": "x"} for f in
-    ("usb_c_port_position", "volume_button_position", "camera_module_size",
-     "speaker_grille_position", "screen_size")]
-
-
-def _device_decisions(agent, prompt, **_kw):
-    _asked.append(prompt)
-    return _answers.pop(0) if _answers else {"thought": "t", "tool": "skip",
-                                             "reason": "x"}
-
-
-_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
-pipeline.get_agent_decision = _device_decisions
-research.search = lambda q: [("Phone", "https://example.com/p")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
-try:
-    _answers[:] = [
-        {"thought": "t", "tool": "findings", "subject": "phone", "summary": "s",
-         "facts": _OUTLINE},
-        {"thought": "t", "tool": "findings", "subject": "phone", "summary": "s",
-         "facts": _FULL, "coverage": {"ports": "found", "controls": "found",
-                                      "optics": "found", "audio": "unstated",
-                                      "face": "found"}}]
-    _dctx = pipeline.PipelineContext(
-        brief="Design a protective case for a Jetson Nano.")
-    _dres = _research_pass(_dctx)
-finally:
-    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
-check("findings with only the outline are held, not accepted",
-      len(_asked) == 2 and "Your findings say nothing about" in _asked[1]
-      and "controls" in _asked[1] and "optics" in _asked[1], len(_asked))
-check("  ...and the second answer, with every class accounted for, is kept",
-      _dres is not None and len(_dres.facts) == len(_FULL)
-      and _dres.coverage.get("audio") == "unstated" and _dres.unstated(),
-      _dres and _dres.coverage)
-check("a device pass gets more turns than an ordinary one",
-      pipeline.MAX_RESEARCH_STEPS_DEVICE > pipeline.MAX_RESEARCH_STEPS)
-
-_asked.clear()
-_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
-pipeline.get_agent_decision = _device_decisions
-research.search = lambda q: [("Phone", "https://example.com/p")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
-try:
-    _answers[:] = [{"thought": "t", "tool": "findings", "subject": "phone",
-                    "summary": "s", "facts": _OUTLINE}] * 6
-    _dres2 = _research_pass(pipeline.PipelineContext(
-        brief="Design a protective case for a Jetson Nano."))
-finally:
-    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
-check("a researcher that keeps leaving classes out is held only "
-      "MAX_DEVICE_GAP_ROUNDS times, then what it has is kept",
-      len(_asked) == pipeline.MAX_DEVICE_GAP_ROUNDS + 1
-      and _dres2 is not None and len(_dres2.facts) == 1,
-      (len(_asked), _dres2 and len(_dres2.facts)))
-_asked.clear()
-_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
-pipeline.get_agent_decision = _device_decisions
-research.search = lambda q: [("Remote", "https://example.com/p")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Remote", text="Height: 147.6 mm")
-try:
-    _answers[:] = [{"thought": "t", "tool": "findings", "subject": "remote",
-                    "summary": "s", "facts": _OUTLINE}]
-    _research_pass(pipeline.PipelineContext(
-        brief="Design a holder for a TV remote control."))
-finally:
-    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
-check("a part that is not built round a device is never held for coverage",
-      len(_asked) == 1, len(_asked))
-check("the researcher's prompt carries the coverage object and the inventory duty",
-      "coverage" in __import__("agents.researchAgent",
-                               fromlist=["x"]).INSTRUCTIONS
-      and "one port is not the ports" in __import__(
-          "agents.researchAgent", fromlist=["x"]).INSTRUCTIONS)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-section("research the run found is not thrown away — 20261013_181818")
-# The device pass held its answer for the buttons and camera, the researcher
-# then skipped, and the iPhone 16's three verified sizes went with it: the
-# spec was written from "no verified facts".
-_asked.clear()
-_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
-pipeline.get_agent_decision = _device_decisions
-research.search = lambda q: [("Phone", "https://example.com/p")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
-try:
-    _answers[:] = [{"thought": "t", "tool": "findings", "subject": "phone",
-                    "summary": "s", "facts": _OUTLINE},
-                   {"thought": "t", "tool": "skip", "reason": "no drawing"}]
-    _held = _research_pass(pipeline.PipelineContext(
-        brief="Design a protective case for a Jetson Nano."))
-finally:
-    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
-check("findings held for their gaps stand when the researcher then skips",
-      _held is not None and len(_held.facts) == 1 and not _held.skipped
-      and _held.facts[0].status == research.VERIFIED,
-      _held and (len(_held.facts), _held.skipped))
-check("  ...the classes it never accounted for recorded as unstated",
-      _held is not None and _held.coverage.get("optics") == "unstated"
-      and _held.unstated(), _held and _held.coverage)
-
-# A lookup before the run carried the sizes in; the run's own research stage
-# then ASSIGNED its pass over them.
-_asked.clear()
-_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
-pipeline.get_agent_decision = _device_decisions
-research.search = lambda q: [("Phone", "https://example.com/p")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
-try:
-    _known = pipeline.PipelineContext(brief="Design a holder for a TV remote control.")
-    _answers[:] = [{"thought": "t", "tool": "findings", "subject": "remote",
-                    "summary": "s", "facts": _OUTLINE}]
-    _research_pass(_known)
-    _answers[:] = [{"thought": "t", "tool": "skip", "reason": "nothing new"}]
-    _research_pass(_known)
-finally:
-    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+# The research loop's holding a device pass for coverage, and keeping held findings went with it (`research_pass.py`, MCP_ONLY.md): 8 check(s).
 
 section("a request is searched as its first clause, not as a paragraph")
 _req = ("Please provide the iPhone 16's overall length, width, and thickness in "
@@ -1763,21 +1508,7 @@ check("an Apple device names its accessory drawing, a phone from anyone else non
           "dimensional-drawings/iphone-16-pro-max.pdf"]
       and research.maker_drawings("Pixel 9") == []
       and research.maker_drawings("") == [])
-_order: list[str] = []
-_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
-pipeline.get_agent_decision = _device_decisions
-research.search = lambda q: (_order.append("search:" + q), [])[1]
-research.fetch = lambda url, **_kw: (_order.append(url), research.Source(
-    url=url, final_url=url, title="Drawing", text="PRODUCT LENGTH 147.64 mm"))[1]
-try:
-    _answers[:] = [{"thought": "t", "tool": "skip", "reason": "x"}]
-    _research_pass(pipeline.PipelineContext(
-        brief="A case for a phone.\n\nThe user's own words:\n"
-              "Make a phone case for an iPhone 16"))
-finally:
-    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
-check("  ...and a case for an iPhone reads it first",
-      _order[:1] == research.maker_drawings("iPhone 16"), _order[:3])
+# The research loop's the maker's drawing read first by the loop went with it (`research_pass.py`, MCP_ONLY.md): 1 check(s).
 _terms = (b"%PDF-1.4\n1 0 obj\n<< /Length 9999 >>\nstream\nBT ("
           + b"You agree to the following terms and conditions " * 40
           + b") Tj ET\nBT (PRODUCT LENGTH 147.64 mm) Tj ET\nendstream\nendobj")
@@ -1792,27 +1523,7 @@ check("a long line of a PDF that states no measurement is dropped, a measured on
       "PRODUCT LENGTH 147.64 mm" in _tsrc.text and "terms and conditions" not in _tsrc.text,
       _tsrc.text[:200] or _tsrc.error)
 
-# 20261013_195630: held twice for its ports, then an answer with no facts at
-# all — and that empty answer was the one kept.
-_asked.clear()
-_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
-pipeline.get_agent_decision = _device_decisions
-research.search = lambda q: [("Phone", "https://example.com/p")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
-try:
-    _answers[:] = ([{"thought": "t", "tool": "findings", "subject": "phone",
-                     "summary": "s", "facts": _OUTLINE}] * pipeline.MAX_DEVICE_GAP_ROUNDS
-                   + [{"thought": "t", "tool": "findings", "subject": "phone",
-                       "summary": "s", "facts": []}])
-    _emptied = _research_pass(pipeline.PipelineContext(
-        brief="Design a protective case for a Jetson Nano."))
-finally:
-    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
-check("a later, emptier answer adds to the held findings, never replaces them",
-      _emptied is not None and len(_emptied.verified()) == 1,
-      _emptied and [(f.field, f.status) for f in _emptied.facts])
-
+# The research loop's an emptier answer adding to held findings went with it (`research_pass.py`, MCP_ONLY.md): 1 check(s).
 
 section("a value_mm off by a power of ten from its own value is mended")
 # 20261013_212729: "product width = 71.63" with value_mm 71630 — seven of ten
@@ -1842,32 +1553,7 @@ check("a CMap's ranges stop expanding at the cap",
       _bc is not None and len(_bc[0]) <= research.PDF_CMAP_MAX + 65536)
 
 
-# 20261013_223041: findings held, then two unreadable answers — the error
-# reached the stage's catch-all and the run had no research at all.
-_unread = iter([{"thought": "t", "tool": "findings", "subject": "phone",
-                 "summary": "s", "facts": _OUTLINE}])
-
-
-def _then_garbled(agent, prompt, **_kw):
-    try:
-        return next(_unread)
-    except StopIteration:
-        raise pipeline.PipelineError("researchAgent failed to produce valid output")
-
-
-_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
-pipeline.get_agent_decision = _then_garbled
-research.search = lambda q: [("Phone", "https://example.com/p")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
-try:
-    _garbled = _research_pass(pipeline.PipelineContext(
-        brief="Design a protective case for a Jetson Nano."))
-finally:
-    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
-check("held findings stand when the researcher's next answer cannot be read",
-      _garbled is not None and len(_garbled.verified()) == 1,
-      _garbled and _garbled.facts)
+# The research loop's held findings after an unreadable answer went with it (`research_pass.py`, MCP_ONLY.md): 1 check(s).
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("MAX-32: ranked sources, cross-checks, no false VERIFIED")
@@ -2120,97 +1806,8 @@ check("a conflict is not offered as research",
       "VERIFIED —" not in _shown2.split("CONFLICTING")[0], _shown2)
 
 
-# --- through the real stage: the 20261013 run, replayed with the fetch mocked ---
-_PAGES = {
-    APPLE: _src(APPLE, "PDF: iphone-16.pdf",
-                "iPhone 16 PRODUCT LENGTH 147.64 PRODUCT WIDTH 71.63 SIDE BUTTON 0.45 "
-                "ACTION BUTTON 0.45 (+) VOLUME BUTTON 0.45 (-) VOLUME BUTTON 0.45", True),
-    **_FRESH,
-}
-_COVERED = {"ports": "none", "controls": "none", "optics": "none",
-            "audio": "none", "face": "none"}
-_PHONE_FACTS = [
-    {"field": "product_length", "value": "147.64 mm", "value_mm": 147.64,
-     "source": APPLE, "quote": "PRODUCT LENGTH 147.64"},
-    *[{"field": f, "value": "0.45 mm", "value_mm": 0.45, "source": APPLE,
-       "quote": q} for f, _v, q in _rows]]
+# The research loop's the 20261013 run and the cross-check replayed through the loop went with it (`research_pass.py`, MCP_ONLY.md): 10 check(s).
 
 
-def _replay(brief, pages, facts, hits):
-    """Run the real research stage with only the network and the model scripted."""
-    saved = (pipeline.get_agent_decision, research.search, research.fetch)
-    pipeline.get_agent_decision = lambda *_a, **_k: {
-        "thought": "t", "tool": "findings", "subject": "Apple iPhone 16",
-        "summary": "s", "facts": facts, "coverage": _COVERED}
-    research.search = lambda q: list(hits)
-    research.fetch = lambda url, **_k: pages.get(url) or research.Source(
-        url=url, error="HTTP 404")
-    try:
-        return _research_pass(pipeline.PipelineContext(brief=brief))
-    finally:
-        pipeline.get_agent_decision, research.search, research.fetch = saved
-
-
-_hits = [(p_.title, p_.url) for p_ in (_XBOX, _MOUSE, _DELL)]
-_ran = _replay("Make a phone case for an iPhone 16",
-               _copy.deepcopy(_PAGES), _PHONE_FACTS, _hits)
-_buttons = [f for f in _ran.facts if f.field.endswith("button_position")]
-check("replay of 20261013: the stage ran and graded the four button facts",
-      _ran is not None and len(_buttons) == 4, _ran and [f.field for f in _ran.facts])
-check("  ...none of the four 0.45 mm positions is VERIFIED",
-      not any(f.verified() for f in _buttons), [f.status for f in _buttons])
-check("  ...but the phone's length, from the maker's own drawing, still is",
-      any(f.field == "product_length" and f.verified() for f in _ran.facts),
-      [(f.field, f.status, f.note) for f in _ran.facts])
-check("  ...and the Xbox, mouse and Dell pages are reported dropped, with why",
-      sorted(s_.title[:12] for s_ in _ran.dropped())
-      == ["Computer mou", "Dell Inspiro", "List of Xbox"]
-      and all("iPhone 16" in s_.dropped for s_ in _ran.dropped()),
-      [(s_.title, s_.dropped) for s_ in _ran.dropped()])
-check("  ...none of them is among the pages read",
-      not any(s_.title.startswith(("List of Xbox", "Computer mouse", "Dell"))
-              for s_ in _ran.read()))
-check("  ...and what the agents are shown says all of it",
-      "set aside as not about the subject" in research.render(_ran)
-      and "suspect" in research.render(_ran), research.render(_ran)[-900:])
-
-_JETSON_A = _src("https://www.nvidia.example/jetson-nano", "Jetson Nano Developer Kit",
-                 "Jetson Nano Developer Kit. Board width: 100 mm. Board length: 80 mm.")
-_JETSON_B = _src("https://www.board-guide.example/jetson-nano", "NVIDIA Jetson Nano review",
-                 "The Jetson Nano measures 80 mm long and 100 mm wide.")
-_JETSON_FACT = [{"field": "board_width", "value": "100 mm", "value_mm": 100.0,
-                 "source": _JETSON_A.url, "quote": "Board width: 100 mm"}]
-_two_src = _replay("Make a case for a Jetson Nano",
-                   {_JETSON_A.url: _copy.deepcopy(_JETSON_A),
-                    _JETSON_B.url: _copy.deepcopy(_JETSON_B)}, _JETSON_FACT,
-                   [("a", _JETSON_A.url), ("b", _JETSON_B.url)])
-check("through the stage: a second independent page that says it makes it VERIFIED",
-      len(_two_src.verified()) == 1
-      and _two_src.verified()[0].agreed_by == [_JETSON_B.url],
-      [(f.status, f.note) for f in _two_src.facts])
-_one_src = _replay("Make a case for a Jetson Nano",
-                   {_JETSON_A.url: _copy.deepcopy(_JETSON_A)}, _JETSON_FACT,
-                   [("a", _JETSON_A.url)])
-check("through the stage: one page alone is UNVERIFIED",
-      not _one_src.verified() and _one_src.facts[0].status == research.UNVERIFIED,
-      [(f.status, f.note) for f in _one_src.facts])
-_clash_b = _src("https://www.board-guide.example/jetson-nano", "NVIDIA Jetson Nano review",
-                "The Jetson Nano measures 80 mm long and 90 mm wide.")
-_clash = _replay("Make a case for a Jetson Nano",
-                 {_JETSON_A.url: _copy.deepcopy(_JETSON_A), _clash_b.url: _clash_b},
-                 _JETSON_FACT + [{"field": "board_width", "value": "90 mm",
-                                  "value_mm": 90.0, "source": _clash_b.url,
-                                  "quote": "90 mm wide"}],
-                 [("a", _JETSON_A.url), ("b", _clash_b.url)])
-check("through the stage: two pages that disagree are CONFLICTING, both numbers kept",
-      [f.status for f in _clash.facts] == [research.CONFLICTING] * 2
-      and all("100" in f.note and "90" in f.note for f in _clash.facts),
-      [(f.status, f.note) for f in _clash.facts])
-_linked_run = _replay("Make a case for the board on https://www.nvidia.example/jetson-nano",
-                      {_JETSON_A.url: _copy.deepcopy(_JETSON_A)}, _JETSON_FACT, [])
-check("a page the user linked verifies alone",
-      len(_linked_run.verified()) == 1, [(f.status, f.note) for f in _linked_run.facts])
-
-
-raise SystemExit(report(min_checks=380))
-raise SystemExit(report(min_checks=380))
+# 38 checks went with the research loop (each cut is marked above).
+raise SystemExit(report(min_checks=342))

@@ -117,13 +117,8 @@ def rewind(sess, change):
     ctx.refresh_state()
     rewound = rewind_edit.apply(copy(sess.recipe), copy(sess.plan), [change])
     assert not isinstance(rewound, str), rewound
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        ok, why = pipeline.build_rewind(ctx, copy(sess.plan), copy(sess.recipe),
-                                        rewound)
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    ok, why = pipeline.build_rewind(ctx, copy(sess.plan), copy(sess.recipe),
+                                    rewound)
     if ok:
         pipeline._absorb(sess, ctx, "completed")
     return ok, why, ctx

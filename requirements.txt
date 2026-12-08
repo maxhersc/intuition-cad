@@ -1,8 +1,5 @@
-# The native Anthropic SDK: every agent runs on Claude (providers.py).
-anthropic
-# openai serves only the NVIDIA opt-in (AI_CAD_PROVIDER=nvidia), but llm.py
-# imports it at load, so it stays required.
-openai
+# (anthropic and openai went with the model client: the MCP server runs on the
+# person's own Claude login and calls no model itself, MCP_ONLY.md.)
 python-dotenv
 rich
 # Optional, and the code degrades rather than failing when it is missing.
@@ -11,9 +8,8 @@ rich
 pillow>=10.1
 # certifi is the CA bundle research.py verifies https with when Python's own
 # store is empty — which it is on a python.org macOS install until "Install
-# Certificates.command" has been run. It already arrives with openai (httpx
-# depends on it); without it the system bundle is used, and without either a
-# web lookup fails its certificate check and says so.
+# Certificates.command" has been run. Without it the system bundle is used,
+# and without either a web lookup fails its certificate check and says so.
 certifi
 # mujoco (Apache-2.0) is the multibody engine behind simulate("motion")
 # (SIMULATION_DYNAMICS.md). It runs in a PROCESS OF ITS OWN, started by the

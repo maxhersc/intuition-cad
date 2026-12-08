@@ -1109,7 +1109,8 @@ class AthenaServer(StdioServer):
 
     def _open(self, brief: str, new_design: bool = False,
               slot: _Slot | None = None) -> None:
-        """Open a run exactly as `one_agent.turn` does, minus its model loop.
+        """Open a run as the app's `one_agent.turn` did, with no model loop
+        (the loop went with the app, MCP_ONLY.md; the client is the model).
         Inside `_aim` (it asks the kernel for the state)."""
         pl, slot = self.pl, slot or self.cur
         sess = runtime.get_session(slot.design_id)

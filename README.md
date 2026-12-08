@@ -290,7 +290,6 @@ set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
 | `AI_CAD_PROVIDER` | `anthropic` | The host. `nvidia` uses NVIDIA's endpoint and the `NVIDIA_*` settings. Other providers are added in Settings > Models. |
 | `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The model that judges a render. |
 | `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The model for research extraction (`providers.py`). |
-| `AI_CAD_WORKER_MODEL` | `claude-haiku-5-5` | The model `delegate` workers run on. |
 | `AI_CAD_MODEL_RETRIES` | `2` | The model client's own retries of a call. |
 | `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | Seconds the harness waits before each of its own retries of a call refused for a transient reason (429/5xx, no connection). `off` turns it off. |
 | `AI_CAD_MODEL_TIMEOUT` | `300` (NVIDIA), `600` (Anthropic) | Seconds one attempt may take. |
@@ -307,13 +306,6 @@ set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
 | `AI_CAD_DELEGATE` | — | `1`: a `delegate` tool hands bounded jobs to cheap workers on copies of the part (condition B2). |
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the most workers that run at once; the MCP server gives each design one, and designs past the cap share a kernel. |
 | `AI_CAD_REVIEWER` | — | `1`: the one agent gets a `review` tool, a reader that did not build the design looking at a copy of it (`DESIGN_REVIEW.md`). The MCP server's `review`, which only prepares the packet, is listed unless this is `0`. |
-| `AI_CAD_REVIEW_MODEL` | the model in force | The model the app's reviewer runs on. |
-| `AI_CAD_TREE_DEPTH` | `3` | The tree's levels, the root counted as one. |
-| `AI_CAD_TREE_AGENTS` | `8` | The most agents the tree has live at once. |
-| `AI_CAD_TREE_TOKENS` | `2000000` | The tree's token budget when none is set; a child's is carved out of its parent's. |
-| `AI_CAD_TREE_SECONDS` | `5400` | The root's wall clock when none is set. |
-| `AI_CAD_TREE_ROOT_MODEL` | — | The root's model, over `AI_CAD_MODEL` / `AI_CAD_EFFORT`. |
-| `AI_CAD_TREE_LEAD_MODEL` | `claude-sonnet-5-5` | The section leads' model. |
 
 **Runs and edits**
 
@@ -349,8 +341,8 @@ Other limits, in the code:
 
 | Setting | Default | Description |
 |---|---|---|
-| `MAX_AGENT_CALLS` | 80 | Model calls the one agent may make in one turn (`one_agent.py`) |
-| `HISTORY_TURNS` | 8 | Earlier turns of the conversation the agent is shown (`one_agent.py`) |
+| `RESULT_CHARS` | 1800 | Characters of a tool's answer kept when the tool sets no limit of its own (`one_agent.py`) |
+| `RENDER_MAX_VIEWS` | 4 | Views one `render` call may draw (`athena_mcp.py`) |
 | `MCP_LIMIT` | 1900 | Characters of server instructions kept for Claude Code; the rest is in the tool descriptions (`athena_mcp.py`) |
 | `RESPONSE_TIMEOUT_SECONDS` | 90 | Longest wait for the kernel to answer one request (`llm.py`) |
 

@@ -43,30 +43,13 @@ def ctx(kind="photo", researched=False, with_image=True):
 
 section("what the agent is told the image is")
 # The stage prompts said it until they were removed (PIPELINE_REMOVAL.md);
-# the one agent's context says it now (`one_agent.image_note`).
 check("the four kinds are the ones the bridge may send",
       pipeline.IMAGE_KINDS == ("photo", "sketch", "annotation", "board"))
 
 
-def told(kind, researched=False):
-    s = design_session.DesignSession(id=f"told-{kind}", brief="b", reference_image=str(HERE),
-                                     image_kind=kind, photo_is_researched=researched)
-    return one_agent._context_text(pipeline, "make it", [], s)
-
-
-check("a photo is described exactly as it was", "A REFERENCE PHOTO is attached to this "
-      "design (the person's)." in told("photo"))
-check("a sketch is the person's drawing, intent and not measurements, every drawn feature kept",
-      "SKETCH the person drew" in told("sketch") and "INTENT, not measurements" in told("sketch")
-      and "EVERY feature drawn" in told("sketch") and "REFERENCE PHOTO" not in told("sketch"))
-check("an annotation is the part AS IT NOW STANDS, not a part to build, the marks locate",
-      "AS IT NOW STANDS" in told("annotation") and "NOT a part to build" in told("annotation")
-      and "WHERE the change goes" in told("annotation"))
-check("a board picture is the board, not a part to build",
-      "BOARD" in told("board") and "NOT a part to build" in told("board"))
-check("a FETCHED photo is still a fetched photo whatever kind is set",
-      "found by research" in told("annotation", researched=True)
-      and "AS IT NOW STANDS" not in told("annotation", researched=True))
+# What the one agent's context said of each kind (`one_agent.image_note`) went
+# with the app's model loop (MCP_ONLY.md): 5 checks. Over MCP the client's own
+# model sees the picture `photo` returns.
 
 section("the transcript says which kind it has")
 sketch, note = ctx("sketch"), ctx("annotation")
@@ -123,4 +106,4 @@ check("the one agent reads the kind BEFORE start_new_design resets the session",
 # added in their place (PIPELINE_REMOVAL.md): 37 checks became 27.
 # 3 checks of the Mac app's bridge went with the app (MCP_ONLY.md).
 # 4 checks of handle_input went with the app's turn (MCP_ONLY.md).
-raise SystemExit(report(min_checks=18))
+raise SystemExit(report(min_checks=13))

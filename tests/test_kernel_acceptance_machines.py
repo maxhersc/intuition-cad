@@ -31,7 +31,7 @@ os.environ["AI_CAD_AGENT"] = "one"
 
 import acceptance as A  # noqa: E402
 import llm  # noqa: E402
-import one_agent  # noqa: E402
+import _tool_driver as driver  # noqa: E402
 import pipeline  # noqa: E402
 import providers  # noqa: E402
 from _arm_fixture import ARM, GATE  # noqa: E402
@@ -176,9 +176,8 @@ ops.joint(joint_name='ServoMount', component_one='ServoPart', component_two='Lin
     def run(*replies, sess_id):
         llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "medium"}))
         client = FakeClient(*replies)
-        llm._client = client
         sess = pipeline.get_session(sess_id)
-        return one_agent.turn(pipeline, "build a bar that swings into a post", [], sess), client, sess
+        return driver.turn(pipeline, "build a bar that swings into a post", [], sess, client)[0], client, sess
 
     ACC = ("accept", {"items": [
         {"id": "swing", "says": "the bar swings 0-90 with no collision", "kind": "motion",
@@ -210,7 +209,6 @@ finally:
         KERNEL.stop()
     except Exception:
         pass
-    llm._client = None
     os.environ.pop("AI_CAD_AGENT", None)
     os.environ.pop("AI_CAD_HELD", None)
 

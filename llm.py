@@ -46,12 +46,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import anthropic_client
 import kernel_client
 import paths
 import providers
 from dotenv import load_dotenv
-from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 from rich.console import Console
 
 
@@ -67,9 +65,6 @@ STYLE_DIM     = "dim"
 STYLE_SUCCESS = "bold green"
 STYLE_FAILURE = "bold red"
 STYLE_WARNING = "yellow"
-
-
-_client = None
 
 
 _RUN = paths.runtime_dir()
@@ -277,26 +272,18 @@ ACTIVE = CLOUD
 
 
 def use_provider(provider: providers.Provider) -> providers.Provider:
-    """Switch every model role, the system turn and the client. Returns it.
+    """Put *provider*'s model names in force. Returns it.
 
-    One function and one object, because a half-applied switch is the failure
-    `providers.py` is built to prevent: a model left with the wrong NO_THINK
-    gets a stray `/no_think` system turn on every call of the run, and a
-    rebound MODEL with a stale `_client` sends the new model's name to the old
-    host.
-    Dropping `_client` is what makes the base URL, the key and the retry budget
-    move with the names.
+    No model is called from here any more (MCP_ONLY.md): the names are what
+    the ledger records about the configuration a run was made under.
     """
-    global ACTIVE, MODEL, CODE_MODEL, REVIEW_MODEL, VISION_MODEL, NO_THINK, _client
+    global ACTIVE, MODEL, CODE_MODEL, REVIEW_MODEL, VISION_MODEL, NO_THINK
     ACTIVE = provider
     MODEL = provider.model
     CODE_MODEL = provider.code_model
     REVIEW_MODEL = provider.review_model
-    # None is carried through as None rather than coerced to a string: it is the
-    # value `pipeline.call_vision_model` reads to skip a call that cannot work.
     VISION_MODEL = provider.vision_model
     NO_THINK = provider.no_think
-    _client = None
     return provider
 
 
@@ -2191,47 +2178,13 @@ def format_history(steps: list[dict]) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# LLM call + tool-call parsing
+# Model usage accounting
 # ═══════════════════════════════════════════════════════════════════════════
-
-def _get_client() -> OpenAI:
-    """A lazily built OpenAI-compatible client for whichever provider is ACTIVE.
-
-    Every field it needs — base URL, key, retry budget, timeout — comes off the
-    provider rather than from module constants, which is what lets a second
-    host be a new `Provider` and not a second code path: the SDK is the same
-    against any OpenAI-compatible `/v1`. See `providers.py` for why the retry
-    budget in particular has to travel with the host.
-
-    The key rule is the provider's too: the variables it reads, and the hint
-    it prints when none is set.
-    """
-    global _client
-    if _client is None and ACTIVE.kind == "anthropic":
-        # The native SDK, not an OpenAI-compatible client: see anthropic_client.
-        # Typed as OpenAI above for the callers that predate it; the ones that
-        # reach an Anthropic client are `call_anthropic_text` and `one_agent`.
-        try:
-            _client = anthropic_client.build_client(ACTIVE)
-        except anthropic_client.AnthropicUnavailable as exc:
-            raise PipelineError(str(exc)) from exc
-    if _client is None:
-        api_key = ACTIVE.api_key()
-        if api_key is None and not ACTIVE.needs_key:
-            # A host that needs no key (a local Ollama): the SDK still insists on
-            # a non-empty one, and the server ignores whatever it is sent.
-            api_key = "not-needed"
-        if api_key is None:
-            raise PipelineError(ACTIVE.key_hint or
-                                f"no API key for {ACTIVE.host} — set "
-                                f"{' or '.join(ACTIVE.key_env)}")
-        _client = OpenAI(base_url=ACTIVE.base_url, api_key=api_key,
-                         max_retries=ACTIVE.max_retries, timeout=ACTIVE.timeout)
-    return _client
-
-#: Fields a reasoning model puts its answer in when it leaves `content` empty.
-_REASONING_FIELDS = ("reasoning", "reasoning_content")
-
+# The model client that lived here (`_get_client`, `call_text_model`,
+# `call_anthropic_text`, the gateway retry) went with the Mac app's and the
+# terminal's model loop (MCP_ONLY.md, 2026-12-08): Intuition CAD makes no model
+# call of its own; the MCP client is the model. The counters stay, because the
+# run's budget, its usage table and the ledger read them (they read zero).
 
 #: Cumulative tokens for the current run, for the UI's footer. A module global
 #: rather than an event because it changes inside `llm`, which cannot import
@@ -2455,386 +2408,6 @@ def _note_usage_locked(response) -> None:
         row["tokens"] += estimate
     except Exception:          # noqa: BLE001 — accounting must never break a run
         pass
-
-
-class EmptyReply(PipelineError):
-    """A reply with nothing in `content`. Worth ONE more sample: see
-    `call_text_model`."""
-
-
-def message_text(response, model: str) -> str:
-    """The assistant's text, or a PipelineError that says what went wrong.
-
-    "NVIDIA API returned an empty response" was true and useless. The reason it
-    is empty is almost always that the configured model is a REASONING model:
-    it answers in `reasoning_content` and leaves `content` None, so every agent
-    in the pipeline reads nothing and the run dies with no clue why. That is a
-    live trap — `nvidia/llama-3.3-nemotron-super-49b-v1.5` is one of the
-    fastest models this account can reach, roughly a hundred times quicker per
-    call than the current default, and swapping to it naively breaks every
-    stage. Name the cause and the fix instead.
-    """
-    # Before the empty-content checks below: a call that came back useless
-    # still spent its tokens, and a footer that only counts successes
-    # understates a run that is failing and retrying — the exact run whose
-    # cost the user most wants to see.
-    note_usage(response)
-
-    message = response.choices[0].message
-    raw = getattr(message, "content", None)
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-
-    extra = getattr(message, "model_extra", None) or {}
-    thought = next((str(extra[k]) for k in _REASONING_FIELDS
-                    if str(extra.get(k) or "").strip()), "")
-    if thought:
-        raise EmptyReply(
-            f"`{model}` returned an empty `content` and put its answer in "
-            f"`reasoning_content` — it is a REASONING model, and every agent "
-            f"here reads `content`. Some reasoning models answer in `content` "
-            f"when sent a '{NO_THINK_TURN}' system turn (NVIDIA_NO_THINK=1) — "
-            f"not every one honours it — or configure a non-reasoning "
-            f"model. Run `python model_bench.py --candidates` to see which ones "
-            f"satisfy this pipeline's contract and how fast they are. "
-            f"(It began: {thought.strip()[:120]!r})"
-        )
-    raise EmptyReply(
-        f"`{model}` returned an empty response with no reasoning trace. If this "
-        f"repeats, check the model with `python model_bench.py {model}`."
-    )
-
-
-#: The standing instructions of the agent whose call is being made, set by
-#: `static_prefix` around one agent call lives on `_tls` (thread-local) for
-#: `usage_scope`'s reason. Read by `chat_messages` on the CALLING thread,
-#: before the request is handed to `call_interruptibly`'s worker, so that
-#: worker never needs to see it.
-
-
-class static_prefix:
-    """Within the block, a prompt that STARTS with *text* sends *text* as a
-    system message and only the rest as the user message.
-
-    This is how an agent call becomes cache-friendly without changing the
-    signature of anything between `get_agent_decision` and the client: the
-    stages still build one prompt string (and the tests that fake
-    `call_vision_model` still read the whole of it), and the split happens at
-    the last moment, in `chat_messages`. A prompt that does not start with the
-    prefix — the repair pass, a bench probe — is sent exactly as before.
-    """
-
-    __slots__ = ("text", "_previous")
-
-    def __init__(self, text: str):
-        self.text = text or ""
-
-    def __enter__(self):
-        self._previous = current_static_prefix()
-        _tls.static_prefix = self.text
-        return self
-
-    def __exit__(self, *exc):
-        _tls.static_prefix = self._previous
-        return False
-
-
-def current_static_prefix() -> str:
-    """The `static_prefix` in force, or "" outside one."""
-    return getattr(_tls, "static_prefix", "")
-
-
-def _split_static(content, prefix: str):
-    """(system, rest) when *content* opens with *prefix*, else (None, content)."""
-    if not prefix:
-        return None, content
-    if isinstance(content, str):
-        if content.startswith(prefix) and len(content) > len(prefix):
-            return prefix, content[len(prefix):].lstrip("\n")
-        return None, content
-    if (isinstance(content, list) and content
-            and isinstance(content[0], dict) and content[0].get("type") == "text"):
-        head, rest = _split_static(content[0].get("text", ""), prefix)
-        if head is not None:
-            return head, [{**content[0], "text": rest}] + list(content[1:])
-    return None, content
-
-
-def chat_messages(content, system: str | None = None) -> list[dict]:
-    """The message list for one agent turn, honouring NVIDIA_NO_THINK.
-
-    *content* is either a prompt string or an OpenAI content-parts list (the
-    vision path builds one to attach the render). Both call sites go through
-    here so the two cannot disagree about whether the system turn was sent —
-    a reviewer silently thinking while the builders do not would make the two
-    halves of a run behave differently for no visible reason.
-
-    *system* is the agent's STANDING instructions, sent as a system message
-    ahead of the user turn so an OpenAI-compatible endpoint's prefix
-    cache can reuse the identical prefix across that agent's calls. When it is
-    not given, the `static_prefix` in force is split off *content* if *content*
-    opens with it. The order is fixed: the NO_THINK turn, then the
-    instructions, then the user message — every byte before the user turn is
-    identical from one call of an agent to the next, which is the whole point.
-    """
-    if system is None:
-        system, content = _split_static(content, current_static_prefix())
-    messages = []
-    if NO_THINK:
-        messages.append({"role": "system", "content": NO_THINK_TURN})
-    if system:
-        messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": content})
-    return messages
-
-
-# ─── A transient gateway failure does not kill a run ───────────────────────
-# The `openai` client already retries (`ACTIVE.max_retries`) with a backoff of
-# seconds, which is right for a blip and wrong for the free tier's actual
-# failure: a gateway that is OVERLOADED for a minute or two. `20260917_204626`
-# died 26 minutes in on `503 - Service temporarily overloaded`, and
-# `20260821_121808` on `Connection error.` — both after the SDK had already
-# retried, both taking every minute of work before them down with them. This
-# is one bounded layer on top: wait tens of seconds (the provider's
-# `gateway_retry_waits`, 30 s then 90 s on the cloud), and try again.
-#
-# What it retries is a WHITELIST, for the reason `lessons.py`'s status test is
-# one: a status nobody thought about must not start being retried silently.
-#
-#   * 429, 502, 503, 504 — the gateway saying "not now". Retrying is the fix.
-#   * `APIConnectionError` — the request never got an answer at all.
-#
-# What it does NOT retry, each on purpose:
-#
-#   * 400/401/403/404/410/422 and everything else — a problem with the request,
-#     the key or the MODEL. A 410 is a retired model and a 404 a model this
-#     account cannot reach (CLAUDE.md, "LLM provider"); waiting two minutes to
-#     be told the same thing again is two minutes of nothing.
-#   * `APITimeoutError` — a subclass of `APIConnectionError`, which is why it is
-#     tested FIRST. A timed-out call has already cost up to `timeout` x
-#     (`max_retries` + 1) — 15 minutes on the cloud now, and 25 when it was
-#     4 x 300 s, the ceiling `20260813_233134` paid twice. Retrying it buys
-#     that again, which is the
-#     budget spent on the one outcome least likely to change.
-_TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
-
-#: How finely a retry wait polls for `/stop`. The same quarter-second
-#: `call_interruptibly` uses, so a stop during a 90-second wait is as immediate
-#: as a stop during the call itself.
-_RETRY_POLL_SECONDS = 0.25
-
-#: The sleep the wait is made of. A module global so a test can replace it
-#: rather than waiting two real minutes.
-_retry_sleep = time.sleep
-
-
-#: callable(text) -> bool | None, registered by pipeline.py to put a retry
-#: notice in front of the user as a `note` event. Unset, or returning False, it
-#: prints — the single-agent
-#: loop and `model_bench` have no event sink and should still say why they
-#: went quiet for a minute and a half.
-_retry_note_hook = None
-#: callable() -> float | None: the run's remaining wall-clock seconds, None when
-#: unbounded or unmetered. Registered by pipeline.py, which owns the budget;
-#: `llm` cannot import `pipeline`.
-_retry_remaining_hook = None
-
-
-def set_gateway_retry_hooks(note=None, remaining=None) -> None:
-    """Register how a retry is announced and how much clock the run has left."""
-    global _retry_note_hook, _retry_remaining_hook
-    _retry_note_hook = note
-    _retry_remaining_hook = remaining
-
-
-def is_transient_gateway_error(exc: BaseException) -> bool:
-    """True for a failure the SAME request may well not meet a minute later."""
-    if isinstance(exc, APITimeoutError):
-        return False
-    if isinstance(exc, APIStatusError):
-        return getattr(exc, "status_code", None) in _TRANSIENT_STATUS
-    if isinstance(exc, APIConnectionError):
-        return True
-    # The `anthropic` SDK has its own exception classes with the same names and
-    # the same `status_code`. Matched by shape so this module does not import
-    # it: a timeout is still not retried, for the reason above.
-    if type(exc).__module__.split(".")[0] == "anthropic":
-        if isinstance(getattr(exc, "status_code", None), int):
-            return exc.status_code in _TRANSIENT_STATUS
-        return type(exc).__name__ == "APIConnectionError"
-    return False
-
-
-def _retry_note(text: str) -> None:
-    if _retry_note_hook is not None:
-        try:
-            # A hook returning exactly False delivered nothing (no front end
-            # listening) — print instead. None counts as delivered.
-            if _retry_note_hook(text) is not False:
-                return
-        except Exception:  # noqa: BLE001 — a notice must never break the run
-            pass
-    console.print(f"[{STYLE_WARNING}]{text}[/]")
-
-
-def _retry_remaining() -> float | None:
-    if _retry_remaining_hook is None:
-        return None
-    try:
-        return _retry_remaining_hook()
-    except Exception:  # noqa: BLE001 — unknown clock means "hold nothing back"
-        return None
-
-
-def _wait_cancellably(seconds: float) -> None:
-    """Sleep *seconds*, checking for `/stop` (and honouring `/pause`) throughout.
-
-    Counted down by the slices actually slept rather than against a deadline,
-    so a replaced `_retry_sleep` that does not advance the clock still ends.
-    """
-    left = float(seconds)
-    while left > 0:
-        raise_if_cancelled()
-        step = min(_RETRY_POLL_SECONDS, left)
-        _retry_sleep(step)
-        left -= step
-    raise_if_cancelled()
-
-
-def call_with_gateway_retry(fn, *, what: str = "model call"):
-    """`call_interruptibly(fn)`, retried after a pause on a TRANSIENT failure.
-
-    Four things are load-bearing:
-
-    * **The provider decides.** An empty `ACTIVE.gateway_retry_waits` — the
-      local provider's — is exactly `call_interruptibly(fn)`: on localhost a
-      refused socket is a daemon that is not running, not a queue.
-    * **Budget-aware, before the wait rather than after.** A retry the run's
-      remaining wall clock cannot cover is not started, and the ORIGINAL error
-      is raised instead: the budget's own rule (check before the call, never
-      after) applied to the wait. The wait itself is counted as spent — the run
-      is working, on the gateway's schedule rather than on a person's, which is
-      what `budget.Spend.paused()` exists to tell apart — and it lands inside
-      the caller's `usage_scope`, so a retried call is still ONE agent call's
-      seconds in the cost table, and one call (only a response that arrived is
-      counted).
-    * **Cancellable throughout.** `/stop` during a 90-second wait stops at the
-      next quarter-second, not after it.
-    * **Exhausted means the original error**, re-raised as the exception the
-      caller would have seen with no retry layer at all, so every handler
-      downstream — `call_vision_model`'s degrade, `run_pipeline`'s outcome —
-      behaves as before.
-    """
-    waits = tuple(getattr(ACTIVE, "gateway_retry_waits", ()) or ())
-    attempt = 0
-    while True:
-        try:
-            return call_interruptibly(fn)
-        except (PipelineError, PipelineCancelled):
-            raise
-        except Exception as exc:
-            if attempt >= len(waits) or not is_transient_gateway_error(exc):
-                raise
-            wait = waits[attempt]
-            left = _retry_remaining()
-            if left is not None and left <= wait:
-                _retry_note(f"{ACTIVE.host} {what} failed ({_short_error(exc)}); "
-                            f"not retrying — {left:.0f} s of run budget left, "
-                            f"and the wait alone is {wait:.0f} s")
-                raise
-            attempt += 1
-            _retry_note(f"{ACTIVE.host} {what} failed ({_short_error(exc)}) — "
-                        f"waiting {wait:.0f} s, then retry {attempt} of "
-                        f"{len(waits)}")
-            _wait_cancellably(wait)
-
-
-def _short_error(exc: BaseException) -> str:
-    """One line naming the failure, for a notice rather than a traceback."""
-    status = getattr(exc, "status_code", None)
-    text = " ".join(str(exc).split())
-    if len(text) > 120:
-        text = text[:117] + "..."
-    return f"HTTP {status}: {text}" if status else text or type(exc).__name__
-
-
-def call_text_model(prompt: str, model: str | None = None,
-                    system: str | None = None) -> str:
-    """Call the active provider's text model and return the stripped response string.
-
-    *system* is passed to `chat_messages`; the list is built here, on the
-    calling thread, because the request itself may run on a worker.
-    """
-    if ACTIVE.kind == "anthropic":
-        return call_anthropic_text(prompt, model=model, system=system)
-    messages = chat_messages(prompt, system)
-
-    def _do_call():
-        return _get_client().chat.completions.create(
-            model=model or MODEL,
-            messages=messages,
-        )
-    # ONE EMPTY REPLY IS A SAMPLE, NOT A MODEL. The default reasoning model
-    # answers in `content` on nearly every call and, now and then, leaves it
-    # empty with the whole answer in `reasoning_content`: 20261011_055920's
-    # builder did that once, at its 31st call, and the PipelineError ended a
-    # run that was building. A model that ALWAYS does it (the trap
-    # `message_text` diagnoses) fails the second sample the same way and is
-    # reported exactly as before; one that did it once gets its answer.
-    for attempt in (1, 2):
-        try:
-            response = call_with_gateway_retry(_do_call)
-        except (PipelineError, PipelineCancelled):
-            raise
-        except Exception as exc:
-            raise PipelineError(f"{ACTIVE.host} API request failed: {exc}") from exc
-        try:
-            return message_text(response, model or MODEL)
-        except EmptyReply as exc:
-            if attempt == 2:
-                raise
-            _retry_note(f"{model or MODEL} came back with nothing in its "
-                        f"answer ({str(exc)[:60]}...) — asking once more")
-    raise AssertionError("unreachable")
-
-
-def call_anthropic_text(prompt: str, model: str | None = None,
-                        system: str | None = None,
-                        image_path: Path | str | None = None) -> str:
-    """One Anthropic call returning text: the same job `call_text_model` does
-    on the other provider, with the render attached as an image block when
-    *image_path* is given and readable.
-
-    The standing instructions in force (`static_prefix`) become the system
-    prompt, as `chat_messages` makes them the system turn, so the cacheable
-    prefix is the same bytes from one call of an agent to the next.
-    """
-    if system is None:
-        system, prompt = _split_static(prompt, current_static_prefix())
-    content: list = []
-    block = anthropic_client.image_block(image_path) if image_path else None
-    if block is not None:
-        content.append(block)
-    content.append({"type": "text", "text": prompt})
-    messages = [{"role": "user", "content": content}]
-    use = model or MODEL
-    client = _get_client()
-    try:
-        message = call_with_gateway_retry(
-            lambda: anthropic_client.create(client, use, system, None, messages,
-                                            max_tokens=16_000))
-    except (PipelineError, PipelineCancelled):
-        raise
-    except Exception as exc:
-        raise PipelineError(f"{ACTIVE.host} API request failed: {exc}") from exc
-    note_usage(message)
-    turn = anthropic_client.read(message)
-    if turn.stop_reason == "refusal":
-        raise PipelineError(f"`{use}` declined the request (stop_reason: refusal)")
-    if not turn.text:
-        raise EmptyReply(f"`{use}` returned no text (stop_reason: "
-                         f"{turn.stop_reason or 'none'})")
-    return turn.text
 
 
 def strip_json_fence(text: str) -> str:

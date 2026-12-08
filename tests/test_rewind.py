@@ -100,12 +100,7 @@ def change(ctx, plan, recipe, *changes):
     rewound = rewind_edit.apply(recipe, plan, list(changes))
     assert not isinstance(rewound, str), rewound
     MODEL_CALLS.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        ok, why = pipeline.build_rewind(ctx, plan, recipe, rewound)
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    ok, why = pipeline.build_rewind(ctx, plan, recipe, rewound)
     return ok, why, rewound
 
 
@@ -317,14 +312,9 @@ def session_for(ctx, plan, recipe):
 def go(sess, instruction, *changes):
     """`run_from` with the lead's changes, and no model reachable anywhere."""
     MODEL_CALLS.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        return pipeline.run_from(sess, "rewind", instruction,
-                                 user_words="in the user's words",
-                                 changes=list(changes))
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    return pipeline.run_from(sess, "rewind", instruction,
+                             user_words="in the user's words",
+                             changes=list(changes))
 
 
 def now():

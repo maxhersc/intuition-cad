@@ -26,8 +26,7 @@ ROOT = HERE.parent
 #: indistinguishable, at a glance, from 24 real regressions. That is this
 #: project's own D0 rule applied to its test runner: a check that COULD NOT
 #: RUN must be reported as such, never as a check that failed.
-REQUIRED_IMPORTS = {"anthropic": "anthropic", "openai": "openai",
-                    "dotenv": "python-dotenv", "rich": "rich"}
+REQUIRED_IMPORTS = {"dotenv": "python-dotenv", "rich": "rich"}
 
 #: The other half of requirements.txt, and it must NEVER join the set above.
 #: CLAUDE.md is explicit that Pillow is an enhancement the code degrades

@@ -44,7 +44,6 @@ def no_model(*args, **kwargs):
     raise AssertionError("a model was reached")
 
 
-pipeline.call_vision_model = pipeline.get_agent_decision = no_model
 
 LIB = parts_library.library()
 REV = {i: LIB.entries[i]["revision"] for i in ("iso-4762-m3", "iso-4032-m3", "iso-7089-m3")}

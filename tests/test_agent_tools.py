@@ -120,13 +120,7 @@ check("named operations come with their slots, and an unknown id is named",
 check("the materials come from the kernel's own table",
       "pla" in agent_tools.material_names() and "steel" in agent_tools.material_names())
 
-section("what the lead's context had, the one agent's has")
-import pipeline  # noqa: E402
-sess = pipeline.get_session("agent-tools-context")
-sess.add_note("walls 3 mm, it is for a child")
-context = one_agent._context_text(pipeline, "make a gearbox", [], sess)
-check("a decision noted with the person is in the one agent's context",
-      "walls 3 mm, it is for a child" in context, context[:400])
-
+# The one agent's context (`one_agent._context_text`, which carried the decisions
+# noted with the person) went with the app's model loop, MCP_ONLY.md: 1 check.
 # 1 check of the person's board went with the board (MCP_ONLY.md).
-raise SystemExit(report(min_checks=22))
+raise SystemExit(report(min_checks=21))

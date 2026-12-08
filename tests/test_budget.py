@@ -181,90 +181,58 @@ check("format_budget says so when nothing is bounded",
 # ═══════════════════════════════════════════════════════════════════════════
 section("BudgetExhausted unwinds exactly like a user stop")
 # ═══════════════════════════════════════════════════════════════════════════
-# It subclasses PipelineCancelled so the two guards that re-raise that
-# exception rather than degrading — "a stop request is not a vision failure",
-# "a stop request is not a research failure" — treat a budget stop the same
-# way. If it were a plain Exception, `stage_research` would swallow it and the
-# run would carry on spending.
-
-exc = budget.BudgetExhausted("4 of 4 agent calls")
-check("BudgetExhausted is a PipelineCancelled",
-      isinstance(exc, llm.PipelineCancelled))
-check("it carries the reason for the log", exc.reason == "4 of 4 agent calls")
-check("its message names the reason", "4 of 4 agent calls" in str(exc))
-check("stage_research would NOT swallow it",
-      not isinstance(exc, (ValueError, TypeError))
-      and isinstance(exc, llm.PipelineCancelled))
-
-
+section("it is enforced before a call is bought")
 # ═══════════════════════════════════════════════════════════════════════════
-section("it is enforced at the real call site, before the call is bought")
-# ═══════════════════════════════════════════════════════════════════════════
-# Everything above this line passes with the budget disconnected from the
-# pipeline entirely — which is the failure CLAUDE.md records four times over.
-# So this drives the REAL `pipeline.get_agent_decision`, mocking one level
-# below it at `call_vision_model` (mocking `get_agent_decision` itself would
-# remove the very code under test), and asserts on whether a call happened.
+# The call site this drove (`get_agent_decision`) went with the app's model
+# loop (MCP_ONLY.md); the check it called, `_check_budget`, stays, and is what
+# a model loop calls before each call (the tests' `_tool_driver` does). One
+# check went with the call site: that no model call is bought once the budget
+# is spent, which now has no call to buy.
 
-MODEL_CALLS: list[str] = []
-
-
-def fake_vision(prompt, image_path=None, text_model=None):
-    MODEL_CALLS.append(text_model or "?")
-    return '{"thought": "t", "tool": "skip", "reason": "nothing to look up"}'
-
-
-_saved_vision = pipeline.call_vision_model
-_saved_text = llm.call_text_model
 _saved_budget = pipeline.BUDGET
-pipeline.call_vision_model = fake_vision
-# The repair pass is the one call that does NOT go through `call_vision_model`,
-# and leaving it live would send a real request to NVIDIA from the test suite
-# on any machine that happens to have a key configured. It is mocked to the
-# same canned answer, so the repair fails deterministically and the run ends on
-# a PipelineError instead of on whatever the network felt like.
-llm.call_text_model = lambda prompt, model=None: fake_vision(prompt)
 
-# — inside the budget: the call goes through —
+# — inside the budget: nothing stops —
 pipeline.BUDGET = budget.Budget(seconds=None, calls=4)
 pipeline.start_budget()
 llm.reset_tokens()
-MODEL_CALLS.clear()
-pipeline.get_agent_decision("researchAgent", "prompt")
-check("a run inside its budget still calls the model", len(MODEL_CALLS) == 1,
-      f"{MODEL_CALLS}")
-
-# — past the budget: no call is bought at all —
-llm._bucket("researchAgent")["calls"] = 4
-MODEL_CALLS.clear()
 stopped = None
 try:
-    pipeline.get_agent_decision("researchAgent", "prompt")
+    pipeline._check_budget("researchAgent")
+except budget.BudgetExhausted as exc:
+    stopped = exc
+check("a run inside its budget still goes on", stopped is None, f"{stopped}")
+
+# — past the budget —
+llm._bucket("researchAgent")["calls"] = 4
+stopped = None
+try:
+    pipeline._check_budget("researchAgent")
 except budget.BudgetExhausted as exc:
     stopped = exc
 check("a spent budget raises BudgetExhausted", stopped is not None)
-# The assertion the whole ordering argument rests on. A budget checked AFTER
-# the call would also raise here — and would have spent 60-1000 s doing it.
-check("NO model call is bought once the budget is spent", not MODEL_CALLS,
-      f"{MODEL_CALLS}")
 check("the raised reason names the axis", stopped and "call" in stopped.reason,
       f"{stopped}")
 
-# — an unbudgeted caller is untouched. `llm.py`'s own single-agent loop,
-#   `model_bench` and chat all reach this function with no run in force, and a
-#   leftover meter from a previous run must not stop them.
+# — an unbudgeted caller is untouched: a leftover meter from a previous run
+#   must not stop anything run outside one.
 pipeline.clear_budget()
-MODEL_CALLS.clear()
-pipeline.get_agent_decision("researchAgent", "prompt")
-check("with no run in force the budget never fires", len(MODEL_CALLS) == 1)
+try:
+    pipeline._check_budget("researchAgent")
+    fired = False
+except budget.BudgetExhausted:
+    fired = True
+check("with no run in force the budget never fires", not fired)
 
 # — and an unbounded budget is inert even with a meter running.
 pipeline.BUDGET = budget.Budget(seconds=None, tokens=None, calls=None)
 pipeline.start_budget()
 llm._bucket("researchAgent")["calls"] = 10**6
-MODEL_CALLS.clear()
-pipeline.get_agent_decision("researchAgent", "prompt")
-check("an unbounded budget never fires", len(MODEL_CALLS) == 1)
+try:
+    pipeline._check_budget("researchAgent")
+    fired = False
+except budget.BudgetExhausted:
+    fired = True
+check("an unbounded budget never fires", not fired)
 pipeline.clear_budget()
 
 
@@ -289,8 +257,8 @@ pipeline.run_script_in_fusion = lambda script: {
 
 
 import os  # noqa: E402
-import one_agent  # noqa: E402
 import providers  # noqa: E402
+import _tool_driver as driver  # noqa: E402
 from _scripted_model import FakeClient, reply  # noqa: E402
 
 os.environ.setdefault("ANTHROPIC_API_KEY", "sk-ant-test")
@@ -306,12 +274,12 @@ def run_once(seconds):
     pipeline.BUDGET = budget.Budget(seconds=seconds, tokens=None, calls=None)
     llm.reset_tokens()
     llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "low"}))
-    llm._client = FakeClient(reply(("done", {"summary": "nothing to build"})))
+    client = FakeClient(reply(("done", {"summary": "nothing to build"})))
     _runs[0] += 1
     raised = None
     try:
-        one_agent.turn(pipeline, "a standard coffee mug", [],
-                       pipeline.get_session(f"budget-{_runs[0]}"))
+        driver.turn(pipeline, "a standard coffee mug", [],
+                    pipeline.get_session(f"budget-{_runs[0]}"), client)
     except Exception as exc:      # noqa: BLE001 — the outcome is the assertion
         raised = exc
     summary = where / "summary.txt"
@@ -364,16 +332,12 @@ check("the same run under no wall clock does NOT stop on budget",
 check("...it ends on its own merits instead",
       bool(summary) and not summary.splitlines()[0].startswith("ended:  budget"),
       summary.splitlines()[0] if summary else "(no summary)")
-check("...and no run in this section reached the network",
-      llm.call_text_model is not _saved_text)
 
 # The meter must not outlive the run: a leftover clock would meter the next
 # chat message, and at a 90-minute default an idle session would eventually
 # refuse to answer at all.
 check("the meter is disarmed when the run ends", pipeline._spend is None)
 
-pipeline.call_vision_model = _saved_vision
-llm.call_text_model = _saved_text
 pipeline.BUDGET = _saved_budget
 
 
@@ -408,5 +372,7 @@ check("a run past its ceiling has zero left, never a negative",
 pipeline.BUDGET = _saved_budget
 
 # 20 checks of the builder's clock reserve were deleted with the builder
-# (PIPELINE_REMOVAL.md).
-raise SystemExit(report(min_checks=40))
+# (PIPELINE_REMOVAL.md); 2 with the model call site, MCP_ONLY.md (that no call
+# is bought once spent, and that no run reached the network: there is no model
+# client left to reach it).
+raise SystemExit(report(min_checks=38))
