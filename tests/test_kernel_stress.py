@@ -345,8 +345,6 @@ section("NOT MEASURED answers, through the kernel")
 cases = {
     "a point load": dict(loads=[{"at": [100, 5, 5], "force_n": [0, 0, -F]}]),
     "a moment": dict(loads=[{"faces": 'faces(at="max x")', "moment_nmm": [0, 100, 0]}]),
-    "a guessed modulus": dict(E_source="guess"),
-    "no modulus source": dict(E_source=None),
     "no Poisson's ratio": dict(poisson=None),
     "nothing fixed": dict(fixed=None),
     "no load and no gravity": dict(loads=None),
@@ -360,22 +358,32 @@ for what, over in cases.items():
     check(f"{what}: NOT MEASURED, with a reason, no number",
           m is not None and m["measured"] is False and m["summary"].startswith("NOT MEASURED")
           and m["reasons"] and "max_von_mises_mpa" not in m, (m or {}).get("summary", err))
-m, _ = cantilever(4.0, E_source="guess")
-check("a guess says GUESS in its first words", m["summary"].startswith("NOT MEASURED: GUESS"), m["summary"])
+sourced, _ = cantilever(4.0)
+m, _ = cantilever(4.0, E_source="guess: steel is about 200 GPa")
+check("a GUESSED modulus is SOLVED (SOURCES_INFORM.md): the same numbers as a sourced one",
+      m["measured"] and m["max_displacement_mm"] == sourced["max_displacement_mm"]
+      and not validate(m), (m.get("summary"), validate(m)))
+check("  ...and listed as the caller's own estimate: `estimates`, `E_guessed`, its source in `inputs`, the summary",
+      m["E_guessed"] and m["estimates"] == ["E_gpa"] and m["inputs"]["E_gpa"]["source"].startswith("guess")
+      and "own estimate of E_gpa" in m["summary"] and not sourced["estimates"], m["summary"])
+m, _ = cantilever(4.0, E_source=None)
+check("a modulus with NO source is solved too, its source recorded as guess",
+      m["measured"] and m["E_guessed"] and "no source was given" in m["inputs"]["E_gpa"]["source"],
+      m.get("summary"))
 m, _ = cantilever(4.0, yield_mpa=None, yield_source=None)
 check("no yield stress: the stresses are given, the safety factor reads NOT MEASURED, naming what is missing",
       m["measured"] and m["safety_factor"] is None and "NOT MEASURED" in m["safety_factor_note"], m.get("summary"))
 m, _ = cantilever(4.0, poisson_source="guess")
-check("a GUESSED Poisson's ratio still gives a measured result, with a warning naming it and the value",
-      m["measured"] and m["poisson_guessed"] and not m["guessed"]
-      and any("Poisson" in w and "GUESS" in w for w in m["warnings"])
-      and any("Poisson" in a for a in m["assumptions"]), m.get("summary"))
+check("a GUESSED Poisson's ratio gives a measured result, the value named in the assumptions as the caller's estimate",
+      m["measured"] and m["poisson_guessed"] and not m["guessed"] and not m["E_guessed"]
+      and any("own estimate" in a and "poisson 0.3" in a for a in m["assumptions"]), m.get("summary"))
 m, _ = cantilever(4.0, poisson_source=None)
 check("a Poisson's ratio with no source is measured too", m["measured"] and m["poisson_guessed"], m.get("summary"))
 
 m, _ = cantilever(4.0, yield_source="guess")
-check("a GUESSED yield stress is marked as one, in the answer's first words and in `guessed`",
-      m["measured"] and m["guessed"] and m["summary"].startswith("GUESS"), m["summary"][:80])
+check("a GUESSED yield stress gives its safety factor, and is named in `guessed`, `yield_guessed` and the summary",
+      m["measured"] and m["guessed"] and m["yield_guessed"] and m["safety_factor"] is not None
+      and "own estimate of yield_mpa" in m["summary"], m["summary"])
 m, err = ask("stress", body="bar")
 check("a query missing a required argument is refused by the door every query shares, naming it",
       m is None and "needs" in err and "fixed" in err, err)
@@ -386,7 +394,7 @@ section("it reads and never writes: the design is as it was, and nothing is left
 before = fingerprint()
 state_before = K.request("get_state")["state"]
 temp_before = set(glob.glob(os.path.join(tempfile.gettempdir(), "athena-fem-*")))
-for kw in (dict(), dict(converge=True), dict(E_source="guess"), dict(loads=[{"at": [1, 2, 3], "force_n": [0, 0, 1]}])):
+for kw in (dict(), dict(converge=True), dict(poisson=None), dict(loads=[{"at": [1, 2, 3], "force_n": [0, 0, 1]}])):
     cantilever(4.0, **kw)
 check("the design's fingerprint is the same after (a solve, a converged solve, two NOT MEASURED)",
       fingerprint() == before)
@@ -433,7 +441,7 @@ r = judge(id="s", says="x", kind="fem_stress", max_stress_mpa=100, limit_source=
 check("a limit that is a guess is NOT MEASURED", r.status == acceptance.UNMEASURED, r.measured)
 r = judge(id="s", says="x", kind="fem_stress", max_stress_mpa=100, limit_source="brief: x",
           **{**COMMON, "E_source": "guess"})
-check("a guessed modulus is NOT MEASURED, naming it", r.status == acceptance.UNMEASURED and "GUESS" in r.measured, r.measured)
+check("a guessed modulus is judged on its numbers (PASS), not NOT MEASURED", r.status == acceptance.PASS, (r.status, r.measured))
 r = judge(id="s", says="x", kind="fem_stress", max_stress_mpa=100, limit_source="brief: x",
           **{**COMMON, "poisson_source": "guess"})
 check("a guessed Poisson's ratio is judged, with the guess in the item's text",

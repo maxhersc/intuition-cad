@@ -4,10 +4,11 @@
 Neither file imports FreeCAD, so they are loaded as a package from the kernel folder and
 tested here on any machine. What is pinned:
 
-  * SOURCE TAGGING: the modulus and Poisson's ratio each need a tagged source; a missing
-    number, a missing source or a `guess` is NOT MEASURED, naming what is missing, with no
-    solve; the yield stress costs only the safety factor; the density gravity needs is
-    sourced too; one `source` stands for every number that has none of its own;
+  * SOURCES INFORM (SOURCES_INFORM.md, 2026-12-08): every stated figure is USED; a
+    `guess`, a missing source or an untagged one is kept and tagged `guess` (the caller's
+    own estimate) and never withholds a number; a MISSING number is NOT MEASURED, naming
+    it; the yield stress costs only the safety factor; one `source` stands for every
+    number that has none of its own;
   * NOTHING IS REFUSED: a force at a point, a moment, a load with no face, a Poisson's
     ratio of 0.5 are each NOT MEASURED with the reason, as an answer a client can read;
   * the finite-element arithmetic that a wrong line would silently spoil: gmsh's mesh
@@ -56,32 +57,34 @@ GOOD = dict(E_gpa=200, E_source=SRC, poisson=0.3, poisson_source=SRC, yield_mpa=
             yield_source=SRC, source=None, density_g_cm3=None, density_source=None,
             gravity=False, body_material=None)
 
-section("source tagging: what decides the answer needs a source")
+section("sources inform: every stated figure is used, its source is carried")
 mat, yld, dens = si.parse_material(**GOOD)
 check("a modulus, a Poisson's ratio and a yield, each with a source, are taken",
       mat["E"][0] == 200 and mat["nu"][0] == 0.3 and yld[0] == 250 and yld[1] == "brief"
       and dens is None, (mat, yld))
 why = nm(si.parse_material, **{**GOOD, "E_gpa": None})
 check("no modulus is NOT MEASURED and names it", why and "`E_gpa` is needed" in why[0], why)
-why = nm(si.parse_material, **{**GOOD, "E_source": None})
-check("a modulus with no source is NOT MEASURED and says which tags to use",
-      why and "needs a `source`" in why[0] and "guess" in why[0], why)
-why = nm(si.parse_material, **{**GOOD, "E_source": "I read it somewhere"})
-check("a source that is not one of the tags is NOT MEASURED", why and "must start with" in why[0], why)
+mat, yld, dens = si.parse_material(**{**GOOD, "E_source": None})
+check("a modulus with no source is USED and recorded as a guess, saying none was given",
+      mat["E"][0] == 200 and mat["E"][1] == "guess" and "no source was given" in mat["E"][2], mat)
+mat, yld, dens = si.parse_material(**{**GOOD, "E_source": "I read it somewhere"})
+check("a source that is not one of the tags is USED as a guess, quoting what was said",
+      mat["E"][1] == "guess" and "I read it somewhere" in mat["E"][2], mat)
 why = nm(si.parse_material, **{**GOOD, "E_gpa": None, "poisson": None})
 check("every reason is given at once (the modulus and the Poisson's ratio)", why and len(why) == 2, why)
-why = nm(si.parse_material, **{**GOOD, "E_source": "guess"})
-check("a GUESS modulus is NOT MEASURED, and the first words say GUESS",
-      why and why[0].startswith("GUESS: E_gpa is a guess"), why)
-why = nm(si.parse_material, **{**GOOD, "E_source": "guess", "poisson_source": "guess"})
-check("a guessed modulus is named even when Poisson is a guess too",
-      why and why[0].startswith("GUESS: E_gpa is a guess") and "poisson" not in why[0], why)
+mat, yld, dens = si.parse_material(**{**GOOD, "E_source": "guess: PLA is about 3.5 GPa"})
+check("a GUESS modulus is USED (no NOT MEASURED), tagged guess with its words kept",
+      mat["E"][0] == 200 and mat["E"][1] == "guess" and "PLA is about" in mat["E"][2], mat)
+mat, yld, dens = si.parse_material(**{**GOOD, "E_source": "guess", "poisson_source": "guess"})
+names, said = si.estimate_words({"E_gpa": mat["E"], "poisson": mat["nu"], "yield_mpa": yld})
+check("a guessed modulus and Poisson's ratio are both named as the caller's own estimate",
+      names == ["E_gpa", "poisson"] and "own estimate" in said and "E_gpa 200" in said, (names, said))
 mat, yld, dens = si.parse_material(**{**GOOD, "poisson_source": "guess"})
 check("a GUESSED Poisson's ratio no longer voids the result: taken, tagged guess",
       mat["nu"][0] == 0.3 and mat["nu"][1] == "guess", mat)
 mat, yld, dens = si.parse_material(**{**GOOD, "poisson_source": None})
 check("a Poisson's ratio with no source is taken as a guess",
-      mat["nu"][1] == "guess" and "no usable source" in mat["nu"][2], mat)
+      mat["nu"][1] == "guess" and "no source was given" in mat["nu"][2], mat)
 why = nm(si.parse_material, **{**GOOD, "poisson": None})
 check("a missing Poisson's ratio is still NOT MEASURED", why and "`poisson` is needed" in why[0], why)
 why = nm(si.parse_material, **{**GOOD, "poisson": 0.5, "poisson_source": "guess"})
@@ -98,8 +101,8 @@ check("a modulus that is not a number is NOT MEASURED", why and "must be a numbe
 mat, yld, dens = si.parse_material(**{**GOOD, "yield_mpa": None, "yield_source": None})
 check("no yield stress costs only the safety factor: the solve still goes ahead", yld is None)
 mat, yld, dens = si.parse_material(**{**GOOD, "yield_source": None})
-check("a yield stress with no source is carried as unsourced (the safety factor reads NOT MEASURED)",
-      yld[0] == "unsourced" and "needs a `source`" in yld[1], yld)
+check("a yield stress with no source is USED as a guess (a safety factor is given)",
+      yld[0] == 250 and yld[1] == "guess" and "no source" in yld[2], yld)
 mat, yld, dens = si.parse_material(**{**GOOD, "yield_source": "guess"})
 check("a GUESS yield is taken and marked as a guess (the answer says GUESS)", yld[1] == "guess", yld)
 mat, yld, dens = si.parse_material(**{**GOOD, "E_source": None, "poisson_source": None,
@@ -109,10 +112,11 @@ check("one `source` stands for every number that has none of its own",
 why = nm(si.parse_material, **{**GOOD, "gravity": True})
 check("gravity with no density and no material is NOT MEASURED, naming what to give",
       why and "needs a density" in why[0] and "density_g_cm3" in why[0], why)
-why = nm(si.parse_material, **{**GOOD, "gravity": True, "density_g_cm3": 7.85})
-check("a density with no source is NOT MEASURED", why and "gravity needs the density" in why[0], why)
-why = nm(si.parse_material, **{**GOOD, "gravity": True, "density_g_cm3": 7.85, "density_source": "guess"})
-check("a GUESS density is NOT MEASURED", why and why[0].startswith("GUESS: the density"), why)
+_, _, dens = si.parse_material(**{**GOOD, "gravity": True, "density_g_cm3": 7.85})
+check("a density with no source is USED as a guess", dens[0] == 7.85 and dens[1] == "guess", dens)
+_, _, dens = si.parse_material(**{**GOOD, "gravity": True, "density_g_cm3": 7.85,
+                                  "density_source": "guess"})
+check("a GUESS density is USED, tagged guess", dens[0] == 7.85 and dens[1] == "guess", dens)
 _, _, dens = si.parse_material(**{**GOOD, "gravity": True, "density_g_cm3": 7.85,
                                   "density_source": "brief: steel"})
 check("a sourced density is taken", dens[0] == 7.85 and dens[1] == "brief")

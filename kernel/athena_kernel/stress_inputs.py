@@ -4,11 +4,14 @@ No FreeCAD in this file, so every rule here runs and is tested on any machine
 (`tests/test_stress_inputs.py`), like `structural.py`. It decides, from the numbers a
 caller stated, whether an analysis can be made at all and says why not in a sentence:
 
-  * the modulus and Poisson's ratio each need a TAGGED SOURCE (`structural.parse_source`:
-    datasheet | brief | measured | calculated | guess); a missing number or source, or a
-    `guess`, is NOT MEASURED naming what is missing, because they decide the answer;
+  * every figure the caller states (modulus, Poisson's ratio, yield stress, density) is
+    USED, whatever its source (SOURCES_INFORM.md, 2026-12-08). Its source
+    (`structural.parse_source`: datasheet | brief | measured | calculated | guess) is
+    information carried into the answer; a missing or untagged source is recorded as
+    `guess`, read as the caller's own estimate. Only a MISSING number (or one the
+    element cannot take) is NOT MEASURED, naming it;
   * the yield stress decides only the safety factor: absent, the stresses are still
-    given and the safety factor reads NOT MEASURED; a `guess` is marked as one;
+    given and the safety factor reads NOT MEASURED;
   * a load is a total force or a pressure on FACES. A force at a point has no finite
     stress, a moment is not taken, and a load that names no face is nothing the solver
     can use: each is NOT MEASURED with the reason, never a refusal and never a number.
@@ -51,19 +54,37 @@ def not_measured(reasons, **extra):
             **extra}
 
 
+#: How a figure whose source is `guess` (or none) is named in an answer.
+OWN_ESTIMATE = "the caller's own estimate"
+
+
 def stated(value, source, name, unit):
-    """(number, tag, text) of a stated number; NotMeasured names what is missing."""
+    """(number, tag, text) of a stated number; NotMeasured names what is missing. A
+    missing or untagged source is not a reason to withhold the number: it is kept as
+    a `guess` (SOURCES_INFORM.md)."""
     if value is None:
-        raise NotMeasured(f"`{name}` is needed (in {unit}), with a `source`: none was given")
+        raise NotMeasured(f"`{name}` is needed (in {unit}): none was given")
     try:
         number = structural.number(value, name, positive=True)
     except ValueError as exc:
         raise NotMeasured(str(exc)) from None
     try:
         tag, text = structural.parse_source(source, f"`{name}`")
-    except ValueError as exc:
-        raise NotMeasured(str(exc)) from None
+    except ValueError:
+        said = " ".join(str(source or "").split())
+        tag, text = "guess", (f"guess: the source {said!r} is not tagged" if said
+                              else "guess: no source was given")
     return number, tag, text
+
+
+def estimate_words(figures):
+    """(names of the figures that are the caller's own estimate, one assumption line
+    naming each with its value) of {name: (number, tag, text)}."""
+    names = [n for n, f in figures.items() if f is not None and f[1] == "guess"]
+    if not names:
+        return names, None
+    said = ", ".join(f"{n} {figures[n][0]:g}" for n in names)
+    return names, f"{OWN_ESTIMATE} (source `guess`), used as given: {said}"
 
 
 def parse_material(E_gpa, E_source, poisson, poisson_source, yield_mpa, yield_source, source,
@@ -81,41 +102,21 @@ def parse_material(E_gpa, E_source, poisson, poisson_source, yield_mpa, yield_so
         got["E"] = stated(E_gpa, E_source, "E_gpa", "GPa")
     except NotMeasured as exc:
         problems.append(exc.args[0])
-    # Poisson's ratio moves a bending answer by about 1 %, so a ratio that is a guess or
-    # has no source does NOT void the result (a check that strict pushes a model to label
-    # a stand-in `datasheet` to get any answer, which is worse than the gap). It is taken,
-    # marked "guess", and the answer carries a warning saying so. A MISSING number is
-    # still NOT MEASURED, and so is a ratio the element cannot take.
+    # Every stated figure is used whatever its source; a MISSING number is still NOT
+    # MEASURED, and so is a ratio the element cannot take.
     try:
         got["nu"] = stated(poisson, poisson_source, "poisson", "a ratio")
     except NotMeasured as exc:
-        if poisson is None:
-            problems.append(exc.args[0])
-        else:
-            try:
-                nu_value = structural.number(poisson, "poisson", positive=True)
-            except ValueError as bad:
-                problems.append(str(bad))
-            else:
-                got["nu"] = (nu_value, "guess",
-                             f"guess: no usable source was given ({exc.args[0]})")
+        problems.append(exc.args[0])
     if problems:
         raise NotMeasured(problems)
     nu = got["nu"][0]
     if not 0.0 <= nu < 0.5:
         raise NotMeasured(f"`poisson` {nu:g} is not a ratio below 0.5 (at 0.5 the material is "
                           f"incompressible and this element locks; a metal is about 0.3)")
-    if got["E"][1] == "guess":
-        raise NotMeasured(
-            "GUESS: E_gpa is a guess, so the stress that follows from it is no measurement; "
-            "state it with a datasheet, brief, measured or calculated source")
     yld = None
     if yield_mpa is not None:
-        try:
-            yld = stated(yield_mpa, yield_source, "yield_mpa", "MPa")
-        except NotMeasured as exc:
-            # a yield stress with no source (or none) costs only the safety factor
-            yld = ("unsourced", exc.args[0])
+        yld = stated(yield_mpa, yield_source, "yield_mpa", "MPa")
     density = None
     if gravity:
         if density_g_cm3 is not None:
@@ -123,9 +124,6 @@ def parse_material(E_gpa, E_source, poisson, poisson_source, yield_mpa, yield_so
                 density = stated(density_g_cm3, density_source, "density_g_cm3", "g/cm3")
             except NotMeasured as exc:
                 raise NotMeasured(f"gravity needs the density: {exc.args[0]}") from None
-            if density[1] == "guess":
-                raise NotMeasured("GUESS: the density is a guess, so the weight of the body is "
-                                  "no measurement")
         elif body_material and body_material.get("density_g_cm3"):
             density = (float(body_material["density_g_cm3"]), "kernel",
                        f"kernel: the density table's {body_material.get('name')} "
