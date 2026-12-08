@@ -538,7 +538,17 @@ try:
     # ═══════════════════════════════════════════════════════════════════════
     section("budgets are carved out of the parent's, and what is unspent comes back")
     # ═══════════════════════════════════════════════════════════════════════
-    client = TaggedClient({"TAG-A": [reply(ext("A", 1, 1, 1)), reply(("report", {"summary": "a"}))],
+    # Child a is HELD at its first call until the refusals below are checked:
+    # unheld, a scripted child can finish and hand its budget back before the
+    # second spawn, and the refusal is then (rightly) not made. It failed that
+    # way once in 12 runs on a Linux container (docs/LINUX.md).
+    hold_a = threading.Event()
+
+    def held_first(_request):
+        hold_a.wait(timeout=30)
+        return reply(ext("A", 1, 1, 1))
+
+    client = TaggedClient({"TAG-A": [held_first, reply(("report", {"summary": "a"}))],
                            "TAG-B": [reply(("report", {"summary": "b"}))]})
     tree = make(client=client, tokens=200_000)
     text, bad = T(tree, "spawn", role="worker", kind="component", name="a", tokens=120_000,
@@ -552,6 +562,7 @@ try:
     text, bad = T(tree, "spawn", role="worker", kind="component", name="b", tokens=100,
                   instruction="TAG-B b")
     check("a budget under the minimum is refused", bad and "minimum" in text, text)
+    hold_a.set()
     terminal(tree.nodes["a"])
     spent = tree.subtree_tokens(tree.nodes["a"])
     check("the child spent 2 calls of 120", spent == 240, str(spent))
