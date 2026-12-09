@@ -1,5 +1,7 @@
 # Intuition CAD as Claude Code's engineering environment
 
+> **2026-12-09:** The app this note keeps beside the server was removed on 2026-12-08 (`MCP_ONLY.md`): the MCP server is the whole product, and `git`, `doc` and `note` stay defined only for a research arm.
+
 Status: **questions answered 2026-11-29** (the owner's answers in §11: parts as
 `.py` files, electrical v1 as proposed, `done` only reports, plain MCP with no
 plugin). **Built: step 1 (measured), step 2 (the concurrent server, a kernel per

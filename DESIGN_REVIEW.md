@@ -1,5 +1,7 @@
 # Design review: a second look by someone who did not build it
 
+> **2026-12-09:** The app's one agent and its reviewer worker (`reviewer.py`), described below as one of the two ways in, went with the model loop on 2026-12-08 (`MCP_ONLY.md`); the MCP tool `review` and `review_packet.py` are what is left.
+
 2026-12-04. Branch `claude/design-review-bcd8da`.
 
 ## What the evidence says
