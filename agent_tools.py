@@ -48,11 +48,13 @@ MAX_SOURCES = 24
 PAGE_CHARS = 6000
 #: Programs kept for `undo`, per design.
 MAX_UNDO = 20
-#: Result limits for the tools whose answer is whole or useless: a program
-#: (`recipe`), a page (`fetch`), the operations' index (`catalog`). Every other
-#: result is clipped from the front at `one_agent.RESULT_CHARS`.
-#: `simulate`'s own text holds each query to its length (`one_agent.simulate_text`: a
-#: print check's is the longest), so the front of it is never clipped off here.
+#: The APP's result limits for the tools whose answer is whole or useless: a
+#: program (`recipe`), a page (`fetch`), the operations' index (`catalog`).
+#: Every other result is clipped from the front at `one_agent.RESULT_CHARS`
+#: in the app's loop. A handler answers whole (FULL_ANSWERS.md §1): the app's
+#: loop asks a `simulate` answer for its shorter form (`one_agent.fit`, the
+#: numbers cut to SIMULATE_CHARS / PRINT_CHARS), so its front is never clipped
+#: off here; over MCP these are only floors under the 20,000-character reply.
 RESULT_CHARS = {"recipe": 16000, "fetch": PAGE_CHARS + 400, "catalog": 6000, "simulate": 4000,
                 "study": 8000}
 
