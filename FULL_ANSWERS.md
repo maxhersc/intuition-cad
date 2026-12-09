@@ -96,10 +96,54 @@ to see the new check fail), `python3 tests/run_tests.py <filter>` passing,
    `test_kernel_program`, the preflight's tests).
 4. `CLAUDE.md` and the notes; the full suite once.
 
-## 5. Not verified (to be filled in by the build)
+## 5. Not verified, and what the build measured
 
-- That agents use the whole answers or numpy to better effect: no live run.
+Built 2026-12-08/09 in five commits on `claude/hopeful-knuth-sxtout` (the four
+of section 4, and one fix to commit 1's own test so it writes nothing into the
+checkout).
+
+**Measured** (the real MCP server, a 100 x 10 x 10 mm bar, 100 N at the tip,
+4 mm mesh; a revolute lid swept over its limits): `simulate stress` 1,706
+characters before ("...(numbers cut)": the inputs, the peak away from
+constraints and both safety factors were lost), 2,178 after, whole;
+`simulate sweep` 1,464 before and after (it already fit).
+
+**The full suite** (`python3 tests/run_tests.py`, Linux cloud session, the real
+kernel, gmsh 4.15.2, ccx 2.24): 216 of 217 modules passed, 14,395 assertions,
+none skipped. The one failure is `test_kernel_stress`, the thick tube under
+pressure (Lame): the radial stress at the bore reads -8.97 MPa against -10 on a
+2 mm mesh and -9.64 against -10 on a 1.5 mm mesh, outside the 10 % and 2 %
+measured on the Mac. That is the known Linux difference `docs/LINUX.md` records
+(CalculiX 2.24 here, 2.23 on the Mac), touched by nothing here, and reported,
+not loosened.
+
+**Not verified:**
+
+- That agents use the whole answers, numpy or a caught fallback to better
+  effect: no live run.
 - Whether a 20,000-character `simulate` answer costs more context than it is
   worth on a long run.
+- The Mac: the app's loop keeps its old limits through `one_agent.fit` and a
+  `Sized` answer's shorter form, checked with a scripted model only; the Mac
+  bundle's numpy 1.26.4 / scipy 1.16.3 were not run (Linux has 2.5.5 / 1.18.1).
 - Every file door of numpy and scipy: the list is the known ones; the fence is
-  not a security boundary.
+  not a security boundary. `string.Formatter`, `operator.attrgetter` /
+  `methodcaller`, `typing.get_type_hints` / `ForwardRef` / `get_annotations`
+  are refused because each turns a string into an object past the syntax check.
+- The unseeded-random note: a draw from `random` or `numpy.random` at module
+  level before a seed, `default_rng()`, `Random()` or `RandomState()` with no
+  seed are said; `numpy.random.Generator(PCG64())` and a subclass of `Random`
+  are not watched.
+- Caught failures are recorded for `ops.*` and the program names that change the
+  design, only in a fenced kernel (`AI_CAD_KERNEL_UNFENCED=1` wraps nothing); a
+  `Part` method that raised and was caught (FreeCAD's own) is not listed.
+- Not changed, though cut: `acceptance.digest` (the one line after every
+  operation names the first 4 failing and 6 unmeasured items; `check` gives
+  every item whole), `delegate`'s and `agent_tree`'s own worker clips (app-side
+  callers), `athena_mcp`'s check-scope reply and review packet (20,000, with the
+  whole table or packet written under `build/`), and `llm._condense_error`'s
+  600-character tail for a replay's error (the refusal sentence now ends with
+  what was refused instead).
+- `AGENTS.md` still says the preflight refuses a swallowing `except` (line
+  168): the note names `CLAUDE.md` and the notes, and `AGENTS.md` is left for
+  whoever keeps it.
