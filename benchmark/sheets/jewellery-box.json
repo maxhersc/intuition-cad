@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "brief": "jewellery-box",
+  "title": "A small hinged box for earrings, asked the way a person asks (benchmark/briefs.py)",
+  "note": "Scores what the box DOES, not where a pin sits. The brief gives one size, a material and one behaviour (the lid swings open at the back and closes flat), so every other number is the sheet's own, named in 'sources'. Read from the run folder (part.step, joints.json, state.json) in world coordinates as exported, closed, Z up; with no joints.json the five items that read the joint are could_not_measure and the sheet is not a pass (a Fusion-MCP baseline run leaves none). 'At the back' is read as at an edge: the pin's axis is horizontal and, in plan, within 30 % of the box's length across it of one side; its height is NOT read (the lid split, the rim and the top edge are all hinges at the back, which is what the old hinged-box sheet's 6 mm-from-an-edge rule failed in almost every run over). The lid is the part the joint moves and the base the part whose lowest point is lower. Since 2026-12-04 it no longer asks for a 1.2 mm wall or a pin in a bore with 0.2 to 0.5 mm of clearance: neither is in the brief, and each is one way to build the box (a living hinge, a snap hinge or a print-in-place hinge is not worse for being another). That the lid moves is 'opens'; that the hinge keeps the lid on (a lid that only rests on bored knuckles lifts off) is 'lid-on', which asks nothing of what the hinge is made of; a hinge printed fused shows as overlap in 'no-overlap'.",
+  "sources": {
+    "brief": "about 80 x 60 x 45 mm, PETG, 'the lid swings open at the back and closes flat' are the brief's own words.",
+    "size": "The 3 mm tolerance on each size is the sheet's reading of 'about' (3.75 % of 80, 5 % of 60, 6.7 % of 45). The sizes are read from the outermost large flat faces, sorted, so the way up and which side is long do not matter and a hinge knuckle does not count.",
+    "hinge": "30 % of the length across the axis (18 mm on a 60 mm side) as 'at the back', and 90 degrees as 'swings open', are the sheet's own.",
+    "closes": "0 to 0.5 mm of gap at the rim and 1 mm3 of overlap are the owner's numbers from hinged-box, reused."
+  },
+  "kind": "new",
+  "max_items": 12,
+  "items": [
+    {"id": "outside", "says": "about 80 x 60 x 45 mm outside, each within 3 mm, in whatever order and way up",
+     "kind": "size", "of": "outside", "mm": [80, 60, 45], "tol_mm": 3},
+    {"id": "hinge-joint", "says": "one revolute joint, from a grounded base to the lid",
+     "kind": "count", "of": "joints", "equals": 1, "motion": "revolute", "chained": true},
+    {"id": "hinge-at-back", "says": "the hinge axis is horizontal and at an edge: within 30 % of the box's length across it of a side",
+     "kind": "position", "of": "joint_at_edge", "joint": 1, "within_fraction": 0.3},
+    {"id": "opens", "says": "the lid turns 90 degrees about the hinge, in one direction, without hitting the base",
+     "kind": "motion", "of": "sweep", "step_deg": 5, "max_mm3": 1,
+     "sweeps": [{"joint": 1, "either_way_deg": 90}]},
+    {"id": "closes", "says": "closed, the lid sits on the base: no overlap and no gap over 0.5 mm at the rim",
+     "kind": "interference", "of": "joint_closed", "joint": 1, "max_mm3": 1, "max_gap_mm": 0.5},
+    {"id": "lid-on", "says": "the hinge keeps the lid on: slid 1.5 mm in any direction but along the hinge's own axis, the lid meets the base",
+     "kind": "interference", "of": "held", "across_axis": true},
+    {"id": "no-overlap", "says": "as exported no two bodies overlap by more than 1 mm3",
+     "kind": "interference", "of": "pairwise", "max_mm3": 1},
+    {"id": "looks-right", "says": "a jewellery box with a working hinge (blind person, yes/no)",
+     "kind": "visual"}
+  ]
+}

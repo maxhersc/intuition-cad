@@ -5,9 +5,9 @@ member, and the pipeline's bridge functions (`get_fusion_state`,
 `_replay_entries`, the new-document request) are scripted. What is proved here
 is the DECISION: what the copy's state and the copy's replay turn into (let the
 edit through, refuse it in words, or say it was not checked and let it through),
-that the copy is always given back, that a Stop is let through, that a finding
-the part already had does not refuse its edit, and that the hook in
-`pipeline._run_rewind` sits before the real build. `test_kernel_shadow` is the
+that the copy is always given back, that a Stop is let through, that only a
+failed replay or an acceptance item that held refuses an edit, and that the
+hook in `recipe_runs._run_rewind` sits before the real build. `test_kernel_shadow` is the
 same against real processes.
 """
 import os
@@ -178,28 +178,17 @@ check("it says nothing was changed, and ends so the lead may write another chang
 check("the copy was still given back", pool.released == pool.members)
 check("no 'nothing blocking' line was said", not any("nothing blocking" in n for n in NOTES), NOTES)
 
-section("a blocking finding the change brings refuses it, with the numbers")
+section("the pipeline's rulebook no longer refuses an edit")
+# A second body used to be a blocking `design_checks` finding (D2) and refused
+# the edit; the one agent does not run the rulebook (PIPELINE_REMOVAL.md), so
+# only a failed replay or an acceptance item that held can refuse it.
 pool = Pool()
 world = World(state(body("A")), state(body("A"), body("Block"), timeline=4))
 out = preview(world, pool)
-check("two separate bodies is named, as the check words it",
-      "failing 1 blocking check" in out and "2 separate bodies (A, Block)" in out, out)
-check("and that nothing was changed", out.endswith(pipeline.REWIND_ROLLED_BACK)
-      and shadow.UNTOUCHED in out, out)
-
-section("a finding the part already had does not refuse its edit")
-world = World(state(body("A"), body("B")), state(body("A"), body("B"), timeline=4))
-out = preview(world, Pool())
-check("two bodies stood before and stand after: the change did not bring it", out == "", out)
-world = World(state(body("A"), body("B")), state(body("A"), body("B"), body("C"), timeline=4))
-out = preview(world, Pool())
-check("a THIRD body is the change's own, though the first two are not",
-      "3 separate bodies" in out, out)
-world = World(state(body("A"), timeline=3), state(body("A"), body("B"), timeline=4))
-out = preview(world, Pool())
-check("the D1 'no fillet in the N-entry timeline' the part had is not re-raised "
-      "when N grows; only the new body is named",
-      "failing 1 blocking check" in out and "D1" not in out, out)
+check("a change that adds a second body goes through: '' and the real build goes ahead",
+      out == "", out)
+check("  ...and shadow.py does not read the rulebook at all",
+      "design_checks" not in (ROOT / "shadow.py").read_text().split('"""', 2)[2])
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("the acceptance list: an item that held and now fails refuses it")
@@ -213,6 +202,13 @@ check("`huge` failed before and still fails: not the change's, not named", "`hug
 world = World(state(body("A", 10.0)), state(body("A", 9.0), timeline=4))
 out = preview(world, Pool(), acceptance_items=items)
 check("a change that keeps `heavy` goes through", out == "", out)
+unmeasured = [{"id": "wide", "says": "at least 50 mm wide", "kind": "size", "axis": "x",
+               "lo": 50.0, "hi": None}]
+boxless = dict(body("A", 10.0), bounding_box_mm=None)
+world = World(state(boxless), state(body("A", 3.0), timeline=4))
+out = preview(world, Pool(), acceptance_items=unmeasured)
+check("an item that could not be measured before is not one that held: it does not refuse",
+      "`wide`" not in out and out == "", out)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("a copy that cannot give a verdict says so and lets the edit through")
@@ -304,13 +300,17 @@ check("afterwards, and after an exception, the shared kernel again",
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("the hook sits before the real build")
-source = (ROOT / "pipeline.py").read_text()
+# `_run_rewind` moved to recipe_runs.py (PIPELINE_REMOVAL.md, commit 1).
+source = (ROOT / "recipe_runs.py").read_text()
+harness = "\n".join((ROOT / f).read_text() for f in ("pipeline.py", "runtime.py", "recipe_runs.py"))
 body_text = source[source.index("def _run_rewind("):source.index("def _run_undo(")]
 check("`_run_rewind` previews on a copy BEFORE `build_rewind`, and refuses on the answer",
       0 < body_text.index("shadow.preview(") < body_text.index("build_rewind(ctx")
       and re.search(r"if blocked:\s+ctx\.stage = STAGES\[7\]\s+run\.summary = f\"\{REWIND_FAILED\} \{blocked\}\"",
                     body_text) is not None)
 check("the amend, fast-path and agent-written paths are not previewed: only `_run_rewind` calls it",
-      source.count("shadow.preview(") == 1)
+      harness.count("shadow.preview(") == 1)
 
-raise SystemExit(report(min_checks=40))
+# 6 checks of the rulebook's findings were deleted with it and 3 added
+# (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=37))

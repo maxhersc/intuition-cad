@@ -24,6 +24,10 @@ intended; the state export is what exists. `compare` classifies the open
 document against the last snapshot, and `fold_parameters` writes a changed
 parameter back into the plan rather than letting a later rebuild revert it.
 See LEAD_AGENT.md, section 5a, for the verdicts and what each one allows.
+
+2026-12-09: the front end's session id is now the MCP server's design id
+(`athena_mcp.py`); "the lead" and "the Mac app" below are history
+(PIPELINE_REMOVAL.md, MCP_ONLY.md).
 """
 
 from __future__ import annotations
@@ -458,12 +462,13 @@ def compare(saved: dict | None, state: dict | None) -> Verdict:
     MATCH — nothing moved. EDITED — the session's bodies are all there and only
     parameter values changed. DIVERGED — they are there, but bodies or
     timeline entries were added or removed: a feature the plan cannot describe.
-    FOREIGN — none of the session's bodies is in the document (another tab, or
-    a Fusion restart lost an unsaved design). A session with no bodies saved
+    FOREIGN — none of the session's bodies is in the document (a document
+    Intuition CAD did not build, or a kernel restart before the design was
+    reopened). A session with no bodies saved
     has nothing to be foreign to, and is read as MATCH or EDITED.
     """
     if state is None:
-        return Verdict(UNKNOWN, "the Fusion state could not be read")
+        return Verdict(UNKNOWN, "the CAD kernel's state could not be read")
     now = snapshot(state)
     saved = saved or {"bodies": [], "volumes": {}, "parameters": {}, "timeline": 0}
     before_bodies = set(saved.get("bodies") or [])

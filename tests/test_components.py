@@ -26,7 +26,6 @@ from types import SimpleNamespace
 from _harness import check, report, section
 
 import components  # noqa: E402
-import mentions  # noqa: E402
 import workspace_tools as wt  # noqa: E402
 
 FACTS = [{"field": "board length", "value": "68.6 mm", "value_mm": 68.6, "status": "verified",
@@ -173,11 +172,6 @@ with tempfile.TemporaryDirectory() as tmp:
     (project / "components" / "liar.json").write_text(json.dumps({"format": 1, "id": "other", "name": "x"}))
     check("a file that is not a record is skipped, never raised",
           [r["id"] for r in components.load_all(project)] == ["arduino-nano", "arduino-uno-r3", "bare"])
-    got = mentions.resolve([{"kind": "component", "name": "Arduino Nano"}], project)
-    check("@ a component tells the lead it, UNVERIFIED and all",
-          "- [component Arduino Nano]:" in got.text and "UNVERIFIED" in got.text, got.text)
-    got = mentions.resolve([{"kind": "component", "name": "Zero"}], project)
-    check("@ one that is not there is a note", got.text == "" and got.notes, got.notes)
 
     # ──────────────────────────────────────────────────────────────────────
     section("markdown notes, inside the project and never lost")

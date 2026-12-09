@@ -423,9 +423,13 @@ class Model:
             return list(self.solids)
         sel = self.bodies[name]
         rank = int(sel.get("rank", 1))
+        # A tie (two bodies on the same plane, to a micron) goes to the larger
+        # body: the plate, not the arm that lies level with it.
         key = {"volume": lambda s: -s.Volume,
-               "zmax": lambda s: -s.optimalBoundingBox().ZMax,
-               "zmin": lambda s: s.optimalBoundingBox().ZMin}[sel["by"]]
+               "zmax": lambda s: (-round(s.optimalBoundingBox().ZMax, 3),
+                                  -s.Volume),
+               "zmin": lambda s: (round(s.optimalBoundingBox().ZMin, 3),
+                                  -s.Volume)}[sel["by"]]
         ordered = sorted(self.solids, key=key)
         if rank > len(ordered):
             raise CouldNotMeasure(
@@ -438,11 +442,13 @@ class Model:
             self._holes[name] = find_holes(self.select(name))
         return self._holes[name]
 
-    def openings(self, name, face, grid, depth):
-        key = (name, face, grid, depth)
+    def openings(self, name, face, grid, depth, clear_of=None):
+        key = (name, face, grid, depth, clear_of)
         if key not in self._openings:
-            self._openings[key] = raster_openings(self.select(name), face,
-                                                  grid, depth)
+            body = self.select(name)
+            others = ([s for s in self.solids if not any(s.isSame(b) for b in body)]
+                      if clear_of == "all" else [])
+            self._openings[key] = raster_openings(body, face, grid, depth, others)
         return self._openings[key]
 
 
@@ -469,13 +475,11 @@ def find_holes(solids):
     for solid in solids:
         faces = []
         for f in solid.Faces:
-            surf = f.Surface
-            if type(surf).__name__ != "Cylinder":
+            cyl = cylinder_of(f)
+            if cyl is None:
                 continue
+            centre, orig, r, span_deg, (tv0, tv1) = cyl
             u0, u1, v0, v1 = f.ParameterRange
-            orig = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
-            orig.normalize()
-            centre, r = surf.Center, surf.Radius
             pm = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
             foot = centre + orig * (pm - centre).dot(orig)
             radial = pm - foot
@@ -488,9 +492,9 @@ def find_holes(solids):
                 continue
             axis = _canonical(orig)
             q = centre - axis * centre.dot(axis)        # the line, nearest origin
-            ts = [(centre + orig * v - q).dot(axis) for v in (v0, v1)]
+            ts = [(centre + orig * v - q).dot(axis) for v in (tv0, tv1)]
             faces.append({"axis": axis, "q": q, "r": r,
-                          "span": math.degrees(u1 - u0),
+                          "span": span_deg,
                           "t0": min(ts), "t1": max(ts)})
         lines = []
         for f in faces:
@@ -531,6 +535,176 @@ def find_holes(solids):
     return holes
 
 
+def is_flat(face):
+    """Is *face* a plane, whatever its surface type says?
+
+    `transformGeometry` (agents mirror with it) turns EVERY face into a
+    BSplineSurface, planes included, and a test of the type name then finds no
+    flat face at all on a mirrored plate. An exact `Plane` is read directly;
+    any other surface is sampled: every normal parallel to the first, and every
+    point on the plane through the first within 1e-4 of the face's size.
+    """
+    name = type(face.Surface).__name__
+    if name == "Plane":
+        return True
+    if name in ("Cylinder", "Cone", "Sphere", "Toroid"):
+        return False
+    try:
+        u0, u1, v0, v1 = face.ParameterRange
+        grid = [(u0 + (u1 - u0) * i / 4, v0 + (v1 - v0) * j / 4)
+                for i in range(5) for j in range(5)]
+        pts = [face.valueAt(u, v) for u, v in grid]
+        nrm = [face.normalAt(u, v) for u, v in grid]
+    except Exception:
+        return False
+    n0, p0 = nrm[0], pts[0]
+    size = max(face.BoundBox.DiagonalLength, 1e-6)
+    return (all(n.dot(n0) > 0.99999 for n in nrm)
+            and all(abs((p - p0).dot(n0)) <= 1e-4 * size + 1e-6 for p in pts))
+
+
+def circle_of(edge):
+    """An edge's circle as (centre, radius), or None.
+
+    An exact `Circle` is read directly; a B-spline edge (what a mirrored
+    circle becomes) is sampled: three points give the circle, and every sample
+    must lie on it, and in its plane, within 0.2 % of the radius.
+    """
+    curve = edge.Curve
+    if type(curve).__name__ == "Circle":
+        return curve.Center, curve.Radius
+    if type(curve).__name__ in ("Line", "Ellipse"):
+        return None
+    try:
+        a, b = edge.FirstParameter, edge.LastParameter
+        pts = [edge.valueAt(a + (b - a) * k / 12) for k in range(13)]
+    except Exception:
+        return None
+    p, q, r = pts[0], pts[4], pts[8]
+    pq, pr = q - p, r - p
+    n = pq.cross(pr)
+    if n.Length < 1e-9:
+        return None
+    centre = p + (n.cross(pq) * pr.dot(pr) + pr.cross(n) * pq.dot(pq)) * (1.0 / (2 * n.dot(n)))
+    radius = (p - centre).Length
+    unit = vec(n.x, n.y, n.z)
+    unit.normalize()
+    tol = 0.002 * radius + 1e-4
+    if radius < 1e-6 or any(abs((x - centre).Length - radius) > tol
+                            or abs((x - centre).dot(unit)) > tol for x in pts):
+        return None
+    return centre, radius
+
+
+def cone_about(face, centre, axis):
+    """The half angle in degrees of *face* as a cone about the line through
+    *centre* along *axis*, or None when it is not one.
+
+    An exact `Cone` is read directly (its axis must be parallel and its apex on
+    the line). Any other surface (a B-spline, as a mirrored countersink is) is
+    sampled: every normal at the same angle to the axis, and the distance from
+    the line growing linearly along it, within 0.2 %.
+    """
+    surf = face.Surface
+    if type(surf).__name__ == "Cone":
+        ax = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
+        ax.normalize()
+        if (abs(ax.dot(axis)) < math.cos(math.radians(PARALLEL_DEG))
+                or distance_to_line(surf.Apex, centre, axis) > 0.05):
+            return None
+        return math.degrees(abs(surf.SemiAngle))
+    if type(surf).__name__ in ("Plane", "Cylinder", "Sphere", "Toroid"):
+        return None
+    try:
+        u0, u1, v0, v1 = face.ParameterRange
+        grid = [(u0 + (u1 - u0) * i / 6, v0 + (v1 - v0) * j / 4)
+                for i in range(7) for j in range(5)]
+        pts = [face.valueAt(u, v) for u, v in grid]
+        nrm = [face.normalAt(u, v) for u, v in grid]
+    except Exception:
+        return None
+    sines = [abs(n.dot(axis)) for n in nrm]
+    if not (0.05 < sines[0] < 0.995) or max(sines) - min(sines) > 0.002:
+        return None
+    ts = [(p - centre).dot(axis) for p in pts]
+    rs = [distance_to_line(p, centre, axis) for p in pts]
+    k = max(range(len(ts)), key=lambda i: ts[i])
+    m = min(range(len(ts)), key=lambda i: ts[i])
+    if ts[k] - ts[m] < 1e-6:
+        return None
+    slope = (rs[k] - rs[m]) / (ts[k] - ts[m])
+    if any(abs(rs[m] + slope * (t - ts[m]) - r) > 0.002 * max(rs) + 1e-4
+           for t, r in zip(ts, rs)):
+        return None
+    return math.degrees(math.atan(abs(slope)))
+
+
+def cylinder_of(face):
+    """A face's cylinder as (centre, unit axis, radius, angular span in degrees,
+    (t0, t1) along the axis from the centre), or None.
+
+    An exact `Cylinder` surface is read directly. Any other surface (a
+    B-spline, as `transformGeometry` turns a mirrored cylinder into, exp2
+    2026-11-26) is SAMPLED: normals give the axis, three points give the
+    circle, and every sample must lie on it within 0.2 % of the radius, so a
+    cylinder made any way is measured as the cylinder it is.
+    """
+    surf = face.Surface
+    u0, u1, v0, v1 = face.ParameterRange
+    if type(surf).__name__ == "Cylinder":
+        axis = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
+        axis.normalize()
+        c = surf.Center
+        ts = (v0, v1)
+        return (vec(c.x, c.y, c.z), axis, surf.Radius, math.degrees(u1 - u0), ts)
+    if type(surf).__name__ in ("Plane", "Cone", "Sphere", "Toroid"):
+        return None
+    try:
+        grid = [(u0 + (u1 - u0) * i / 6, v0 + (v1 - v0) * j / 4)
+                for i in range(7) for j in range(5)]
+        pts = [face.valueAt(u, v) for u, v in grid]
+        nrm = [face.normalAt(u, v) for u, v in grid]
+    except Exception:
+        return None
+    axis, best = None, 0.0
+    for a in nrm[::3]:
+        for b in nrm[1::3]:
+            c = a.cross(b)
+            if c.Length > best:
+                best, axis = c.Length, c
+    if axis is None or best < 0.05:
+        return None
+    axis.normalize()
+    if any(abs(n.dot(axis)) > 0.01 for n in nrm):
+        return None
+    # The circle through three spread points, in the plane across the axis.
+    def flat(p):
+        return p - axis * p.dot(axis)
+    # Points a third of the face apart round it (indices: i * 5 + j, i the
+    # step across u): the ends coincide on a full-circle face.
+    a, b, c = flat(pts[0 * 5 + 2]), flat(pts[2 * 5 + 2]), flat(pts[4 * 5 + 2])
+    ab, ac = b - a, c - a
+    n = ab.cross(ac)
+    if n.Length < 1e-9:
+        return None
+    centre = a + (n.cross(ab) * ac.dot(ac) + ac.cross(n) * ab.dot(ab)) * (1.0 / (2 * n.dot(n)))
+    r = (a - centre).Length
+    if r < 1e-6 or any(abs((flat(p) - centre).Length - r) > 0.002 * r + 1e-4 for p in pts):
+        return None
+    ref = a - centre
+    ref.normalize()
+    side = axis.cross(ref)
+    angs = sorted(math.degrees(math.atan2((flat(p) - centre).dot(side),
+                                          (flat(p) - centre).dot(ref))) % 360 for p in pts)
+    gaps = [angs[i + 1] - angs[i] for i in range(len(angs) - 1)] + [angs[0] + 360 - angs[-1]]
+    span = 360 - max(gaps)
+    # Samples miss up to one step of the span at each end: add it back.
+    span = min(360.0, span * 7 / 6)
+    ts = [p.dot(axis) for p in pts]
+    base = centre.dot(axis)
+    return (centre, axis, r, span, (min(ts) - base, max(ts) - base))
+
+
 def parallel_to(v, axis_name):
     return abs(coord(v, AXIS_INDEX[axis_name])) >= math.cos(
         math.radians(PARALLEL_DEG))
@@ -546,27 +720,25 @@ def main_cylinder(solids, convex=True):
     best = None
     for solid in solids:
         for f in solid.Faces:
-            surf = f.Surface
-            if type(surf).__name__ != "Cylinder":
+            cyl = cylinder_of(f)
+            if cyl is None:
                 continue
+            centre, axis, radius, _, _ = cyl
             u0, u1, v0, v1 = f.ParameterRange
             pm = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
-            axis = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
-            axis.normalize()
-            foot = surf.Center + axis * (pm - surf.Center).dot(axis)
+            foot = centre + axis * (pm - centre).dot(axis)
             radial = pm - foot
             if radial.Length < 1e-9:
                 continue
             radial.normalize()
-            eps = min(0.05, surf.Radius * 0.25)
+            eps = min(0.05, radius * 0.25)
             boss = solid.isInside(pm - radial * eps, 1e-7, True)
             if boss != convex:
                 continue
             if best is None or f.Area > best[0]:
                 best = (f.Area, {"axis": _canonical(axis),
-                                 "point": vec(surf.Center.x, surf.Center.y,
-                                              surf.Center.z),
-                                 "radius": surf.Radius})
+                                 "point": vec(centre.x, centre.y, centre.z),
+                                 "radius": radius})
     if best is None:
         raise CouldNotMeasure("the body has no cylindrical "
                               + ("boss" if convex else "bore"))
@@ -592,7 +764,7 @@ def _face_ray(solids, box, face, u_val, v_val, depth, exact=False):
     return cast(solids, vec(*p), axis_vec(n, -sign), depth + 1.0)
 
 
-def raster_openings(solids, face, grid, depth):
+def raster_openings(solids, face, grid, depth, others=()):
     """Through-openings on a face, from rays along its inward normal.
 
     A cell is open when its ray meets no material within *depth* of the
@@ -600,8 +772,13 @@ def raster_openings(solids, face, grid, depth):
     grid's side borders, or its bottom, is the air beside a rounded corner
     or under a step, not an opening. A notch running up to the top edge of a
     vertical face (a case whose lid is separate) is kept.
+
+    *others* are solids that are not the body but block a ray all the same
+    (the arm lying over a strap slot): the face and the cells are the body's,
+    the rays meet the body's material and theirs.
     """
     box = Box.of(solids)
+    solids = list(solids) + list(others)
     n, sign, u, v = face_axes(face)
     # Off the cells' exact middles, so no ray runs along a mesh edge.
     us = [box.lo[u] + grid * (k + 0.5) + 0.0137
@@ -758,7 +935,7 @@ def side_gap(placed, against, face):
     pb = placed.box()
     plane = pb.hi[n] if sign > 0 else pb.lo[n]
     flats = [f for f in placed.shape.Faces
-             if type(f.Surface).__name__ == "Plane"
+             if is_flat(f)
              and abs(coord(f.CenterOfMass, n) - plane) < 1e-6]
     if not flats:
         raise CouldNotMeasure(f"the reference has no flat {face} side")
@@ -835,7 +1012,7 @@ def rest_height(placed, solids):
     # to its top: whatever of the part lies inside that is what it rests on.
     prism_lo = Box.of(solids).lo[2] - 1.0
     bottoms = [f for f in placed.shape.Faces
-               if type(f.Surface).__name__ == "Plane"
+               if is_flat(f)
                and abs(f.CenterOfMass.z - b.lo[2]) < 1e-6]
     if not bottoms:
         raise CouldNotMeasure("the reference has no flat underside")
@@ -993,23 +1170,31 @@ def _tols(item):
 def m_size_extent(item, ctx):
     solids = ctx.model.select(item.get("body", "all"))
     if item.get("by", "bbox") == "faces":
+        # The OUTERMOST large flat face each way. "Largest" alone picked a
+        # shelled box's inner wall (larger than its outer face once the outer
+        # corners are rounded) and read a 60 mm box as 2 mm (pilot run,
+        # 2026-11-26). A face counts as large at a quarter of the largest
+        # facing that way, which still leaves out a knuckle's or boss's end.
         ext = []
         for i in range(3):
-            pos, neg = None, None
+            pos, neg = [], []
             for s in solids:
                 for f in s.Faces:
-                    if type(f.Surface).__name__ != "Plane":
+                    if not is_flat(f):
                         continue
                     nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
                     c = coord(nrm, i)
                     at = coord(f.CenterOfMass, i)
-                    if c > 0.999 and (pos is None or f.Area > pos[0]):
-                        pos = (f.Area, at)
-                    if c < -0.999 and (neg is None or f.Area > neg[0]):
-                        neg = (f.Area, at)
-            if pos is None or neg is None:
+                    if c > 0.999:
+                        pos.append((f.Area, at))
+                    if c < -0.999:
+                        neg.append((f.Area, at))
+            if not pos or not neg:
                 raise CouldNotMeasure(f"no flat outer face facing ±{AXIS_NAME[i]}")
-            ext.append(pos[1] - neg[1])
+            big_p, big_n = max(a for a, _ in pos), max(a for a, _ in neg)
+            top = max(at for a, at in pos if a >= 0.25 * big_p)
+            bottom = min(at for a, at in neg if a >= 0.25 * big_n)
+            ext.append(top - bottom)
     else:
         box = Box.of(solids)
         ext = [box.size(i) for i in range(3)]
@@ -1085,9 +1270,15 @@ def m_count_openings(item, ctx):
     min_w, min_h = item.get("min_mm", [0.0, 0.0])
     tried = {}
     for face in _faces_for(item["face"]):
-        found = ctx.model.openings(item.get("body", "all"), face, grid, depth)
+        found = ctx.model.openings(item.get("body", "all"), face, grid, depth,
+                                   item.get("clear_of"))
+        # "At least 16 x 3 mm" says nothing of which way the slot runs, so
+        # sizes are compared longer side to longer side. Compared in the face's
+        # own axis order, a 4 x 20 mm slot along Y failed it (exp1 and exp2,
+        # 2026-11-26: every strap slot cut along Y read as no opening).
+        lo, hi = sorted((min_w, min_h))
         ops = [o for o in found["openings"]
-               if o["size"][0] >= min_w and o["size"][1] >= min_h]
+               if max(o["size"]) >= hi and min(o["size"]) >= lo]
         ok, why = _count_ok(item, len(ops))
         tried[face] = {"count": len(ops),
                        "sizes_mm": [[round(x, 1) for x in o["size"]] for o in ops]}
@@ -1316,26 +1507,25 @@ def m_clearance_edge_distance(item, ctx):
     for h in holes:
         solid, axis = h["solid"], h["axis"]
         for f in solid.Faces:
-            if type(f.Surface).__name__ != "Plane":
+            if not is_flat(f):
                 continue
             nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
             if abs(nrm.dot(axis)) < 0.999:
                 continue
-            rims = [e for e in f.Edges if type(e.Curve).__name__ == "Circle"
-                    and distance_to_line(e.Curve.Center, h["centre"], axis) < 0.05]
+            circles = [(e, circle_of(e)) for e in f.Edges]
+            rims = [c for e, c in circles if c is not None
+                    and distance_to_line(c[0], h["centre"], axis) < 0.05]
             if not rims:
                 continue
-            rim = max(rims, key=lambda e: e.Curve.Radius)
-            centre = Part.Vertex(rim.Curve.Center)
-            for e in f.Edges:
-                if e.isClosed() and type(e.Curve).__name__ == "Circle":
+            rim_c, rim_r = max(rims, key=lambda c: c[1])
+            centre = Part.Vertex(rim_c)
+            for e, c in circles:
+                if e.isClosed() and c is not None:
                     continue
-                d = e.distToShape(centre)[0] - rim.Curve.Radius
+                d = e.distToShape(centre)[0] - rim_r
                 if d < worst:
                     worst = d
-                    where = [round(x, 2) for x in (rim.Curve.Center.x,
-                                                   rim.Curve.Center.y,
-                                                   rim.Curve.Center.z)]
+                    where = [round(x, 2) for x in (rim_c.x, rim_c.y, rim_c.z)]
     if not math.isfinite(worst):
         raise CouldNotMeasure("no flat face round any hole")
     return _result(worst >= item["min_mm"] - 1e-9,
@@ -1352,6 +1542,49 @@ def _directions(axes):
     return out
 
 
+def _fasteners(ctx):
+    """The ids of the solids the run's state.json marks as a library
+    fastener; empty without a state. A bought screw is not printed, so its
+    head is no wall of the design, and with no thread modelled its shank must
+    overlap the hole it is screwed into: the wall and pairwise items leave
+    them out (exp5, 2026-11-28: every gearbox's 1.5 mm "wall" was an M3's hex
+    socket, and the arms' overlaps their M2s' threads)."""
+    if getattr(ctx, "_fastener_ids", None) is None:
+        ids = set()
+        bodies = (ctx.state or {}).get("bodies") if isinstance(ctx.state, dict) else None
+        marked = [b for b in bodies or []
+                  if ((b.get("library") or {}).get("category")) == "fastener"]
+        if marked:
+            infos = []
+            for sol in ctx.model.solids:
+                bb = sol.optimalBoundingBox()
+                infos.append((sol.Volume, (bb.XMin, bb.YMin, bb.ZMin),
+                              (bb.XMax, bb.YMax, bb.ZMax)))
+            found, _ = match_bodies(bodies, infos)
+            names = {b["name"] for b in marked}
+            ids = {id(ctx.model.solids[k]) for n, k in found.items() if n in names}
+        ctx._fastener_ids = ids
+    return ctx._fastener_ids
+
+
+def _wall_solids(item, ctx):
+    """The solids a wall item reads: a body of the sheet, or, with
+    `part: grounded`, every body of every part `joints.json` marks grounded
+    (a housing, whose walls are the thing, not the gears turning in it)."""
+    if item.get("part") == "grounded":
+        m = _machine(ctx)
+        m._need_doc()
+        names = [p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")]
+        if not names:
+            raise CouldNotMeasure("no part is marked grounded, so there is no "
+                                  "housing to measure")
+        out = [s for n in names for s in m.solids_of(n)]
+    else:
+        out = ctx.model.select(item.get("body", "all"))
+    skip = _fasteners(ctx)
+    return [s for s in out if id(s) not in skip]
+
+
 def m_wall_min(item, ctx):
     """The thinnest wall crossing, scanned on the mesh, confirmed exactly.
 
@@ -1362,7 +1595,7 @@ def m_wall_min(item, ctx):
     """
     grid = item.get("grid_mm", 2.0)
     segs = []
-    for solid in ctx.model.select(item.get("body", "all")):
+    for solid in _wall_solids(item, ctx):
         box = Box.of([solid])
         for d in _directions(item.get("axes", ["X", "Y", "Z"])):
             starts, length = ray_grid(box, d, grid)
@@ -1436,17 +1669,36 @@ def m_interference_overlap(item, ctx):
     if vol > item.get("max_mm3", TOUCH_MM3):
         bad.append(f"they share {vol:.1f} mm³")
     if "max_gap_mm" in item:
-        top = Box.of(a).hi[2]
-        pts = []
+        # The rim is the highest LEVEL of upward flat faces that together
+        # span the body (at least 80 % of its footprint each way): a rim cut
+        # into pieces by a hinge is still the rim. Not the body's very top
+        # (hinge knuckles stand above the rim) and not one face (no single
+        # piece spans the box, so the floor was taken and a closed lid read
+        # as a 28 mm gap; pilot and exp1, 2026-11-26). A floor spans the body
+        # too, but lies lower.
+        box_a = Box.of(a)
+        span = (box_a.size(0), box_a.size(1))
+        levels: dict = {}
         for s in a:
             for f in s.Faces:
-                if type(f.Surface).__name__ != "Plane":
+                if not is_flat(f):
                     continue
                 nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
+                if nrm.z <= 0.99:
+                    continue
                 fb = f.optimalBoundingBox()
-                if nrm.z > 0.99 and abs(fb.ZMax - top) < 0.05:
+                key = round(fb.ZMax / 0.05)
+                levels.setdefault(key, []).append((fb, f))
+        pts = []
+        for key in sorted(levels, reverse=True):
+            fbs = [fb for fb, _ in levels[key]]
+            x = max(b.XMax for b in fbs) - min(b.XMin for b in fbs)
+            y = max(b.YMax for b in fbs) - min(b.YMin for b in fbs)
+            if x >= 0.8 * span[0] and y >= 0.8 * span[1]:
+                for _, f in levels[key]:
                     pts += [vv.Point for vv in f.Vertexes]
                     pts += f.tessellate(1.0)[0]
+                break
         if not pts:
             raise CouldNotMeasure("no flat rim on top of the first body")
         step = max(1, len(pts) // 300)
@@ -1701,21 +1953,15 @@ def m_present_countersink(item, ctx):
         other = hi_end if want is lo_end else lo_end
         found = None
         for f in h["solid"].Faces:
-            surf = f.Surface
-            if type(surf).__name__ != "Cone":
-                continue
-            ax = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
-            ax.normalize()
-            if (abs(ax.dot(h["axis"])) < math.cos(math.radians(PARALLEL_DEG))
-                    or distance_to_line(surf.Apex, h["centre"], h["axis"]) > 0.05):
+            half = cone_about(f, h["centre"], h["axis"])
+            if half is None:
                 continue
             cm = f.CenterOfMass
             if (cm - want).Length > (cm - other).Length:
                 continue
-            circles = [e.Curve.Radius for e in f.Edges
-                       if type(e.Curve).__name__ == "Circle"]
+            circles = [c[1] for c in map(circle_of, f.Edges) if c is not None]
             if circles:
-                found = (2 * max(circles), 2 * math.degrees(abs(surf.SemiAngle)))
+                found = (2 * max(circles), 2 * half)
         where = [round(x, 1) for x in (h["centre"].x, h["centre"].y, h["centre"].z)]
         if found is None:
             recs.append({"hole_at_mm": where, "countersink": None})
@@ -1840,7 +2086,7 @@ def m_size_angle(item, ctx):
         best = None
         for s in solids:
             for f in s.Faces:
-                if type(f.Surface).__name__ != "Plane":
+                if not is_flat(f):
                     continue
                 nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
                 if abs(coord(nrm, i)) >= math.cos(math.radians(10)):
@@ -1997,9 +2243,12 @@ def m_count_hole_patterns(item, ctx):
 def m_interference_pairwise(item, ctx):
     limit = item.get("max_mm3", TOUCH_MM3)
     solids = ctx.model.solids
+    skip = _fasteners(ctx)
     worst, bad = 0.0, []
     for a in range(len(solids)):
         for b in range(a + 1, len(solids)):
+            if id(solids[a]) in skip or id(solids[b]) in skip:
+                continue
             if not solids[a].BoundBox.intersect(solids[b].BoundBox):
                 continue
             vol = solids[a].common(solids[b]).Volume
@@ -2010,7 +2259,7 @@ def m_interference_pairwise(item, ctx):
                            f"{ca.x:.0f},{ca.y:.0f},{ca.z:.0f}) and body {b} "
                            f"(near {cb.x:.0f},{cb.y:.0f},{cb.z:.0f}) share "
                            f"{vol:.1f} mm³")
-    return _result(not bad, {"bodies": len(solids),
+    return _result(not bad, {"bodies": len(solids), "fasteners_left_out": len(skip),
                              "worst_overlap_mm3": round(worst, 3)},
                    "; ".join(bad[:5]))
 
@@ -2074,6 +2323,2188 @@ def m_clearance_props_frame(item, ctx):
                    "; ".join(bad[:5]))
 
 
+# ── machines: joints, servos and the sweeps (`joints.json`) ─────────────────
+#
+# The run folder's `joints.json` says which part moves about which axis. Its
+# bodies are NAMES, and a STEP solid has none after `Part.read`, so a body is
+# found by what it is: its volume and its exact bounding box, both in the
+# run's `state.json`. Two bodies that are identical AND coincide cannot be told
+# apart, and need not be: they are the same geometry, so either assignment of
+# the two names gives the same poses and the same overlaps.
+
+#: A state's volume is rounded to 1e-4 cm3 (0.1 mm3) and its box to 1e-3 mm.
+MATCH_VOL_MM3, MATCH_VOL_REL, MATCH_BOX_MM = 0.5, 1e-3, 0.05
+#: Two joint axes (or a servo's and a joint's) are parallel within this.
+AXIS_PARALLEL_DEG = 2.0
+#: Tessellation of a link, for its farthest point (mm; the reach reads a
+#: curved link at most this much short).
+REACH_DEFLECTION = 0.05
+
+
+def match_bodies(bodies, infos):
+    """{body name: index into infos} and the names that matched nothing.
+
+    *bodies* are the state's (`name`, `volume_cm3`, `bounding_box_mm`),
+    *infos* are (volume_mm3, lo, hi) of the STEP's solids. Cheapest first,
+    each solid taken once.
+    """
+    cands = []
+    for n, body in enumerate(bodies):
+        box = body.get("bounding_box_mm") or {}
+        if body.get("volume_cm3") is None or "min" not in box:
+            continue
+        for k, (vol, lo, hi) in enumerate(infos):
+            dv = abs(vol - 1000.0 * body["volume_cm3"])
+            db = max([abs(lo[i] - box["min"][i]) for i in range(3)]
+                     + [abs(hi[i] - box["max"][i]) for i in range(3)])
+            if dv <= MATCH_VOL_MM3 + MATCH_VOL_REL * vol and db <= MATCH_BOX_MM:
+                cands.append((db + dv / max(vol, 1.0), n, k))
+    cands.sort()
+    out, used = {}, set()
+    for _, n, k in cands:
+        if bodies[n]["name"] in out or k in used:
+            continue
+        out[bodies[n]["name"]] = k
+        used.add(k)
+    return out, [b.get("name") for b in bodies if b.get("name") not in out]
+
+
+def axis_of(joint):
+    """(unit vector, letter or None) of a joint record's axis.
+
+    The record holds a world axis LETTER ("x"); a vector is read too. The
+    letter is None when the vector is not along an axis.
+    """
+    a = joint.get("axis")
+    if isinstance(a, str):
+        s = a.strip().lower()
+        sign = -1.0 if s.startswith("-") else 1.0
+        letter = s.lstrip("+-")[:1]
+        if letter in ("x", "y", "z"):
+            v = [0.0, 0.0, 0.0]
+            v[("x", "y", "z").index(letter)] = sign
+            return v, letter
+    elif (isinstance(a, (list, tuple)) and len(a) == 3
+          and all(isinstance(x, (int, float)) for x in a)):
+        n = math.sqrt(sum(x * x for x in a))
+        if n > 1e-9:
+            v = [x / n for x in a]
+            hot = [i for i in range(3) if abs(v[i]) > 1 - 1e-6]
+            return v, ("xyz"[hot[0]] if hot else None)
+    raise CouldNotMeasure(f"joint {joint.get('name')!r} has an axis this "
+                          f"scorer cannot read: {a!r}")
+
+
+def order_chain(joints, parts):
+    """(joints in chain order, [what is wrong]) for the active joints.
+
+    A chain starts at a part that is fixed in a joint and never moves in one,
+    and each joint's fixed part is the previous joint's moving part. The first
+    part must be grounded when the parts say whether it is.
+    """
+    problems = []
+    moving = {}
+    for j in joints:
+        if j["part_one"] in moving:
+            problems.append(f"{j['part_one']} moves in two joints")
+        moving[j["part_one"]] = j
+    fixed_by = {}
+    for j in joints:
+        fixed_by.setdefault(j["part_two"], []).append(j)
+    for part, js in fixed_by.items():
+        if len(js) > 1:
+            problems.append(f"{part} carries {len(js)} joints (a branch, not a chain)")
+    roots = [p for p in fixed_by if p not in moving]
+    if len(roots) != 1:
+        problems.append(f"{len(roots)} fixed starting parts, a chain has one")
+        return [], problems
+    ordered, at = [], roots[0]
+    while at in fixed_by and len(ordered) <= len(joints):
+        j = fixed_by[at][0]
+        ordered.append(j)
+        at = j["part_one"]
+    if len(ordered) != len(joints):
+        problems.append(f"only {len(ordered)} of {len(joints)} joints are "
+                        f"reached from {roots[0]}")
+    known = {p.get("name"): p for p in parts or []}
+    root = known.get(roots[0])
+    if root is not None and root.get("is_grounded") is False:
+        problems.append(f"the first part, {roots[0]}, is not grounded")
+    return ordered, problems
+
+
+def fits_bed(extents, bed, max_height):
+    """Some axis can stand up (<= max_height) while the other two lie on the
+    bed, in either order. Returns the axis index that does, or None."""
+    for up in range(3):
+        a, b = [extents[i] for i in range(3) if i != up]
+        if extents[up] <= max_height + 1e-6 and (
+                (a <= bed[0] + 1e-6 and b <= bed[1] + 1e-6)
+                or (b <= bed[0] + 1e-6 and a <= bed[1] + 1e-6)):
+            return up
+    return None
+
+
+def line_distance(point, origin, direction):
+    """Distance from *point* to the line through *origin* along unit *direction*."""
+    d = [point[i] - origin[i] for i in range(3)]
+    t = sum(d[i] * direction[i] for i in range(3))
+    return math.sqrt(max(0.0, sum((d[i] - t * direction[i]) ** 2 for i in range(3))))
+
+
+def parallel_within(a, b, deg):
+    dot = abs(sum(a[i] * b[i] for i in range(3)))
+    return dot >= math.cos(math.radians(deg))
+
+
+def sweep_angles(limit_deg, step_deg):
+    """Equal steps of at most *step_deg* up to *limit_deg*, smallest first."""
+    n = max(1, int(math.ceil(limit_deg / step_deg - 1e-9)))
+    return [limit_deg * k / n for k in range(1, n + 1)]
+
+
+def merge_rigid(doc):
+    """*doc* (a run's `joints.json`) with every `rigid` joint taken out and the
+    two parts it joins made one. A rigid joint moves nothing: a bought servo
+    mounted on a link (a part of its own, joined to the link rigidly) is that
+    link for every question a sheet asks about a mechanism. The merged part
+    keeps the grounded member's name, else the name of a member that no rigid
+    joint hangs from another, and `merged` records what went into it. Anything
+    that is not a document with such a joint comes back as it was."""
+    if not isinstance(doc, dict):
+        return doc
+    joints = doc.get("joints") or []
+    rigid = [j for j in joints
+             if j.get("motion") == "rigid" and not j.get("is_suppressed")]
+    if not rigid:
+        return doc
+    parent = {}
+
+    def top(n):
+        while parent.setdefault(n, n) != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    for j in rigid:
+        parent[top(j["part_one"])] = top(j["part_two"])
+    groups = {}
+    for n in list(parent):
+        groups.setdefault(top(n), []).append(n)
+    parts = {p["name"]: p for p in doc.get("parts") or []}
+    hung = {j["part_one"] for j in rigid}
+    name_of, made = {}, {}
+    for members in groups.values():
+        members.sort()
+        keep = next((m for m in members if parts.get(m, {}).get("is_grounded")),
+                    next((m for m in members if m not in hung), members[0]))
+        order = [keep] + [m for m in members if m != keep]
+        bodies = []
+        for m in order:
+            bodies += parts[m].get("bodies") or [] if m in parts else [m]
+        record = dict(parts.get(keep) or {"name": keep})
+        record.update(name=keep, bodies=bodies, body_count=len(bodies),
+                      is_grounded=any(parts.get(m, {}).get("is_grounded") for m in order),
+                      merged=order[1:])
+        made[keep] = record
+        name_of.update({m: keep for m in members})
+    out_parts = [made.pop(p["name"], p) for p in doc.get("parts") or []
+                 if name_of.get(p["name"], p["name"]) == p["name"]]
+    out_parts += list(made.values())
+    out_joints = []
+    for j in joints:
+        if j in rigid:
+            continue
+        j = dict(j)
+        for end in ("part_one", "part_two"):
+            if end in j:
+                j[end] = name_of.get(j[end], j[end])
+        out_joints.append(j)
+    return {**doc, "joints": out_joints, "parts": out_parts,
+            "loose_bodies": [b for b in doc.get("loose_bodies") or [] if b not in name_of]}
+
+
+class Machine:
+    """The parts of a run folder's `joints.json`, found among the STEP's solids."""
+
+    def __init__(self, sheet, joints_doc, state, solids):
+        self.sheet, self.state, self.solids = sheet, state, solids
+        self.doc = merge_rigid(joints_doc)
+        self._map = None
+        self._rest = {}
+
+    # -- what must be there -------------------------------------------------
+    def _need_doc(self):
+        if self.sheet.get("frame") not in (None, "as_built"):
+            raise CouldNotMeasure("joints are in world coordinates, so the sheet's "
+                                  "frame must be as_built")
+        if not isinstance(self.doc, dict):
+            raise CouldNotMeasure("no joints.json was given")
+
+    def active(self):
+        self._need_doc()
+        js = [j for j in self.doc.get("joints") or [] if not j.get("is_suppressed")]
+        if not js:
+            raise CouldNotMeasure("joints.json lists no joints")
+        return js
+
+    def chain(self):
+        """(ordered joints, problems)."""
+        return order_chain(self.active(), self.doc.get("parts"))
+
+    def joint(self, n):
+        """The n-th joint (from 1) of the chain."""
+        ordered, problems = self.chain()
+        if problems:
+            raise CouldNotMeasure("the joints do not form a chain, so there is no "
+                                  f"joint {n}: " + "; ".join(problems))
+        if not 1 <= n <= len(ordered):
+            raise CouldNotMeasure(f"the chain has {len(ordered)} joint(s), not {n}")
+        return ordered[n - 1]
+
+    # -- bodies and parts ---------------------------------------------------
+    def mapping(self):
+        if self._map is None:
+            self._need_doc()
+            bodies = (self.state or {}).get("bodies")
+            if not bodies:
+                raise CouldNotMeasure("no state.json (or none with bodies), so "
+                                      "joints.json's body names cannot be matched "
+                                      "to the STEP's solids")
+            infos = []
+            for s in self.solids:
+                b = s.optimalBoundingBox()
+                infos.append((s.Volume, (b.XMin, b.YMin, b.ZMin),
+                              (b.XMax, b.YMax, b.ZMax)))
+            found, missing = match_bodies(bodies, infos)
+            if missing:
+                raise CouldNotMeasure("no STEP solid matches the volume and box of "
+                                      f"body {missing[:4]} in state.json")
+            self._map = {name: self.solids[k] for name, k in found.items()}
+        return self._map
+
+    def part_names(self):
+        self._need_doc()
+        names = [p["name"] for p in self.doc.get("parts") or []]
+        return names + [b for b in self.doc.get("loose_bodies") or []
+                        if b not in names]
+
+    def solids_of(self, part):
+        for p in self.doc.get("parts") or []:
+            if p["name"] == part:
+                names = p.get("bodies") or []
+                break
+        else:
+            names = [part]            # a loose body is a part of one body
+        mapping = self.mapping()
+        absent = [n for n in names if n not in mapping]
+        if absent:
+            raise CouldNotMeasure(f"part {part!r} names bodies the state does not "
+                                  f"have: {absent}")
+        return [mapping[n] for n in names]
+
+    def below(self, part):
+        """*part* and every part that moves with it (further down the chain)."""
+        out, todo = {part}, [part]
+        while todo:
+            at = todo.pop()
+            for j in self.active():
+                if j["part_two"] == at and j["part_one"] not in out:
+                    out.add(j["part_one"])
+                    todo.append(j["part_one"])
+        return out
+
+    # -- poses --------------------------------------------------------------
+    def pose(self, turns):
+        """{part: solids} and {part: which turns moved it} with each (joint, deg)
+        of *turns* applied about its exported axis, the joint furthest down the
+        chain first, so an upstream turn carries the downstream axes with it."""
+        ordered, _ = self.chain()
+        depth = {j["name"]: k for k, j in enumerate(ordered)}
+        out = {p: list(self.solids_of(p)) for p in self.part_names()}
+        moved = {p: () for p in out}
+        for n in sorted(range(len(turns)), key=lambda n: -depth[turns[n][0]["name"]]):
+            j, deg = turns[n]
+            axis, _ = axis_of(j)
+            base = vec(*j["origin"])
+            about = vec(*axis)
+            for p in self.below(j["part_one"]):
+                copies = []
+                for s in out[p]:
+                    c = s.copy()
+                    c.rotate(base, about, deg)
+                    copies.append(c)
+                out[p] = copies
+                moved[p] += (n,)
+        return out, moved
+
+    def rest_overlap(self, p, q):
+        if (p, q) not in self._rest:
+            self._rest[(p, q)] = shared_volume(self.solids_of(p), self.solids_of(q))
+        return self._rest[(p, q)]
+
+    def collision(self, turns, limit):
+        """The first pair of parts that overlap by more than *limit* mm3 beyond
+        what they overlapped in the exported pose, or None."""
+        out, moved = self.pose(turns)
+        names = sorted(out)
+        for a in range(len(names)):
+            for b in range(a + 1, len(names)):
+                p, q = names[a], names[b]
+                if moved[p] == moved[q]:
+                    continue                   # they turned together
+                excess = shared_volume(out[p], out[q]) - self.rest_overlap(p, q)
+                if excess > limit:
+                    return {"parts": [p, q], "overlap_mm3": round(excess, 3)}
+        return None
+
+
+# -- held: does the machine hold together -----------------------------------
+# The scorer's own reading of "would it fall apart": each body slid along each
+# axis inside its part, and each joint's moving side against the rest, must
+# gain an overlap with something. Written apart from the kernel's `held` (it
+# shares nothing with Intuition CAD's judgement); a fastener is a body the state marks
+# as a library `fastener`, taken as held by its thread.
+#
+# The table is the plane z = 0 (Z up, as in every brief): a body or group whose
+# lowest point is within HELD_TABLE_MM of it, above or below, rests on it and
+# cannot be slid down (-z). Nothing else is ground. Without this a base standing
+# on the table read as able to slide out -z (the step 9 robot-arm-4 run). Applied
+# in `m_held_parts`; deliberately NOT in `m_apart`, see the comment there.
+
+HELD_MOVE_MM = 1.5
+HELD_HIT_MM3 = 0.5
+HELD_NEAR_MM = 0.6
+HELD_TABLE_MM = 0.05
+HELD_DIRS = (("+x", (1, 0, 0)), ("-x", (-1, 0, 0)), ("+y", (0, 1, 0)),
+             ("-y", (0, -1, 0)), ("+z", (0, 0, 1)), ("-z", (0, 0, -1)))
+
+
+def _held_overlap(a, b):
+    if not a.BoundBox.intersect(b.BoundBox):
+        return 0.0
+    try:
+        return a.common(b).Volume
+    except Exception:
+        return HELD_HIT_MM3
+
+
+def _held_near(a, b):
+    box = a.BoundBox
+    box.enlarge(HELD_NEAR_MM)
+    if not box.intersect(b.BoundBox):
+        return False
+    try:
+        return a.distToShape(b)[0] <= HELD_NEAR_MM
+    except Exception:
+        return False
+
+
+class _Held:
+    def __init__(self, solid_of, fasteners, others, move):
+        self.solid, self.move = solid_of, move
+        self.rest = {}
+        groups = []                       # a bolt and its nut are one
+        for f in sorted(fasteners):
+            mine = [g for g in groups if any(
+                _held_overlap(solid_of[f], solid_of[h]) > HELD_HIT_MM3
+                or _held_near(solid_of[f], solid_of[h]) for h in g)]
+            merged = {f}.union(*mine) if mine else {f}
+            groups = [g for g in groups if g not in mine] + [merged]
+        self.groups = []
+        for g in groups:
+            screwed = {o for o in others for f in g
+                       if self.overlap0(f, o) > HELD_HIT_MM3}
+            touching = {o for o in others for f in g
+                        if o not in screwed and _held_near(solid_of[f], solid_of[o])}
+            self.groups.append((sorted(g), screwed, touching))
+
+    def overlap0(self, a, b):
+        key = tuple(sorted((a, b)))
+        if key not in self.rest:
+            self.rest[key] = _held_overlap(self.solid[a], self.solid[b])
+        return self.rest[key]
+
+    def free(self, movers, fixed, dirs):
+        """(directions left free, True when a fastener is screwed into both)."""
+        go, stay = list(movers), list(fixed)
+        for g, screwed, touching in self.groups:
+            if screwed & movers and screwed & fixed:
+                return [], True
+            if (screwed & movers) or (not screwed and touching & movers
+                                      and not touching & fixed):
+                go += g
+            else:
+                stay += g
+        out = []
+        down = any(abs(self.solid[a].optimalBoundingBox().ZMin) <= HELD_TABLE_MM
+                   for a in go)
+        for label, d in dirs:
+            if down and d[0] == 0 and d[1] == 0 and d[2] < 0:
+                continue                  # the table is under it
+            v = vec(*d) * self.move
+            hit = False
+            for a in go:
+                moved = self.solid[a].copy()
+                moved.translate(v)
+                for b in stay:
+                    if _held_overlap(moved, self.solid[b]) - self.overlap0(a, b) > HELD_HIT_MM3:
+                        hit = True
+                        break
+                if hit:
+                    break
+            if not hit:
+                out.append(label)
+        return out, False
+
+
+def m_held_parts(item, ctx):
+    """Whether the machine holds together (see above). With `across_axis`
+    only each joint is tested and its own axis is left out, revolute or not:
+    "does the joint keep its moving side on", whatever the joint is made of (a
+    pin, a snap, a living hinge), without asking whether a pin is retained
+    along its axis or a body is held inside its part."""
+    m = _machine(ctx)
+    m._need_doc()
+    move = float(item.get("move_mm", HELD_MOVE_MM))
+    across = bool(item.get("across_axis"))
+    mapping = m.mapping()
+    marks = {b["name"]: b for b in (m.state or {}).get("bodies") or []}
+    fasteners = {n for n in mapping
+                 if ((marks.get(n) or {}).get("library") or {}).get("category") == "fastener"}
+    part_of = {}
+    for p in m.doc.get("parts") or []:
+        for b in p.get("bodies") or []:
+            if b not in mapping:
+                raise CouldNotMeasure(f"part {p['name']!r} names body {b!r}, which "
+                                      f"the state does not have")
+            part_of[b] = p["name"]
+    # a body in no part is an object of its own: neither tested nor in the way
+    others = {n for n in mapping if n not in fasteners and n in part_of}
+    h = _Held(mapping, fasteners, others, move)
+    loose, report = [], {"bodies": {}, "joints": {}, "fasteners": sorted(fasteners),
+                         "on_table": sorted(
+                             n for n, s in mapping.items()
+                             if abs(s.optimalBoundingBox().ZMin) <= HELD_TABLE_MM)}
+    groups = {}
+    for b in sorted(others):
+        groups.setdefault(part_of[b], []).append(b)
+    for part, bodies in groups.items():
+        if len(bodies) < 2 or across:
+            continue
+        for b in bodies:
+            free, _ = h.free({b}, set(bodies) - {b}, HELD_DIRS)
+            report["bodies"][b] = free
+            if free:
+                loose.append(f"{b} slides out of {part} "
+                             f"{', '.join(free)}")
+    below = {}
+    live = [j for j in m.doc.get("joints") or [] if not j.get("is_suppressed")]
+    for j in live:
+        below.setdefault(j["part_two"], []).append(j["part_one"])
+    for j in live:
+        carried, todo = {j["part_one"]}, [j["part_one"]]
+        while todo:
+            for c in below.get(todo.pop(), []):
+                if c not in carried:
+                    carried.add(c)
+                    todo.append(c)
+        movers = {b for b in others if part_of.get(b) in carried}
+        fixed = others - movers
+        if not movers or not fixed:
+            continue
+        axis, letter = axis_of(j)
+        if across or j.get("motion") in ("slider", "cylindrical"):
+            dirs = [(k, d) for k, d in HELD_DIRS
+                    if abs(abs(sum(a * b for a, b in zip(d, axis))) - 1) > 1e-3]
+        else:
+            dirs = list(HELD_DIRS)
+            if letter is None:
+                dirs += [("+axis", tuple(axis)), ("-axis", tuple(-a for a in axis))]
+        free, _ = h.free(movers, fixed, dirs)
+        report["joints"][_label(j)] = free
+        if free:
+            loose.append(f"joint {_label(j)} comes apart {', '.join(free)}")
+    report["move_mm"] = move
+    report["across_axis"] = across
+    return _result(not loose, report, "; ".join(loose[:6]))
+
+
+# -- apart: can it be taken apart, so put together ---------------------------
+# The scorer's own reading of "can it be built" (exp4, 2026-11-28: nine of ten
+# designs held by sealing their servos in solid plastic). Every library
+# fastener out; then any solid that slides clear of all that is left along
+# +-X, +-Y or +-Z is taken out, repeatedly. Taking one out never traps another,
+# so a design that leaves solids none of which can go has no such order at all.
+# No snap or glue is credited: the scorer reads only the solids.
+#
+# The table (z = 0) is NOT a wall here, on purpose. `held` asks whether the
+# finished machine stays together where it stands, so a body resting on the
+# table cannot drop. `apart` asks whether an assembly ORDER exists, and a solid
+# that rests on the table can still be lifted off it, turned over or built up
+# from the other side; letting the table block -z would call a base, or an insert
+# whose only way out is down, sealed in when nothing is sealed. A design whose
+# only exit is -z therefore still passes: that is the looser reading, chosen
+# because the item is a necessary condition for being buildable, never a proof.
+
+APART_STEP_MM = 2.0
+APART_FLOOR_MM = 0.25
+
+
+def _apart_way(name, solid, rest, hit):
+    """An axis *solid* leaves *rest* along, or None."""
+    box = solid.BoundBox
+    lows = (box.XMin, box.YMin, box.ZMin)
+    highs = (box.XMax, box.YMax, box.ZMax)
+    best = []
+    for label, d in HELD_DIRS:
+        i = next(k for k in range(3) if d[k])
+        sign = d[i]
+        own_lo = lows[i] if sign > 0 else -highs[i]
+        far = [(o.BoundBox.XMax, o.BoundBox.YMax, o.BoundBox.ZMax)[i] if sign > 0
+               else -(o.BoundBox.XMin, o.BoundBox.YMin, o.BoundBox.ZMin)[i]
+               for _, o in rest]
+        travel = max(far, default=own_lo) - own_lo
+        best.append((travel, label, d, highs[i] - lows[i]))
+    for travel, label, d, thick in sorted(best):
+        if travel <= 0:
+            return label
+        step = max(APART_FLOOR_MM, min(APART_STEP_MM, thick / 2))
+        k, clear = 1, True
+        while clear and (k - 1) * step <= travel:
+            moved = solid.copy()
+            moved.translate(vec(*d) * min(k * step, travel + 0.01))
+            for other, o in rest:
+                if _held_overlap(moved, o) - hit(name, other) > HELD_HIT_MM3:
+                    clear = False
+                    break
+            k += 1
+        if clear:
+            return label
+    return None
+
+
+def m_apart(item, ctx):
+    m = _machine(ctx)
+    m._need_doc()
+    mapping = m.mapping()
+    marks = {b["name"]: b for b in (m.state or {}).get("bodies") or []}
+    left = {n: s for n, s in mapping.items()
+            if ((marks.get(n) or {}).get("library") or {}).get("category") != "fastener"}
+    rest0 = {}
+
+    def hit(a, b):
+        key = tuple(sorted((a, b)))
+        if key not in rest0:
+            rest0[key] = _held_overlap(mapping[a], mapping[b])
+        return rest0[key]
+
+    order = []
+    while len(left) > 1:
+        gone = None
+        for n in sorted(left, key=lambda k: abs(left[k].Volume)):
+            way = _apart_way(n, left[n], [(o, left[o]) for o in left if o != n], hit)
+            if way:
+                gone = (n, way)
+                break
+        if gone is None:
+            break
+        order.append(f"{gone[0]} {gone[1]}")
+        del left[gone[0]]
+    sealed = sorted(left) if len(left) > 1 else []
+    report = {"taken_out": order, "sealed": sealed,
+              "fasteners_out": sorted(set(mapping) - set(left) - {o.split()[0] for o in order})}
+    return _result(not sealed, report,
+                   f"with the fasteners out, {', '.join(sealed)} cannot be taken apart "
+                   f"along X, Y or Z" if sealed else "")
+
+
+def _machine(ctx):
+    if ctx.machine is None:
+        ctx.machine = Machine(ctx.sheet, ctx.joints, ctx.state, ctx.model.solids)
+    return ctx.machine
+
+
+def _label(j):
+    return j.get("name") or "?"
+
+
+def m_count_joints(item, ctx):
+    m = _machine(ctx)
+    js = m.active()
+    if "motion" in item:
+        js = [j for j in js if j.get("motion") == item["motion"]]
+    ok, why = _count_ok(item, len(js))
+    measured = {"joints": [_label(j) for j in js]}
+    if item.get("chained"):
+        ordered, problems = order_chain(m.active(), m.doc.get("parts"))
+        if problems:
+            ok, why = False, "; ".join(problems)
+        else:
+            measured["chain"] = [f"{j['part_two']} -> {j['part_one']}" for j in ordered]
+    return _result(ok, measured, why)
+
+
+def m_position_joint_axis(item, ctx):
+    j = _machine(ctx).joint(item["joint"])
+    _, letter = axis_of(j)
+    origin = j.get("origin")
+    if not (isinstance(origin, list) and len(origin) == 3):
+        raise CouldNotMeasure(f"joint {_label(j)!r} has no origin")
+    want = item["axis"].lower()
+    bad = []
+    if letter != want:
+        bad.append(f"axis {letter or 'not along an axis'}, not {want}")
+    # The point is given in the two coordinates square to the axis.
+    keep = [i for i in range(3) if "xyz"[i] != want]
+    off = math.hypot(origin[keep[0]] - item["through_mm"][0],
+                     origin[keep[1]] - item["through_mm"][1])
+    if off > item["tol_mm"] + 1e-9:
+        bad.append(f"the axis passes {off:.2f} mm from the point, over "
+                   f"{item['tol_mm']}")
+    return _result(not bad, {"joint": _label(j), "axis": letter,
+                             "origin_mm": origin, "off_mm": round(off, 3)},
+                   "; ".join(bad))
+
+
+def m_position_joint_axes_alike(item, ctx):
+    m = _machine(ctx)
+    letters = {}
+    for n in item["joints"]:
+        j = m.joint(n)
+        letters[_label(j)] = axis_of(j)[1]
+    bad = []
+    if len(set(letters.values())) != 1 or None in letters.values():
+        bad.append(f"the axes differ: {letters}")
+    elif item.get("horizontal") and "z" in letters.values():
+        bad.append("the axes are vertical")
+    return _result(not bad, {"axes": letters}, "; ".join(bad))
+
+
+def _horizontal_points(solid):
+    pts = [v.Point for v in solid.Vertexes]
+    try:
+        pts += solid.tessellate(REACH_DEFLECTION)[0]
+    except Exception:   # noqa: BLE001 — the vertices alone still bound it
+        pass
+    return pts
+
+
+def m_size_reach(item, ctx):
+    m = _machine(ctx)
+    base = m.joint(item["from_joint"])
+    last = m.joint(item["to_joint"])
+    _, letter = axis_of(base)
+    if letter != "z":
+        raise CouldNotMeasure("reach is horizontal distance from a vertical axis; "
+                              f"joint {_label(base)!r} turns about {letter}")
+    cx, cy = base["origin"][0], base["origin"][1]
+    best = (-1.0, None)
+    for part in m.below(last["part_one"]):
+        for s in m.solids_of(part):
+            for p in _horizontal_points(s):
+                d = math.hypot(p.x - cx, p.y - cy)
+                if d > best[0]:
+                    best = (d, p)
+    reach, p = best
+    want = item.get("towards", [1.0, 0.0])
+    angle = abs(math.degrees(math.atan2(p.y - cy, p.x - cx)
+                             - math.atan2(want[1], want[0])))
+    angle = min(angle, 360.0 - angle)
+    bad = []
+    if reach < item["min_mm"] - 1e-9:
+        bad.append(f"reaches {reach:.1f} mm from the base axis, under {item['min_mm']}")
+    tol = item.get("tol_deg", 10.0)
+    if angle > tol + 1e-9:
+        bad.append(f"the tip is {angle:.1f} deg off the wanted direction, over {tol}")
+    return _result(not bad, {"reach_mm": round(reach, 2), "off_deg": round(angle, 2),
+                             "tip_mm": [round(p.x, 2), round(p.y, 2), round(p.z, 2)]},
+                   "; ".join(bad))
+
+
+def servo_bodies(solids, item):
+    """The solids that match the servo stand-in: bounding box in some
+    axis-aligned orientation, and volume."""
+    want = sorted(item["box_mm"])
+    tol = item["tol_mm"]
+    frac = item.get("volume_tol", 0.04)
+    found = []
+    for s in solids:
+        box = Box.of([s])
+        got = sorted(box.size(i) for i in range(3))
+        if (all(abs(a - b) <= tol + 1e-9 for a, b in zip(got, want))
+                and abs(s.Volume - item["volume_mm3"]) <= frac * item["volume_mm3"]):
+            found.append(s)
+    return found
+
+
+def m_count_servos(item, ctx):
+    found = servo_bodies(ctx.model.solids, item)
+    ok, why = _count_ok(item, len(found))
+    return _result(ok, {"servos": len(found)}, why)
+
+
+def _shaft_axes(solid, item):
+    """(point on axis, unit direction) of each cylinder face of the shaft's size."""
+    out = []
+    lo = (item["shaft_mm"] - item["shaft_tol_mm"]) / 2.0
+    hi = (item["shaft_mm"] + item["shaft_tol_mm"]) / 2.0
+    for f in solid.Faces:
+        cyl = cylinder_of(f)
+        if cyl is None:
+            continue
+        c, a, r, _, _ = cyl
+        if lo - 1e-9 <= r <= hi + 1e-9:
+            out.append(((c.x, c.y, c.z), (a.x, a.y, a.z)))
+    return out
+
+
+def m_position_servo_axes(item, ctx):
+    m = _machine(ctx)
+    servos = servo_bodies(ctx.model.solids, item)
+    if not servos:
+        return _result(False, {"servos": 0}, "no servo stand-in to drive a joint")
+    shafts = [_shaft_axes(s, item) for s in servos]
+    joints = m.chain()[0] or m.active()
+    tol = item["axis_tol_mm"]
+    reach = []
+    for j in joints:
+        direction, _ = axis_of(j)
+        ok = []
+        for k, axes in enumerate(shafts):
+            for point, d in axes:
+                if (parallel_within(direction, d, AXIS_PARALLEL_DEG)
+                        and line_distance(point, j["origin"], direction) <= tol + 1e-9):
+                    ok.append(k)
+                    break
+        reach.append(set(ok))
+
+    def assign(n, taken):
+        # Each joint needs a servo of its own: try the assignments.
+        if n == len(joints):
+            return True
+        return any(assign(n + 1, taken | {k}) for k in reach[n] - taken)
+
+    ok = assign(0, frozenset())
+    names = {_label(j): len(r) for j, r in zip(joints, reach)}
+    bad = []
+    if not ok:
+        none = [_label(j) for j, r in zip(joints, reach) if not r]
+        bad.append("no servo shaft on the axis of " + ", ".join(none) if none
+                   else "the joints cannot each have a servo of their own")
+    return _result(ok, {"servos": len(servos), "joints": len(joints),
+                        "servos_on_axis": names}, "; ".join(bad))
+
+
+def m_motion_sweep(item, ctx):
+    m = _machine(ctx)
+    step = item.get("step_deg", 5.0)
+    limit = item.get("max_mm3", 1.0)
+    first = None
+    report, chosen = [], {}
+    for sw in item["sweeps"]:
+        j = m.joint(sw["joint"])
+        both = "both_ways_deg" in sw
+        deg = sw["both_ways_deg"] if both else sw["either_way_deg"]
+        reached = {}
+        for sign in (1, -1):
+            clear, hit = 0.0, None
+            for a in sweep_angles(deg, step):
+                hit = m.collision([(j, sign * a)], limit)
+                if hit:
+                    hit = dict(hit, joint=_label(j), angle_deg=sign * a)
+                    break
+                clear = a
+            reached[sign] = (clear, hit)
+        if both:
+            for sign in (1, -1):
+                if first is None and reached[sign][1]:
+                    first = reached[sign][1]
+        else:
+            # whichever sign is more favourable: clear furthest, a tie going to +
+            pick = max((1, -1), key=lambda s: (reached[s][0], s == 1))
+            chosen[sw["joint"]] = pick
+            if first is None and reached[pick][1]:
+                first = reached[pick][1]
+        report.append({"joint": _label(j),
+                       "clear_to_deg": {"+": reached[1][0], "-": reached[-1][0]},
+                       **({} if both else {"chosen_sign": chosen[sw["joint"]]})})
+    combined = None
+    if item.get("combined"):
+        turns = [(m.joint(c["joint"]), chosen.get(c["joint"], 1) * c["deg"])
+                 for c in item["combined"]]
+        hit = m.collision(turns, limit)
+        combined = {"turns": [[_label(j), a] for j, a in turns], "collides": bool(hit)}
+        if hit and first is None:
+            first = dict(hit, joint="combined", angle_deg=[a for _, a in turns])
+    why = ""
+    if first:
+        a = first["angle_deg"]
+        at = (f"at {a:+g} deg" if not isinstance(a, list)
+              else "with " + ", ".join(f"{n} at {g:+g} deg"
+                                       for (n, _), g in zip(combined["turns"], a)))
+        why = (f"{first['joint']} collides {at}: {first['parts'][0]} and "
+               f"{first['parts'][1]} overlap by {first['overlap_mm3']} mm3 more "
+               f"than at rest")
+    return _result(first is None, {"sweeps": report, "combined": combined,
+                                   "first_collision": first}, why)
+
+
+def m_size_envelope(item, ctx):
+    bed, tall = item["bed_mm"], item["max_height_mm"]
+    bad, worst = [], []
+    for s in ctx.model.select(item.get("body", "all")):
+        box = Box.of([s])
+        ext = [box.size(i) for i in range(3)]
+        worst.append([round(e, 1) for e in ext])
+        if fits_bed(ext, bed, tall) is None:
+            bad.append(f"a body {ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm fits no "
+                       f"way up on {bed[0]:g} x {bed[1]:g} mm and {tall:g} mm tall")
+    return _result(not bad, {"bodies": len(worst), "extents_mm": worst},
+                   "; ".join(bad[:5]))
+
+
+def m_size_footprint(item, ctx):
+    """The grounded part's extent in plan (x and y) against a rectangle it must
+    fit within, as built: every body of every part `joints.json` marks
+    grounded, else the part the chain starts from."""
+    m = _machine(ctx)
+    m._need_doc()
+    names = [p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")]
+    if not names:
+        ordered, problems = m.chain()
+        if not ordered:
+            raise CouldNotMeasure("no part is marked grounded and the joints "
+                                  "are no chain, so there is no base to measure"
+                                  + (": " + "; ".join(problems) if problems else ""))
+        names = [ordered[0]["part_two"]]
+    box = Box.of([s for n in names for s in m.solids_of(n)])
+    ext = [box.size(0), box.size(1)]
+    cap = item["max_mm"]
+    ok = ((ext[0] <= cap[0] + 1e-6 and ext[1] <= cap[1] + 1e-6)
+          or (ext[0] <= cap[1] + 1e-6 and ext[1] <= cap[0] + 1e-6))
+    why = ("" if ok else f"the grounded part ({', '.join(names)}) is "
+           f"{ext[0]:.1f} x {ext[1]:.1f} mm in plan, over {cap[0]:g} x {cap[1]:g}")
+    return _result(ok, {"parts": names, "extent_mm": [round(e, 2) for e in ext],
+                        "lowest_mm": round(box.lo[2], 2)}, why)
+
+
+# ── a hinged box and a payload arm: kinds written for the two briefs that are
+#    asked the way a person asks (`jewellery-box`, `arm-payload`; BENCHMARK.md
+#    3.3). Every one that reads a joint goes through `Machine`. ───────────────
+
+#: Standard gravity (m/s2), for the statics.
+GRAVITY = 9.81
+#: A joint's axis is "the hinge's" when a cylinder lies on its line this closely.
+HINGE_LINE_MM = 0.5
+
+
+def convex_hull(points):
+    """The convex hull of 2-D points as a counter-clockwise list (Andrew)."""
+    pts = sorted(set((round(x, 6), round(y, 6)) for x, y in points))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def hull_margin(point, hull):
+    """Signed distance (mm) from *point* to the nearest edge line of a
+    counter-clockwise *hull*: positive inside, negative outside (for a point
+    outside, the distance to the worst edge's line, which is at most its
+    distance to the polygon, so the sign is exact and the size a bound)."""
+    if len(hull) < 3:
+        raise CouldNotMeasure("the support outline has fewer than three corners")
+    worst = math.inf
+    for k in range(len(hull)):
+        a, b = hull[k], hull[(k + 1) % len(hull)]
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length < 1e-9:
+            continue
+        d = ((b[0] - a[0]) * (point[1] - a[1])
+             - (b[1] - a[1]) * (point[0] - a[0])) / length
+        worst = min(worst, d)
+    return worst
+
+
+def line_crosses_box(origin, direction, lo, hi, pad=0.0):
+    """Whether the infinite line through *origin* along *direction* meets the
+    box lo..hi grown by *pad* on every side (the slab method)."""
+    t0, t1 = -math.inf, math.inf
+    for i in range(3):
+        a, b = lo[i] - pad, hi[i] + pad
+        if abs(direction[i]) < 1e-12:
+            if not a - 1e-9 <= origin[i] <= b + 1e-9:
+                return False
+            continue
+        u, v = (a - origin[i]) / direction[i], (b - origin[i]) / direction[i]
+        t0, t1 = max(t0, min(u, v)), min(t1, max(u, v))
+    return t0 <= t1 + 1e-9
+
+
+def static_terms(origin, direction, masses, payload=None):
+    """The gravity torque about a horizontal axis, term by term.
+
+    *masses* are (name, grams, (x, y, z) in mm); *payload* the same or None.
+    Each term's lever is the horizontal offset square to the axis, signed, and
+    its torque is grams x 1e-3 x g x lever x 1e-3 in N.m (about the axis, as
+    `axis . (r x F)` with F straight down). Returns (terms, signed total N.m).
+    """
+    terms, total = [], 0.0
+    for name, grams, com in list(masses) + ([payload] if payload else []):
+        r = [com[i] - origin[i] for i in range(3)]
+        # axis . (r x (0, 0, -f)) = f * (dy*rx - dx*ry)
+        lever = direction[1] * r[0] - direction[0] * r[1]
+        nm = grams * 1e-3 * GRAVITY * lever * 1e-3
+        total += nm
+        terms.append({"body": name, "grams": round(grams, 3),
+                      "lever_mm": round(lever, 2), "torque_nm": round(nm, 5)})
+    return terms, total
+
+
+def m_size_outside(item, ctx):
+    """The outside of the closed box, whichever way up it was built, read TWO
+    ways, because "about 80 x 60 x 45 outside" reads two ways: the box body
+    (the three outermost large flat-face distances, as `size/extent` by faces
+    reads them, so a hinge knuckle's end does not count) and the whole part
+    (its bounding box, knuckles and all). Either one within the tolerance of
+    the stated sizes (both sorted) passes, and the result says which. exp3
+    (2026-11-27): every agent sized the WHOLE part, hinge included, to 60 mm,
+    and the body-only reading failed all nine runs."""
+    body = m_size_extent({"by": "faces", "mm": [0, 0, 0], "tol_mm": 1e9,
+                          "body": "all"}, ctx)["measured"]["mm"]
+    box = Box.of(ctx.model.solids)
+    whole = [box.size(i) for i in range(3)]
+    want = sorted(item["mm"])
+    tol = item["tol_mm"]
+
+    def misses(got):
+        return [f"{h:.1f} where {w:g} +- {tol:g} was asked"
+                for h, w in zip(sorted(got), want) if abs(h - w) > tol + 1e-9]
+
+    bad_body, bad_whole = misses(body), misses(whole)
+    ok = not bad_body or not bad_whole
+    reading = ("the box body" if not bad_body else "the whole part, hinge included"
+               if not bad_whole else None)
+    return _result(ok, {"body_mm": [round(e, 2) for e in body],
+                        "whole_mm": [round(e, 2) for e in whole],
+                        "sorted_mm": [round(e, 2) for e in sorted(body)],
+                        "passed_as": reading},
+                   "" if ok else "the box body: " + "; ".join(bad_body)
+                   + "; the whole part: " + "; ".join(bad_whole))
+
+
+def m_position_joint_orientation(item, ctx):
+    j = _machine(ctx).joint(item["joint"])
+    _, letter = axis_of(j)
+    want = item["axis"]
+    ok = (letter == "z") if want == "Z" else (letter in ("x", "y"))
+    return _result(ok, {"joint": _label(j), "axis": letter},
+                   "" if ok else f"turns about {letter or 'a slanted axis'}, "
+                   f"not {'the vertical' if want == 'Z' else 'a horizontal axis'}")
+
+
+def m_position_joint_at_edge(item, ctx):
+    """The joint's axis is horizontal, level with the box's height, and in
+    plan within a fraction of the box's length of one of its sides: it is AT
+    an edge. Where the pin sits in height is not read (the lid split, the rim
+    and the top edge are all hinges at the back)."""
+    m = _machine(ctx)
+    j = m.joint(item["joint"])
+    _, letter = axis_of(j)
+    box = Box.of(ctx.model.solids)
+    o = j.get("origin")
+    if not (isinstance(o, list) and len(o) == 3):
+        raise CouldNotMeasure(f"joint {_label(j)!r} has no origin")
+    bad = []
+    measured = {"joint": _label(j), "axis": letter, "origin_mm": o}
+    if letter not in ("x", "y"):
+        bad.append(f"the axis is {letter or 'slanted'}, not horizontal")
+    else:
+        across = 1 if letter == "x" else 0
+        near = min(o[across] - box.lo[across], box.hi[across] - o[across])
+        frac = near / max(box.size(across), 1e-9)
+        measured.update(edge_mm=round(near, 2), fraction=round(frac, 3),
+                        across_mm=round(box.size(across), 2))
+        if frac > item["within_fraction"] + 1e-9:
+            bad.append(f"the axis is {near:.1f} mm from the nearest side, "
+                       f"{100 * frac:.0f} % of the box across it (over "
+                       f"{100 * item['within_fraction']:.0f} %)")
+        if not box.lo[2] - 1e-6 <= o[2] <= box.hi[2] + 1e-6:
+            bad.append(f"the axis is at height {o[2]:.1f}, outside the box")
+    return _result(not bad, measured, "; ".join(bad))
+
+
+def _coaxial_cylinders(solids, origin, direction, tol):
+    """Every cylindrical face lying on the line through *origin* along
+    *direction*: its solid's index, radius, whether it is a boss (convex) or a
+    bore, and its extent along the line."""
+    out = []
+    d = vec(*direction)
+    o = vec(*origin)
+    for k, solid in enumerate(solids):
+        for f in solid.Faces:
+            cyl = cylinder_of(f)
+            if cyl is None:
+                continue
+            centre, axis, radius, span, ts = cyl
+            if abs(axis.dot(d)) < math.cos(math.radians(AXIS_PARALLEL_DEG)):
+                continue
+            if distance_to_line(centre, o, d) > tol:
+                continue
+            u0, u1, v0, v1 = f.ParameterRange
+            pm = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
+            foot = centre + axis * (pm - centre).dot(axis)
+            radial = pm - foot
+            if radial.Length < 1e-9:
+                continue
+            radial.normalize()
+            eps = min(0.05, radius * 0.25)
+            boss = solid.isInside(pm - radial * eps, 1e-7, True)
+            base = (centre - o).dot(d)
+            ends = [base + t * axis.dot(d) for t in ts]
+            out.append({"solid": k, "radius": radius, "boss": boss,
+                        "span_deg": span, "a0": min(ends), "a1": max(ends)})
+    return out
+
+
+def m_interference_hinge_fit(item, ctx):
+    """The pin and the bores it turns in, read off the joint's own axis: each
+    bore on that line is paired with the largest boss on it, from ANOTHER
+    solid, that goes into it (radius no bigger, the two overlapping along the
+    axis), and the diametral clearance of each pair must be in the range. A pin
+    printed onto the lid counts as a pin; so does a separate one."""
+    m = _machine(ctx)
+    j = m.joint(item["joint"])
+    direction, _ = axis_of(j)
+    cyls = _coaxial_cylinders(ctx.model.solids, j["origin"], direction,
+                              item.get("axis_tol_mm", HINGE_LINE_MM))
+    bosses = [c for c in cyls if c["boss"]]
+    bores = [c for c in cyls if not c["boss"]]
+    if not bores:
+        return _result(False, {"bosses": len(bosses), "bores": 0},
+                       "no bore lies on the joint's axis")
+    pairs, loose = [], []
+    for b in bores:
+        fits = [c for c in bosses
+                if c["solid"] != b["solid"] and c["radius"] <= b["radius"] + 1e-6
+                and min(c["a1"], b["a1"]) - max(c["a0"], b["a0"]) > 0.5]
+        if not fits:
+            loose.append(round(2 * b["radius"], 3))
+            continue
+        pin = max(fits, key=lambda c: c["radius"])
+        pairs.append(round(2 * (b["radius"] - pin["radius"]), 3))
+    pairs = sorted(set(pairs))
+    bad = []
+    if not pairs:
+        bad.append("no pin lies in a bore on the joint's axis")
+    if loose:
+        bad.append(f"bore(s) of {sorted(set(loose))} mm on the axis hold no pin")
+    out = [c for c in pairs if not in_range(c, item["diametral_mm"])]
+    if out:
+        bad.append(f"diametral clearance {out} mm is outside "
+                   f"{item['diametral_mm']}")
+    return _result(not bad, {"diametral_mm": pairs, "bores": len(bores),
+                             "bosses": len(bosses), "bores_without_pin": loose},
+                   "; ".join(bad))
+
+
+def m_interference_joint_closed(item, ctx):
+    """The two parts a joint joins, as exported (closed): they share at most
+    `max_mm3`, and the lower one's top rim is nowhere more than `max_gap_mm`
+    from the other (the rim rule of `interference/overlap`, run on the pair).
+    The base is the part whose lowest point is lower."""
+    m = _machine(ctx)
+    j = m.joint(item["joint"])
+    one, two = j["part_one"], j["part_two"]
+    sets = {one: m.solids_of(one), two: m.solids_of(two)}
+    low, high = sorted((one, two), key=lambda p: Box.of(sets[p]).lo[2])
+    import types
+    shim = types.SimpleNamespace(model=types.SimpleNamespace(
+        select=lambda name: sets[name]))
+    res = m_interference_overlap({"a": low, "b": high,
+                                  "max_mm3": item.get("max_mm3", 1.0),
+                                  "max_gap_mm": item["max_gap_mm"]}, shim)
+    res["measured"].update(base=low, lid=high)
+    return res
+
+
+def _tip(m, base, last):
+    """(horizontal distance from the base axis, the point) of the farthest
+    point of the last joint's moving side."""
+    _, letter = axis_of(base)
+    if letter != "z":
+        raise CouldNotMeasure("reach is horizontal distance from a vertical "
+                              f"axis; joint {_label(base)!r} turns about {letter}")
+    cx, cy = base["origin"][0], base["origin"][1]
+    best = (-1.0, None)
+    for part in m.below(last["part_one"]):
+        for s in m.solids_of(part):
+            for p in _horizontal_points(s):
+                d = math.hypot(p.x - cx, p.y - cy)
+                if d > best[0]:
+                    best = (d, p)
+    return best
+
+
+def m_size_reach_distance(item, ctx):
+    m = _machine(ctx)
+    reach, p = _tip(m, m.joint(item["from_joint"]), m.joint(item["to_joint"]))
+    bad = []
+    if reach < item["min_mm"] - 1e-9:
+        bad.append(f"reaches {reach:.1f} mm from the base axis, under {item['min_mm']}")
+    if "max_mm" in item and reach > item["max_mm"] + 1e-9:
+        bad.append(f"reaches {reach:.1f} mm from the base axis, over {item['max_mm']}")
+    return _result(not bad, {"reach_mm": round(reach, 2),
+                             "tip_mm": [round(p.x, 2), round(p.y, 2), round(p.z, 2)]},
+                   "; ".join(bad))
+
+
+def m_position_arm_level(item, ctx):
+    """As exported, the arm is straight out: the line from the shoulder's axis
+    to the far tip is within `max_deg` of horizontal."""
+    m = _machine(ctx)
+    shoulder = m.joint(item["shoulder_joint"])
+    _, p = _tip(m, m.joint(item["base_joint"]), m.joint(item["to_joint"]))
+    o = shoulder["origin"]
+    run = math.hypot(p.x - o[0], p.y - o[1])
+    slope = math.degrees(math.atan2(p.z - o[2], max(run, 1e-9)))
+    ok = abs(slope) <= item["max_deg"] + 1e-9
+    return _result(ok, {"slope_deg": round(slope, 2), "run_mm": round(run, 1),
+                        "rise_mm": round(p.z - o[2], 1)},
+                   "" if ok else f"the tip is {slope:+.1f} deg off horizontal "
+                   f"from the shoulder, over {item['max_deg']}")
+
+
+def m_position_servo_on_axis(item, ctx):
+    """Each joint of the chain has a servo block of its own that its axis
+    passes through (the box grown by `axis_tol_mm`): a servo drives a joint
+    where its body is on the joint's line. The shaft is not read: the brief's
+    stand-in is a plain block."""
+    m = _machine(ctx)
+    servos = servo_bodies(ctx.model.solids, item)
+    if not servos:
+        return _result(False, {"servos": 0}, "no servo stand-in to drive a joint")
+    boxes = [Box.of([s]) for s in servos]
+    joints = m.chain()[0] or m.active()
+    tol = item["axis_tol_mm"]
+    reach = []
+    for j in joints:
+        direction, _ = axis_of(j)
+        reach.append({k for k, b in enumerate(boxes)
+                      if line_crosses_box(j["origin"], direction, b.lo, b.hi, tol)})
+
+    def assign(n, taken):
+        if n == len(joints):
+            return True
+        return any(assign(n + 1, taken | {k}) for k in reach[n] - taken)
+
+    ok = assign(0, frozenset())
+    bad = []
+    if not ok:
+        none = [_label(j) for j, r in zip(joints, reach) if not r]
+        bad.append("no servo body on the axis of " + ", ".join(none) if none
+                   else "the joints cannot each have a servo of their own")
+    return _result(ok, {"servos": len(servos), "joints": len(joints),
+                        "servos_on_axis": {_label(j): len(r)
+                                           for j, r in zip(joints, reach)}},
+                   "; ".join(bad))
+
+
+def _part_bodies(m, part):
+    names = next((p.get("bodies") for p in m.doc.get("parts") or []
+                  if p["name"] == part), None)
+    return names or [part]
+
+
+def _body_masses(m, item, ctx):
+    """[(name, grams, centre of mass, how)] for EVERY body of the machine.
+
+    A servo stand-in weighs `servo_g`; any other body weighs its volume times
+    `density_g_cm3`. Every solid of the STEP must be a body of the state and
+    every body a part's, or the weight of something would be left out of the
+    sum: that is could-not-measure, never a lighter arm."""
+    mapping = m.mapping()
+    if len(mapping) != len(ctx.model.solids):
+        raise CouldNotMeasure(
+            f"the STEP has {len(ctx.model.solids)} solids and state.json "
+            f"{len(mapping)} bodies that match them, so some weight would be "
+            f"left out")
+    servo_ids = {id(s) for s in servo_bodies(ctx.model.solids, item)}
+    out, seen = [], set()
+    for part in m.part_names():
+        for name, s in zip(_part_bodies(m, part), m.solids_of(part)):
+            seen.add(name)
+            c = s.CenterOfMass
+            if id(s) in servo_ids:
+                out.append((name, item["servo_g"], (c.x, c.y, c.z), "servo"))
+            else:
+                out.append((name, s.Volume / 1000.0 * item["density_g_cm3"],
+                            (c.x, c.y, c.z), "volume x density"))
+    left = sorted(set(mapping) - seen)
+    if left:
+        raise CouldNotMeasure(f"bodies {left[:4]} are in no part of joints.json, "
+                              f"so their weight cannot be placed")
+    return out
+
+
+def m_motion_static_torque(item, ctx):
+    """The torque each horizontal joint must hold, as exported, from gravity.
+
+    Outboard of a joint: its moving part and every part further down the
+    chain. Each body weighs what `_body_masses` says, at its exact centre of
+    mass; the payload hangs at the far tip. Every term is reported with its
+    lever. Static only (no acceleration, no wires, no friction), the printed
+    parts solid at the stated density."""
+    m = _machine(ctx)
+    chain, problems = m.chain()
+    if problems:
+        raise CouldNotMeasure("the joints are no chain: " + "; ".join(problems))
+    masses = _body_masses(m, item, ctx)
+    by_name = {n: (n, g, c) for n, g, c, _ in masses}
+    how = {n: h for n, _, _, h in masses}
+    _, tip = _tip(m, m.joint(item["base_joint"]), chain[-1])
+    payload = ("payload", item["payload_g"], (tip.x, tip.y, tip.z))
+    wanted = ([m.joint(n) for n in item["joints"]] if "joints" in item else chain)
+    wanted = [j for j in wanted if axis_of(j)[1] in ("x", "y")]
+    if not wanted:
+        raise CouldNotMeasure("no joint turns about a horizontal axis")
+    rating, report, bad = item["rating_nm"], [], []
+    for j in wanted:
+        direction, _ = axis_of(j)
+        outboard = [n for part in m.below(j["part_one"])
+                    for n in _part_bodies(m, part)]
+        terms, total = static_terms(j["origin"], direction,
+                                    [by_name[n] for n in outboard], payload)
+        for t in terms:
+            t["how"] = how.get(t["body"], "payload")
+        held = abs(total)
+        report.append({"joint": _label(j), "origin_mm": j["origin"],
+                       "torque_nm": round(held, 5), "rating_nm": rating,
+                       "margin_nm": round(rating - held, 5), "terms": terms})
+        if held > rating + 1e-9:
+            bad.append(f"{_label(j)} must hold {held:.4f} N.m, over the "
+                       f"{rating} N.m the servo is given")
+    return _result(not bad, {"payload_g": item["payload_g"], "joints": report},
+                   "; ".join(bad))
+
+
+def m_position_balance(item, ctx):
+    """The centre of mass of the whole machine and its payload, as exported,
+    over the base's footprint: the convex hull, in plan, of the grounded
+    part's points within `foot_band_mm` of its lowest. The margin is signed
+    (mm to the nearest edge line). As exported only: the arm turned another
+    way is not tried."""
+    m = _machine(ctx)
+    chain, problems = m.chain()
+    if problems:
+        raise CouldNotMeasure("the joints are no chain: " + "; ".join(problems))
+    masses = _body_masses(m, item, ctx)
+    _, tip = _tip(m, m.joint(item["base_joint"]), chain[-1])
+    allm = [(g, c) for _, g, c, _ in masses] + [(item["payload_g"],
+                                                 (tip.x, tip.y, tip.z))]
+    total = sum(g for g, _ in allm)
+    com = [sum(g * c[i] for g, c in allm) / total for i in range(3)]
+    grounded = [p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")]
+    if not grounded:
+        grounded = [chain[0]["part_two"]]
+    solids = [s for n in grounded for s in m.solids_of(n)]
+    low = Box.of(solids).lo[2]
+    band = item.get("foot_band_mm", 1.0)
+    pts = [(p.x, p.y) for s in solids for p in _horizontal_points(s)
+           if p.z <= low + band]
+    hull = convex_hull(pts)
+    margin = hull_margin((com[0], com[1]), hull)
+    need = item.get("min_margin_mm", 0.0)
+    ok = margin >= need - 1e-9
+    if ok:
+        why = ""
+    elif margin < 0:
+        why = f"the centre of mass is {-margin:.1f} mm outside the base's footprint"
+    else:
+        why = f"the centre of mass is {margin:.1f} mm inside the edge, under {need}"
+    return _result(ok, {"total_g": round(total, 1),
+                        "com_mm": [round(c, 1) for c in com],
+                        "foot_corners": len(hull), "margin_mm": round(margin, 1),
+                        "grounded": grounded}, why)
+
+# ── a cantilever, read off the sections (shelf-bracket-load) ───────────────
+
+#: Stations a cantilever is cut at between the bracket's back and the load.
+CANTILEVER_STATIONS = 80
+#: Wire discretisation of a section's outline (mm): a round hole of 5 mm
+#: diameter is read to 0.2 % of its area.
+SECTION_DEFLECTION_MM = 0.02
+
+
+def polygon_moments(pts):
+    """(area, first moment about v = 0, second moment about v = 0) of the
+    closed polygon *pts* of (u, v), the area positive whichever way it is
+    wound. Pure arithmetic: the shoelace sums."""
+    a = sv = ivv = 0.0
+    n = len(pts)
+    for k in range(n):
+        u0, v0 = pts[k]
+        u1, v1 = pts[(k + 1) % n]
+        cross = u0 * v1 - u1 * v0
+        a += cross
+        sv += cross * (v0 + v1)
+        ivv += cross * (v0 * v0 + v0 * v1 + v1 * v1)
+    a, sv, ivv = a / 2.0, sv / 6.0, ivv / 12.0
+    if a < 0:
+        a, sv, ivv = -a, -sv, -ivv
+    return a, sv, ivv
+
+
+def point_in_polygon(p, pts):
+    """Even-odd test of the point *p* against the polygon *pts*."""
+    x, y = p
+    inside = False
+    n = len(pts)
+    for k in range(n):
+        x0, y0 = pts[k]
+        x1, y1 = pts[(k + 1) % n]
+        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
+            inside = not inside
+    return inside
+
+
+def section_properties(polygons):
+    """The cross-section made of *polygons* (closed outlines of (u, v)): an
+    outline inside an odd number of others is a hole. Returns area, the
+    centroid's v, the second moment about the horizontal axis through that
+    centroid, and the lowest and highest v of the material.
+
+    Several disjoint pieces are ONE section (the parallel-axis theorem is in
+    the sums), which is what a beam of two joined pieces is.
+    """
+    area = sv = ivv = 0.0
+    vmin, vmax = math.inf, -math.inf
+    for i, pts in enumerate(polygons):
+        depth = sum(1 for j, other in enumerate(polygons)
+                    if j != i and point_in_polygon(pts[0], other))
+        sign = 1.0 if depth % 2 == 0 else -1.0
+        a, s, iv = polygon_moments(pts)
+        area, sv, ivv = area + sign * a, sv + sign * s, ivv + sign * iv
+        if sign > 0:
+            vmin = min(vmin, min(p[1] for p in pts))
+            vmax = max(vmax, max(p[1] for p in pts))
+    if area <= 1e-9:
+        return None
+    vc = sv / area
+    return {"area": area, "centroid_v": vc, "i": ivv - area * vc * vc,
+            "vmin": vmin, "vmax": vmax}
+
+
+def cantilever_numbers(stations, force_n, load_at, e_mpa):
+    """The tip deflection and the largest bending stress of a cantilever
+    whose section at each station is known.
+
+    *stations* are (s, h, i, c): the distance from the wall, the station's
+    length, the section's second moment (mm4) and its farthest fibre from the
+    neutral axis (mm). The load F acts at *load_at* mm from the wall, so the
+    moment at s is F (load_at - s) and the unit-load method gives the
+    deflection under the load, y = sum F (L - s)^2 h / (E I), exact for any
+    I(s) up to the stations' own sampling. A uniform section is F L^3 /
+    (3 E I). Stress is M c / I at each station.
+    """
+    y = 0.0
+    worst = (0.0, None)
+    for s, h, i, c in stations:
+        arm = load_at - s
+        y += force_n * arm * arm * h / (e_mpa * i)
+        stress = force_n * arm * c / i
+        if stress > worst[0]:
+            worst = (stress, s)
+    return y, worst
+
+
+def _outline(wire):
+    pts = wire.discretize(Deflection=SECTION_DEFLECTION_MM)
+    return [(p.x, p.y, p.z) for p in pts]
+
+
+def cantilever_report(item, ctx):
+    """The beam arithmetic of a `size/cantilever` item, cached per sheet."""
+    key = ("cantilever", item["axis"], item["up"], item["wall_at_mm"],
+           item["load_at_mm"], item["load_n"], item["e_gpa"])
+    cache = ctx.__dict__.setdefault("cache", {})
+    if key in cache:
+        return cache[key]
+    a, up = AXIS_INDEX[item["axis"]], AXIS_INDEX[item["up"]]
+    if a == up:
+        raise CouldNotMeasure("the beam axis and the up axis are the same")
+    u = ({0, 1, 2} - {a, up}).pop()
+    solids = ctx.model.solids
+    box = Box.of(solids)
+    wall, load_at = item["wall_at_mm"], item["load_at_mm"]
+    s0 = max(box.lo[a] - wall, 0.0)
+    s1 = min(box.hi[a] - wall, load_at)
+    if s1 - s0 < 1.0:
+        raise CouldNotMeasure(f"the part spans {s1 - s0:.2f} mm of the beam "
+                              f"between the wall and the load")
+    n = CANTILEVER_STATIONS
+    h = (s1 - s0) / n
+    stations, rows, empty = [], [], []
+    for k in range(n):
+        s = s0 + (k + 0.5) * h
+        polygons = []
+        for solid in solids:
+            for w in solid.slice(axis_vec(a), wall + s):
+                if not w.isClosed():
+                    raise CouldNotMeasure(f"the section at {s:.1f} mm from the "
+                                          f"wall is not a closed outline")
+                polygons.append([(p[u], p[up]) for p in _outline(w)])
+        sec = section_properties(polygons) if polygons else None
+        if sec is None or sec["i"] <= 1e-9:
+            empty.append(round(wall + s, 2))
+            continue
+        c = max(sec["vmax"] - sec["centroid_v"], sec["centroid_v"] - sec["vmin"])
+        stations.append((s, h, sec["i"], c))
+        rows.append((s, sec))
+    out = {"empty": empty}
+    if not empty:
+        e_mpa = item["e_gpa"] * 1000.0
+        tip, (stress, at) = cantilever_numbers(stations, item["load_n"], load_at, e_mpa)
+        s_first, sec0 = rows[0]
+        i0 = sec0["i"]
+        c0 = max(sec0["vmax"] - sec0["centroid_v"], sec0["centroid_v"] - sec0["vmin"])
+        out.update({
+            "tip_mm": tip, "stress_mpa": stress,
+            "stress_at_mm_from_wall": at,
+            "root": {"at_mm_from_wall": round(s_first, 2), "i_mm4": i0,
+                     "c_mm": c0,
+                     "uniform_tip_mm": item["load_n"] * load_at ** 3 / (3 * e_mpa * i0),
+                     "stress_mpa": item["load_n"] * load_at * c0 / i0},
+            "tip_to_end": s1 < load_at - 1e-6,
+            "from_mm": s0, "to_mm": s1})
+    cache[key] = out
+    return out
+
+
+def m_size_cantilever(item, ctx):
+    """The part as a cantilever from the wall, loaded where the shelf's front
+    edge is: tip deflection or bending stress, from the part's own sections.
+    The arithmetic and its limits are in `BENCHMARK.md` 3.3."""
+    r = cantilever_report(item, ctx)
+    assumptions = [
+        "Euler-Bernoulli beam: plane sections, linear elastic, no shear",
+        "the section at each station is cut from the solid itself; pieces in "
+        "one cut act as one beam; holes are left out",
+        f"load {item['load_n']:g} N downward at {item['load_at_mm']:g} mm from "
+        f"the wall, carried by a rigid shelf",
+        f"E = {item['e_gpa']:g} GPa, yield {item['yield_mpa']:g} MPa, both the "
+        f"brief's own",
+        "stress is bending only, at the fibre furthest from the neutral axis, "
+        "with no stress concentration at holes or corners and no layer "
+        "anisotropy"]
+    if r["empty"]:
+        return _result(False, {"assumptions": assumptions},
+                       "no material in the section at x = "
+                       + ", ".join(f"{x:g}" for x in r["empty"][:5])
+                       + " mm: the part is broken between the wall and the load")
+    measured = {"tip_mm": round(r["tip_mm"], 3),
+                "max_stress_mpa": round(r["stress_mpa"], 3),
+                "stress_at_mm_from_wall": round(r["stress_at_mm_from_wall"], 1),
+                "root_section": {k: (round(v, 3) if isinstance(v, float) else v)
+                                 for k, v in r["root"].items()},
+                "stations": CANTILEVER_STATIONS,
+                "formula": "tip = sum F (L - s)^2 h / (E I(s)); stress = "
+                           "max F (L - s) c(s) / I(s)",
+                "assumptions": assumptions}
+    if item["check"] == "deflection":
+        ok = r["tip_mm"] <= item["max_mm"] + 1e-9
+        why = "" if ok else (f"the tip sinks {r['tip_mm']:.2f} mm under "
+                             f"{item['load_n']:g} N, over {item['max_mm']:g}")
+    else:
+        allowed = item["max_fraction_of_yield"] * item["yield_mpa"]
+        ok = r["stress_mpa"] <= allowed + 1e-9
+        why = "" if ok else (f"{r['stress_mpa']:.1f} MPa at {r['stress_at_mm_from_wall']:.0f} "
+                             f"mm from the wall, over {allowed:g} "
+                             f"({item['max_fraction_of_yield']:g} of {item['yield_mpa']:g})")
+    if r["tip_to_end"]:
+        measured["note"] = ("the part ends before the load: the shelf is read "
+                            "as rigid from there")
+    return _result(ok, measured, why)
+
+
+def m_size_wall_contact(item, ctx):
+    """Flat faces on the wall: the area of the planar faces facing the given
+    way that lie on the plane `at_mm`."""
+    face = item["face"]
+    a = AXIS_INDEX[face[1]]
+    sign = 1.0 if face[0] == "+" else -1.0
+    area, n = 0.0, 0
+    nearest = math.inf
+    for s in ctx.model.solids:
+        for f in s.Faces:
+            if not is_flat(f):
+                continue
+            nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
+            if coord(nrm, a) * sign < 0.999:
+                continue
+            off = abs(coord(f.CenterOfMass, a) - item["at_mm"])
+            nearest = min(nearest, off)
+            if off <= item["tol_mm"]:
+                area += f.Area
+                n += 1
+    ok = area >= item["min_area_mm2"] - 1e-9
+    why = "" if ok else (
+        f"{area:.0f} mm2 of flat face on the wall plane, under "
+        f"{item['min_area_mm2']:g}" if n else
+        "no flat face on the wall plane" + (
+            f" (the nearest is {nearest:.1f} mm off it)"
+            if math.isfinite(nearest) else ""))
+    return _result(ok, {"area_mm2": round(area, 1), "faces": n}, why)
+
+
+def m_size_depth(item, ctx):
+    """How far the part reaches from a plane, along an axis, on its far side."""
+    a = AXIS_INDEX[item["axis"]]
+    box = Box.of(ctx.model.solids)
+    depth = box.hi[a] - item["from_mm"]
+    bad = []
+    if depth < item["min_mm"] - 1e-9:
+        bad.append(f"reaches {depth:.1f} mm from {item['axis'].lower()} = "
+                   f"{item['from_mm']:g}, under {item['min_mm']:g}")
+    if "max_mm" in item and depth > item["max_mm"] + 1e-9:
+        bad.append(f"reaches {depth:.1f} mm, over {item['max_mm']:g}")
+    return _result(not bad, {"depth_mm": round(depth, 2)}, "; ".join(bad))
+
+
+# ── a gearbox, read off the teeth (gearbox) ─────────────────────────────────
+
+#: A section is a gear's when it has at least this many evenly spaced teeth.
+GEAR_MIN_TEETH = 8
+#: ...whose tips stand at least this far above their roots (mm).
+GEAR_MIN_RELIEF_MM = 0.4
+#: ...and the gaps between successive teeth differ by at most this ratio.
+GEAR_EVEN = 1.3
+#: Angular samples of a section's outline (the radius at each, by angle).
+GEAR_THETA_SAMPLES = 2880
+#: Sections cut along a body to find where its teeth are (mm), and how many
+#: are cut to decide whether it has any.
+GEAR_STEP_MM = 1.0
+GEAR_PROBES = 9
+#: Mesh tessellation of a body for its sections (mm).
+GEAR_MESH_DEFLECTION = 0.02
+#: Two gears share a stretch of their shaft's axis at least this long to mesh.
+GEAR_MIN_OVERLAP_MM = 1.0
+#: Meshing gears have module within this fraction of each other.
+GEAR_MODULE_REL = 0.05
+#: Pairs of gears at most this far apart on one axis line are one shaft.
+GEAR_SAME_AXIS_MM = 0.3
+
+
+def polygon_centroid(pts):
+    """Area centroid and area of the closed polygon *pts*."""
+    a = cx = cy = 0.0
+    n = len(pts)
+    for k in range(n):
+        x0, y0 = pts[k]
+        x1, y1 = pts[(k + 1) % n]
+        c = x0 * y1 - x1 * y0
+        a += c
+        cx += (x0 + x1) * c
+        cy += (y0 + y1) * c
+    if abs(a) < 1e-12:
+        return None, 0.0
+    return (cx / (3 * a), cy / (3 * a)), a / 2.0
+
+
+def _turn(d):
+    while d > math.pi:
+        d -= 2 * math.pi
+    while d < -math.pi:
+        d += 2 * math.pi
+    return d
+
+
+def polar_radii(pts, centre, samples=GEAR_THETA_SAMPLES):
+    """The outline's radius about *centre* at *samples* equal angles, by
+    linear interpolation between its vertices; None when the outline does not
+    go once round the centre."""
+    ang, rad = [], []
+    prev = 0.0
+    for x, y in pts:
+        a = math.atan2(y - centre[1], x - centre[0])
+        ang.append(a if not ang else ang[-1] + _turn(a - prev))
+        prev = a
+        rad.append(math.hypot(x - centre[0], y - centre[1]))
+    a0 = math.atan2(pts[0][1] - centre[1], pts[0][0] - centre[0])
+    end = ang[-1] + _turn(a0 - prev)
+    if abs(abs(end - ang[0]) - 2 * math.pi) > 0.3:
+        return None
+    if end < ang[0]:                       # wound clockwise: run it the other way
+        ang = [-a for a in ang]
+        end = -end
+    ang.append(end)
+    rad.append(rad[0])
+    out, j = [], 0
+    for k in range(samples):
+        t = ang[0] + 2 * math.pi * k / samples
+        while j < len(ang) - 2 and ang[j + 1] < t:
+            j += 1
+        span = ang[j + 1] - ang[j]
+        f = 0.0 if abs(span) < 1e-12 else (t - ang[j]) / span
+        out.append(rad[j] + (rad[j + 1] - rad[j]) * min(max(f, 0.0), 1.0))
+    return out
+
+
+def count_teeth(radii):
+    """(teeth, median radius, tip radius, root radius) of the radii of an
+    outline round its centre, or None when it is not a toothed wheel: the
+    teeth are the upward crossings of the middle radius, at least
+    `GEAR_MIN_TEETH` of them, evenly spaced, standing `GEAR_MIN_RELIEF_MM`
+    above their roots, every one reaching the same tip and root circles. The
+    median radius is the radius at which a tooth is as wide as its space."""
+    lo, hi = min(radii), max(radii)
+    if hi - lo < GEAR_MIN_RELIEF_MM:
+        return None
+    mid = (lo + hi) / 2.0
+    n = len(radii)
+    ups = [k for k in range(n) if radii[k - 1] < mid <= radii[k]]
+    if len(ups) < GEAR_MIN_TEETH:
+        return None
+    gaps = [(ups[(k + 1) % len(ups)] - ups[k]) % n or n for k in range(len(ups))]
+    if max(gaps) > GEAR_EVEN * min(gaps):
+        return None
+    # every tooth reaches the tip circle and every gap the root circle: a
+    # comb (a cut across a row of teeth) does not
+    for k in range(len(ups)):
+        a, b = ups[k], ups[(k + 1) % len(ups)]
+        run = radii[a:b] if b > a else radii[a:] + radii[:b]
+        if max(run) < lo + 0.8 * (hi - lo) or min(run) > lo + 0.2 * (hi - lo):
+            return None
+    ordered = sorted(radii)
+    pitch = (ordered[n // 2 - 1] + ordered[n // 2]) / 2.0
+    return len(ups), pitch, hi, lo
+
+
+def _loops(mesh, a, position):
+    """The closed outlines of the mesh cut by the plane square to axis *a* at
+    *position*, as lists of (u, v) in the other two axes' order."""
+    o = [i for i in range(3) if i != a]
+    base = vec(*[position if i == a else 0.0 for i in range(3)])
+    out = []
+    for loop in mesh.crossSections([(base, axis_vec(a))], 1e-4)[0]:
+        pts = [(coord(p, o[0]), coord(p, o[1])) for p in loop]
+        if len(pts) > 1 and (pts[0][0] - pts[-1][0]) ** 2 + (pts[0][1] - pts[-1][1]) ** 2 < 1e-8:
+            pts = pts[:-1]
+        if len(pts) >= 3:
+            out.append(pts)
+    return out
+
+
+def _tooth_section(mesh, a, position):
+    """The teeth of the section at *position* along axis *a*, or None."""
+    loops = _loops(mesh, a, position)
+    if not loops:
+        return None
+    best = max(loops, key=lambda p: abs(polygon_centroid(p)[1]))
+    centre, area = polygon_centroid(best)
+    if centre is None:
+        return None
+    radii = polar_radii(best, centre)
+    if radii is None:
+        return None
+    teeth = count_teeth(radii)
+    if teeth is None:
+        return None
+    n, median, tip, root = teeth
+    # The PITCH radius is read from the tip circle of a full-depth tooth,
+    # whose addendum is one module: tip = pitch + m = pitch (N + 2) / N. The
+    # median radius (where a tooth is as wide as its space) is reported beside
+    # it but not used: backlash thins the tooth and pulls it 0.2 mm or more
+    # inside the true pitch circle.
+    return {"teeth": n, "pitch_r": n * tip / (n + 2.0), "median_r": median,
+            "tip_r": tip, "root_r": root,
+            "centre": centre}
+
+
+def gear_layers(solid, index):
+    """Every toothed layer of one solid: for each axis the solid is cut square
+    to, the stretches along it whose sections are toothed wheels with the
+    same tooth count and centre. [] for a solid with no teeth."""
+    m = Mesh.Mesh(solid.tessellate(GEAR_MESH_DEFLECTION))
+    box = solid.optimalBoundingBox()
+    out = []
+    for a in range(3):
+        lo = (box.XMin, box.YMin, box.ZMin)[a]
+        hi = (box.XMax, box.YMax, box.ZMax)[a]
+        if hi - lo < GEAR_STEP_MM:
+            continue
+        probes = [lo + (k + 0.5) * (hi - lo) / GEAR_PROBES for k in range(GEAR_PROBES)]
+        if not any(_tooth_section(m, a, p) for p in probes):
+            continue
+        n = max(int(math.ceil((hi - lo) / GEAR_STEP_MM)), 1)
+        step = (hi - lo) / n
+        run = []
+        runs = []
+        for k in range(n):
+            p = lo + (k + 0.5) * step
+            sec = _tooth_section(m, a, p)
+            if sec and run and sec["teeth"] == run[-1][1]["teeth"] and math.hypot(
+                    sec["centre"][0] - run[-1][1]["centre"][0],
+                    sec["centre"][1] - run[-1][1]["centre"][1]) < GEAR_SAME_AXIS_MM:
+                run.append((p, sec))
+                continue
+            if run:
+                runs.append(run)
+                run = []
+            if sec:
+                run.append((p, sec))
+        if run:
+            runs.append(run)
+        for r in runs:
+            secs = [s for _, s in r]
+            pitch = sorted(s["pitch_r"] for s in secs)[len(secs) // 2]
+            out.append({"solid": index, "axis": a,
+                        "centre_uv": secs[len(secs) // 2]["centre"],
+                        "teeth": secs[0]["teeth"], "pitch_r": pitch,
+                        "median_r": sorted(s["median_r"] for s in secs)[len(secs) // 2],
+                        "tip_r": max(s["tip_r"] for s in secs),
+                        "root_r": min(s["root_r"] for s in secs),
+                        "lo": r[0][0] - step / 2, "hi": r[-1][0] + step / 2,
+                        "module": 2 * pitch / secs[0]["teeth"]})
+    return out
+
+
+def gears_of(ctx):
+    """Every gear (toothed layer) of every solid, cached for the sheet."""
+    cache = ctx.__dict__.setdefault("cache", {})
+    if "gears" not in cache:
+        gears = []
+        for i, s in enumerate(ctx.model.solids):
+            gears += gear_layers(s, i)
+        cache["gears"] = gears
+    return cache["gears"]
+
+
+def gear_point(g):
+    """A gear's centre in 3 dimensions: on its axis, half way along its layer."""
+    o = [i for i in range(3) if i != g["axis"]]
+    p = [0.0] * 3
+    p[g["axis"]] = (g["lo"] + g["hi"]) / 2.0
+    p[o[0]], p[o[1]] = g["centre_uv"]
+    return p
+
+
+def gear_label(g):
+    return (f"{g['teeth']}-tooth gear on {AXIS_NAME[g['axis']].lower()} at "
+            + "/".join(f"{x:.1f}" for x in gear_point(g)))
+
+
+def gear_meshes(gears, tol_mm):
+    """[(i, j, centre distance, pitch radii sum)] of gears (indices into
+    *gears*) that mesh: parallel axes, a stretch of axis in common, module
+    within 5 %, and centres apart by the sum of the pitch radii within
+    *tol_mm*. Pairs on one shaft (centres together) never mesh."""
+    out = []
+    for i in range(len(gears)):
+        for j in range(i + 1, len(gears)):
+            g, h = gears[i], gears[j]
+            if g["axis"] != h["axis"]:
+                continue
+            if min(g["hi"], h["hi"]) - max(g["lo"], h["lo"]) < GEAR_MIN_OVERLAP_MM:
+                continue
+            d = math.hypot(g["centre_uv"][0] - h["centre_uv"][0],
+                           g["centre_uv"][1] - h["centre_uv"][1])
+            if d < GEAR_SAME_AXIS_MM:
+                continue
+            want = g["pitch_r"] + h["pitch_r"]
+            if abs(g["module"] - h["module"]) > GEAR_MODULE_REL * max(g["module"], h["module"]):
+                continue
+            if abs(d - want) <= tol_mm + 1e-9:
+                out.append((i, j, d, want))
+    return out
+
+
+def best_partner(gears, i):
+    """For a gear that meshes with nothing: the nearest candidate and how far
+    its centre distance is from the pitch radii's sum, or None."""
+    best = None
+    g = gears[i]
+    for j, h in enumerate(gears):
+        if j == i or h["axis"] != g["axis"]:
+            continue
+        if min(g["hi"], h["hi"]) - max(g["lo"], h["lo"]) < GEAR_MIN_OVERLAP_MM:
+            continue
+        d = math.hypot(g["centre_uv"][0] - h["centre_uv"][0],
+                       g["centre_uv"][1] - h["centre_uv"][1])
+        if d < GEAR_SAME_AXIS_MM:
+            continue
+        e = d - (g["pitch_r"] + h["pitch_r"])
+        if best is None or abs(e) < abs(best[1]):
+            best = (j, e)
+    return best
+
+
+def gear_groups(ctx, gears):
+    """{gear index: the part it turns with}. With joints.json it is the part
+    that holds the gear's solid; without, the solid itself."""
+    m = ctx.machine if ctx.machine is not None else (
+        _machine(ctx) if isinstance(ctx.joints, dict) and ctx.state else None)
+    if m is None or not isinstance(m.doc, dict) or not (m.state or {}).get("bodies"):
+        return {i: f"body {g['solid']}" for i, g in enumerate(gears)}, None
+    try:
+        owner = {}
+        for p in m.part_names():
+            for s in m.solids_of(p):
+                owner[id(s)] = p
+    except CouldNotMeasure:
+        return {i: f"body {g['solid']}" for i, g in enumerate(gears)}, None
+    return ({i: owner.get(id(ctx.model.solids[g["solid"]]), f"body {g['solid']}")
+             for i, g in enumerate(gears)}, m)
+
+
+def gear_train(ctx, tol_mm):
+    """The gears as a train: shafts (a shaft is every gear that turns
+    together), the meshes between them, and, when they form ONE path from a
+    shaft to another, the ends and the speed ratio between them.
+
+    Returns a dict: gears, groups, meshes, problems (why it is no single
+    train, [] if it is one), and for a path: ends, order, ratio (>= 1, the
+    faster end over the slower), input (the faster end's part) and output.
+    """
+    gears = gears_of(ctx)
+    groups, machine = gear_groups(ctx, gears)
+    meshes = gear_meshes(gears, tol_mm)
+    out = {"gears": gears, "groups": groups, "meshes": meshes, "machine": machine,
+           "problems": [], "ratio": None}
+    if not gears:
+        out["problems"].append("the part has no gears")
+        return out
+    names = sorted(set(groups.values()))
+    edges = []                     # (group a, gear in a, group b, gear in b)
+    for i, j, _, _ in meshes:
+        if groups[i] == groups[j]:
+            out["problems"].append(f"two gears of {groups[i]} mesh with each other")
+            continue
+        edges.append((groups[i], i, groups[j], j))
+    meshed = {g for e in edges for g in (e[1], e[3])}
+    for i in range(len(gears)):
+        if i not in meshed and groups[i] not in {groups[k] for k in meshed}:
+            out["problems"].append(f"{gear_label(gears[i])} ({groups[i]}) meshes with nothing")
+    adj = {n: [] for n in names}
+    for a, i, b, j in edges:
+        adj[a].append((b, i, j))
+        adj[b].append((a, j, i))
+    nodes = [n for n in names if adj[n]]
+    if not nodes:
+        out["problems"].append("no two gears mesh")
+        return out
+    # components
+    seen, comps = set(), []
+    for n in nodes:
+        if n in seen:
+            continue
+        comp, todo = [], [n]
+        while todo:
+            at = todo.pop()
+            if at in seen:
+                continue
+            seen.add(at)
+            comp.append(at)
+            todo += [b for b, _, _ in adj[at]]
+        comps.append(comp)
+    if len(comps) > 1:
+        out["problems"].append("the gears form " + str(len(comps)) +
+                               " separate trains: " + "; ".join(", ".join(c) for c in comps))
+    branches = [n for n in nodes if len(adj[n]) > 2]
+    if branches:
+        out["problems"].append("a shaft drives two others: " + ", ".join(branches))
+    nedges = len(edges)
+    if len(comps) == 1 and not branches and nedges != len(nodes) - 1:
+        out["problems"].append("the gears form a closed loop")
+    if out["problems"]:
+        return out
+    ends = [n for n in nodes if len(adj[n]) == 1]
+    order = [ends[0]]
+    ratio = 1.0
+    prev = None
+    at = ends[0]
+    steps = []
+    while True:
+        nxt = [(b, i, j) for b, i, j in adj[at] if b != prev]
+        if not nxt:
+            break
+        b, i, j = nxt[0]
+        factor = gears[i]["teeth"] / float(gears[j]["teeth"])
+        ratio *= factor
+        steps.append({"from": at, "to": b, "driver_teeth": gears[i]["teeth"],
+                      "driven_teeth": gears[j]["teeth"], "speed_factor": factor,
+                      "gears": [i, j]})
+        prev, at = at, b
+        order.append(b)
+    # `ratio` is the second end's speed over the first's
+    fast, slow = (order[0], order[-1]) if ratio <= 1 else (order[-1], order[0])
+    out.update({"ends": [order[0], order[-1]], "order": order, "steps": steps,
+                "ratio": max(ratio, 1.0 / ratio), "input": fast, "output": slow})
+    return out
+
+
+def _gear_tol(item):
+    return item.get("tol_mm", 0.6)
+
+
+def m_count_gears(item, ctx):
+    gears = gears_of(ctx)
+    ok, why = _count_ok(item, len(gears))
+    return _result(ok, {"count": len(gears), "gears": [
+        {"label": gear_label(g), "pitch_radius_mm": round(g["pitch_r"], 3),
+         "median_radius_mm": round(g["median_r"], 3),
+         "module_mm": round(g["module"], 3),
+         "tip_root_mm": [round(g["tip_r"], 2), round(g["root_r"], 2)],
+         "span_mm": [round(g["lo"], 1), round(g["hi"], 1)]} for g in gears],
+        "how": "each solid is cut square to each axis; a section is a gear's "
+               "when it has 8 or more evenly spaced teeth"}, why)
+
+
+def m_position_gear_joints(item, ctx):
+    gears = gears_of(ctx)
+    if not gears:
+        return _result(False, {}, "the part has no gears")
+    m = _machine(ctx)
+    groups, _ = gear_groups(ctx, gears)
+    if all(str(v).startswith("body ") for v in groups.values()):
+        raise CouldNotMeasure("joints.json and state.json are needed to know "
+                              "which part each gear belongs to")
+    grounded = {p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")}
+    active = m.active()
+    tol = item.get("tol_mm", 0.5)
+    bad, found = [], {}
+    for i, g in enumerate(gears):
+        part = groups[i]
+        label = f"{gear_label(g)} ({part})"
+        if part in grounded:
+            bad.append(f"{label} is part of the fixed housing, so it cannot turn")
+            continue
+        js = [j for j in active if j.get("part_one") == part and j.get("motion") == "revolute"]
+        if not js:
+            bad.append(f"{label} has no revolute joint")
+            continue
+        centre = gear_point(g)
+        best = None
+        for j in js:
+            vector, letter = axis_of(j)
+            origin = j.get("origin")
+            if not (isinstance(origin, list) and len(origin) == 3):
+                continue
+            off = line_distance(centre, origin, vector)
+            if letter == "xyz"[g["axis"]] and (best is None or off < best[1]):
+                best = (j, off)
+        if best is None:
+            bad.append(f"{label}: no revolute joint turns about its axis "
+                       f"({AXIS_NAME[g['axis']].lower()})")
+        elif best[1] > tol + 1e-9:
+            bad.append(f"{label}: its joint {_label(best[0])!r} is {best[1]:.2f} mm "
+                       f"off the gear's axis, over {tol:g}")
+        else:
+            found[gear_label(g)] = {"part": part, "joint": _label(best[0]),
+                                    "off_mm": round(best[1], 3)}
+    return _result(not bad, {"gears": len(gears), "joints": found}, "; ".join(bad))
+
+
+def m_position_gear_mesh(item, ctx):
+    gears = gears_of(ctx)
+    if not gears:
+        return _result(False, {}, "the part has no gears")
+    tol = _gear_tol(item)
+    meshes = gear_meshes(gears, tol)
+    has = {k for i, j, _, _ in meshes for k in (i, j)}
+    bad = []
+    for i, g in enumerate(gears):
+        if i in has:
+            continue
+        near = best_partner(gears, i)
+        bad.append(f"{gear_label(g)} meshes with nothing"
+                   + (f": the nearest gear, {gear_label(gears[near[0]])}, is "
+                      f"{near[1]:+.2f} mm from its pitch radii's sum (over {tol:g})"
+                      if near else ""))
+    return _result(not bad, {"meshes": [
+        {"a": gear_label(gears[i]), "b": gear_label(gears[j]),
+         "centre_distance_mm": round(d, 3), "pitch_radii_sum_mm": round(w, 3),
+         "error_mm": round(d - w, 3)} for i, j, d, w in meshes],
+        "tol_mm": tol,
+        "how": "a pitch radius is N/(N+2) of the tip radius (a full-depth tooth's "
+               "addendum is one module); two gears "
+               "mesh when their axes are parallel, they share a stretch of "
+               "axis, their modules agree to 5 % and the centre distance is "
+               "the sum of the pitch radii within tol_mm"}, "; ".join(bad))
+
+
+def m_size_gear_ratio(item, ctx):
+    t = gear_train(ctx, _gear_tol(item))
+    if t["problems"]:
+        return _result(False, {"gears": len(t["gears"]), "meshes": len(t["meshes"])},
+                       "no single train of gears from one shaft to another: "
+                       + "; ".join(t["problems"][:4]))
+    want, tol = item["ratio"], item.get("tol_rel", 0.05)
+    got = t["ratio"]
+    ok = abs(got - want) <= tol * want + 1e-9
+    return _result(ok, {"ratio": round(got, 4), "input": t["input"],
+                        "output": t["output"], "stages": [
+                            f"{s['from']} ({s['driver_teeth']} teeth) -> {s['to']} "
+                            f"({s['driven_teeth']} teeth)" for s in t["steps"]],
+                        "how": "the product of driven over driver tooth counts "
+                               "along the train, the faster end over the slower"},
+                   "" if ok else f"{got:.3f}:1, not {want:g}:1 within {tol * 100:g} %")
+
+
+def m_size_shaft_ends(item, ctx):
+    t = gear_train(ctx, item.get("tol_mm", 0.6))
+    if t["problems"]:
+        raise CouldNotMeasure("the two ends of the train cannot be found: "
+                              + "; ".join(t["problems"][:3]))
+    m = t["machine"]
+    if m is None:
+        raise CouldNotMeasure("joints.json and state.json are needed to know the housing")
+    grounded = [p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")]
+    if not grounded:
+        raise CouldNotMeasure("no part is marked grounded, so there is no housing")
+    hbox = Box.of([s for p in grounded for s in m.solids_of(p)])
+    bad, ends = [], {}
+    for end in t["ends"]:
+        gear_axes = {g["axis"] for i, g in enumerate(t["gears"]) if t["groups"][i] == end}
+        a = gear_axes.pop() if len(gear_axes) == 1 else None
+        if a is None:
+            raise CouldNotMeasure(f"{end} has gears about different axes")
+        ebox = Box.of(m.solids_of(end))
+        out = max(ebox.hi[a] - hbox.hi[a], hbox.lo[a] - ebox.lo[a])
+        ends[end] = round(out, 2)
+        if out < item["min_mm"] - 1e-9:
+            bad.append(f"{end} comes out of the housing by {out:.1f} mm, under "
+                       f"{item['min_mm']:g}")
+    return _result(not bad, {"out_mm": ends, "housing": grounded}, "; ".join(bad))
+
+
+def _swept_box(box, axis_letter, point):
+    """A box round the turning of *box* about the line through *point* along
+    the axis: the farthest corner's distance becomes the radius."""
+    a = AXIS_INDEX[axis_letter.upper()]
+    o = [i for i in range(3) if i != a]
+    r = max(math.hypot(x - point[o[0]], y - point[o[1]])
+            for x in (box.lo[o[0]], box.hi[o[0]])
+            for y in (box.lo[o[1]], box.hi[o[1]]))
+    lo, hi = list(box.lo), list(box.hi)
+    for i in o:
+        lo[i], hi[i] = point[i] - r, point[i] + r
+    return Box(lo, hi)
+
+
+def _boxes_meet(a, b):
+    return all(a.lo[i] <= b.hi[i] and b.lo[i] <= a.hi[i] for i in range(3))
+
+
+def m_motion_gear_turn(item, ctx):
+    """The train turned as a train: the input shaft through `turn_deg`, every
+    other shaft by its ratio, and no two parts may overlap by more than
+    `max_mm3` at any step (the first is the exported pose)."""
+    t = gear_train(ctx, item.get("tol_mm", 0.6))
+    if t["problems"]:
+        raise CouldNotMeasure("there is no single train to turn: "
+                              + "; ".join(t["problems"][:3]))
+    m = t["machine"]
+    if m is None:
+        raise CouldNotMeasure("joints.json and state.json are needed to turn the parts")
+    limit = item.get("max_mm3", 1.0)
+    # each shaft's speed relative to the input's, and the way it turns
+    seq = t["steps"]
+    if t["order"][0] != t["input"]:
+        seq = [{"from": x["to"], "to": x["from"], "gears": [x["gears"][1], x["gears"][0]]}
+               for x in reversed(t["steps"])]
+    speed = {t["input"]: 1.0}
+    for x in seq:
+        gi, gj = x["gears"]
+        speed[x["to"]] = -speed[x["from"]] * t["gears"][gi]["teeth"] / float(t["gears"][gj]["teeth"])
+    active = m.active()
+    joint_of, held = {}, []
+    for part in speed:
+        js = [j for j in active if j.get("part_one") == part and j.get("motion") == "revolute"]
+        if js:
+            joint_of[part] = js[0]
+        else:
+            held.append(part)
+    parts = m.part_names()
+    rest = {p: m.solids_of(p) for p in parts}
+    boxes = {p: Box.of(rest[p]) for p in parts if rest[p]}
+    sweep = {}
+    for p in boxes:
+        if p in joint_of:
+            j = joint_of[p]
+            _, letter = axis_of(j)
+            if letter is None:
+                raise CouldNotMeasure(f"joint {_label(j)!r} has no axis letter")
+            sweep[p] = _swept_box(boxes[p], letter, j["origin"])
+        else:
+            sweep[p] = boxes[p]
+    pairs = []
+    for a in range(len(parts)):
+        for b in range(a + 1, len(parts)):
+            p, q = parts[a], parts[b]
+            if p not in sweep or q not in sweep:
+                continue
+            both_still = p not in joint_of and q not in joint_of
+            if _boxes_meet(sweep[p], sweep[q]):
+                pairs.append((p, q, both_still))
+    turn, step = item["turn_deg"], item["step_deg"]
+    steps = sweep_angles(turn, step)
+    first = None
+    worst = 0.0
+    for deg in [0.0] + steps:
+        posed = {}
+        for p in parts:
+            if p in joint_of and deg:
+                j = joint_of[p]
+                about = axis_vec(AXIS_INDEX[axis_of(j)[1].upper()])
+                base = vec(*j["origin"])
+                copies = []
+                for s in rest[p]:
+                    c = s.copy()
+                    c.rotate(base, about, speed[p] * deg)
+                    copies.append(c)
+                posed[p] = copies
+            else:
+                posed[p] = rest[p]
+        for p, q, both_still in pairs:
+            if both_still and deg:
+                continue
+            vol = shared_volume(posed[p], posed[q])
+            worst = max(worst, vol)
+            if vol > limit and first is None:
+                first = {"input_deg": deg, "parts": [p, q], "overlap_mm3": round(vol, 3)}
+        if first:
+            break
+    why = ""
+    if first:
+        why = (f"with the input turned {first['input_deg']:g} deg, {first['parts'][0]} and "
+               f"{first['parts'][1]} overlap by {first['overlap_mm3']} mm3"
+               + (" (the exported pose)" if first["input_deg"] == 0 else ""))
+    return _result(first is None, {
+        "input": t["input"], "speeds": {p: round(v, 4) for p, v in speed.items()},
+        "held_still": held,
+        "turned_input_deg": first["input_deg"] if first else steps[-1], "step_deg": step,
+        "pairs_tested": len(pairs), "worst_overlap_mm3": round(worst, 3),
+        "first_collision": first,
+        "how": "the input is turned, each other shaft by its tooth ratio the "
+               "opposite way about its joint, and every pair of parts whose "
+               "swept boxes meet is intersected at each step; only the input's "
+               "positive direction is turned"}, why)
+
+
 MEASURES = {
     "size/extent": m_size_extent,
     "size/profile": m_size_profile,
@@ -2105,6 +4536,37 @@ MEASURES = {
     "clearance/props_apart": m_clearance_props_apart,
     "clearance/props_frame": m_clearance_props_frame,
     "edit/unchanged": m_edit_unchanged,
+    "interference/held": m_held_parts,
+    "interference/apart": m_apart,
+    "count/joints": m_count_joints,
+    "position/joint_axis": m_position_joint_axis,
+    "position/joint_axes_alike": m_position_joint_axes_alike,
+    "size/reach": m_size_reach,
+    "count/servos": m_count_servos,
+    "position/servo_axes": m_position_servo_axes,
+    "motion/sweep": m_motion_sweep,
+    "size/envelope": m_size_envelope,
+    "size/footprint": m_size_footprint,
+    "size/outside": m_size_outside,
+    "position/joint_orientation": m_position_joint_orientation,
+    "position/joint_at_edge": m_position_joint_at_edge,
+    "interference/hinge_fit": m_interference_hinge_fit,
+    "interference/joint_closed": m_interference_joint_closed,
+    "size/reach_distance": m_size_reach_distance,
+    "position/arm_level": m_position_arm_level,
+    "position/servo_on_axis": m_position_servo_on_axis,
+    "motion/static_torque": m_motion_static_torque,
+    "position/balance": m_position_balance,
+
+    "size/cantilever": m_size_cantilever,
+    "size/wall_contact": m_size_wall_contact,
+    "size/depth": m_size_depth,
+    "count/gears": m_count_gears,
+    "position/gear_joints": m_position_gear_joints,
+    "position/gear_mesh": m_position_gear_mesh,
+    "size/gear_ratio": m_size_gear_ratio,
+    "size/shaft_ends": m_size_shaft_ends,
+    "motion/gear_turn": m_motion_gear_turn,
 }
 
 #: The kinds that read a placed reference, so its orientation is chosen by them.
@@ -2115,8 +4577,10 @@ REF_KINDS = {"position/hole", "position/opening", "position/opening_or_bump",
 # ── a job ───────────────────────────────────────────────────────────────────
 
 class Context:
-    def __init__(self, sheet, model, before):
+    def __init__(self, sheet, model, before, joints=None, state=None):
         self.sheet, self.model, self.before = sheet, model, before
+        #: A machine's `joints.json` and `state.json` as dicts, or None.
+        self.joints, self.state, self.machine = joints, state, None
         self.placed = {}
         self.ref_notes = {}
 
@@ -2163,7 +4627,8 @@ def run_job(job):
         return [{"id": i["id"], "kind": i["kind"], "of": i.get("of"),
                  "says": i["says"], "result": "could_not_measure",
                  "measured": {}, "why": str(exc)} for i in items]
-    ctx = Context(sheet, Model(solids, sheet), before)
+    ctx = Context(sheet, Model(solids, sheet), before, job.get("joints"),
+                  job.get("state"))
     results = {}
     for name, ref in (sheet.get("refs") or {}).items():
         users = [i for i in items if _uses(i, name)]

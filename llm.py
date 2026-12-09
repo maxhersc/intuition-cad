@@ -1,25 +1,20 @@
 """
-Intuition CAD — agentic parametric CAD pipeline.
+Intuition CAD — the shared infrastructure.
 
-Usage:
-    python llm.py
+The CAD bridge (`send_request_to_fusion`, `run_script_in_fusion`,
+`get_fusion_state`, `measure`, `export_part`: the names are the bridge
+protocol's, kept from when Fusion was the other CAD; every request goes to
+Intuition CAD's own kernel), state formatting, the kernel `check_script`
+preflight, logging, the Rich console, the review sheet, and the provider
+configuration and usage counters the ledger records. `runtime.py`,
+`recipe_runs.py` and the MCP server import these from here.
 
-Prompts:
-    /design <request>   — run the agentic Fusion design loop
-    <anything else>     — normal chat with the LLM
-    /exit | /quit       — exit
-
-The agentic design loop gives the LLM three tools it can call iteratively:
-  • run_script  — execute Fusion API Python code; receive stdout + updated state
-  • get_state   — read current geometry/parameters without running code
-  • done        — declare the design complete
-
-Each LLM response is a JSON object describing one tool call.  The loop
-injects the current Fusion design state into every prompt so the LLM always
-knows what geometry exists.
+`python llm.py` was a single-agent loop that wrote Fusion API scripts; it was
+retired with Fusion on 2026-11-11 and now only says where to go. Nothing here
+calls a model (MCP_ONLY.md).
 """
 
-RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
+RESPONSE_TIMEOUT_SECONDS = 90       # max wait for the CAD kernel to respond
 
 #: Extra wait for each piece of a MACRO script (`── action i/N` lines). One
 #: request that builds a whole mechanism is long by construction: a train of
@@ -32,7 +27,6 @@ RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MACRO_PIECE_SECONDS = 8
 
 import ast
-import base64
 import builtins
 import collections
 import concurrent.futures
@@ -46,12 +40,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import anthropic_client
 import kernel_client
 import paths
 import providers
 from dotenv import load_dotenv
-from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 from rich.console import Console
 
 
@@ -60,25 +52,13 @@ load_dotenv(Path(__file__).with_name(".env"))
 # does the same job there (paths.py). Never overrides what is already set.
 load_dotenv(paths.support_dir() / ".env")
 
-# ─── Rich console + theme ─────────────────────────────────────────────────────
+# ─── Rich console ─────────────────────────────────────────────────────────────
 console = Console()
-
-STYLE_DIM     = "dim"
-STYLE_SUCCESS = "bold green"
-STYLE_FAILURE = "bold red"
-STYLE_WARNING = "yellow"
-
-
-_client = None
 
 
 _RUN = paths.runtime_dir()
 RENDER_PATH   = _RUN / "latest_render.png"
 REFERENCE_PATH = _RUN / "reference_photo.png"
-#: A product photo the research stage fetched off a page. Kept separate from
-#: REFERENCE_PATH so a fetched picture can never overwrite the one the user
-#: attached — the two mean different things (see pipeline.PipelineContext).
-RESEARCH_PHOTO_PATH = _RUN / "research_photo.png"
 #: Where per-run logs go. `AI_CAD_LOG_DIR` relocates them, which is a small
 #: convenience for a developer and a real one for the TEST SUITE: several
 #: modules exercise code that writes a run directory, and without this they
@@ -137,8 +117,9 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # docs/notes/budgets-and-measurement.md.
 MODEL                    = os.environ.get("NVIDIA_MODEL",
                                           "nvidia/nemotron-3.5-super-vl-120b-a12b")
-# Code-specialized model for the agents that write Fusion API Python
-# (geometryAgent). A general chat model makes far more API
+# Code-specialized model for the agents that wrote Fusion API Python
+# (geometryAgent, removed with the pipeline; only the ledger records this now).
+# A general chat model makes far more API
 # mistakes here — but NVIDIA's hosted "flagship coder" models have proven
 # unreliable as a hardcoded default (two retired outright within months, a
 # third returned "Function ... Not found for account", i.e. not enabled for
@@ -263,9 +244,8 @@ CLOUD = providers.Provider(
     # gone, wait tens of seconds and try again. See `call_with_gateway_retry`.
     gateway_retry_waits=providers.gateway_retry_waits(),
     key_env=("NVIDIA_API_KEY", "NVIDIA_API_TOKEN"),
-    key_hint=("NVIDIA API key not set.\n"
-              "  Get a free key at https://build.nvidia.com (format: nvapi-...).\n"
-              "  Export NVIDIA_API_KEY or create a .env file — see .env.example"),
+    key_hint=("NVIDIA API key not set. Intuition CAD's MCP server needs none: "
+              "it calls no model (MCP_ONLY.md)."),
 )
 
 
@@ -277,26 +257,18 @@ ACTIVE = CLOUD
 
 
 def use_provider(provider: providers.Provider) -> providers.Provider:
-    """Switch every model role, the system turn and the client. Returns it.
+    """Put *provider*'s model names in force. Returns it.
 
-    One function and one object, because a half-applied switch is the failure
-    `providers.py` is built to prevent: a model left with the wrong NO_THINK
-    gets a stray `/no_think` system turn on every call of the run, and a
-    rebound MODEL with a stale `_client` sends the new model's name to the old
-    host.
-    Dropping `_client` is what makes the base URL, the key and the retry budget
-    move with the names.
+    No model is called from here any more (MCP_ONLY.md): the names are what
+    the ledger records about the configuration a run was made under.
     """
-    global ACTIVE, MODEL, CODE_MODEL, REVIEW_MODEL, VISION_MODEL, NO_THINK, _client
+    global ACTIVE, MODEL, CODE_MODEL, REVIEW_MODEL, VISION_MODEL, NO_THINK
     ACTIVE = provider
     MODEL = provider.model
     CODE_MODEL = provider.code_model
     REVIEW_MODEL = provider.review_model
-    # None is carried through as None rather than coerced to a string: it is the
-    # value `pipeline.call_vision_model` reads to skip a call that cannot work.
     VISION_MODEL = provider.vision_model
     NO_THINK = provider.no_think
-    _client = None
     return provider
 
 
@@ -389,6 +361,34 @@ def set_pause_credit_hook(fn) -> None:
     _pause_credit_hook = fn
 
 
+#: One MCP call's own checkpoint and progress, per thread (`athena_mcp.py`,
+#: ENGINEERING_MCP.md section 6). Several calls run at once in one process, and
+#: the stop flag above is the whole process's: a client cancelling ONE call
+#: must not stop the others. `set_call_hooks(poll=, progress=)` installs, for
+#: this thread, a `poll()` that `raise_if_cancelled` runs first (it raises
+#: PipelineCancelled for a cancelled call and may send a heartbeat) and a
+#: `progress(message, done, total)` that `note_progress` forwards to. Without
+#: hooks both are no-ops.
+_call_hooks = threading.local()
+
+
+def set_call_hooks(poll=None, progress=None) -> None:
+    """Install (or, with None, remove) this thread's call hooks."""
+    _call_hooks.poll, _call_hooks.progress = poll, progress
+
+
+def note_progress(message: str, done: float | None = None,
+                  total: float | None = None) -> None:
+    """Say how a long call is getting on; nothing happens unless this thread's
+    call asked for progress (an MCP client sent a progress token)."""
+    hook = getattr(_call_hooks, "progress", None)
+    if hook is not None:
+        try:
+            hook(message, done, total)
+        except Exception:   # noqa: BLE001 — a progress note never costs the call
+            pass
+
+
 def raise_if_cancelled() -> None:
     """Call at loop/stage boundaries; raises PipelineCancelled if stopped.
 
@@ -397,6 +397,9 @@ def raise_if_cancelled() -> None:
     The wait polls the cancel flag too, so `/stop` still ends a paused run
     immediately instead of waiting on a `/pause` that may never be lifted.
     """
+    poll = getattr(_call_hooks, "poll", None)
+    if poll is not None:
+        poll()                      # raises PipelineCancelled for a cancelled call
     if _pause_flag.is_set() and not _cancel_flag.is_set():
         started = time.monotonic()
         while _pause_flag.is_set() and not _cancel_flag.is_set():
@@ -441,15 +444,15 @@ def call_interruptibly(fn, *args, **kwargs):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Fusion IPC helpers
+# The CAD bridge (the kernel; the names are the protocol's, from Fusion)
 # ═══════════════════════════════════════════════════════════════════════════
 
-#: The design (the front end's session id) the next kernel request is for.
+#: The design (the MCP server's design id) the next kernel request is for.
 #: The kernel holds several designs open and a request that names none acts on
 #: whichever was used last, which is how switching designs in the Mac app's
 #: sidebar used to leave the kernel on the wrong part. Set by whoever begins a
 #: turn for a session (`use_design`); a request can still name another with
-#: `design=`. Fusion has one document per design already and ignores it.
+#: `design=`.
 _active_design: str | None = None
 
 
@@ -507,6 +510,22 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
     return _kernel_request(request_type, script, timeout=timeout, **extra)
 
 
+def _render_paths() -> dict:
+    """Where the kernel in use writes a script's pictures: the shared files,
+    or, for a pool member (several run at once), its own, so two designs never
+    overwrite one another's picture."""
+    own = getattr(kernel_client.active(), "render_paths", None)
+    if own is not None:
+        return own()
+    return {"iso": str(RENDER_PATH),
+            **{label.lower(): str(path) for label, path in RENDER_VIEW_PATHS.items()}}
+
+
+def current_render_path() -> Path:
+    """The iso picture the kernel in use writes after a script."""
+    return Path(_render_paths()["iso"])
+
+
 def _kernel_request(request_type: str, script: str | None = None,
                     *, timeout: float | None = None, **extra) -> dict:
     """The same request, sent to Intuition CAD's own kernel instead of to Fusion.
@@ -531,9 +550,7 @@ def _kernel_request(request_type: str, script: str | None = None,
         # `render=False` is `no_render`'s request; the kernel's own word for
         # "no render" is an empty set of paths.
         fields["render"] = ({} if extra.get("render") is False else
-                            {"iso": str(RENDER_PATH),
-                             **{label.lower(): str(path)
-                                for label, path in RENDER_VIEW_PATHS.items()}})
+                            _render_paths())
     wait = response_timeout(script) if timeout is None else timeout
     try:
         return kernel_client.active().request(
@@ -574,27 +591,19 @@ def response_timeout(script: str | None) -> float:
 
 
 def get_fusion_state(timeout: float | None = None) -> dict:
-    """Ask Fusion for the current design state. Returns the full response dict.
+    """Ask the CAD kernel for the current design state. Returns the full response dict.
 
     *timeout* shortens the wait for a read that is only a convenience — the
-    lead's pre-turn sync — so a stopped add-in costs a chat turn seconds rather
-    than the full `RESPONSE_TIMEOUT_SECONDS`. A request abandoned that way is
+    lead's pre-turn sync — so a kernel that does not answer costs a chat turn
+    seconds rather than the full `RESPONSE_TIMEOUT_SECONDS`. A request abandoned that way is
     harmless: responses are matched by request id, and the next request
     replaces the file.
     """
     return send_request_to_fusion("get_state", timeout=timeout)
 
 
-def addin_gone() -> bool:
-    """True only when the add-in's last receipt names a Fusion process that no
-    longer exists. Anything that cannot be told — no receipt, no pid, a
-    platform where the question cannot be asked — is False, so a caller skips
-    a read only on positive evidence that nothing would answer it."""
-    return False                     # the kernel is restarted on demand
-
-
 def run_script_in_fusion(script: str) -> dict:
-    """Execute *script* in Fusion. Returns the full response dict.
+    """Execute *script* in the CAD kernel. Returns the full response dict.
 
     Inside a `no_render` block the response carries no new render: see there.
     """
@@ -608,9 +617,6 @@ def run_script_guarded(script: str, expect: dict) -> dict:
     (`kernel/athena_kernel/guard.py`). The reply is `run_script_in_fusion`'s,
     plus `postconditions`; a violated one comes back as a failure whose
     transaction was aborted, so the design is as it was.
-
-    Raises `PipelineError` on Fusion, which has no such operation (frozen,
-    CAD_BACKEND.md section 11).
     """
     if rendering():
         return send_request_to_fusion("execute_script", script=script, expect=expect)
@@ -625,11 +631,30 @@ def measure(query: str, design: str | None = None, **args) -> dict:
 
     Reads the design and changes nothing. Raises `PipelineError` with the
     kernel's sentence when it refuses (an unknown body, a plane that is not
-    one), and on Fusion, which has no such operation.
+    one).
     """
     fields = {"design": design} if design else {}
+    wait = MEASURE_TIMEOUT_SECONDS
+    which = str(query).strip().lower()
+    if which == "print":
+        # the person's printer, from the project's `[print]` table, under the call's
+        # own arguments (`print_settings.py`): the kernel never reads the project
+        import print_settings
+        args = print_settings.for_call(args)
+    if which == "drive":
+        # a motor named by its component takes its sourced ratings from the
+        # project's `electrical.json` (`motor_settings.py`)
+        import motor_settings
+        args = motor_settings.for_call(args)
+    if which in ("stress", "print", "drive"):
+        # these keep their own time limit (`time_limit_s`, at most 100 s, default
+        # 45): the wait is that, and a margin, never less than the rest
+        try:
+            wait = max(wait, min(float(args.get("time_limit_s", 45.0)), 100.0) + 20.0)
+        except (TypeError, ValueError):
+            wait = max(wait, 65.0)
     reply = send_request_to_fusion("measure", query=query, args=args,
-                                   timeout=MEASURE_TIMEOUT_SECONDS, **fields)
+                                   timeout=wait, **fields)
     if reply.get("status") != "success":
         error = str(reply.get("error") or "the CAD kernel gave no answer")
         error = error.strip().splitlines()[-1] if error.strip() else error
@@ -656,7 +681,7 @@ def export_part(path: str | Path, bodies: list[str] | None = None,
     """Write the part as it stands to *path*, in the format its extension names.
 
     Returns the kernel's response with `path` (absolute) and `bytes` set.
-    Raises `PipelineError` with a sentence a user can read: on Fusion, for a
+    Raises `PipelineError` with a sentence a user can read: for a
     format it does not write, for a folder that is not there, or for anything
     the kernel refused ("there is nothing to export").
 
@@ -736,7 +761,7 @@ def rendering() -> bool:
 def document_leftovers(state: dict | None) -> list[str]:
     """What an open document already holds that a fresh run would collide with.
 
-    Read from the state the pipeline already has rather than from Fusion, so
+    Read from the state the run already has rather than from the kernel, so
     the decision to move documents costs no extra round-trip and the note the
     user sees names the real contents.
     """
@@ -1017,33 +1042,16 @@ def image_mime(data: bytes) -> str | None:
     return None
 
 
-def image_data_url(path: Path | str) -> str | None:
-    """*path* as a `data:` URL a vision endpoint can read, or None.
-
-    The media type is READ OFF THE BYTES rather than assumed. `call_vision_model`
-    hardcoded `data:image/png;base64,` and was correct only by accident: every
-    image reaching it was written by the add-in or re-encoded by Pillow, and
-    both produce PNG. The first photo a user picks off their own disk is the
-    first one that is not.
-    """
-    try:
-        raw = Path(path).read_bytes()
-    except OSError:
-        return None
-    mime = image_mime(raw[:32])
-    if mime is None:
-        return None
-    return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
-
 
 # ═══════════════════════════════════════════════════════════════════════════
 # State formatting (state dict → readable text for the LLM)
 # ═══════════════════════════════════════════════════════════════════════════
 
 def format_state_for_prompt(state: dict | None) -> str:
-    """Convert a Fusion design state dict to concise human-readable text."""
+    """Convert a design state dict (the kernel's; the keys the Fusion add-in
+    exported) to concise human-readable text."""
     if not state:
-        return "(no state — Fusion design may be empty or add-in not running)"
+        return "(no state — the design is empty or the CAD did not answer)"
 
     lines = [f"Design: \"{state.get('design_name', 'Untitled')}\""]
 
@@ -1179,6 +1187,19 @@ def format_state_for_prompt(state: dict | None) -> str:
                 extra += (f"  material {material}"
                           + (f" ({mass:g} g)" if isinstance(mass, (int, float))
                              and not isinstance(mass, bool) else ""))
+            # HOW IT COMES TO EXIST (PART_KINDS.md): a bought servo or a standard
+            # screw is not a part to print, so it is said in the line. A made body
+            # nobody described prints nothing: that is every body there ever was.
+            kind = b.get("kind")
+            if isinstance(kind, str) and kind and kind != "made":
+                kind_info = b.get("kind_info") or {}
+                extra += f"  {kind.upper()}"
+                if kind_info.get("stands_for"):
+                    extra += f" (the library's {kind_info['stands_for']})"
+                if (kind_info.get("shape_drift") or {}).get("drifted"):
+                    extra += (" DIFFERS from it by "
+                              + ", ".join(f"{d:+g}" for d in kind_info["shape_drift"]["delta_mm"])
+                              + " mm (sorted extents)")
             tangent = b.get("tangent_edges")
             if isinstance(tangent, int) and not isinstance(tangent, bool):
                 if tangent > 0:
@@ -1442,6 +1463,9 @@ KERNEL_SCRIPT_GLOBALS = frozenset({
     "rename_body", "body_names", "bbox", "param", "genus", "log", "face_xy",
     "face_xz", "round_loop", "cap_face", "flat_faces", "pick_edges",
     "one_solid",
+    # The research arms' entry points (CAD_RESEARCH.md): the harness calls
+    # them; no catalog action or prompt names them.
+    "geom_program", "geom_file_breps", "plus", "program_run",
 })
 
 
@@ -1520,12 +1544,6 @@ class _BoundNames(ast.NodeVisitor):
         self.generic_visit(node)
 
     visit_MatchAs = visit_MatchStar = visit_MatchMapping = _visit_pattern_binding
-
-
-def _is_number(node: ast.AST) -> bool:
-    return (isinstance(node, ast.Constant)
-            and isinstance(node.value, (int, float))
-            and not isinstance(node.value, bool))
 
 
 def _unescape_newlines(script: str) -> str:
@@ -1659,61 +1677,6 @@ def check_script(script: str) -> str | None:
 
     return _check_kernel_script(script)
 
-#: Calls that change the design. A failure of one of these must be allowed to
-#: raise.
-_KERNEL_MUTATORS = frozenset({"set_body", "add_body", "remove_body",
-                              "rename_body"})
-
-
-def _swallowed_failures(tree: ast.AST) -> list[str]:
-    """A `try` round an operation whose `except` does not re-raise.
-
-    From the first live run on the kernel (20261001_223224, step 27): the
-    builder wrapped three fillets in `try: ... except Exception as e:
-    print(...)`. Two of them failed, the script printed that they had, and it
-    was recorded as a SUCCESS — the shape CLAUDE.md already records for
-    Fusion, where "Failed: ..." printed from an `except` read as a clean step
-    and a delete-and-rebuild loop became invisible to every stall guard.
-
-    On the kernel the cost is specific. A script that raises changes nothing
-    at all: the transaction is aborted and the builder is told why. A script
-    that swallows the failure keeps whatever ran before it, reports success,
-    and tells nobody which operation did not happen.
-
-    Scoped to a `try` whose body CHANGES the design. A probe that reads
-    something and falls back is left alone.
-    """
-    problems = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Try):
-            continue
-        changes = False
-        for inner in node.body:
-            for call in ast.walk(inner):
-                if not isinstance(call, ast.Call):
-                    continue
-                func = call.func
-                if (isinstance(func, ast.Attribute)
-                        and isinstance(func.value, ast.Name)
-                        and func.value.id == "ops"):
-                    changes = True
-                if isinstance(func, ast.Name) and func.id in _KERNEL_MUTATORS:
-                    changes = True
-        if not changes:
-            continue
-        for handler in node.handlers:
-            if not any(isinstance(n, ast.Raise) for n in ast.walk(handler)):
-                problems.append(
-                    f"line {handler.lineno}: this `except` swallows a failed "
-                    f"operation, so the script would report success with that "
-                    f"step not done, and keep whatever ran before it. Remove "
-                    f"the try/except and let the operation raise: a script "
-                    f"that raises changes nothing at all and you are told "
-                    f"exactly why. Run operations that may each fail as "
-                    f"separate calls.")
-    return problems
-
-
 def _check_kernel_script(script: str) -> str | None:
     """`check_script` for a script bound for Intuition CAD's own kernel.
 
@@ -1756,7 +1719,9 @@ def _check_kernel_script(script: str) -> str | None:
             problems.append(
                 f"`ops.{node.attr}` does not exist.{hint} The operations are: "
                 + ", ".join(sorted(known_ops)) + ".")
-    problems += _swallowed_failures(tree)
+    # A try/except round an operation is NOT refused (FULL_ANSWERS.md §3, a
+    # fair fallback is a fillet of 2 mm, else 1 mm): the kernel records each
+    # operation that raised and was caught, and the answer lists it.
 
     bound = _BoundNames()
     bound.visit(tree)
@@ -1818,43 +1783,6 @@ def preflight_objections(message: str | None) -> list[str]:
              for line in message.splitlines()
              if line.startswith(PREFLIGHT_BULLET)]
     return found or [message.strip()]
-
-
-def missing_injected_helper(error: str) -> str | None:
-    """Always None: this named the helper a stale installed Fusion add-in
-    lacked. The kernel runs this checkout's own code, so there is no stale
-    copy; kept because the build loop still asks."""
-    return None
-
-
-def stale_addin_note(helper: str) -> str:
-    """What to tell the user when the bridge is behind this checkout.
-
-    LEADS WITH THE RELOAD, NOT THE REINSTALL. Both produce this symptom and
-    they are indistinguishable from a NameError, but the reload is far more
-    likely and the reinstall alone does not fix it. The run that prompted this
-    (20260727_125220) had all three installed copies byte-identical to the
-    repo and seventeen hours older than the failure — the files were fine and
-    Fusion was still holding the module it had loaded before them, exactly the
-    gotcha in fusion_addin/CLAUDE.md. Recommending a reinstall first would have
-    sent the user to rewrite files that were already correct.
-    """
-    return (
-        f"The Fusion add-in that is RUNNING does not provide `{helper}()`, "
-        f"which this version of Intuition CAD expects it to inject.\n\n"
-        f"Most likely Fusion still has an OLD COPY LOADED: it keeps the module "
-        f"in memory until the add-in is stopped and re-run, so a correct file "
-        f"on disk changes nothing by itself. Do this first:\n"
-        f"    In Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins "
-        f"tab, select 'Athena Action Runner', press Stop, then Run.\n"
-        f"    (Restarting Fusion does the same thing.)\n\n"
-        f"Only if it still fails after that are the installed FILES behind this "
-        f"checkout. Then run, from your main checkout and not a worktree:\n"
-        f"    python install_action_runner_addin.py\n"
-        f"and stop/re-run the add-in again.\n\n"
-        f"A bridge this old also predates the rollback fix, so a failed script "
-        f"leaves its sketch and any geometry it made behind."
-    )
 
 
 def _condense_error(error: str) -> str:
@@ -2156,47 +2084,13 @@ def format_history(steps: list[dict]) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# LLM call + tool-call parsing
+# Model usage accounting
 # ═══════════════════════════════════════════════════════════════════════════
-
-def _get_client() -> OpenAI:
-    """A lazily built OpenAI-compatible client for whichever provider is ACTIVE.
-
-    Every field it needs — base URL, key, retry budget, timeout — comes off the
-    provider rather than from module constants, which is what lets a second
-    host be a new `Provider` and not a second code path: the SDK is the same
-    against any OpenAI-compatible `/v1`. See `providers.py` for why the retry
-    budget in particular has to travel with the host.
-
-    The key rule is the provider's too: the variables it reads, and the hint
-    it prints when none is set.
-    """
-    global _client
-    if _client is None and ACTIVE.kind == "anthropic":
-        # The native SDK, not an OpenAI-compatible client: see anthropic_client.
-        # Typed as OpenAI above for the callers that predate it; the ones that
-        # reach an Anthropic client are `call_anthropic_text` and `one_agent`.
-        try:
-            _client = anthropic_client.build_client(ACTIVE)
-        except anthropic_client.AnthropicUnavailable as exc:
-            raise PipelineError(str(exc)) from exc
-    if _client is None:
-        api_key = ACTIVE.api_key()
-        if api_key is None and not ACTIVE.needs_key:
-            # A host that needs no key (a local Ollama): the SDK still insists on
-            # a non-empty one, and the server ignores whatever it is sent.
-            api_key = "not-needed"
-        if api_key is None:
-            raise PipelineError(ACTIVE.key_hint or
-                                f"no API key for {ACTIVE.host} — set "
-                                f"{' or '.join(ACTIVE.key_env)}")
-        _client = OpenAI(base_url=ACTIVE.base_url, api_key=api_key,
-                         max_retries=ACTIVE.max_retries, timeout=ACTIVE.timeout)
-    return _client
-
-#: Fields a reasoning model puts its answer in when it leaves `content` empty.
-_REASONING_FIELDS = ("reasoning", "reasoning_content")
-
+# The model client that lived here (`_get_client`, `call_text_model`,
+# `call_anthropic_text`, the gateway retry) went with the Mac app's and the
+# terminal's model loop (MCP_ONLY.md, 2026-12-08): Intuition CAD makes no model
+# call of its own; the MCP client is the model. The counters stay, because the
+# run's budget, its usage table and the ledger read them (they read zero).
 
 #: Cumulative tokens for the current run, for the UI's footer. A module global
 #: rather than an event because it changes inside `llm`, which cannot import
@@ -2217,19 +2111,6 @@ _tokens_used = 0
 #: beside the quality number, which is what lets it say a 2.6x token overhead
 #: bought a 5.9x recall gain rather than just that it was expensive.
 _usage_by_agent: dict[str, dict[str, float]] = {}
-
-#: How many tokens each agent's MOST RECENT call used, prompt and answer
-#: together — what its context window held at the end of that call. Only
-#: the API's own `usage.total_tokens` is recorded here, never an estimate: a
-#: caller that wants a number anyway estimates from its own prompt and says
-#: so (see `pipeline._lead_context`), because the Mac app draws this as a
-#: gauge and a guess drawn as a measurement is the failure to avoid.
-_last_call_tokens: dict[str, int] = {}
-
-#: How many tokens the model's context window holds, for the gauge's other
-#: half. 128k is the conservative figure for the models this runs on; set
-#: `NVIDIA_CONTEXT_TOKENS` when the model in use holds more or less.
-CONTEXT_WINDOW_TOKENS = int(os.environ.get("NVIDIA_CONTEXT_TOKENS") or 128_000)
 
 #: Who the next `note_usage` belongs to, and which `static_prefix` is in
 #: force. THREAD-LOCAL, because the pipeline now runs some agent calls on a
@@ -2266,12 +2147,6 @@ def reset_tokens() -> None:
     with _usage_lock:
         _tokens_used = 0
         _usage_by_agent.clear()
-        _last_call_tokens.clear()
-
-
-def last_call_tokens(agent: str) -> int | None:
-    """What *agent*'s latest call used in total, or None when the API did not say."""
-    return _last_call_tokens.get(agent)
 
 
 def tokens_used() -> int:
@@ -2411,7 +2286,6 @@ def _note_usage_locked(response) -> None:
     if isinstance(total, (int, float)) and total > 0:
         _tokens_used += int(total)
         row["tokens"] += int(total)
-        _last_call_tokens[agent or UNATTRIBUTED] = int(total)
         return
     try:                       # ~4 chars per token is the usual rough ratio
         text = response.choices[0].message.content or ""
@@ -2420,386 +2294,6 @@ def _note_usage_locked(response) -> None:
         row["tokens"] += estimate
     except Exception:          # noqa: BLE001 — accounting must never break a run
         pass
-
-
-class EmptyReply(PipelineError):
-    """A reply with nothing in `content`. Worth ONE more sample: see
-    `call_text_model`."""
-
-
-def message_text(response, model: str) -> str:
-    """The assistant's text, or a PipelineError that says what went wrong.
-
-    "NVIDIA API returned an empty response" was true and useless. The reason it
-    is empty is almost always that the configured model is a REASONING model:
-    it answers in `reasoning_content` and leaves `content` None, so every agent
-    in the pipeline reads nothing and the run dies with no clue why. That is a
-    live trap — `nvidia/llama-3.3-nemotron-super-49b-v1.5` is one of the
-    fastest models this account can reach, roughly a hundred times quicker per
-    call than the current default, and swapping to it naively breaks every
-    stage. Name the cause and the fix instead.
-    """
-    # Before the empty-content checks below: a call that came back useless
-    # still spent its tokens, and a footer that only counts successes
-    # understates a run that is failing and retrying — the exact run whose
-    # cost the user most wants to see.
-    note_usage(response)
-
-    message = response.choices[0].message
-    raw = getattr(message, "content", None)
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-
-    extra = getattr(message, "model_extra", None) or {}
-    thought = next((str(extra[k]) for k in _REASONING_FIELDS
-                    if str(extra.get(k) or "").strip()), "")
-    if thought:
-        raise EmptyReply(
-            f"`{model}` returned an empty `content` and put its answer in "
-            f"`reasoning_content` — it is a REASONING model, and every agent "
-            f"here reads `content`. Some reasoning models answer in `content` "
-            f"when sent a '{NO_THINK_TURN}' system turn (NVIDIA_NO_THINK=1) — "
-            f"not every one honours it — or configure a non-reasoning "
-            f"model. Run `python model_bench.py --candidates` to see which ones "
-            f"satisfy this pipeline's contract and how fast they are. "
-            f"(It began: {thought.strip()[:120]!r})"
-        )
-    raise EmptyReply(
-        f"`{model}` returned an empty response with no reasoning trace. If this "
-        f"repeats, check the model with `python model_bench.py {model}`."
-    )
-
-
-#: The standing instructions of the agent whose call is being made, set by
-#: `static_prefix` around one agent call lives on `_tls` (thread-local) for
-#: `usage_scope`'s reason. Read by `chat_messages` on the CALLING thread,
-#: before the request is handed to `call_interruptibly`'s worker, so that
-#: worker never needs to see it.
-
-
-class static_prefix:
-    """Within the block, a prompt that STARTS with *text* sends *text* as a
-    system message and only the rest as the user message.
-
-    This is how an agent call becomes cache-friendly without changing the
-    signature of anything between `get_agent_decision` and the client: the
-    stages still build one prompt string (and the tests that fake
-    `call_vision_model` still read the whole of it), and the split happens at
-    the last moment, in `chat_messages`. A prompt that does not start with the
-    prefix — the repair pass, a bench probe — is sent exactly as before.
-    """
-
-    __slots__ = ("text", "_previous")
-
-    def __init__(self, text: str):
-        self.text = text or ""
-
-    def __enter__(self):
-        self._previous = current_static_prefix()
-        _tls.static_prefix = self.text
-        return self
-
-    def __exit__(self, *exc):
-        _tls.static_prefix = self._previous
-        return False
-
-
-def current_static_prefix() -> str:
-    """The `static_prefix` in force, or "" outside one."""
-    return getattr(_tls, "static_prefix", "")
-
-
-def _split_static(content, prefix: str):
-    """(system, rest) when *content* opens with *prefix*, else (None, content)."""
-    if not prefix:
-        return None, content
-    if isinstance(content, str):
-        if content.startswith(prefix) and len(content) > len(prefix):
-            return prefix, content[len(prefix):].lstrip("\n")
-        return None, content
-    if (isinstance(content, list) and content
-            and isinstance(content[0], dict) and content[0].get("type") == "text"):
-        head, rest = _split_static(content[0].get("text", ""), prefix)
-        if head is not None:
-            return head, [{**content[0], "text": rest}] + list(content[1:])
-    return None, content
-
-
-def chat_messages(content, system: str | None = None) -> list[dict]:
-    """The message list for one agent turn, honouring NVIDIA_NO_THINK.
-
-    *content* is either a prompt string or an OpenAI content-parts list (the
-    vision path builds one to attach the render). Both call sites go through
-    here so the two cannot disagree about whether the system turn was sent —
-    a reviewer silently thinking while the builders do not would make the two
-    halves of a run behave differently for no visible reason.
-
-    *system* is the agent's STANDING instructions, sent as a system message
-    ahead of the user turn so an OpenAI-compatible endpoint's prefix
-    cache can reuse the identical prefix across that agent's calls. When it is
-    not given, the `static_prefix` in force is split off *content* if *content*
-    opens with it. The order is fixed: the NO_THINK turn, then the
-    instructions, then the user message — every byte before the user turn is
-    identical from one call of an agent to the next, which is the whole point.
-    """
-    if system is None:
-        system, content = _split_static(content, current_static_prefix())
-    messages = []
-    if NO_THINK:
-        messages.append({"role": "system", "content": NO_THINK_TURN})
-    if system:
-        messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": content})
-    return messages
-
-
-# ─── A transient gateway failure does not kill a run ───────────────────────
-# The `openai` client already retries (`ACTIVE.max_retries`) with a backoff of
-# seconds, which is right for a blip and wrong for the free tier's actual
-# failure: a gateway that is OVERLOADED for a minute or two. `20260917_204626`
-# died 26 minutes in on `503 - Service temporarily overloaded`, and
-# `20260821_121808` on `Connection error.` — both after the SDK had already
-# retried, both taking every minute of work before them down with them. This
-# is one bounded layer on top: wait tens of seconds (the provider's
-# `gateway_retry_waits`, 30 s then 90 s on the cloud), and try again.
-#
-# What it retries is a WHITELIST, for the reason `lessons.py`'s status test is
-# one: a status nobody thought about must not start being retried silently.
-#
-#   * 429, 502, 503, 504 — the gateway saying "not now". Retrying is the fix.
-#   * `APIConnectionError` — the request never got an answer at all.
-#
-# What it does NOT retry, each on purpose:
-#
-#   * 400/401/403/404/410/422 and everything else — a problem with the request,
-#     the key or the MODEL. A 410 is a retired model and a 404 a model this
-#     account cannot reach (CLAUDE.md, "LLM provider"); waiting two minutes to
-#     be told the same thing again is two minutes of nothing.
-#   * `APITimeoutError` — a subclass of `APIConnectionError`, which is why it is
-#     tested FIRST. A timed-out call has already cost up to `timeout` x
-#     (`max_retries` + 1) — 15 minutes on the cloud now, and 25 when it was
-#     4 x 300 s, the ceiling `20260813_233134` paid twice. Retrying it buys
-#     that again, which is the
-#     budget spent on the one outcome least likely to change.
-_TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
-
-#: How finely a retry wait polls for `/stop`. The same quarter-second
-#: `call_interruptibly` uses, so a stop during a 90-second wait is as immediate
-#: as a stop during the call itself.
-_RETRY_POLL_SECONDS = 0.25
-
-#: The sleep the wait is made of. A module global so a test can replace it
-#: rather than waiting two real minutes.
-_retry_sleep = time.sleep
-
-
-#: callable(text) -> bool | None, registered by pipeline.py to put a retry
-#: notice in front of the user as a `note` event. Unset, or returning False, it
-#: prints — the single-agent
-#: loop and `model_bench` have no event sink and should still say why they
-#: went quiet for a minute and a half.
-_retry_note_hook = None
-#: callable() -> float | None: the run's remaining wall-clock seconds, None when
-#: unbounded or unmetered. Registered by pipeline.py, which owns the budget;
-#: `llm` cannot import `pipeline`.
-_retry_remaining_hook = None
-
-
-def set_gateway_retry_hooks(note=None, remaining=None) -> None:
-    """Register how a retry is announced and how much clock the run has left."""
-    global _retry_note_hook, _retry_remaining_hook
-    _retry_note_hook = note
-    _retry_remaining_hook = remaining
-
-
-def is_transient_gateway_error(exc: BaseException) -> bool:
-    """True for a failure the SAME request may well not meet a minute later."""
-    if isinstance(exc, APITimeoutError):
-        return False
-    if isinstance(exc, APIStatusError):
-        return getattr(exc, "status_code", None) in _TRANSIENT_STATUS
-    if isinstance(exc, APIConnectionError):
-        return True
-    # The `anthropic` SDK has its own exception classes with the same names and
-    # the same `status_code`. Matched by shape so this module does not import
-    # it: a timeout is still not retried, for the reason above.
-    if type(exc).__module__.split(".")[0] == "anthropic":
-        if isinstance(getattr(exc, "status_code", None), int):
-            return exc.status_code in _TRANSIENT_STATUS
-        return type(exc).__name__ == "APIConnectionError"
-    return False
-
-
-def _retry_note(text: str) -> None:
-    if _retry_note_hook is not None:
-        try:
-            # A hook returning exactly False delivered nothing (no front end
-            # listening) — print instead. None counts as delivered.
-            if _retry_note_hook(text) is not False:
-                return
-        except Exception:  # noqa: BLE001 — a notice must never break the run
-            pass
-    console.print(f"[{STYLE_WARNING}]{text}[/]")
-
-
-def _retry_remaining() -> float | None:
-    if _retry_remaining_hook is None:
-        return None
-    try:
-        return _retry_remaining_hook()
-    except Exception:  # noqa: BLE001 — unknown clock means "hold nothing back"
-        return None
-
-
-def _wait_cancellably(seconds: float) -> None:
-    """Sleep *seconds*, checking for `/stop` (and honouring `/pause`) throughout.
-
-    Counted down by the slices actually slept rather than against a deadline,
-    so a replaced `_retry_sleep` that does not advance the clock still ends.
-    """
-    left = float(seconds)
-    while left > 0:
-        raise_if_cancelled()
-        step = min(_RETRY_POLL_SECONDS, left)
-        _retry_sleep(step)
-        left -= step
-    raise_if_cancelled()
-
-
-def call_with_gateway_retry(fn, *, what: str = "model call"):
-    """`call_interruptibly(fn)`, retried after a pause on a TRANSIENT failure.
-
-    Four things are load-bearing:
-
-    * **The provider decides.** An empty `ACTIVE.gateway_retry_waits` — the
-      local provider's — is exactly `call_interruptibly(fn)`: on localhost a
-      refused socket is a daemon that is not running, not a queue.
-    * **Budget-aware, before the wait rather than after.** A retry the run's
-      remaining wall clock cannot cover is not started, and the ORIGINAL error
-      is raised instead: the budget's own rule (check before the call, never
-      after) applied to the wait. The wait itself is counted as spent — the run
-      is working, on the gateway's schedule rather than on a person's, which is
-      what `budget.Spend.paused()` exists to tell apart — and it lands inside
-      the caller's `usage_scope`, so a retried call is still ONE agent call's
-      seconds in the cost table, and one call (only a response that arrived is
-      counted).
-    * **Cancellable throughout.** `/stop` during a 90-second wait stops at the
-      next quarter-second, not after it.
-    * **Exhausted means the original error**, re-raised as the exception the
-      caller would have seen with no retry layer at all, so every handler
-      downstream — `call_vision_model`'s degrade, `run_pipeline`'s outcome —
-      behaves as before.
-    """
-    waits = tuple(getattr(ACTIVE, "gateway_retry_waits", ()) or ())
-    attempt = 0
-    while True:
-        try:
-            return call_interruptibly(fn)
-        except (PipelineError, PipelineCancelled):
-            raise
-        except Exception as exc:
-            if attempt >= len(waits) or not is_transient_gateway_error(exc):
-                raise
-            wait = waits[attempt]
-            left = _retry_remaining()
-            if left is not None and left <= wait:
-                _retry_note(f"{ACTIVE.host} {what} failed ({_short_error(exc)}); "
-                            f"not retrying — {left:.0f} s of run budget left, "
-                            f"and the wait alone is {wait:.0f} s")
-                raise
-            attempt += 1
-            _retry_note(f"{ACTIVE.host} {what} failed ({_short_error(exc)}) — "
-                        f"waiting {wait:.0f} s, then retry {attempt} of "
-                        f"{len(waits)}")
-            _wait_cancellably(wait)
-
-
-def _short_error(exc: BaseException) -> str:
-    """One line naming the failure, for a notice rather than a traceback."""
-    status = getattr(exc, "status_code", None)
-    text = " ".join(str(exc).split())
-    if len(text) > 120:
-        text = text[:117] + "..."
-    return f"HTTP {status}: {text}" if status else text or type(exc).__name__
-
-
-def call_text_model(prompt: str, model: str | None = None,
-                    system: str | None = None) -> str:
-    """Call the active provider's text model and return the stripped response string.
-
-    *system* is passed to `chat_messages`; the list is built here, on the
-    calling thread, because the request itself may run on a worker.
-    """
-    if ACTIVE.kind == "anthropic":
-        return call_anthropic_text(prompt, model=model, system=system)
-    messages = chat_messages(prompt, system)
-
-    def _do_call():
-        return _get_client().chat.completions.create(
-            model=model or MODEL,
-            messages=messages,
-        )
-    # ONE EMPTY REPLY IS A SAMPLE, NOT A MODEL. The default reasoning model
-    # answers in `content` on nearly every call and, now and then, leaves it
-    # empty with the whole answer in `reasoning_content`: 20261011_055920's
-    # builder did that once, at its 31st call, and the PipelineError ended a
-    # run that was building. A model that ALWAYS does it (the trap
-    # `message_text` diagnoses) fails the second sample the same way and is
-    # reported exactly as before; one that did it once gets its answer.
-    for attempt in (1, 2):
-        try:
-            response = call_with_gateway_retry(_do_call)
-        except (PipelineError, PipelineCancelled):
-            raise
-        except Exception as exc:
-            raise PipelineError(f"{ACTIVE.host} API request failed: {exc}") from exc
-        try:
-            return message_text(response, model or MODEL)
-        except EmptyReply as exc:
-            if attempt == 2:
-                raise
-            _retry_note(f"{model or MODEL} came back with nothing in its "
-                        f"answer ({str(exc)[:60]}...) — asking once more")
-    raise AssertionError("unreachable")
-
-
-def call_anthropic_text(prompt: str, model: str | None = None,
-                        system: str | None = None,
-                        image_path: Path | str | None = None) -> str:
-    """One Anthropic call returning text: the same job `call_text_model` does
-    on the other provider, with the render attached as an image block when
-    *image_path* is given and readable.
-
-    The standing instructions in force (`static_prefix`) become the system
-    prompt, as `chat_messages` makes them the system turn, so the cacheable
-    prefix is the same bytes from one call of an agent to the next.
-    """
-    if system is None:
-        system, prompt = _split_static(prompt, current_static_prefix())
-    content: list = []
-    block = anthropic_client.image_block(image_path) if image_path else None
-    if block is not None:
-        content.append(block)
-    content.append({"type": "text", "text": prompt})
-    messages = [{"role": "user", "content": content}]
-    use = model or MODEL
-    client = _get_client()
-    try:
-        message = call_with_gateway_retry(
-            lambda: anthropic_client.create(client, use, system, None, messages,
-                                            max_tokens=16_000))
-    except (PipelineError, PipelineCancelled):
-        raise
-    except Exception as exc:
-        raise PipelineError(f"{ACTIVE.host} API request failed: {exc}") from exc
-    note_usage(message)
-    turn = anthropic_client.read(message)
-    if turn.stop_reason == "refusal":
-        raise PipelineError(f"`{use}` declined the request (stop_reason: refusal)")
-    if not turn.text:
-        raise EmptyReply(f"`{use}` returned no text (stop_reason: "
-                         f"{turn.stop_reason or 'none'})")
-    return turn.text
 
 
 def strip_json_fence(text: str) -> str:
@@ -2832,14 +2326,17 @@ def create_run_log_dir(user_prompt: str) -> Path:
     of them writing `summary.txt` into the same directory would leave a file
     describing neither.
     """
-    LOG_DIR.mkdir(exist_ok=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
     run_id  = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_dir = LOG_DIR / run_id
     suffix = 2
-    while run_dir.exists():
-        run_dir = LOG_DIR / f"{run_id}_{suffix}"
-        suffix += 1
-    run_dir.mkdir()
+    while True:
+        try:
+            run_dir.mkdir()      # the claim IS the mkdir: two threads (the MCP
+            break                # server opens runs concurrently) cannot share one
+        except FileExistsError:
+            run_dir = LOG_DIR / f"{run_id}_{suffix}"
+            suffix += 1
     (run_dir / "request.txt").write_text(user_prompt + "\n", encoding="utf-8")
     return run_dir
 
@@ -2865,13 +2362,12 @@ def create_run_log_dir(user_prompt: str) -> Path:
 
 def main():
     """`python llm.py` used to be a single-agent loop that wrote Fusion API
-    scripts. Fusion was removed (CAD_BACKEND.md section 11), and the one agent
-    (`AI_CAD_AGENT=one python pipeline.py`) is its replacement on Intuition CAD's own
-    CAD, so this only says where to go."""
-    console.print("The single-agent loop was retired with Fusion. Run "
-                  "`python pipeline.py` (the ten-agent pipeline), or "
-                  "`AI_CAD_AGENT=one python pipeline.py` for one agent with "
-                  "the catalog as tools.")
+    scripts. Fusion was removed (CAD_BACKEND.md section 11), and Intuition CAD
+    is now an MCP server driven by the person's own client (MCP_ONLY.md), so
+    this only says where to go."""
+    console.print("The single-agent loop was retired with Fusion. Intuition CAD "
+                  "runs as an MCP server: `python3 athena_mcp.py doctor`, then "
+                  "`python3 athena_mcp.py install` to register it with Claude Code.")
 
 
 if __name__ == "__main__":

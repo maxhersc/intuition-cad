@@ -1,12 +1,17 @@
-"""The lead's project tools (PROJECT_WORKSPACE.md, 3 to 5): components, notes
-and starting another chat. The handlers live here and `pipeline.lead_turn`
-dispatches to them, so pipeline.py only gains the dispatch.
+"""The project tools (PROJECT_WORKSPACE.md, 3 to 5): components, notes and
+starting another chat. The handlers live here; the one agent's `component`,
+`doc` and `start_chat` tools (`agent_tools.py`) call them. The lead that
+dispatched to them first was removed with the pipeline (PIPELINE_REMOVAL.md),
+and the Mac app that started a chat, showed the notes on its shelf and put
+`workspace_block` in front of its model went on 2026-12-08 (MCP_ONLY.md):
+over MCP `doc` and `start_chat` are left out (`athena_mcp.LEFT_OUT`) and
+nothing reads `workspace_block`; `component` is offered.
 
     component  list | show | publish   project components (`components.py`)
     doc        list | read | write | append
                                        markdown notes in the project folder
     start_chat                         ask the user, then ask the app to start
-                                       a new chat in this project
+                                       a new chat in this project (app only)
 
 What is load-bearing:
 
@@ -17,11 +22,11 @@ What is load-bearing:
     read them, never write them, so nothing an agent writes becomes a rule.
   * A NOTE IS NEVER LOST. Replacing a file keeps the version it replaces in
     `notes/.history/`, and a file the agents did not start is not replaced
-    unless the lead says `replace`.
+    unless the agent says `replace`.
   * A NEW CHAT IS THE USER'S DECISION. `start_chat` asks first, every time,
-    and at most `MAX_STARTS_PER_TURN` a turn; the app starts it when the
-    current run has ended (one run at a time: `gui_bridge.py`'s worker), and
-    an agent-started chat cannot start another (the app holds the depth).
+    and at most `MAX_STARTS_PER_TURN` a turn; the app started it when the
+    current run had ended (one run at a time: `gui_bridge.py`'s worker, gone
+    with the app), and an agent-started chat could not start another.
 
 No model call here.
 """
@@ -106,8 +111,8 @@ def note_path(project: str | Path | None, raw: str, write: bool = True) -> tuple
 
 
 def list_notes(project: str | Path | None) -> list[dict]:
-    """The project's markdown files (not the history), for the lead and the
-    app's shelf: path, title, size, and whether an agent wrote it."""
+    """The project's markdown files (not the history), for `doc list`: path,
+    title, size, and whether an agent wrote it."""
     root = _root(project)
     if root is None:
         return []
@@ -254,8 +259,9 @@ def start_chat(decision: dict, *, project, started: int, ask, emit, session: str
 
 
 def workspace_block(project, chat_kind: str | None) -> str:
-    """What the lead is told about the project's shared things: the
-    components and notes there are, and what this chat is for."""
+    """What the app's model was told about the project's shared things (the
+    components and notes there are, and what this chat is for). Nothing over
+    MCP reads it; `project` says the same to a client."""
     if _root(project) is None:
         return ""
     lines = []

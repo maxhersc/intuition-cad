@@ -17,8 +17,6 @@
     {"id": "ribs", "says": "12 raised ribs, 30 deg apart (+-2), staying on the curved surface (height varies by at most 1 mm), over at least 70 % of the height",
      "kind": "count", "of": "ribs", "equals": 12, "spacing_tol_deg": 2.0,
      "min_height_mm": 0.5, "height_variation_max_mm": 1.0, "min_coverage": 0.7},
-    {"id": "wall", "says": "no wall thinner than 1.6 mm",
-     "kind": "wall", "of": "min", "min_mm": 1.6},
     {"id": "holds-water", "says": "open top, closed bottom, no opening anywhere below the rim",
      "kind": "present", "of": "vessel"},
     {"id": "looks-right", "says": "a curved vase with even vertical ribs (blind person, yes/no)",

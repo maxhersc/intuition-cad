@@ -2,7 +2,7 @@
   "schema": 1,
   "brief": "shelf-bracket",
   "title": "Brief 5: shelf bracket with a gusset (BASELINE_BRIEFS.md section 6)",
-  "note": "No reference numbers; the tolerances are the owner's. 'Triangular' is not measured: a web of any shape that reaches 50 % of each arm passes. The thickness item reads a median wall behind each outer face, so it can read thicker than the arm when the gusset covers more than half an arm; depth_mm 200 makes it independent of which way the L is turned. The countersink angle tolerance (5 deg) is not in the note.",
+  "note": "RETIRED FROM QUALITY A/Bs (2026-12-04, BENCHMARK_SPECS.md): this sheet scores obedience to a drawing (given sizes, places and features), not what the part does; shelf-bracket-load replaces it there. Kept for the Fusion baseline (BASELINE_BRIEFS.md). No reference numbers; the tolerances are the owner's. 'Triangular' is not measured: a web of any shape that reaches 50 % of each arm passes. The thickness item reads a median wall behind each outer face, so it can read thicker than the arm when the gusset covers more than half an arm; depth_mm 200 makes it independent of which way the L is turned. The countersink angle tolerance (5 deg) is not in the note.",
   "sources": {
     "numbers": "150 mm, 120 mm, 40 mm, 5 mm, four holes, 4 mm screws and the 6 mm edge distance are in the brief or are the owner's tolerances (BASELINE_BRIEFS.md section 6). The hole diameter range 4.3-4.8 and the countersink 8-9 mm across at about 90 deg are the owner's."
   },

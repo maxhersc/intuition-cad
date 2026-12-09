@@ -13,6 +13,9 @@ sweep finds the teeth in each other.
 """
 from _harness import check, report, section
 
+import os
+
+os.environ["AI_CAD_KERNEL_UNFENCED"] = "1"   # this module probes the kernel's internals through scripts (server.UNFENCED)
 from _kernel_harness import (K, SLOW, body, fresh, names, ok,  # noqa: E402
                              refused)
 

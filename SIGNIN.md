@@ -1,5 +1,7 @@
 # Sign-in and accounts for the model gateway — design note
 
+> **2026-12-09:** Not needed as planned: since 2026-12-08 Intuition CAD is a local MCP server on the person's own Claude login and calls no model (`MCP_ONLY.md`), so there is no gateway to sign in to.
+
 Status: **a plan, nothing built.** It answers one question from FRONTIER.md
 §6.11: users do not bring API keys (Q12), every model call goes through
 Intuition CAD's gateway, so the gateway has to know who is calling. Can that be

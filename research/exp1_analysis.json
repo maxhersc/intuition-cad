@@ -1,0 +1,3228 @@
+{
+ "arms": {
+  "b123d-python": {
+   "all": {
+    "mean": 0.8714285714285714,
+    "lo": 0.8714285714285714,
+    "hi": 0.8714285714285714,
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "n": 6
+   },
+   "runs": 6,
+   "sheet_passed": 2,
+   "done": 6,
+   "overclaim": 4
+  },
+  "build123d-mcp": {
+   "all": {
+    "mean": 0.8214285714285714,
+    "lo": 0.7857142857142857,
+    "hi": 0.8571428571428572,
+    "briefs": [
+     "hinged-box",
+     "quad-frame"
+    ],
+    "n": 4
+   },
+   "runs": 4,
+   "sheet_passed": 2,
+   "done": 4,
+   "overclaim": 2
+  },
+  "freecad-python": {
+   "all": {
+    "mean": 0.8476190476190476,
+    "lo": 0.8238095238095238,
+    "hi": 0.8714285714285714,
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "n": 6
+   },
+   "runs": 6,
+   "sheet_passed": 2,
+   "done": 6,
+   "overclaim": 4
+  },
+  "geom-feedback": {
+   "all": {
+    "mean": 0.8714285714285714,
+    "lo": 0.8714285714285714,
+    "hi": 0.8714285714285714,
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "n": 5
+   },
+   "runs": 5,
+   "sheet_passed": 2,
+   "done": 5,
+   "overclaim": 3
+  },
+  "geom-layout": {
+   "all": {
+    "mean": 0.7761904761904762,
+    "lo": 0.7761904761904762,
+    "hi": 0.7761904761904762,
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "n": 5
+   },
+   "runs": 5,
+   "sheet_passed": 2,
+   "done": 5,
+   "overclaim": 3
+  },
+  "geom-python": {
+   "all": {
+    "mean": 0.8238095238095238,
+    "lo": 0.8238095238095238,
+    "hi": 0.8238095238095238,
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "n": 6
+   },
+   "runs": 6,
+   "sheet_passed": 2,
+   "done": 6,
+   "overclaim": 4
+  },
+  "kernel-python": {
+   "all": {
+    "mean": 0.6857142857142857,
+    "lo": 0.5619047619047619,
+    "hi": 0.8095238095238095,
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "n": 6
+   },
+   "runs": 6,
+   "sheet_passed": 3,
+   "done": 6,
+   "overclaim": 3
+  },
+  "typed": {
+   "all": {
+    "mean": 0.8,
+    "lo": 0.7761904761904762,
+    "hi": 0.8238095238095238,
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "n": 6
+   },
+   "runs": 6,
+   "sheet_passed": 2,
+   "done": 6,
+   "overclaim": 4
+  }
+ },
+ "cells": {
+  "b123d-python|hinged-box": {
+   "n": 2,
+   "fracs": [
+    0.714,
+    0.714
+   ],
+   "mean": 0.7142857142857143,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 2.1983333333333333,
+   "mtok": 0.103859,
+   "turns": 6.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "build123d-mcp|hinged-box": {
+   "n": 2,
+   "fracs": [
+    0.571,
+    0.714
+   ],
+   "mean": 0.6428571428571428,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 2.6024999999999996,
+   "mtok": 0.413829,
+   "turns": 11,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "freecad-python|hinged-box": {
+   "n": 2,
+   "fracs": [
+    0.714,
+    0.571
+   ],
+   "mean": 0.6428571428571428,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 2.961666666666667,
+   "mtok": 0.20420899999999997,
+   "turns": 8.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "geom-feedback|hinged-box": {
+   "n": 1,
+   "fracs": [
+    0.714
+   ],
+   "mean": 0.7142857142857143,
+   "sheet_passed": 0,
+   "built": 1,
+   "done": 1,
+   "overclaim": 1,
+   "minutes": 5.14,
+   "mtok": 0.468367,
+   "turns": 13,
+   "stopped": [
+    ""
+   ]
+  },
+  "geom-layout|hinged-box": {
+   "n": 1,
+   "fracs": [
+    0.429
+   ],
+   "mean": 0.42857142857142855,
+   "sheet_passed": 0,
+   "built": 1,
+   "done": 1,
+   "overclaim": 1,
+   "minutes": 3.3066666666666666,
+   "mtok": 0.268582,
+   "turns": 10,
+   "stopped": [
+    ""
+   ]
+  },
+  "geom-python|hinged-box": {
+   "n": 2,
+   "fracs": [
+    0.571,
+    0.571
+   ],
+   "mean": 0.5714285714285714,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 2.9508333333333336,
+   "mtok": 0.160574,
+   "turns": 7.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "kernel-python|hinged-box": {
+   "n": 2,
+   "fracs": [
+    0.286,
+    0.429
+   ],
+   "mean": 0.3571428571428571,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 1.9725,
+   "mtok": 0.338917,
+   "turns": 11.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "typed|hinged-box": {
+   "n": 2,
+   "fracs": [
+    0.429,
+    0.571
+   ],
+   "mean": 0.5,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 1.915833333333333,
+   "mtok": 0.6691885,
+   "turns": 14.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "b123d-python|quad-frame": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 2,
+   "built": 2,
+   "done": 2,
+   "overclaim": 0,
+   "minutes": 4.570833333333333,
+   "mtok": 0.2905435,
+   "turns": 10.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "build123d-mcp|quad-frame": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 2,
+   "built": 2,
+   "done": 2,
+   "overclaim": 0,
+   "minutes": 2.180833333333333,
+   "mtok": 0.1867835,
+   "turns": 5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "freecad-python|quad-frame": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 2,
+   "built": 2,
+   "done": 2,
+   "overclaim": 0,
+   "minutes": 4.195833333333334,
+   "mtok": 0.2832695,
+   "turns": 12,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "geom-feedback|quad-frame": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 2,
+   "built": 2,
+   "done": 2,
+   "overclaim": 0,
+   "minutes": 3.84,
+   "mtok": 0.25276699999999996,
+   "turns": 9.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "geom-layout|quad-frame": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 2,
+   "built": 2,
+   "done": 2,
+   "overclaim": 0,
+   "minutes": 4.1,
+   "mtok": 0.362394,
+   "turns": 12,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "geom-python|quad-frame": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 2,
+   "built": 2,
+   "done": 2,
+   "overclaim": 0,
+   "minutes": 3.764166666666666,
+   "mtok": 0.21030949999999998,
+   "turns": 8,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "kernel-python|quad-frame": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 2,
+   "built": 2,
+   "done": 2,
+   "overclaim": 0,
+   "minutes": 4.370833333333334,
+   "mtok": 0.6366505,
+   "turns": 14,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "typed|quad-frame": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 2,
+   "built": 2,
+   "done": 2,
+   "overclaim": 0,
+   "minutes": 6.254166666666666,
+   "mtok": 1.436729,
+   "turns": 21,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "b123d-python|robot-arm": {
+   "n": 2,
+   "fracs": [
+    0.9,
+    0.9
+   ],
+   "mean": 0.9,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 4.781666666666666,
+   "mtok": 0.287114,
+   "turns": 7.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "freecad-python|robot-arm": {
+   "n": 2,
+   "fracs": [
+    0.9,
+    0.9
+   ],
+   "mean": 0.9,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 4.145833333333333,
+   "mtok": 0.312527,
+   "turns": 9.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "geom-feedback|robot-arm": {
+   "n": 2,
+   "fracs": [
+    0.9,
+    0.9
+   ],
+   "mean": 0.9,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 4.171666666666667,
+   "mtok": 0.296056,
+   "turns": 8.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "geom-layout|robot-arm": {
+   "n": 2,
+   "fracs": [
+    0.9,
+    0.9
+   ],
+   "mean": 0.9,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 3.9050000000000002,
+   "mtok": 0.2754775,
+   "turns": 8,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "geom-python|robot-arm": {
+   "n": 2,
+   "fracs": [
+    0.9,
+    0.9
+   ],
+   "mean": 0.9,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 5.126666666666667,
+   "mtok": 0.4352975,
+   "turns": 10.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "kernel-python|robot-arm": {
+   "n": 2,
+   "fracs": [
+    1.0,
+    0.4
+   ],
+   "mean": 0.7,
+   "sheet_passed": 1,
+   "built": 2,
+   "done": 2,
+   "overclaim": 1,
+   "minutes": 8.109166666666667,
+   "mtok": 1.3411795,
+   "turns": 21,
+   "stopped": [
+    "",
+    ""
+   ]
+  },
+  "typed|robot-arm": {
+   "n": 2,
+   "fracs": [
+    0.9,
+    0.9
+   ],
+   "mean": 0.9,
+   "sheet_passed": 0,
+   "built": 2,
+   "done": 2,
+   "overclaim": 2,
+   "minutes": 6.315833333333334,
+   "mtok": 2.021615,
+   "turns": 24.5,
+   "stopped": [
+    "",
+    ""
+   ]
+  }
+ },
+ "items": {
+  "hinged-box|outside": {
+   "b123d-python": [
+    "fail",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "fail",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass"
+   ],
+   "geom-layout": [
+    "fail"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "fail",
+    "fail"
+   ],
+   "typed": [
+    "fail",
+    "pass"
+   ]
+  },
+  "hinged-box|wall": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "fail",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass"
+   ],
+   "geom-layout": [
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "fail",
+    "fail"
+   ],
+   "typed": [
+    "fail",
+    "fail"
+   ]
+  },
+  "hinged-box|three-bodies": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass"
+   ],
+   "geom-layout": [
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "hinged-box|hinge-axis": {
+   "b123d-python": [
+    "fail",
+    "fail"
+   ],
+   "build123d-mcp": [
+    "fail",
+    "fail"
+   ],
+   "freecad-python": [
+    "fail",
+    "fail"
+   ],
+   "geom-feedback": [
+    "fail"
+   ],
+   "geom-layout": [
+    "fail"
+   ],
+   "geom-python": [
+    "fail",
+    "fail"
+   ],
+   "kernel-python": [
+    "fail",
+    "fail"
+   ],
+   "typed": [
+    "fail",
+    "fail"
+   ]
+  },
+  "hinged-box|pin-fit": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass"
+   ],
+   "geom-layout": [
+    "fail"
+   ],
+   "geom-python": [
+    "fail",
+    "pass"
+   ],
+   "kernel-python": [
+    "fail",
+    "fail"
+   ],
+   "typed": [
+    "fail",
+    "fail"
+   ]
+  },
+  "hinged-box|opens": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "fail"
+   ],
+   "freecad-python": [
+    "pass",
+    "fail"
+   ],
+   "geom-feedback": [
+    "pass"
+   ],
+   "geom-layout": [
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "fail"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "hinged-box|closes": {
+   "b123d-python": [
+    "pass",
+    "fail"
+   ],
+   "build123d-mcp": [
+    "fail",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "fail"
+   ],
+   "geom-feedback": [
+    "fail"
+   ],
+   "geom-layout": [
+    "fail"
+   ],
+   "geom-python": [
+    "fail",
+    "fail"
+   ],
+   "kernel-python": [
+    "fail",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|overall-size": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|plate-size": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|parts": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|motor-holes": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|stack-holes": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|arm-bolts": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|standoff-holes": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|no-overlap": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|props-apart": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|wall": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|volume": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame|strap-slots": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|joint-chain": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "fail"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|base-axis": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "could_not_measure"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|arm-axes": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "could_not_measure"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|reach": {
+   "b123d-python": [
+    "fail",
+    "fail"
+   ],
+   "freecad-python": [
+    "fail",
+    "fail"
+   ],
+   "geom-feedback": [
+    "fail",
+    "fail"
+   ],
+   "geom-layout": [
+    "fail",
+    "fail"
+   ],
+   "geom-python": [
+    "fail",
+    "fail"
+   ],
+   "kernel-python": [
+    "pass",
+    "could_not_measure"
+   ],
+   "typed": [
+    "fail",
+    "fail"
+   ]
+  },
+  "robot-arm|servos": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|servo-drives-joint": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|no-collision": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "could_not_measure"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|rest-interference": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "fail"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|wall": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm|print-bed": {
+   "b123d-python": [
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass"
+   ],
+   "geom-feedback": [
+    "pass",
+    "pass"
+   ],
+   "geom-layout": [
+    "pass",
+    "pass"
+   ],
+   "geom-python": [
+    "pass",
+    "pass"
+   ],
+   "kernel-python": [
+    "pass",
+    "pass"
+   ],
+   "typed": [
+    "pass",
+    "pass"
+   ]
+  }
+ },
+ "paired_vs_typed": {
+  "b123d-python": {
+   "briefs": [
+    "hinged-box",
+    "quad-frame",
+    "robot-arm"
+   ],
+   "per_brief": {
+    "hinged-box": 0.214,
+    "quad-frame": 0.0,
+    "robot-arm": 0.0
+   },
+   "mean": 0.07142857142857144,
+   "lo": 0.04761904761904764,
+   "hi": 0.09523809523809525,
+   "wins": 1,
+   "losses": 0
+  },
+  "build123d-mcp": {
+   "briefs": [
+    "hinged-box",
+    "quad-frame"
+   ],
+   "per_brief": {
+    "hinged-box": 0.143,
+    "quad-frame": 0.0
+   },
+   "mean": 0.0714285714285714,
+   "lo": 0.0,
+   "hi": 0.14285714285714288,
+   "wins": 1,
+   "losses": 0
+  },
+  "freecad-python": {
+   "briefs": [
+    "hinged-box",
+    "quad-frame",
+    "robot-arm"
+   ],
+   "per_brief": {
+    "hinged-box": 0.143,
+    "quad-frame": 0.0,
+    "robot-arm": 0.0
+   },
+   "mean": 0.047619047619047596,
+   "lo": 0.0,
+   "hi": 0.09523809523809525,
+   "wins": 1,
+   "losses": 0
+  },
+  "geom-feedback": {
+   "briefs": [
+    "hinged-box",
+    "quad-frame",
+    "robot-arm"
+   ],
+   "per_brief": {
+    "hinged-box": 0.214,
+    "quad-frame": 0.0,
+    "robot-arm": 0.0
+   },
+   "mean": 0.07142857142857144,
+   "lo": 0.04761904761904764,
+   "hi": 0.09523809523809525,
+   "wins": 1,
+   "losses": 0
+  },
+  "geom-layout": {
+   "briefs": [
+    "hinged-box",
+    "quad-frame",
+    "robot-arm"
+   ],
+   "per_brief": {
+    "hinged-box": -0.071,
+    "quad-frame": 0.0,
+    "robot-arm": 0.0
+   },
+   "mean": -0.02380952380952382,
+   "lo": -0.047619047619047616,
+   "hi": 0.0,
+   "wins": 0,
+   "losses": 1
+  },
+  "geom-python": {
+   "briefs": [
+    "hinged-box",
+    "quad-frame",
+    "robot-arm"
+   ],
+   "per_brief": {
+    "hinged-box": 0.071,
+    "quad-frame": 0.0,
+    "robot-arm": 0.0
+   },
+   "mean": 0.023809523809523798,
+   "lo": 0.0,
+   "hi": 0.047619047619047616,
+   "wins": 1,
+   "losses": 0
+  },
+  "kernel-python": {
+   "briefs": [
+    "hinged-box",
+    "quad-frame",
+    "robot-arm"
+   ],
+   "per_brief": {
+    "hinged-box": -0.143,
+    "quad-frame": 0.0,
+    "robot-arm": -0.2
+   },
+   "mean": -0.11428571428571432,
+   "lo": -0.2380952380952381,
+   "hi": 0.009523809523809509,
+   "wins": 0,
+   "losses": 2
+  }
+ },
+ "dropped": [],
+ "briefs": [
+  "hinged-box",
+  "quad-frame",
+  "robot-arm"
+ ],
+ "arm_list": [
+  "b123d-python",
+  "build123d-mcp",
+  "freecad-python",
+  "geom-feedback",
+  "geom-layout",
+  "geom-python",
+  "kernel-python",
+  "typed"
+ ],
+ "sensitivity": {
+  "arms": {
+   "b123d-python": {
+    "all": {
+     "mean": 0.9444444444444444,
+     "lo": 0.9444444444444444,
+     "hi": 0.9444444444444444,
+     "briefs": [
+      "hinged-box",
+      "quad-frame",
+      "robot-arm"
+     ],
+     "n": 6
+    },
+    "runs": 6,
+    "sheet_passed": 4,
+    "done": 6,
+    "overclaim": 2
+   },
+   "build123d-mcp": {
+    "all": {
+     "mean": 0.875,
+     "lo": 0.8333333333333333,
+     "hi": 0.9166666666666667,
+     "briefs": [
+      "hinged-box",
+      "quad-frame"
+     ],
+     "n": 4
+    },
+    "runs": 4,
+    "sheet_passed": 2,
+    "done": 4,
+    "overclaim": 2
+   },
+   "freecad-python": {
+    "all": {
+     "mean": 0.9166666666666666,
+     "lo": 0.8888888888888888,
+     "hi": 0.9444444444444444,
+     "briefs": [
+      "hinged-box",
+      "quad-frame",
+      "robot-arm"
+     ],
+     "n": 6
+    },
+    "runs": 6,
+    "sheet_passed": 4,
+    "done": 6,
+    "overclaim": 2
+   },
+   "geom-feedback": {
+    "all": {
+     "mean": 0.9444444444444444,
+     "lo": 0.9444444444444444,
+     "hi": 0.9444444444444444,
+     "briefs": [
+      "hinged-box",
+      "quad-frame",
+      "robot-arm"
+     ],
+     "n": 5
+    },
+    "runs": 5,
+    "sheet_passed": 4,
+    "done": 5,
+    "overclaim": 1
+   },
+   "geom-layout": {
+    "all": {
+     "mean": 0.8333333333333334,
+     "lo": 0.8333333333333334,
+     "hi": 0.8333333333333334,
+     "briefs": [
+      "hinged-box",
+      "quad-frame",
+      "robot-arm"
+     ],
+     "n": 5
+    },
+    "runs": 5,
+    "sheet_passed": 4,
+    "done": 5,
+    "overclaim": 1
+   },
+   "geom-python": {
+    "all": {
+     "mean": 0.8888888888888888,
+     "lo": 0.8888888888888888,
+     "hi": 0.8888888888888888,
+     "briefs": [
+      "hinged-box",
+      "quad-frame",
+      "robot-arm"
+     ],
+     "n": 6
+    },
+    "runs": 6,
+    "sheet_passed": 4,
+    "done": 6,
+    "overclaim": 2
+   },
+   "kernel-python": {
+    "all": {
+     "mean": 0.7129629629629629,
+     "lo": 0.5925925925925926,
+     "hi": 0.8333333333333334,
+     "briefs": [
+      "hinged-box",
+      "quad-frame",
+      "robot-arm"
+     ],
+     "n": 6
+    },
+    "runs": 6,
+    "sheet_passed": 3,
+    "done": 6,
+    "overclaim": 3
+   },
+   "typed": {
+    "all": {
+     "mean": 0.861111111111111,
+     "lo": 0.8333333333333334,
+     "hi": 0.8888888888888888,
+     "briefs": [
+      "hinged-box",
+      "quad-frame",
+      "robot-arm"
+     ],
+     "n": 6
+    },
+    "runs": 6,
+    "sheet_passed": 4,
+    "done": 6,
+    "overclaim": 2
+   }
+  },
+  "cells": {
+   "b123d-python|hinged-box": {
+    "n": 2,
+    "fracs": [
+     0.833,
+     0.833
+    ],
+    "mean": 0.8333333333333334,
+    "sheet_passed": 0,
+    "built": 2,
+    "done": 2,
+    "overclaim": 2,
+    "minutes": 2.1983333333333333,
+    "mtok": 0.103859,
+    "turns": 6.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "build123d-mcp|hinged-box": {
+    "n": 2,
+    "fracs": [
+     0.667,
+     0.833
+    ],
+    "mean": 0.75,
+    "sheet_passed": 0,
+    "built": 2,
+    "done": 2,
+    "overclaim": 2,
+    "minutes": 2.6024999999999996,
+    "mtok": 0.413829,
+    "turns": 11,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "freecad-python|hinged-box": {
+    "n": 2,
+    "fracs": [
+     0.833,
+     0.667
+    ],
+    "mean": 0.75,
+    "sheet_passed": 0,
+    "built": 2,
+    "done": 2,
+    "overclaim": 2,
+    "minutes": 2.961666666666667,
+    "mtok": 0.20420899999999997,
+    "turns": 8.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "geom-feedback|hinged-box": {
+    "n": 1,
+    "fracs": [
+     0.833
+    ],
+    "mean": 0.8333333333333334,
+    "sheet_passed": 0,
+    "built": 1,
+    "done": 1,
+    "overclaim": 1,
+    "minutes": 5.14,
+    "mtok": 0.468367,
+    "turns": 13,
+    "stopped": [
+     ""
+    ]
+   },
+   "geom-layout|hinged-box": {
+    "n": 1,
+    "fracs": [
+     0.5
+    ],
+    "mean": 0.5,
+    "sheet_passed": 0,
+    "built": 1,
+    "done": 1,
+    "overclaim": 1,
+    "minutes": 3.3066666666666666,
+    "mtok": 0.268582,
+    "turns": 10,
+    "stopped": [
+     ""
+    ]
+   },
+   "geom-python|hinged-box": {
+    "n": 2,
+    "fracs": [
+     0.667,
+     0.667
+    ],
+    "mean": 0.6666666666666666,
+    "sheet_passed": 0,
+    "built": 2,
+    "done": 2,
+    "overclaim": 2,
+    "minutes": 2.9508333333333336,
+    "mtok": 0.160574,
+    "turns": 7.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "kernel-python|hinged-box": {
+    "n": 2,
+    "fracs": [
+     0.333,
+     0.5
+    ],
+    "mean": 0.41666666666666663,
+    "sheet_passed": 0,
+    "built": 2,
+    "done": 2,
+    "overclaim": 2,
+    "minutes": 1.9725,
+    "mtok": 0.338917,
+    "turns": 11.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "typed|hinged-box": {
+    "n": 2,
+    "fracs": [
+     0.5,
+     0.667
+    ],
+    "mean": 0.5833333333333333,
+    "sheet_passed": 0,
+    "built": 2,
+    "done": 2,
+    "overclaim": 2,
+    "minutes": 1.915833333333333,
+    "mtok": 0.6691885,
+    "turns": 14.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "b123d-python|quad-frame": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 4.570833333333333,
+    "mtok": 0.2905435,
+    "turns": 10.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "build123d-mcp|quad-frame": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 2.180833333333333,
+    "mtok": 0.1867835,
+    "turns": 5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "freecad-python|quad-frame": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 4.195833333333334,
+    "mtok": 0.2832695,
+    "turns": 12,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "geom-feedback|quad-frame": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 3.84,
+    "mtok": 0.25276699999999996,
+    "turns": 9.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "geom-layout|quad-frame": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 4.1,
+    "mtok": 0.362394,
+    "turns": 12,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "geom-python|quad-frame": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 3.764166666666666,
+    "mtok": 0.21030949999999998,
+    "turns": 8,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "kernel-python|quad-frame": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 4.370833333333334,
+    "mtok": 0.6366505,
+    "turns": 14,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "typed|quad-frame": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 6.254166666666666,
+    "mtok": 1.436729,
+    "turns": 21,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "b123d-python|robot-arm": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 4.781666666666666,
+    "mtok": 0.287114,
+    "turns": 7.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "freecad-python|robot-arm": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 4.145833333333333,
+    "mtok": 0.312527,
+    "turns": 9.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "geom-feedback|robot-arm": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 4.171666666666667,
+    "mtok": 0.296056,
+    "turns": 8.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "geom-layout|robot-arm": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 3.9050000000000002,
+    "mtok": 0.2754775,
+    "turns": 8,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "geom-python|robot-arm": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 5.126666666666667,
+    "mtok": 0.4352975,
+    "turns": 10.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "kernel-python|robot-arm": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     0.444
+    ],
+    "mean": 0.7222222222222222,
+    "sheet_passed": 1,
+    "built": 2,
+    "done": 2,
+    "overclaim": 1,
+    "minutes": 8.109166666666667,
+    "mtok": 1.3411795,
+    "turns": 21,
+    "stopped": [
+     "",
+     ""
+    ]
+   },
+   "typed|robot-arm": {
+    "n": 2,
+    "fracs": [
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 2,
+    "built": 2,
+    "done": 2,
+    "overclaim": 0,
+    "minutes": 6.315833333333334,
+    "mtok": 2.021615,
+    "turns": 24.5,
+    "stopped": [
+     "",
+     ""
+    ]
+   }
+  },
+  "items": {
+   "hinged-box|outside": {
+    "b123d-python": [
+     "fail",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "fail",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass"
+    ],
+    "geom-layout": [
+     "fail"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "fail",
+     "fail"
+    ],
+    "typed": [
+     "fail",
+     "pass"
+    ]
+   },
+   "hinged-box|wall": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "fail",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass"
+    ],
+    "geom-layout": [
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "fail",
+     "fail"
+    ],
+    "typed": [
+     "fail",
+     "fail"
+    ]
+   },
+   "hinged-box|three-bodies": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass"
+    ],
+    "geom-layout": [
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "hinged-box|pin-fit": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass"
+    ],
+    "geom-layout": [
+     "fail"
+    ],
+    "geom-python": [
+     "fail",
+     "pass"
+    ],
+    "kernel-python": [
+     "fail",
+     "fail"
+    ],
+    "typed": [
+     "fail",
+     "fail"
+    ]
+   },
+   "hinged-box|opens": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "fail"
+    ],
+    "freecad-python": [
+     "pass",
+     "fail"
+    ],
+    "geom-feedback": [
+     "pass"
+    ],
+    "geom-layout": [
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "fail"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "hinged-box|closes": {
+    "b123d-python": [
+     "pass",
+     "fail"
+    ],
+    "build123d-mcp": [
+     "fail",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "fail"
+    ],
+    "geom-feedback": [
+     "fail"
+    ],
+    "geom-layout": [
+     "fail"
+    ],
+    "geom-python": [
+     "fail",
+     "fail"
+    ],
+    "kernel-python": [
+     "fail",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|overall-size": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|plate-size": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|parts": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|motor-holes": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|stack-holes": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|arm-bolts": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|standoff-holes": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|no-overlap": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|props-apart": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|wall": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|volume": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "quad-frame|strap-slots": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "build123d-mcp": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|joint-chain": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "fail"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|base-axis": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "could_not_measure"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|arm-axes": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "could_not_measure"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|servos": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|servo-drives-joint": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|no-collision": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "could_not_measure"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|rest-interference": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "fail"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|wall": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   },
+   "robot-arm|print-bed": {
+    "b123d-python": [
+     "pass",
+     "pass"
+    ],
+    "freecad-python": [
+     "pass",
+     "pass"
+    ],
+    "geom-feedback": [
+     "pass",
+     "pass"
+    ],
+    "geom-layout": [
+     "pass",
+     "pass"
+    ],
+    "geom-python": [
+     "pass",
+     "pass"
+    ],
+    "kernel-python": [
+     "pass",
+     "pass"
+    ],
+    "typed": [
+     "pass",
+     "pass"
+    ]
+   }
+  },
+  "paired_vs_typed": {
+   "b123d-python": {
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "per_brief": {
+     "hinged-box": 0.25,
+     "quad-frame": 0.0,
+     "robot-arm": 0.0
+    },
+    "mean": 0.08333333333333337,
+    "lo": 0.05555555555555558,
+    "hi": 0.11111111111111112,
+    "wins": 1,
+    "losses": 0
+   },
+   "build123d-mcp": {
+    "briefs": [
+     "hinged-box",
+     "quad-frame"
+    ],
+    "per_brief": {
+     "hinged-box": 0.167,
+     "quad-frame": 0.0
+    },
+    "mean": 0.08333333333333337,
+    "lo": 0.0,
+    "hi": 0.16666666666666669,
+    "wins": 1,
+    "losses": 0
+   },
+   "freecad-python": {
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "per_brief": {
+     "hinged-box": 0.167,
+     "quad-frame": 0.0,
+     "robot-arm": 0.0
+    },
+    "mean": 0.05555555555555558,
+    "lo": 0.0,
+    "hi": 0.11111111111111112,
+    "wins": 1,
+    "losses": 0
+   },
+   "geom-feedback": {
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "per_brief": {
+     "hinged-box": 0.25,
+     "quad-frame": 0.0,
+     "robot-arm": 0.0
+    },
+    "mean": 0.08333333333333337,
+    "lo": 0.05555555555555558,
+    "hi": 0.11111111111111112,
+    "wins": 1,
+    "losses": 0
+   },
+   "geom-layout": {
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "per_brief": {
+     "hinged-box": -0.083,
+     "quad-frame": 0.0,
+     "robot-arm": 0.0
+    },
+    "mean": -0.027777777777777752,
+    "lo": -0.055555555555555546,
+    "hi": 0.0,
+    "wins": 0,
+    "losses": 1
+   },
+   "geom-python": {
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "per_brief": {
+     "hinged-box": 0.083,
+     "quad-frame": 0.0,
+     "robot-arm": 0.0
+    },
+    "mean": 0.02777777777777779,
+    "lo": 0.0,
+    "hi": 0.055555555555555546,
+    "wins": 1,
+    "losses": 0
+   },
+   "kernel-python": {
+    "briefs": [
+     "hinged-box",
+     "quad-frame",
+     "robot-arm"
+    ],
+    "per_brief": {
+     "hinged-box": -0.167,
+     "quad-frame": 0.0,
+     "robot-arm": -0.278
+    },
+    "mean": -0.14814814814814814,
+    "lo": -0.26851851851851855,
+    "hi": -0.027777777777777752,
+    "wins": 0,
+    "losses": 2
+   }
+  },
+  "dropped": [
+   "hinged-box|hinge-axis",
+   "robot-arm|reach",
+   "robot-arm-4|reach"
+  ],
+  "briefs": [
+   "hinged-box",
+   "quad-frame",
+   "robot-arm"
+  ],
+  "arm_list": [
+   "b123d-python",
+   "build123d-mcp",
+   "freecad-python",
+   "geom-feedback",
+   "geom-layout",
+   "geom-python",
+   "kernel-python",
+   "typed"
+  ]
+ }
+}

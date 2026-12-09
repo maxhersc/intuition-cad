@@ -1,5 +1,7 @@
 # Changing a design — design note
 
+> **2026-12-09:** `amend` went with the ten-agent pipeline on 2026-11-29 (`PIPELINE_REMOVAL.md`), and Fusion on 2026-11-11; over MCP a design is changed by editing its file and `build`, or by `rewind`.
+
 **Status: implemented 2026-10-13**, in the commit order of section 5.
 Section 7 records the decisions, and section 9 records where the build
 differs from the proposal. Driven end to end on the real kernel with the

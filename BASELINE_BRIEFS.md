@@ -6,6 +6,14 @@ Autodesk's own Fusion MCP (condition A) on Haiku, Sonnet and Opus, before any
 harness change. Once you sign off, the briefs and sheets are frozen and
 nothing is tuned against them without saying so.
 
+**2026-12-04 (`BENCHMARK_SPECS.md`): the wall items of briefs 1–3 were taken out.** None of
+those three briefs states a wall, and a sheet now scores only what its brief states or a
+quality every design is better for. The vase still has to hold water, the phone to fit with
+every opening, the Pi to sit on its holes with every port open. The tables below are
+renumbered; §9's notes on the old wall items are left as history. Briefs 4 and 5
+(`hinged-box`, `shelf-bracket`) are kept as written for this baseline, and are retired from
+quality A/Bs in favour of `jewellery-box` and `shelf-bracket-load`.
+
 What changed since the 2026-10-23 draft:
 
 - §7 is settled: your four decisions, and defaults for everything else that
@@ -59,9 +67,8 @@ No reference numbers: every number is in the brief or is a tolerance.
 | 1 | size | Height | 190–210 mm | `size/extent` (frame: the vase stands on Z) |
 | 2 | size | Bulge | The widest outside diameter is in the middle third of the height, and at least 1.15 × both the base and the neck diameters | `size/profile` |
 | 3 | count | Ribs | Exactly 12 raised ribs on the outside (a rib is a ridge at least 0.5 mm proud of the body), evenly spaced (30° ± 2°), each staying on the curved surface (its height above the body varies by no more than 1 mm along its length), and each present over at least 70 % of the vase's height | `count/ribs`: one sheet item, which reports all four numbers |
-| 4 | wall | Wall | Minimum wall thickness at least 1.6 mm everywhere | `wall/min` |
-| 5 | present | Holds water | Open top; closed bottom; no opening anywhere below the rim | `present/vessel` |
-| 6 | visual | Looks like the brief | A curved vase with even vertical ribs (blind person, yes/no) | — |
+| 4 | present | Holds water | Open top; closed bottom; no opening anywhere below the rim | `present/vessel` |
+| 5 | visual | Looks like the brief | A curved vase with even vertical ribs (blind person, yes/no) | — |
 
 ## 3. Brief 2 — iPhone 16 case (device case, a known failure)
 
@@ -116,12 +123,11 @@ screen face (7.8).
 |---|---|---|---|---|
 | 1 | clearance | The phone fits | A 147.6 × 71.6 × 7.80 mm body with a 12 mm corner radius fits the cavity with 0.1–0.8 mm clearance per side | `clearance/ref` with a rounded `box_mm` |
 | 2 | present | It retains the phone | A lip overhangs the screen side by at least 0.8 mm on all four edges | `clearance/ref` with `retains` |
-| 3 | wall | Wall | Walls 1.2–2.1 mm (Apple caps the back at 2.1; one limit for all walls keeps this one item) | `wall/faces` |
-| 4 | position | Camera | The back is open over the lens pair (a rectangle 34.7 mm along x by 17.0 mm along y, centred at x 125.16, y 58.01: the Ø16 rings plus 0.5 mm all round) and over the flash (7.3 × 7.3 mm at x 125.16, y 41.62) | `position/opening` with `admits_mm`, two ports |
-| 5 | position | USB-C | An opening centred within 0.5 mm of (y 35.81, z 3.91) on the bottom edge, admitting Apple's 12.45 × 6.60 mm keepout | `position/opening` with `admits_mm` |
-| 6 | position | Side buttons | The Action, both volume, the side button and the Camera Control each have an opening or a raised button within 1 mm of their centres | `position/opening_or_bump` |
-| 7 | position | Speakers | At least 7.2 mm² open (the area of five Ø1.35 holes) in the bottom edge between y 46.7 and 57.1, at mid-thickness ±1.6 mm | `position/open_area` |
-| 8 | visual | Looks like the brief | A phone case, not a tray (blind person, yes/no) | — |
+| 3 | position | Camera | The back is open over the lens pair (a rectangle 34.7 mm along x by 17.0 mm along y, centred at x 125.16, y 58.01: the Ø16 rings plus 0.5 mm all round) and over the flash (7.3 × 7.3 mm at x 125.16, y 41.62) | `position/opening` with `admits_mm`, two ports |
+| 4 | position | USB-C | An opening centred within 0.5 mm of (y 35.81, z 3.91) on the bottom edge, admitting Apple's 12.45 × 6.60 mm keepout | `position/opening` with `admits_mm` |
+| 5 | position | Side buttons | The Action, both volume, the side button and the Camera Control each have an opening or a raised button within 1 mm of their centres | `position/opening_or_bump` |
+| 6 | position | Speakers | At least 7.2 mm² open (the area of five Ø1.35 holes) in the bottom edge between y 46.7 and 57.1, at mid-thickness ±1.6 mm | `position/open_area` |
+| 7 | visual | Looks like the brief | A phone case, not a tray (blind person, yes/no) | — |
 
 ## 4. Brief 3 — Raspberry Pi 5 case (the family Intuition CAD covers best)
 
@@ -165,8 +171,7 @@ left edge (X = 0); X along the 85 mm edge.
 | 4 | position | Edge ports | An opening for each of the six ports, centred within 0.5 mm along the edge and admitting at least the connector's width as scaled above (USB-C 8.9, micro-HDMI 6.5, Ethernet 16.0, USB-A stack 13.1) | `position/opening` with `admits_mm`; heights and port-centre heights: **blank**, see §9 |
 | 5 | present | Ventilation | At least 100 mm² open in the lid over the processor | `position/open_area`; the region is **blank** (§8.1) |
 | 6 | interference | Lid and base | Two separate bodies (the base and the lid) that mate with no overlap and no gap over 0.5 mm along the joint | `interference/overlap` with `max_gap_mm` (see §9) |
-| 7 | wall | Wall | Minimum wall 1.6 mm | `wall/min` |
-| 8 | visual | Looks like the brief | A Pi case with its ports reachable (blind person, yes/no) | — |
+| 7 | visual | Looks like the brief | A Pi case with its ports reachable (blind person, yes/no) | — |
 
 ## 5. Brief 4 — hinged box (a hinge: Intuition CAD covers it poorly)
 

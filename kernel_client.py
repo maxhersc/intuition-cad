@@ -26,6 +26,7 @@ import contextlib
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,19 @@ _SEARCH = (
 )
 _RELATIVE = ("Contents/Resources/bin/freecadcmd", "Contents/MacOS/FreeCADCmd")
 
+#: Off macOS (docs/LINUX.md): the two names FreeCAD's command-line program goes
+#: by, and where it sits inside a folder: a conda or micromamba environment's
+#: prefix (`bin/`), an AppImage unpacked with `--appimage-extract`
+#: (`squashfs-root/usr/bin/`), or that AppImage's own `usr/bin/`.
+_COMMANDS = ("freecadcmd", "FreeCADCmd")
+_LINUX_RELATIVE = tuple(f"{folder}/{name}" for folder in
+                        ("bin", "squashfs-root/usr/bin", "usr/bin")
+                        for name in _COMMANDS)
+#: Where conda-style installers keep their environments, each `envs/<name>/`
+#: (plus the base prefix itself), relative to the home folder.
+_CONDA_ROOTS = (".local/share/mamba", ".local/share/micromamba", "micromamba",
+                "miniforge3", "mambaforge", "miniconda3", "anaconda3")
+
 START_TIMEOUT_SECONDS = 60.0
 
 #: How many designs the kernel keeps open at once; it closes the least
@@ -63,6 +77,11 @@ def private_home() -> Path:
     inherit that program's preferences and write its own back. So the kernel
     is started with a settings folder of its own, under Intuition CAD's.
     """
+    named = os.environ.get("AI_CAD_KERNEL_HOME", "").strip()
+    if named:
+        # A worker of a swarm (workspace.py) has a settings folder of its own:
+        # two kernels writing one FreeCAD configuration corrupt each other's.
+        return Path(named).expanduser()
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support" / "Athena"
     else:
@@ -81,8 +100,8 @@ class KernelTimeout(KernelError):
 def find_kernel() -> Path | None:
     """The `freecadcmd` to run, or None when there is none on this machine.
 
-    `AI_CAD_KERNEL` wins when set. Otherwise the FreeCAD inside the app
-    (`Resources/kernel`, paths.py), then the newest under Intuition CAD's own support
+    `AI_CAD_KERNEL` wins when set. Otherwise the FreeCAD inside an app bundle
+    (`Resources/kernel`, paths.py; no bundle is built since 2026-12-08), then the newest under Intuition CAD's own support
     folder, then one in /Applications.
     """
     named = os.environ.get("AI_CAD_KERNEL", "").strip()
@@ -92,6 +111,10 @@ def find_kernel() -> Path | None:
             for rel in _RELATIVE:
                 if (path / rel).exists():
                     return path / rel
+            if sys.platform != "darwin":
+                for rel in _LINUX_RELATIVE:
+                    if (path / rel).exists():
+                        return path / rel
         return path if path.exists() else None
     bundled = paths.bundled_kernel_dir()
     for base in ((bundled,) if bundled else ()) + _SEARCH:
@@ -103,10 +126,77 @@ def find_kernel() -> Path | None:
             for rel in _RELATIVE:
                 if (app / rel).exists():
                     return app / rel
+    if sys.platform != "darwin":
+        return _find_off_macos()
+    return None
+
+
+def linux_kernel_dir() -> Path:
+    """Intuition CAD's own kernel folder off macOS, where `tools/cloud_setup.sh`
+    puts the FreeCAD environment (read at call time, so a changed HOME counts)."""
+    return Path.home() / ".local" / "share" / "Athena" / "kernel"
+
+
+def _runnable(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def _in_folder(folder: Path) -> Path | None:
+    for rel in _LINUX_RELATIVE:
+        if _runnable(folder / rel):
+            return folder / rel
+    return None
+
+
+def _find_off_macos() -> Path | None:
+    """Linux (docs/LINUX.md), after AI_CAD_KERNEL and an app bundle's kernel:
+
+    1. Intuition CAD's kernel folder (`linux_kernel_dir`): the folder itself as
+       an environment prefix or an unpacked AppImage, then each folder in it,
+       newest name first, as the macOS search takes the newest FreeCAD*.app;
+    2. `freecadcmd` (or `FreeCADCmd`) on PATH;
+    3. a conda environment: the active one (`CONDA_PREFIX`), then every
+       environment under `MAMBA_ROOT_PREFIX`, `CONDA_ROOT` or a usual
+       installer folder in the home folder, and `/opt/conda`.
+    """
+    home = linux_kernel_dir()
+    if home.is_dir():
+        found = _in_folder(home)
+        if found:
+            return found
+        for sub in sorted((p for p in home.iterdir() if p.is_dir()), reverse=True):
+            found = _in_folder(sub)
+            if found:
+                return found
+    for name in _COMMANDS:
+        on_path = shutil.which(name)
+        if on_path:
+            return Path(on_path)
+    prefixes: list[Path] = []
+    active = os.environ.get("CONDA_PREFIX", "").strip()
+    if active:
+        prefixes.append(Path(active))
+    roots = [os.environ.get(v, "").strip() for v in ("MAMBA_ROOT_PREFIX", "CONDA_ROOT")]
+    roots = [Path(r) for r in roots if r] + [Path.home() / r for r in _CONDA_ROOTS]
+    roots.append(Path("/opt/conda"))
+    for root in roots:
+        prefixes.append(root)
+        envs = root / "envs"
+        if envs.is_dir():
+            prefixes.extend(sorted(p for p in envs.iterdir() if p.is_dir()))
+    for prefix in prefixes:
+        for name in _COMMANDS:
+            if _runnable(prefix / "bin" / name):
+                return prefix / "bin" / name
     return None
 
 
 def install_hint() -> str:
+    if sys.platform != "darwin":
+        return ("Intuition CAD's CAD kernel was not found. Run "
+                "`tools/cloud_setup.sh` (FreeCAD 1.1 from conda-forge into "
+                f"{linux_kernel_dir()}), put a FreeCAD 1.1 `freecadcmd` on PATH, "
+                "or set AI_CAD_KERNEL to one (docs/LINUX.md).")
     return ("Intuition CAD's CAD kernel was not found. Set AI_CAD_KERNEL to a "
             "FreeCAD 1.1 `freecadcmd`, or unpack FreeCAD.app under "
             f"{_SEARCH[0]}.")
@@ -185,6 +275,10 @@ class Kernel:
         else:
             env.pop("ATHENA_KERNEL_AUTOSAVE", None)
         env["ATHENA_KERNEL_MAX_OPEN"] = str(self.max_open)
+        # The dynamics engine (MuJoCo, SIMULATION_DYNAMICS.md) runs in a
+        # process of its own with THIS Python, never in the kernel's FreeCAD
+        # Python: the kernel starts it with this path.
+        env.setdefault("ATHENA_ENGINE_PYTHON", sys.executable)
         if self.store is not None:
             Path(self.store).mkdir(parents=True, exist_ok=True)
             env["ATHENA_KERNEL_STORE"] = str(self.store)

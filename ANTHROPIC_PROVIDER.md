@@ -1,5 +1,7 @@
 # Design note: Anthropic as the only provider
 
+> **2026-12-09:** Superseded. Built as `FRONTIER.md` §5 step 1, and the model client it describes was removed with the Mac app on 2026-12-08 (`MCP_ONLY.md`): Intuition CAD now calls no model and needs no key.
+
 Status: **proposal, not implemented.** Nothing in code has changed yet.
 
 ## Decision

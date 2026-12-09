@@ -31,8 +31,7 @@ os.environ["AI_CAD_BACKEND"] = "kernel"
 import llm  # noqa: E402
 import pipeline  # noqa: E402
 import rewind_edit  # noqa: E402
-from _harness import install_script_builder  # noqa: E402
-install_script_builder()
+from _harness import build_by_replay  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-rewind-"))
 llm.RENDER_PATH = TMP / "latest_render.png"
@@ -79,31 +78,18 @@ def body(state, name):
 
 
 def plate():
-    """The plate, built from scratch by the real builder: (ctx, plan, recipe)."""
-    at = {"i": 0}
-
-    def model(prompt, image_path=None, text_model=None):
-        i = min(at["i"], len(BUILD) - 1)
-        at["i"] += 1
-        return json.dumps({"thought": "scripted", **BUILD[i]})
-
-    real = pipeline.call_vision_model
-    pipeline.call_vision_model = model
-    try:
-        llm.ensure_fusion_ready()
-        # A request names its design, and `session_for` below is
-        # "kernel-rewind": the plate is built in that design.
-        llm.use_design("kernel-rewind")
-        llm.send_request_to_fusion("new_document")
-        ctx = pipeline.PipelineContext(brief="a lid plate")
-        ctx.requirements = {"part": "lid plate"}
-        ctx.plan = json.loads(json.dumps(PLATE))
-        ctx.refresh_state()
-        outcome = pipeline.run_builder("geometryAgent", ctx, "geometry", None,
-                                       lambda *a: None, max_steps=12)
-        ctx.refresh_state()
-    finally:
-        pipeline.call_vision_model = real
+    """The plate, built from scratch by replaying its recipe: (ctx, plan, recipe)."""
+    llm.ensure_fusion_ready()
+    # A request names its design, and `session_for` below is
+    # "kernel-rewind": the plate is built in that design.
+    llm.use_design("kernel-rewind")
+    llm.send_request_to_fusion("new_document")
+    ctx = pipeline.PipelineContext(brief="a lid plate")
+    ctx.requirements = {"part": "lid plate"}
+    ctx.plan = json.loads(json.dumps(PLATE))
+    ctx.refresh_state()
+    outcome = build_by_replay(ctx, BUILD[0]["actions"])
+    ctx.refresh_state()
     assert outcome.ended == "done", outcome.final_error
     LAST["outcome"] = outcome
     return ctx, json.loads(json.dumps(ctx.plan)), [dict(e) for e in ctx.recipe]
@@ -114,12 +100,7 @@ def change(ctx, plan, recipe, *changes):
     rewound = rewind_edit.apply(recipe, plan, list(changes))
     assert not isinstance(rewound, str), rewound
     MODEL_CALLS.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        ok, why = pipeline.build_rewind(ctx, plan, recipe, rewound)
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    ok, why = pipeline.build_rewind(ctx, plan, recipe, rewound)
     return ok, why, rewound
 
 
@@ -331,14 +312,9 @@ def session_for(ctx, plan, recipe):
 def go(sess, instruction, *changes):
     """`run_from` with the lead's changes, and no model reachable anywhere."""
     MODEL_CALLS.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        return pipeline.run_from(sess, "rewind", instruction,
-                                 user_words="in the user's words",
-                                 changes=list(changes))
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    return pipeline.run_from(sess, "rewind", instruction,
+                             user_words="in the user's words",
+                             changes=list(changes))
 
 
 def now():
@@ -453,47 +429,7 @@ except pipeline.EntryRefused as exc:
     refused = "not this design's last build" in str(exc)
 check("a document that is not this design's last build refuses the entry", refused)
 
-section("The lead, over a real part: look, write the change, and it is built")
-ctx, plan, recipe = plate()
-sess = session_for(ctx, plan, recipe)
-before, tl_before = body(now(), "Lid"), llm.timeline_len(now())
-LEAD_ASKED: list[str] = []
-LEAD_SAYS = [
-    {"thought": "look", "tool": "recipe", "actions": ["counterbore"]},
-    {"thought": "write it", "tool": "rewind", "instruction": "Counterbore the hole.",
-     "changes": [{"change": "number", "entry": 9, "slot": "dia_mm", "to": 6}]},
-    {"thought": "again", "tool": "rewind", "instruction": "Counterbore the hole.",
-     "changes": [COUNTERBORE]},
-]
-
-
-def lead_says(agent, prompt, image_path=None, status=None):
-    if agent != "leadAgent":
-        raise AssertionError(f"{agent} was asked; only the lead writes a change")
-    LEAD_ASKED.append(prompt)
-    reply = LEAD_SAYS[len(LEAD_ASKED) - 1]
-    return pipeline.parse_agent_output(json.dumps(reply), agent)
-
-
-_real_decision, _real_vision = pipeline.get_agent_decision, pipeline.call_vision_model
-pipeline.get_agent_decision, pipeline.call_vision_model = lead_says, no_model
-try:
-    result = pipeline.lead_turn("counterbore the screw hole", [], sess)
-finally:
-    pipeline.get_agent_decision, pipeline.call_vision_model = _real_decision, _real_vision
-state = now()
-check("the lead is the only model asked, three times: look, a wrong change, the right one",
-      len(LEAD_ASKED) == 3 and MODEL_CALLS == [], (len(LEAD_ASKED), MODEL_CALLS))
-check("  ...and the part has its counterbore, built onto it",
-      result.kind == "run" and result.tool == "rewind"
-      and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
-      and llm.timeline_len(state) == tl_before + 1, (result, body(state, "Lid")))
-check("  ...the protocol reached the lead with the look, and not before it",
-      "HOW TO WRITE A REWIND" not in LEAD_ASKED[0]
-      and "HOW TO WRITE A REWIND" in LEAD_ASKED[1])
-check("  ...the wrong change was refused with its reason before the right one",
-      "there is no entry 9" in LEAD_ASKED[2], LEAD_ASKED[2][-700:])
-
 KERNEL.stop()
 
-raise SystemExit(report(min_checks=55))
+# 4 checks of the lead writing a rewind were deleted with the lead (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=51))

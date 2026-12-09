@@ -114,7 +114,6 @@ def no_model(*args, **kwargs):
     raise AssertionError("a model was reached")
 
 
-pipeline.call_vision_model = pipeline.get_agent_decision = no_model
 
 
 def build(sid, plan, recipe, body, requirements=None):
@@ -212,29 +211,21 @@ check("rejecting it puts the part back (the same path as before the shadow)",
       outcome.ok and volume("sh-plate") == vol_before, (outcome.message, volume("sh-plate")))
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("a change that would fail a blocking check never reaches the part")
-before = real("sh-plate", sess)
+section("a change the pipeline's rulebook blocked now reaches the part")
+# A second body was a blocking `design_checks` finding (D5) that refused the
+# edit; the one agent does not run the rulebook (PIPELINE_REMOVAL.md).
+vol_before = volume("sh-plate")
 summary, took = edit(sess, [EXTRA_BLOCK])
-check("the shadow found a blocker on the copy",
-      len(VERDICTS) == 1 and VERDICTS[0].ran and not VERDICTS[0].ok
-      and any("separate bodies" in b for b in VERDICTS[0].blockers), VERDICTS)
-check("only the change's own finding is named: the part's standing D1 is not re-raised "
-      "(its words change with the timeline's length)",
-      len(VERDICTS[0].blockers) == 1 and VERDICTS[0].blockers[0].startswith("D5"),
-      VERDICTS[0].blockers)
-check("it is reported in words: what blocked it and that nothing was changed, and it "
-      "ends so the lead may write another change",
-      summary.startswith(pipeline.REWIND_FAILED) and "separate bodies" in summary
-      and shadow.UNTOUCHED in summary and summary.endswith(pipeline.REWIND_ROLLED_BACK),
-      summary)
-check("the real design is byte-identical: state, operation log, recipe, plan, edits",
-      real("sh-plate", sess) == before)
-check("the real build was never started, and no edit was recorded",
-      BUILT == [] and len(sess.edits) == len(json.loads(before)["edits"]), (BUILT, len(sess.edits)))
-check("the shadow replay itself left the real part alone",
-      len(INSIDE) == 1 and INSIDE[0][0] == INSIDE[0][1])
+check("the copy passed it, and the real part was changed as asked",
+      len(VERDICTS) == 1 and VERDICTS[0].ran and VERDICTS[0].ok
+      and summary.startswith("Changed the part:") and len(BUILT) == 1, (VERDICTS, summary))
+live = edit_record.live(sess.edits)
+outcome = pipeline.decide_edit("sh-plate", live[0]["id"], "reject") if live else None
+check("  ...and rejecting it puts the part back",
+      outcome is not None and outcome.ok and volume("sh-plate") == vol_before,
+      (outcome and outcome.message, volume("sh-plate"), vol_before))
 
-section("a part that already carried the blocker can still be edited")
+section("a part with two bodies can still be edited")
 two = [PLATE[0], {"plan_step": 2, "action": "extrude_rectangle",
                   "args": {"body_name": "Block", "length_mm": 10, "width_mm": 10,
                            "height_mm": 10, "center_x_mm": 100, "operation": "new"}},
@@ -451,4 +442,6 @@ check("and the real kernel is, and is still the one holding the design",
       KERNEL.running() and "sh-plate" in (KERNEL.request("designs")["open"]
                                         + KERNEL.request("designs")["saved"]), KERNEL.request("designs"))
 
-raise SystemExit(report(min_checks=36))
+# 6 checks of the rulebook's refusal were deleted with it and 2 added
+# (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=32))

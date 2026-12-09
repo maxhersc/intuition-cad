@@ -8,9 +8,9 @@
   ],
   "category": "motion",
   "status": "active",
-  "revision": "NEMA 17 mounting face as drawn by Bondtech 13003 rev A; Keshuo and Designparams agree",
+  "revision": "NEMA 17 as drawn by Bondtech 13003 rev A (mounting face, body length 25, shaft 20); Keshuo and Designparams agree on the face",
   "variants": [],
-  "frame": "Z=0 is the mounting face with the pilot boss standing up to +Z and the shaft along +Z; the body extends to -Z; the face is centred on X and Y.",
+  "frame": "Z=0 is the mounting face (the body's front face) with the pilot boss standing up to +Z and the shaft along +Z; the body extends to -Z by body_length; the face is centred on X and Y.",
   "params": {
     "body_square": {
       "value": 42.3,
@@ -129,9 +129,101 @@
       "tol_source": [
         "bondtech-13003"
       ]
+    },
+    "body_length": {
+      "value": 25,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003"
+      ],
+      "status": "single-source",
+      "note": "BONDTECH 13003's motor only: 25 +-0.8. NEMA 17 bodies run roughly 20 to 60 mm; the length is the motor's, so change it per motor. Other motors' lengths were not sourced."
+    },
+    "shaft_length": {
+      "value": 20,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003"
+      ],
+      "status": "single-source",
+      "note": "20 +-1 from the body's front face (the dimension line starts at the body block, the 2.0 pilot standing inside it). Length of THIS motor's shaft; the joy-it NEMA17-06 sheet says 22, a vendor listing 24. The D-flat is not entered."
+    },
+    "half_square": {
+      "value": 21.15,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003",
+        "designparams-nema",
+        "pololu-2267"
+      ],
+      "status": "verified",
+      "formula": "body_square / 2",
+      "note": "Half of body_square."
+    },
+    "neg_half_square": {
+      "value": -21.15,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003",
+        "designparams-nema",
+        "pololu-2267"
+      ],
+      "status": "verified",
+      "formula": "0 - body_square / 2"
+    },
+    "neg_body_length": {
+      "value": -25,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003"
+      ],
+      "status": "single-source",
+      "formula": "0 - body_length"
+    },
+    "neg_thread_depth": {
+      "value": -4.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003"
+      ],
+      "status": "single-source",
+      "formula": "0 - thread_depth_min"
     }
   },
   "interfaces": [
+    {
+      "name": "mounting_face",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "params": [
+        "body_square"
+      ],
+      "status": "verified",
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema",
+        "pololu-2267"
+      ],
+      "note": "the motor's front (mounting) face; the axis points out of the motor, toward the plate it is bolted to, so the pilot and shaft pass through it"
+    },
     {
       "name": "pilot",
       "kind": "shaft",
@@ -157,7 +249,7 @@
         "keshuo-nema17",
         "designparams-nema"
       ],
-      "note": "the centring boss on the mounting face, seen as a plug into a plate's \u00d822 hole"
+      "note": "the centring boss on the mounting face, seen as a plug into a plate's Ø22 hole"
     },
     {
       "name": "shaft",
@@ -185,7 +277,7 @@
         "designparams-nema",
         "pololu-2267"
       ],
-      "note": "the output shaft, origin on the mounting face; its length and D-flat are the maker's and are not entered"
+      "note": "the output shaft, origin on the mounting face; its length (20 on Bondtech's motor) is in the solid, the D-flat is not entered"
     },
     {
       "name": "mount_hole_1",
@@ -347,5 +439,67 @@
       "licence": "A distributor's product specification. The number is recorded as a fact with this citation; no text is reproduced."
     }
   },
-  "notes": "ONE ENTRY FOR THE FRAME, NOT A MOTOR: body length, shaft length and the D-flat vary by model and are not entered (shaft lengths seen: 20 mm Bondtech 13003, 22 mm joy-it NEMA17-06 datasheet, 24 mm as a vendor listing; the flat is 4 mm wide on the joy-it only). Bondtech draws the 42.3 square as a maximum; Keshuo gives 42; the inch frame is 1.7 in. One source (hallikainen.org) gives bolt holes as 4-40 UNC; the three here and Bondtech's drawing say M3. No body: a square motor is not a cylinder or hex prism."
+  "notes": "ONE ENTRY FOR THE FRAME, WITH THE SOLID OF ONE MOTOR: the mounting face is agreed by three sources; the solid adds Bondtech 13003's body length 25 and shaft length 20, both single-source and that motor's. Other lengths: shaft 22 (joy-it NEMA17-06 sheet), 24 (a vendor listing); body length of other motors was not sourced. Body: a 42.3 square (Bondtech draws 42.3 MAX; Keshuo 42; 1.7 in) from z=-body_length to 0, the 22 pilot 2 high, the 5 shaft, and four M3 holes cut 4.5 deep. NOT MODELLED: the chamfered corners (Bondtech's drawing shows them but gives no size, so none is entered), the D-flat, the rear shaft, the connector (Bondtech draws one 16 wide, 6.5 and 11 from the body but its position is not in any other source), the cable. One source (hallikainen.org) gives bolt holes as 4-40 UNC; the three here and Bondtech's drawing say M3.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "box",
+      "x0": "neg_half_square",
+      "x1": "half_square",
+      "y0": "neg_half_square",
+      "y1": "half_square",
+      "z0": "neg_body_length",
+      "z1": 0
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "pilot_dia",
+      "z0": 0,
+      "z1": "pilot_height"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "shaft_dia",
+      "z0": 0,
+      "z1": "shaft_length"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "cx": "hole_half",
+      "cy": "hole_half",
+      "z0": "neg_thread_depth",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "cx": "hole_minus_half",
+      "cy": "hole_half",
+      "z0": "neg_thread_depth",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "cx": "hole_minus_half",
+      "cy": "hole_minus_half",
+      "z0": "neg_thread_depth",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "cx": "hole_half",
+      "cy": "hole_minus_half",
+      "z0": "neg_thread_depth",
+      "z1": 0
+    }
+  ]
 }

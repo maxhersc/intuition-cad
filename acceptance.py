@@ -16,6 +16,20 @@ item it is giving up and why. A run that gives an item up ends `not done`, in
 `summary.txt`, the ledger and the UI, and its summary carries every item's
 result as the HARNESS measured it, whatever the agent wrote.
 
+MACHINES (SIMULATION_MACHINES.md): six kinds are answered by the kernel's
+machine tests (`mechanics.py`, reached as `simulate` by the agent): `motion` (a
+sweep of joints with no new collision), `reach`, `mass`, `balance`,
+`joint_torque` (the load a joint holds at a pose, against a limit) and
+`structure` (a beam's deflection or stress, a column's buckling factor). Each
+item carries the SAME arguments as the query, so what the agent tested while
+building is what the harness re-measures at `done`. An item is judged on the
+numbers whatever their sources (SOURCES_INFORM.md, 2026-12-08): a figure that is
+the caller's own estimate (`guess`, or no source) is used, and the verdict names
+it, so a person can see when a pass leans on one (`AGENT_FIGURES_PASS`). An item
+built on a number that is MISSING (a mass nobody gave, a cut-short sweep) is NOT
+MEASURED, never passed; one the harness can show failing already (a total mass
+over its limit, a reach past its bound) FAILS even then.
+
 THE KINDS ARE ABOUT NO KIND OF PART. A body, a size, a volume, a gap, a wall:
 nothing here knows what a case, a vase or a gear is, so a new kind of part
 needs nothing added.
@@ -33,18 +47,73 @@ measurement a callable the caller passes in, so every case runs in a test.
 
 from __future__ import annotations
 
+import copy
+import json
 import re
 
-#: The most items one design carries. The benchmark's sheets are 4-8; more
-#: than this is a list nobody reads, so it is a refusal rather than a trim.
-MAX_ITEMS = 12
+import ranges
+
 
 #: The item the harness adds itself: no BLOCKING finding from `check`. It is
 #: the one measured item the agent did not write, so it cannot be left out.
 CHECK_ID = "check"
 
+#: The item the harness adds when the agent declared none of kind `held`:
+#: every body held in its part and every joint holding its two sides together
+#: (the kernel's `held`). The exp3 arms all passed their sheets with servos
+#: that lift out and links that only touch (REPORT, 2026-11-28).
+HELD_ID = "held"
+
+#: What `held` counts as holding and how to state what it cannot see, said once
+#: when `done` is refused for a piece. How to hold it is the designer's.
+HELD_COUNTS = ("a library fastener (`library_part(id, length_mm=...)` given to "
+               "`add_body`, or `place_part`) is counted as held by its thread. "
+               "What the kernel cannot see (glue, a press fit) goes in an item "
+               "of kind `held` with `bonded` [[body, body, why]], a clip that "
+               "flexes with `snap` [[body, body, why]], both reported as "
+               "stated. How the pieces are held is yours")
+
 #: A reason shorter than this is not a reason.
 MIN_WHY_CHARS = 12
+
+#: The tags a stated number's source must start with (`structural.SOURCE_TAGS`
+#: in the kernel, which cannot be imported from here).
+SOURCE_TAGS = ("datasheet", "brief", "measured", "calculated", "guess")
+
+#: SOURCES_INFORM.md section 2.4 (the owner's open question of 2026-12-08, answered
+#: here with the note's recommendation). True: an item whose figures include the
+#: caller's own estimate (a `guess` source, or none) is judged PASS or FAIL on its
+#: numbers, and the verdict names those figures. False: such an item reads NOT
+#: MEASURED where it did before 2026-12-08 (it can still FAIL where it could then).
+AGENT_FIGURES_PASS = True
+
+#: How a limit stated with no source, or an untagged one, is kept.
+NO_LIMIT_SOURCE = "guess: no source was stated for the limit"
+
+
+def _limit_source(raw) -> str:
+    """The limit's source as kept: a tagged one as written, else recorded as a guess
+    (a missing source is the caller's own estimate, never a reason to refuse)."""
+    text = " ".join(str(raw or "").split())
+    tag = text.split(":", 1)[0].strip().lower()
+    if tag in SOURCE_TAGS:
+        return text
+    return f"guess: {text!r} has no source tag" if text else NO_LIMIT_SOURCE
+
+
+def _estimated(out, status, text, names):
+    """The verdict of an item whose figures *names* are the caller's own estimate:
+    *status* on the numbers, the figures named (AGENT_FIGURES_PASS); NOT MEASURED when
+    the switch is off."""
+    if not names:
+        return out(status, text)
+    text += f"; resting on the caller's own estimate of {', '.join(names)}"
+    return out(status if AGENT_FIGURES_PASS else UNMEASURED, text)
+
+
+def _limit_guessed(item) -> list[str]:
+    return (["the limit"] if str(item.get("limit_source", "")).lower().startswith("guess")
+            else [])
 
 PASS, FAIL, GIVEN_UP, UNMEASURED, UNCHECKED = (
     "pass", "fail", "given_up", "unmeasured", "unchecked")
@@ -79,16 +148,132 @@ KINDS: dict[str, str] = {
            "overlap with anything. Fields: body (the placed part), "
            "min_engagement_mm (a screw's depth in its hole) and/or "
            "min_clearance_mm (optional).",
+    "motion": "joints swept through a range with no NEW collision, measured. "
+              "Fields: joints (names, or {joint, from, to}; default range = "
+              "the joint's limits), steps, mode (each | together), at (the "
+              "other joints' values), ignore ([[part, part, reason]] for what "
+              "is meant to touch), max_overlap_mm3, min_gap_mm.",
+    "reach": "how far a body gets from a point over a sweep, measured. "
+             "Fields: body, from_point (default the first joint's origin), "
+             "joints, steps, mode, at, then min_mm and/or max_mm on the "
+             "farthest distance.",
+    "mass": "mass in grams, from volume x the kernel's density table, "
+            "measured. Fields: body (optional), pose, masses ({body: "
+            "{mass_g, source}} for what has no material), extra ([{name, "
+            "mass_g, source, body, at}]), then min_g and/or max_g. A source "
+            "is datasheet | brief | measured | calculated | guess (your own "
+            "estimate, used and named).",
+    "balance": "the centre of mass over the support, measured. Fields: pose, "
+               "masses, extra, footprint (optional polygon), min_margin_mm "
+               "(default 0: inside the support).",
+    "joint_torque": "the load a joint holds at a pose, measured: N*m for a "
+                    "turning joint, N for a slider. Fields: joint, pose, "
+                    "payload ({mass_g, source, body, at}), force, masses, "
+                    "extra, then max_load and limit_source (a source tag, for "
+                    "where the LIMIT came from; no rating is looked up). An unweighed body "
+                    "outboard of the joint reads NOT MEASURED.",
+    "structure": "a beam or column checked in closed form. Fields: for a beam "
+                 "case, section, length_mm, E_gpa, source, load_n or "
+                 "load_n_per_mm (and yield_mpa, self_weight, material), then "
+                 "max_deflection_mm, max_stress_mpa and/or min_safety_factor; "
+                 "for a column (no case) section, length_mm, end, E_gpa, "
+                 "yield_mpa, source, load_n, then min_buckling_factor. E and "
+                 "yield are YOURS: none is looked up.",
+    "fem_stress": "the von Mises stress of one body under stated loads, from a real "
+                  "finite-element solve (`simulate stress`), measured. Fields: body, "
+                  "fixed (face selectors), loads ([{faces, force_n} | {faces, "
+                  "pressure_mpa}]) and/or gravity, E_gpa + E_source, poisson + "
+                  "poisson_source, yield_mpa + yield_source (or one `source`), mesh_mm, "
+                  "converge, then max_stress_mpa with limit_source (where the LIMIT came "
+                  "from) and/or "
+                  "min_safety_factor (needs yield_mpa), and region (away, the default: "
+                  "the peak one depth of the body away from every fixed or loaded face; "
+                  "or peak). A peak at a constraint edge is mesh-dependent and reads NOT "
+                  "MEASURED; so does a missing value, a point load or no solver.",
+    "fem_displacement": "the largest displacement of one body under stated loads, from "
+                        "the same finite-element solve. Fields: as `fem_stress`, then "
+                        "max_displacement_mm with limit_source. NOT MEASURED as for "
+                        "`fem_stress`.",
+    "held": "the parts hold together, measured: each body slid 1.5 mm along "
+            "each axis inside its part, and each joint's moving side against "
+            "the rest, must meet something; and with the fasteners out it "
+            "must come apart, one piece at a time along an axis. The harness "
+            "checks this itself on every design; declare it only to add "
+            "`bonded` ([[body, body, why]] for glue or a press fit), `snap` "
+            "([[body, body, why]] for a clip that flexes; both reported as "
+            "stated) or `move_mm`.",
+    "print_unprinted": "volume `simulate print` says would not print: its args, "
+                       "max_mm3, limit_source.",
+    "print_overhang": "its unsupported overhang: max_mm2, limit_source.",
+    "print_islands": "its islands: max (default 0), limit_source.",
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
 
 #: Kinds answered by the kernel's measurements, not by the state.
-DEEP = ("clearance", "interference", "wall", "fit")
+DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
+        "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
+        "print_unprinted", "print_overhang", "print_islands")
+
+#: The kinds the machine tests answer, and for each the arguments an item may
+#: carry (the query's own) and the limits it is checked against. An argument or
+#: limit not listed here makes the item NOT MEASURED, naming it (`merge`): a
+#: typo that silently dropped a pose would test a different machine from the
+#: one the agent meant.
+#: What a finite-element item carries to `simulate stress`, the query's own arguments.
+FEM_ARGS = ("body", "fixed", "loads", "gravity", "E_gpa", "E_source", "poisson",
+            "poisson_source", "yield_mpa", "yield_source", "source", "density_g_cm3",
+            "density_source", "mesh_mm", "converge", "away_mm", "time_limit_s")
+
+#: What a print item carries to `simulate print`, the query's own arguments (a setting
+#: left out comes from `[print]` in the project's `project.toml`).
+PRINT_ARGS = ("body", "nozzle_mm", "nozzle_source", "layer_mm", "layer_source",
+              "line_width_mm", "line_width_source", "perimeters", "perimeters_source",
+              "overhang_deg", "overhang_source", "bridge_mm", "bridge_source", "source",
+              "bed_z", "time_limit_s")
+#: kind -> (the print answer it reads, its figure, its limit field, how it is said)
+PRINT_KINDS = {
+    "print_unprinted": ("unprinted", "volume_mm3", "max_mm3", "mm3 would not print"),
+    "print_overhang": ("overhang", "unsupported_mm2", "max_mm2", "mm2 of unsupported overhang"),
+    "print_islands": ("islands", "count", "max", "island(s)"),
+}
+
+MACHINE_ARGS = {
+    "motion": ("joints", "steps", "mode", "at", "ignore", "max_overlap_mm3",
+               "min_gap_mm", "time_limit_s"),
+    "reach": ("body", "from_point", "joints", "steps", "mode", "at",
+              "time_limit_s"),
+    "mass": ("body", "pose", "masses", "extra"),
+    "balance": ("pose", "masses", "extra", "footprint", "contact_mm"),
+    "joint_torque": ("joint", "pose", "payload", "force", "masses", "extra"),
+    "structure": ("case", "section", "length_mm", "E_gpa", "source", "load_n",
+                  "load_n_per_mm", "yield_mpa", "self_weight", "material",
+                  "density_g_cm3", "end", "k"),
+    "held": ("bonded", "snap", "move_mm"),
+    "fem_stress": FEM_ARGS,
+    "fem_displacement": FEM_ARGS,
+    "print_unprinted": PRINT_ARGS,
+    "print_overhang": PRINT_ARGS,
+    "print_islands": PRINT_ARGS,
+}
+MACHINE_LIMITS = {
+    "motion": (), "reach": ("min_mm", "max_mm"), "mass": ("min_g", "max_g"),
+    "balance": ("min_margin_mm",),
+    "joint_torque": ("max_load", "limit_source"),
+    "structure": ("max_deflection_mm", "max_stress_mpa", "min_safety_factor",
+                  "min_buckling_factor"),
+    "held": (),
+    "fem_stress": ("max_stress_mpa", "min_safety_factor", "limit_source", "region"),
+    "fem_displacement": ("max_displacement_mm", "limit_source"),
+    "print_unprinted": ("max_mm3", "limit_source"),
+    "print_overhang": ("max_mm2", "limit_source"),
+    "print_islands": ("max", "limit_source"),
+}
+MACHINE = tuple(MACHINE_ARGS)
 
 
 class Unavailable(Exception):
-    """The measurement cannot be made here at all (no kernel, Fusion). The
+    """The measurement cannot be made here at all (no kernel). The
     item is reported NOT MEASURED, not failed."""
 
 
@@ -148,6 +333,8 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
     """
     if not isinstance(raw, dict):
         return None, ["an item must be an object"]
+    if ranges.has(raw):
+        return _normalise_ranged(raw)
     problems: list[str] = []
     ident = str(raw.get("id") or "").strip().lower()
     label = f"item `{ident or '?'}`"
@@ -156,6 +343,11 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
                         "- or _, at most 40 characters")
     if ident == CHECK_ID:
         problems.append(f"`{CHECK_ID}` is the harness's own item; pick another id")
+    if ident == HELD_ID and str(raw.get("kind") or "").strip().lower() != "held":
+        problems.append(f"`{HELD_ID}` is the harness's own item for whether the parts "
+                        f"hold together; give it kind `held` or pick another id")
+    if ":" in ident:
+        problems.append("an item's `id` has no `:` (it marks one piece of `held`)")
     says = " ".join(str(raw.get("says") or "").split())
     if not says:
         problems.append(f"{label}: say in a sentence what it asks for (`says`)")
@@ -163,7 +355,7 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
     if kind not in KINDS:
         problems.append(f"{label}: `kind` must be one of {', '.join(KINDS)}")
         return None, problems
-    item: dict = {"id": ident, "says": says[:240], "kind": kind}
+    item: dict = {"id": ident, "says": says, "kind": kind}
     body = raw.get("body")
     if body is not None and not isinstance(body, str):
         problems.append(f"{label}: `body` is a body's name")
@@ -223,6 +415,8 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
                 else:
                     item[key] = _num(raw.get(key))
         item.update(lo=None, hi=None)
+    elif kind in MACHINE:
+        problems += _machine_item(kind, raw, item, label)
     elif kind == "wall":
         lo = _num(raw.get("min_mm"))
         if lo is None or lo <= 0:
@@ -231,44 +425,201 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
     return (None if problems else item), problems
 
 
+def _normalise_ranged(raw) -> tuple[dict | None, list[str]]:
+    """An item with numbers given as ranges (`ranges.py`): it must be well formed
+    at every end. Stored as the item at its first end plus `ranged`, the item
+    as declared, which is what is checked."""
+    label = f"item `{str(raw.get('id') or '?').strip().lower()}`"
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind in ("held", "stated"):
+        return None, [f"{label}: a `{kind}` item takes no range"]
+    try:
+        found = ranges.checked(raw)
+    except ValueError as exc:
+        return None, [f"{label}: {exc}"]
+    item = None
+    for end in ranges.ends(found):
+        got, problems = normalise_item(ranges.at(raw, end))
+        if problems:
+            return None, [f"{p} (with {ranges.label(end)})" for p in problems]
+        item = item or got
+    if "limit_source" in item and isinstance(raw.get("limit_source"), str):
+        item["limit_source"] = " ".join(raw["limit_source"].split())
+    item["ranged"] = copy.deepcopy(raw)
+    return item, []
+
+
+def _machine_item(kind, raw, item, label) -> list[str]:
+    """Fill *item* for a machine-test kind; return what is wrong with it."""
+    problems: list[str] = []
+    allowed = {"id", "says", "kind"} | set(MACHINE_ARGS[kind]) \
+        | set(MACHINE_LIMITS[kind])
+    stray = sorted(set(raw) - allowed)
+    if stray:
+        return [f"{label}: a `{kind}` item has no field {stray[0]!r}. Its "
+                f"fields are {', '.join(sorted(allowed - {'id', 'says', 'kind'}))}"]
+    sim = {k: raw[k] for k in MACHINE_ARGS[kind] if raw.get(k) is not None}
+    try:
+        json.dumps(sim)
+    except (TypeError, ValueError):
+        return [f"{label}: its fields must be plain JSON"]
+    for key in ("joints", "ignore", "extra", "footprint", "bonded", "snap"):
+        if key in sim and not isinstance(sim[key], list):
+            problems.append(f"{label}: `{key}` must be a list")
+    for key in ("pose", "masses", "at", "payload", "force", "section"):
+        if key in sim and not isinstance(sim[key], dict):
+            problems.append(f"{label}: `{key}` must be an object")
+    for key in ("body", "joint", "case", "mode", "material", "end"):
+        if key in sim and (not isinstance(sim[key], str) or not sim[key].strip()):
+            problems.append(f"{label}: `{key}` must be a name")
+    item["sim"] = sim
+    limits = {k: raw[k] for k in MACHINE_LIMITS[kind] if raw.get(k) is not None}
+    for key, value in limits.items():
+        if key not in ("limit_source", "region") and _num(value) is None:
+            problems.append(f"{label}: `{key}` must be a number")
+    lo = hi = None
+    if kind in ("motion", "held"):
+        pass
+    elif kind == "reach":
+        for key in ("body",):
+            if key not in sim:
+                problems.append(f"{label}: a reach needs the `body` whose reach it is")
+        lo, hi = _num(limits.get("min_mm")), _num(limits.get("max_mm"))
+        _need_bound(lo, hi, problems, label)
+    elif kind == "mass":
+        lo, hi = _num(limits.get("min_g")), _num(limits.get("max_g"))
+        _need_bound(lo, hi, problems, label)
+    elif kind == "balance":
+        lo = _num(limits.get("min_margin_mm")) \
+            if "min_margin_mm" in limits else 0.0
+    elif kind == "joint_torque":
+        if "joint" not in sim:
+            problems.append(f"{label}: a joint torque needs the `joint`")
+        hi = _num(limits.get("max_load"))
+        if hi is None or hi <= 0:
+            problems.append(f"{label}: needs `max_load`, above 0 (N*m for a "
+                            f"turning joint, N for a slider)")
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
+    elif kind in ("fem_stress", "fem_displacement"):
+        for key in ("body", "fixed"):
+            if key not in sim:
+                problems.append(f"{label}: a finite-element item needs `{key}`"
+                                + (" (the body to solve)" if key == "body"
+                                   else " (face selectors held in place)"))
+        if "loads" not in sim and not sim.get("gravity"):
+            problems.append(f"{label}: give `loads` (forces or pressures on faces) or "
+                            f"`gravity: true`")
+        wanted = (("max_stress_mpa", "min_safety_factor") if kind == "fem_stress"
+                  else ("max_displacement_mm",))
+        if not any(k in limits for k in wanted):
+            problems.append(f"{label}: give a limit: {', '.join(wanted)}")
+        for key in ("max_stress_mpa", "max_displacement_mm"):
+            if key in limits and (_num(limits[key]) or 0) <= 0:
+                problems.append(f"{label}: `{key}` must be above 0")
+        if "max_stress_mpa" in limits or "max_displacement_mm" in limits:
+            item["limit_source"] = _limit_source(limits.get("limit_source"))
+        if "min_safety_factor" in limits and "yield_mpa" not in sim:
+            problems.append(f"{label}: a safety factor needs `yield_mpa` (with its source)")
+        region = str(limits.get("region") or "away").strip().lower()
+        if region not in ("away", "peak"):
+            problems.append(f"{label}: `region` is `away` (the default) or `peak`")
+        item["region"] = region if kind == "fem_stress" else None
+        hi = _num(limits.get("max_stress_mpa", limits.get("max_displacement_mm")))
+    elif kind in PRINT_KINDS:
+        field = PRINT_KINDS[kind][2]
+        hi = _num(limits[field]) if field in limits else (0.0 if kind == "print_islands" else None)
+        if hi is None or hi < 0:
+            problems.append(f"{label}: needs `{field}`, 0 or more")
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
+    elif kind == "structure":
+        beam = "case" in sim
+        wanted = (("max_deflection_mm", "max_stress_mpa", "min_safety_factor")
+                  if beam else ("min_buckling_factor",))
+        have = [k for k in wanted if k in limits]
+        wrong = [k for k in limits if k not in wanted]
+        if wrong:
+            problems.append(f"{label}: {wrong[0]} does not apply to a "
+                            f"{'beam' if beam else 'column'}")
+        if not have:
+            problems.append(f"{label}: give a limit: {', '.join(wanted)}")
+        for key in ("section", "E_gpa", "source", "length_mm") if not beam else (
+                "section", "E_gpa", "source"):
+            if key not in sim and not (key == "length_mm"
+                                       and isinstance(sim.get("section"), dict)
+                                       and "body" in sim["section"]):
+                problems.append(f"{label}: needs `{key}`")
+        if not beam and "load_n" not in sim:
+            problems.append(f"{label}: a buckling factor needs the `load_n`")
+    item["limits"] = {k: _num(v) for k, v in limits.items()
+                      if k not in ("limit_source", "region")}
+    item.update(lo=lo, hi=hi)
+    return problems
+
+
 def _need_bound(lo, hi, problems, label) -> None:
     if lo is None and hi is None:
         problems.append(f"{label}: give a number it can be checked against")
 
 
+def _kept_as_is(raw, problems: list[str]) -> dict | None:
+    """An item the harness cannot measure, kept as written so the model can see
+    why and re-declare it (2026-11-28: refusing the whole call cost a turn in 12
+    of 20 exp6-7 runs). None when it has no id to keep it under."""
+    if not isinstance(raw, dict):
+        return None
+    ident = str(raw.get("id") or "").strip().lower()
+    if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", ident) or ":" in ident
+            or ident in (CHECK_ID, HELD_ID)):
+        return None
+    says = " ".join(str(raw.get("says") or "").split()) or ident
+    return {"id": ident, "says": says, "kind": "stated",
+            "asked_kind": str(raw.get("kind") or "")[:40],
+            "problem": "; ".join(problems)}
+
+
 def merge(current: list[dict], declared) -> tuple[list[dict] | None, list[str], list[str]]:
     """The list after a declaration: items added, items re-declared by `id`.
 
-    Returns (list, problems, notes). Any problem refuses the whole call and
-    leaves the list as it was. An item is never removed here: the only way out
-    of an item is to give it up at `done`, where it is reported. A re-declared
-    item whose numbers or meaning changed keeps `was` (what it first said) and
-    a `revised` count, and the report prints both.
+    Returns (list, problems, notes). NOTHING IS REFUSED: an item the harness
+    cannot measure (a missing number, an unknown kind) is kept under its id and
+    reads NOT MEASURED with what is missing, and one with no usable id is named
+    in the notes; *problems* is always empty and is kept for the callers. An
+    item is never removed here: the only way out of an item is to give it up at
+    `done`, where it is reported. A re-declared item whose numbers or meaning
+    changed keeps `was` (what it first said) and a `revised` count, and the
+    report prints both; mending an item that could not be measured is not a
+    revision.
     """
+    notes: list[str] = []
+    out = [dict(i) for i in current]
     if not isinstance(declared, list) or not declared:
-        return None, ["`items` must be a list of items"], []
-    problems: list[str] = []
-    fresh: list[dict] = []
-    seen: set[str] = set()
+        notes.append("nothing was declared: `items` is a list of items")
+        return out, [], notes
+    fresh: dict[str, dict] = {}
     for raw in declared:
         item, bad = normalise_item(raw)
-        problems += bad
-        if item is not None:
-            if item["id"] in seen:
-                problems.append(f"item `{item['id']}` is declared twice")
-            seen.add(item["id"])
-            fresh.append(item)
-    out = [dict(i) for i in current]
+        if bad:
+            kept = _kept_as_is(raw, bad)
+            if kept is None:
+                notes.append("not kept (no usable `id`): " + "; ".join(bad))
+                continue
+            item = kept
+            notes.append(f"`{item['id']}` is kept but cannot be measured as "
+                         f"written: {item['problem']}")
+        if item["id"] in fresh:
+            notes.append(f"`{item['id']}` was declared twice; the last one is kept")
+        fresh[item["id"]] = item
     by_id = {i["id"]: n for n, i in enumerate(out)}
-    notes: list[str] = []
-    for item in fresh:
+    for item in fresh.values():
         at = by_id.get(item["id"])
         if at is None:
             out.append(item)
             by_id[item["id"]] = len(out) - 1
             continue
         old = out[at]
-        if _signature(old) != _signature(item):
+        if old.get("problem"):
+            pass                         # a mend, not a revision
+        elif _signature(old) != _signature(item):
             item["was"] = old.get("was") or describe(old)
             item["revised"] = int(old.get("revised") or 0) + 1
             notes.append(f"`{item['id']}` revised: was {describe(old)}")
@@ -277,17 +628,15 @@ def merge(current: list[dict], declared) -> tuple[list[dict] | None, list[str], 
                 if key in old:
                     item[key] = old[key]
         out[at] = item
-    if len(out) > MAX_ITEMS:
-        problems.append(f"the list would hold {len(out)} items; the most is "
-                        f"{MAX_ITEMS}. Keep the ones that decide whether the "
-                        f"part is right")
-    return (None if problems else out), problems, notes
+    return out, [], notes
 
 
 def _signature(item: dict) -> tuple:
     return tuple(item.get(k) for k in (
         "kind", "body", "axis", "a", "b", "lo", "hi", "min_volume_mm3",
-        "min_engagement_mm", "min_clearance_mm"))
+        "min_engagement_mm", "min_clearance_mm", "limit_source")
+        ) + tuple(json.dumps(item.get(k), sort_keys=True, default=str)
+                  for k in ("sim", "limits", "ranged"))
 
 
 def _fmt(value) -> str:
@@ -296,6 +645,9 @@ def _fmt(value) -> str:
 
 def describe(item: dict) -> str:
     """The item's rule as a short phrase with its numbers."""
+    if item.get("ranged"):
+        first = describe({k: v for k, v in item.items() if k != "ranged"})
+        return f"{first}, over ranges: {ranges.words(item['ranged'])}"
     kind, lo, hi = item.get("kind"), item.get("lo"), item.get("hi")
     span = (f"{_fmt(lo)}" if lo is not None and lo == hi else
             f"{_fmt(lo)} to {_fmt(hi)}" if lo is not None and hi is not None else
@@ -317,6 +669,8 @@ def describe(item: dict) -> str:
         return f"overlap {item.get('a')} with {item.get('b')}: {span} mm3"
     if kind == "wall":
         return f"thinnest wall{on}: {span} mm"
+    if kind in MACHINE:
+        return _describe_machine(item, span)
     if kind == "fit":
         return (f"fit{on or ' of the placed part'}: no overlap"
                 + (f", {item['min_engagement_mm']:g} mm in its hole"
@@ -324,6 +678,49 @@ def describe(item: dict) -> str:
                 + (f", {item['min_clearance_mm']:g} mm clear"
                    if item.get("min_clearance_mm") else ""))
     return "a judgement"
+
+
+def _describe_machine(item: dict, span: str) -> str:
+    kind, sim, limits = item["kind"], item.get("sim") or {}, item.get("limits") or {}
+    pose = sim.get("pose")
+    at = (" at " + ", ".join(f"{k} {v:g}" for k, v in pose.items())
+          if isinstance(pose, dict) and pose else "")
+    if kind == "motion":
+        names = [j if isinstance(j, str) else j.get("joint", "?")
+                 for j in sim.get("joints") or []] or ["every limited joint"]
+        return (f"no new collision sweeping {', '.join(names)}"
+                + (f" (a gap under {sim['min_gap_mm']:g} mm counts)"
+                   if sim.get("min_gap_mm") else ""))
+    if kind == "reach":
+        return f"reach of {sim.get('body')}: {span} mm"
+    if kind == "mass":
+        return f"mass{' of ' + sim['body'] if sim.get('body') else ''}{at}: {span} g"
+    if kind == "balance":
+        return f"centre of mass at least {item['lo']:g} mm inside the support{at}"
+    if kind == "held":
+        return ("every body held in its part, every joint together, and it "
+                "comes apart with the fasteners out"
+                + (f", {len(sim['bonded'])} bond(s) stated" if sim.get("bonded") else "")
+                + (f", {len(sim['snap'])} snap(s) stated" if sim.get("snap") else ""))
+    if kind in PRINT_KINDS:
+        on_body = f" of {sim['body']}" if sim.get("body") else ""
+        return (f"print{on_body}: at most {item['hi']:g} {PRINT_KINDS[kind][3]} "
+                f"[limit: {item.get('limit_source', '?')}]")
+    if kind in ("fem_stress", "fem_displacement"):
+        what = ("von Mises stress" + (" away from the supports" if item.get("region") != "peak"
+                                      else " (peak)")) if kind == "fem_stress" \
+            else "largest displacement"
+        bits = [f"{k.replace('_', ' ')} {'<=' if k.startswith('max') else '>='} {v:g}"
+                for k, v in limits.items()]
+        return (f"{what} of {sim.get('body')} under its loads: " + ", ".join(bits)
+                + (f" [limit: {item['limit_source']}]" if item.get("limit_source") else ""))
+    if kind == "joint_torque":
+        return (f"{sim.get('joint')} holds at most {item['hi']:g}{at} "
+                f"[limit: {item.get('limit_source', '?')}]")
+    bits = [f"{k.replace('_', ' ')} {'<=' if k.startswith('max') else '>='} {v:g}"
+            for k, v in limits.items()]
+    return (("beam " + str(sim.get("case")) if "case" in sim else "column")
+            + ": " + ", ".join(bits))
 
 
 # ─── checking ───────────────────────────────────────────────────────────────
@@ -403,6 +800,8 @@ def _deep_item(item, state, measure) -> Result:
         item["id"], item["says"], kind, status, measured)
     if measure is None:
         return out(UNCHECKED, "measured when you call `check` or `done`")
+    if kind in MACHINE:
+        return _machine_result(item, state, measure)
     names = [n for n in (item.get("a"), item.get("b"), item.get("body")) if n]
     for name in names:
         _, problem = _bodies(state, name)
@@ -433,36 +832,429 @@ def _deep_item(item, state, measure) -> Result:
         got = measure("wall_thickness", **args)
         thin = got.get("min_mm")
         if thin is None:
-            return out(UNMEASURED, "the kernel found no wall to measure")
-        note = "" if got.get("complete", True) else " (cut short by its time limit)"
-        return out(PASS if thin >= item["lo"] - _EPS["mm"] else FAIL,
-                   f"thinnest wall {float(thin):.3f} mm{note}")
+            left = [f"{s['body']} ({s['kind']})" for s in got.get("skipped_kind") or []]
+            said = f"; not made here, so left out: {', '.join(left)}" if left else ""
+            return out(UNMEASURED, f"the kernel found no wall to measure{said}")
+        cut = not got.get("complete", True)
+        note = " (cut short by its time limit)" if cut else ""
+        if cut and got.get("cut_short"):
+            note = f" (the time limit cut short {', '.join(got['cut_short'])})"
+        if thin is not None and got.get("body") and len(got.get("bodies") or []) > 1:
+            # WHICH body, and each one's, so the model can tell a housing
+            # wall from a gear's tooth or a screw's head in one reading.
+            each = [f"{w.get('body')} {w['min_mm']:.3f}" if w.get("min_mm") is not None
+                    else f"{w.get('body')} " + ("not reached" if not w.get("complete", True)
+                                                 else "no wall")
+                    for w in got["bodies"]][:12]
+            note = f" on {got['body']}{note}; each body: {', '.join(each)}"
+            if got.get("skipped_library"):
+                note += f"; library parts left out: {', '.join(got['skipped_library'])}"
+        others = [f"{s['body']} ({s['kind']})" for s in got.get("skipped_kind") or []
+                  if s["body"] not in (got.get("skipped_library") or [])]
+        if others:
+            note += f"; not made here, so left out: {', '.join(others)}"
+        if thin < item["lo"] - _EPS["mm"]:
+            return out(FAIL, f"thinnest wall {float(thin):.3f} mm{note}")
+        # A sample reads a wall thicker than it is, never thinner, so a cut
+        # short sample can FAIL an item but never pass one: what it did not
+        # reach may be thinner.
+        if cut:
+            return out(UNMEASURED, f"thinnest wall {float(thin):.3f} mm so far"
+                       f"{note}: what it did not reach may be thinner; name "
+                       f"the body")
+        named = got.get("not_made") or {}
+        said = ""
+        if others:
+            said += f"; not made here, so left out: {', '.join(others)}"
+        if named:
+            said += ("; " + ", ".join(f"{n} is {k}" for n, k in named.items())
+                     + ": its walls are the maker's, not the design's")
+        return out(PASS, f"thinnest wall {float(thin):.3f} mm{said}")
     except Unavailable as exc:
         return out(UNMEASURED, str(exc) or "cannot be measured here")
     except Exception as exc:    # noqa: BLE001 — the kernel's refusal is the result
         return out(FAIL, f"could not be measured: {exc}")
 
 
+def _machine_result(item, state, measure) -> Result:
+    """One machine-test item, measured by the kernel's query of the same name.
+
+    PASS needs a COMPLETE answer. A figure that is a bound (a missing mass, a
+    cut-short sweep) can still FAIL an item it already breaks, and otherwise reads
+    NOT MEASURED. One built on the caller's own estimate (`guess`) is judged on its
+    numbers and names the estimate (`_estimated`, `AGENT_FIGURES_PASS`).
+    """
+    kind, sim, limits = item["kind"], dict(item.get("sim") or {}), item.get("limits") or {}
+    out = lambda status, measured: Result(  # noqa: E731
+        item["id"], item["says"], kind, status, measured)
+    if measure is None:
+        return out(UNCHECKED, "measured when you call `check` or `done`")
+    if sim.get("body"):
+        _, problem = _bodies(state, sim["body"])
+        if problem:
+            return out(FAIL, problem)
+    lo, hi = item.get("lo"), item.get("hi")
+    try:
+        if kind == "motion":
+            got = measure("sweep", **sim)
+            # Every line the kernel wrote, on the item's one line: the overlap
+            # that was there before the sweep, COARSE and CUT SHORT come after
+            # the first line, and keeping only the first showed a clean PASS
+            # over a shaft sunk 143.8 mm3 into its boss (exp7 gearbox r4).
+            lines = [ln.strip() for ln in str(got.get("summary", "")).splitlines()
+                     if ln.strip()]
+            first = "; ".join(lines) if lines else ""
+            if got.get("ok") is True:
+                return out(PASS, first)
+            if got.get("ok") is False:
+                return out(FAIL, first)
+            return out(UNMEASURED, first + " (not a pass: the sweep did not "
+                                   "finish)")
+        if kind == "reach":
+            args = {k: v for k, v in sim.items() if k not in ("body", "from_point")}
+            reach = {"body": sim["body"]}
+            if sim.get("from_point") is not None:
+                reach["from_point"] = sim["from_point"]
+            got = measure("sweep", reach=reach, collisions=False, **args)
+            value = (got.get("reach") or {}).get("max_mm")
+            if value is None:
+                return out(UNMEASURED, "the sweep gave no reach")
+            text = f"{value:.2f} mm"
+            if hi is not None and value > hi + _EPS["mm"]:
+                return out(FAIL, text)          # more poses can only reach further
+            if not got.get("complete", True):
+                return out(UNMEASURED, text + " (the sweep was cut short: a "
+                                              "lower bound)")
+            return out(PASS if _within(value, lo, hi, _EPS["mm"]) else FAIL, text)
+        if kind == "mass":
+            got = measure("mass", **{k: v for k, v in sim.items() if k != "body"})
+            if sim.get("body"):
+                row = next((b for b in got["bodies"] if b["name"] == sim["body"]), None)
+                value = row.get("mass_g") if row else None
+                whole, guessed = value is not None, [sim["body"]] \
+                    if sim["body"] in got.get("guessed", []) else []
+            else:
+                value, whole = got.get("total_mass_g"), got.get("complete", False)
+                guessed = got.get("guessed") or []
+            if value is None:
+                return out(UNMEASURED, "that body has no mass: it has no "
+                                       "material and none was stated")
+            text = f"{value:.2f} g" + ("" if whole else " (a lower bound: no mass "
+                                       f"for {', '.join(got['missing'])})")
+            if hi is not None and value > hi + 1e-6:
+                return out(FAIL, text)          # more mass can only add
+            if not whole:
+                if lo is not None and hi is None and value >= lo:
+                    return out(PASS, text)
+                return out(UNMEASURED, text)
+            return _estimated(out, PASS if _within(value, lo, hi, 1e-6) else FAIL, text,
+                              [f"the mass of {g}" for g in guessed])
+        if kind == "balance":
+            got = measure("balance", **sim)
+            text = got.get("summary", "")
+            if not got.get("complete", True):
+                return out(UNMEASURED, text)
+            return _estimated(out, PASS if got["margin_mm"] >= lo - _EPS["mm"] else FAIL,
+                              f"{got['margin_mm']:.2f} mm inside the support"
+                              if got["margin_mm"] >= 0 else
+                              f"{-got['margin_mm']:.2f} mm OUTSIDE the support",
+                              [f"the mass of {g}" for g in got.get("guessed") or []])
+        if kind == "joint_torque":
+            args = {("joints" if k == "joint" else k): ([v] if k == "joint" else v)
+                    for k, v in sim.items()}
+            got = measure("statics", **args)
+            row = (got.get("joints") or [None])[0]
+            if row is None:
+                return out(UNMEASURED, "; ".join(got.get("skipped") or ["no load"]))
+            unit = row["unit"]
+            text = (f"{row['load_abs']:.4f} {unit} against a limit of {hi:g} {unit} "
+                    f"[{item['limit_source']}]")
+            if not row["complete"]:
+                return out(UNMEASURED, f"{row['load_abs']:.4f} {unit}, INCOMPLETE: "
+                                       f"no mass for {', '.join(row['missing'])}")
+            return _estimated(out, PASS if row["load_abs"] <= hi + 1e-9 else FAIL, text,
+                              list(row.get("guessed") or []) + _limit_guessed(item))
+        if kind in ("fem_stress", "fem_displacement"):
+            return _fem_result(item, sim, limits, measure, out)
+        if kind in PRINT_KINDS:
+            return _print_result(item, sim, measure, out)
+        return _structure_result(item, sim, limits, measure, out)
+    except Unavailable as exc:
+        return out(UNMEASURED, str(exc) or "cannot be measured here")
+    except Exception as exc:    # noqa: BLE001 — the kernel's refusal is the result
+        return out(FAIL, f"could not be measured: {exc}")
+
+
+def _fem_result(item, sim, limits, measure, out) -> Result:
+    """A finite-element item. PASS and FAIL need a solve that was MADE and that
+    reads one place: a setup the solver could not take, a missing number, a solver
+    that is not here, a peak at a constraint edge (mesh-dependent, not a yield
+    prediction), a reaction that does not equal the load, or a mesh that was asked
+    to converge and did not, is NOT MEASURED with the reason. A figure that is the
+    caller's own estimate (the modulus, the yield, the density, the limit) is judged
+    on and named (`_estimated`); the verdict lists the material figures it used."""
+    kind = item["kind"]
+    got = measure("stress", **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "the finite-element solve was not made"))
+    estimates = [n for n in got.get("estimates") or [] if n != "poisson"] + _limit_guessed(item)
+    inputs = got.get("inputs") or {}
+    figures = "; ".join(f"{k} {v['value']:g} [{v['source']}]" for k, v in inputs.items()
+                        if isinstance(v, dict) and k in ("E_gpa", "poisson", "density_g_cm3"))
+    unbalanced = [w for w in got.get("warnings") or [] if w.startswith("the reaction does not")]
+    if unbalanced:
+        return out(UNMEASURED, unbalanced[0])
+    conv = got.get("convergence") or {}
+    sizing = f"mesh {got['mesh']['size_mm']:g} mm" + ("" if sim.get("converge") else
+                                                       ", not checked for convergence")
+    if got.get("poisson_guessed"):
+        # Judged, never voided, whatever the switch: Poisson's ratio moves a bending
+        # answer by about 1 %; it rides in the item's text.
+        sizing += (f"; Poisson's ratio {got['inputs']['poisson']['value']:g} is the "
+                   f"caller's own estimate")
+    if figures:
+        sizing += f"; {figures}"
+    if kind == "fem_displacement":
+        value = got["max_displacement_mm"]
+        text = (f"largest displacement {value:.4g} mm against a limit of "
+                f"{limits['max_displacement_mm']:g} mm [{item.get('limit_source')}] ({sizing})")
+        if sim.get("converge") and conv.get("ran") and not conv.get("displacement_converged"):
+            return out(UNMEASURED, text + f"; NOT CONVERGED: it moved "
+                       f"{100 * conv['max_displacement_change']:+.1f}% on halving the mesh")
+        return _estimated(out, PASS if value <= limits["max_displacement_mm"] else FAIL, text,
+                          estimates)
+    region = item.get("region") or "away"
+    if region == "away":
+        away = got.get("peak_away_from_constraints")
+        if away is None:
+            return out(UNMEASURED, "no node lies far enough from the fixed and loaded faces to "
+                                   "read a stress there (give `away_mm`, or ask for region "
+                                   "`peak`)")
+        value, where = away["von_mises_mpa"], f"away from the supports (>= {away['min_distance_mm']:g} mm)"
+        converged = conv.get("peak_away_converged")
+    else:
+        value, where = got["max_von_mises_mpa"], "at the peak"
+        converged = conv.get("peak_converged")
+        if got.get("peak_at_constraint"):
+            return out(UNMEASURED, f"the peak von Mises stress {value:.1f} MPa sits at a fixed or "
+                                   f"loaded face's edge: it depends on the mesh and is not a "
+                                   f"yield prediction. Use region `away`")
+    parts, bad = [], False
+    if "max_stress_mpa" in limits:
+        parts.append(f"von Mises {value:.2f} MPa {where} against a limit of "
+                     f"{limits['max_stress_mpa']:g} MPa [{item.get('limit_source')}]")
+        bad = bad or value > limits["max_stress_mpa"]
+    if "min_safety_factor" in limits:
+        yld = (got.get("inputs") or {}).get("yield_mpa")
+        if yld is None:
+            return out(UNMEASURED, "no safety factor: `yield_mpa` was not given")
+        factor = yld["value"] / value if value > 0 else float("inf")
+        parts.append(f"safety factor {factor:.3g} {where} against {limits['min_safety_factor']:g} "
+                     f"[yield: {yld['source']}]")
+        bad = bad or factor < limits["min_safety_factor"]
+    text = "; ".join(parts) + f" ({sizing})"
+    if sim.get("converge") and conv.get("ran") and converged is False:
+        return out(UNMEASURED, text + "; NOT CONVERGED on halving the mesh")
+    if "min_safety_factor" not in limits:
+        estimates = [n for n in estimates if n != "yield_mpa"]
+    return _estimated(out, FAIL if bad else PASS, text, estimates)
+
+
+def _print_result(item, sim, measure, out) -> Result:
+    """A print item. Every figure only grows with what is read, so a slice cut short
+    can FAIL an item it already breaks; PASS needs every layer read. A setting or a
+    limit that is the caller's own estimate is judged both ways on the numbers and named
+    in the verdict (SOURCES_INFORM.md). A setting that was not stated is NOT MEASURED."""
+    question, key, _, words = PRINT_KINDS[item["kind"]]
+    got = measure("print", **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "the print check was not made"))
+    answer = got["answers"][question]
+    if not answer.get("measured"):
+        return out(UNMEASURED, str(answer.get("why") or "not measured"))
+    value, hi = answer[key], item["hi"]
+    text = f"{value:g} {words} against at most {hi:g} [{item.get('limit_source')}]"
+    # with no bridge length stated every bridge counts as unsupported, so a figure
+    # over its limit only by what bridges is a question about that missing setting
+    bridged = 0.0
+    if question == "overhang" and "bridge_mm" in (got.get("missing") or []):
+        bridged = sum((row.get("bridges") or {}).get("area_mm2", 0.0)
+                      for row in got.get("bodies") or [])
+        if bridged > 0:
+            text += f", {bridged:g} of it bridges (no `bridge_mm` stated)"
+    where = _print_where(got, question, key)
+    if where:
+        text += f"; largest {where}"
+    left = [f"{s['body']} ({s['kind']})" for s in got.get("skipped_kind") or []]
+    left += [f"{n} (not a solid)" for n in got.get("skipped_not_solid") or []]
+    if left:
+        text += f"; not sliced: {', '.join(left)}"
+    guessed = list(answer.get("guessed") or []) + _limit_guessed(item)
+    cut = not answer.get("complete", False)
+    if value > hi + 1e-6:
+        if value - bridged <= hi + 1e-6:
+            return out(UNMEASURED, text + "; it is over only counting the bridges: state "
+                                          "`bridge_mm` to settle it")
+        if guessed:
+            text += f"; resting on the caller's own estimate of {', '.join(guessed)}"
+        if cut:
+            text += "; not every layer was read, so it is at least this"
+        return out(FAIL, text)
+    if cut:
+        names = got.get("incomplete") or []
+        return out(UNMEASURED, text + f" so far: not every layer of {', '.join(names)} was "
+                   f"read (the time limit, or a section that could not be read), so this is "
+                   f"a lower bound; name the body or raise `time_limit_s`")
+    return _estimated(out, PASS, text, guessed)
+
+
+def _print_where(got, question, key):
+    """The body and place of the largest finding of *question*, in a phrase."""
+    size = "volume_mm3" if question == "unprinted" else "area_mm2"
+    found = [(place[size], row["body"], place)
+             for row in got.get("bodies") or []
+             for place in (row.get(question) or {}).get("places") or []]
+    if not found:
+        return ""
+    _, body, place = max(found, key=lambda f: f[0])
+    x, y, z = place["at_mm"]
+    return f"on {body} at [{x:g}, {y:g}, {z:g}]"
+
+
+def _structure_result(item, sim, limits, measure, out) -> Result:
+    if "case" in sim:
+        got = measure("beam", **sim)
+        if not got.get("reliable", True):
+            return out(UNMEASURED, got["summary"])
+        checks = []
+        for key, value, bad in (
+                ("max_deflection_mm", got["deflection_mm"], lambda v, lim: v > lim),
+                ("max_stress_mpa", got["max_bending_stress_mpa"], lambda v, lim: v > lim),
+                ("min_safety_factor", got.get("safety_factor"), lambda v, lim: v < lim)):
+            if key not in limits:
+                continue
+            if value is None:
+                return out(UNMEASURED, "no yield stress was given, so there is "
+                                       "no safety factor")
+            checks.append((key, value, bad(value, limits[key]), limits[key]))
+        words = "; ".join(f"{k.replace('_', ' ')} {v:.4g} against {lim:g}"
+                          for k, v, _, lim in checks)
+        return _estimated(out, FAIL if any(b for _, _, b, _ in checks) else PASS,
+                          words + f" [{got['source']}]",
+                          ["the material values"] if got.get("guessed") else [])
+    got = measure("buckle", **sim)
+    need = limits["min_buckling_factor"]
+    load = sim["load_n"]
+    factor = got.get("factor")
+    if factor is None:
+        up = got.get("yield_load_n")
+        if up is not None and up < need * load:
+            return out(FAIL, f"even the yield load {up:.5g} N is under "
+                             f"{need:g} x {load:g} N")
+        return out(UNMEASURED, got["summary"])
+    return _estimated(out, PASS if factor >= need else FAIL,
+                      f"buckling factor {factor:.3g} against {need:g} "
+                      f"(critical {got['critical_load_n']:.5g} N) [{got['source']}]",
+                      ["the material values"] if got.get("guessed") else [])
+
+
+def _ranged_item(item, state, measure) -> Result:
+    """One item checked at every end of its ranges. PASS when it passes at all of
+    them, FAIL when it fails at all of them; anything else is NOT MEASURED, and
+    says at which ends it passes, fails or could not be judged."""
+    raw, kind = item["ranged"], item["kind"]
+    out = lambda status, measured: Result(  # noqa: E731
+        item["id"], item["says"], kind, status, measured)
+    if measure is None and kind in DEEP:
+        return out(UNCHECKED, "measured when you call `check` or `done`")
+    found = ranges.find(raw)
+    rows = []
+    for end in ranges.ends(found):
+        sub, problems = normalise_item(ranges.at(raw, end))
+        if problems:
+            rows.append((ranges.label(end), None, "; ".join(problems)))
+            continue
+        got = _deep_item(sub, state, measure) if kind in DEEP else _state_item(sub, state)
+        if got.status == UNCHECKED:
+            return out(UNCHECKED, got.measured)
+        judged = {PASS: True, FAIL: False}.get(got.status)
+        if got.measured.startswith("could not be measured"):
+            judged = None               # the kernel refused: that end proves nothing
+        rows.append((ranges.label(end), judged, got.measured))
+    word, said = ranges.combine(rows)
+    status = {"holds": PASS, "fails": FAIL}.get(word, UNMEASURED)
+    return out(status, f"{said} {ranges.footer(raw, found)}")
+
+
+def _held_results(item, measure) -> list[Result]:
+    """The `held` item as one result, or one FAIL per loose piece, so each
+    can be given up by name (`held:servo_base`)."""
+    says = item["says"]
+    one = lambda status, measured: [Result(  # noqa: E731
+        item["id"], says, "held", status, measured)]
+    if measure is None:
+        return one(UNCHECKED, "measured when you call `check` or `done`")
+    try:
+        got = measure("held", **dict(item.get("sim") or {}))
+    except Unavailable as exc:
+        return one(UNMEASURED, str(exc) or "cannot be measured here")
+    except Exception as exc:    # noqa: BLE001 — a check that could not run is not a fail
+        return one(UNMEASURED, f"could not be measured: {exc}")
+    # A take-apart cut short by its time limit proves nothing: NOT MEASURED,
+    # never passed with the rest.
+    apart = got.get("apart") or {}
+    unfinished = [Result(f"{item['id']}:apart", "it comes apart with the fasteners "
+                         "out, so it can be put together", "held", UNMEASURED,
+                         str(apart.get("text") or "not finished"))] \
+        if apart.get("ok", True) is None else []
+    if got.get("ok"):
+        return one(PASS, str(got.get("summary", ""))) + unfinished
+    out = []
+    for piece in got.get("loose") or []:
+        out.append(Result(f"{item['id']}:{str(piece['id']).lower()}",
+                          {"body": f"{piece['id']} is held",
+                           "invalid": f"{piece['id']} is a valid solid",
+                           "apart": "it comes apart with the fasteners out, so "
+                                    "it can be put together"}.get(
+                              piece.get("what"), f"joint {piece['id']} holds together"),
+                          "held", FAIL, piece.get("text", "")))
+    return (out or one(FAIL, str(got.get("summary", "")))) + unfinished
+
+
 def evaluate(items: list[dict], state, *, measure=None,
-             blocking: list[str] | None = None) -> list[Result]:
+             blocking: list[str] | None = None, held: bool = False) -> list[Result]:
     """Every item against the part as it stands. Never raises.
 
     *measure* is `llm.measure`-shaped (`measure(query, **args)`); without it
     the three geometric kinds read UNCHECKED, which is the cheap pass run after
     every operation. *blocking* is the text of each BLOCKING finding `check`
-    has now (None leaves the harness's own item out).
+    has now (None leaves the harness's own item out). *held* adds the
+    harness's `held` item when the list has none of that kind.
     """
     results: list[Result] = []
     if blocking is not None:
         results.append(Result(
             CHECK_ID, "no blocking finding from `check`", "check",
             FAIL if blocking else PASS,
-            f"{len(blocking)} blocking: " + "; ".join(t[:140] for t in blocking[:3])
+            f"{len(blocking)} blocking: " + "; ".join(blocking)
             if blocking else "none"))
+    if held and not any(i["kind"] == "held" for i in items):
+        items = [{"id": HELD_ID, "kind": "held", "sim": {},
+                  "says": "every body is held in its part and every joint "
+                          "holds its parts together"}] + list(items)
     for item in items:
-        if item["kind"] == "stated":
+        if item["kind"] == "held":
+            results += _held_results(item, measure)
+        elif item["kind"] == "stated" and item.get("problem"):
+            results.append(Result(item["id"], item["says"],
+                                  item.get("asked_kind") or "stated", UNMEASURED,
+                                  f"cannot be measured as written: {item['problem']}"
+                                  f" (declare it again with the same id)"))
+        elif item["kind"] == "stated":
             results.append(Result(item["id"], item["says"], "stated", UNMEASURED,
                                   "a judgement; nothing measured it"))
+        elif item.get("ranged"):
+            results.append(_ranged_item(item, state, measure))
         elif item["kind"] in DEEP:
             results.append(_deep_item(item, state, measure))
         else:
@@ -499,19 +1291,21 @@ def settle(results: list[Result], give_up: list[dict]) -> list[Result]:
     why = {g["id"]: g["why"] for g in give_up}
     out = []
     for r in results:
-        if r.status == FAIL and r.id in why:
-            r = Result(r.id, r.says, r.kind, GIVEN_UP, r.measured, why[r.id])
+        said = why.get(r.id) or why.get(r.id.split(":", 1)[0])
+        if r.status == FAIL and said:
+            r = Result(r.id, r.says, r.kind, GIVEN_UP, r.measured, said)
         out.append(r)
     return out
 
 
 def refusal(results: list[Result], give_up: list[dict]) -> str:
     """Why `done` is refused, or '' when it may end the run."""
-    known = {r.id for r in results}
+    known = {r.id for r in results} | {r.id.split(":", 1)[0] for r in results}
     lines = [f"`{g['id']}` is not an item on the list" for g in give_up
              if g["id"] not in known]
-    failing = [r for r in results if r.status == FAIL
-               and r.id not in {g["id"] for g in give_up}]
+    gone = {g["id"] for g in give_up}
+    failing = [r for r in results if r.status == FAIL and r.id not in gone
+               and r.id.split(":", 1)[0] not in gone]
     if not lines and not failing:
         return ""
     head = "`done` REFUSED. "
@@ -522,6 +1316,8 @@ def refusal(results: list[Result], give_up: list[dict]) -> str:
                  + "\nFix the part and call `done` again. If an item cannot be "
                    "met, name it in `give_up` with the reason; the run then "
                    "ends as not done and says so.")
+        if any(r.kind == "held" for r in failing):
+            head += "\nWhat `held` counts: " + HELD_COUNTS + "."
     if lines:
         head += ("\n" if failing else "") + "; ".join(lines) + "."
     return head
@@ -560,8 +1356,8 @@ def report(items: list[dict], results: list[Result]) -> str:
         if t[key]:
             bits.append(f"{t[key]} {word}")
     by_id = {i["id"]: i for i in items}
-    # Markdown: the app draws the summary as a list, and a model reads one
-    # just as well as it read the indented lines.
+    # Markdown: a client draws the summary as a list (the Mac app did), and a
+    # model reads one just as well as it read the indented lines.
     lines = [f"**ACCEPTANCE** ({t['items']} item{'' if t['items'] == 1 else 's'}): "
              + ", ".join(bits), ""]
     for r in results:

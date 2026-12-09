@@ -25,6 +25,10 @@ Covered: `hole` (every centre of `more_centers_mm`), `extrude_rectangle` (block,
 or the walls of a `cut`, and rounded corners), `cut_pocket` (floor and walls),
 `fillet_edges` and `chamfer_edges` (by radius or width). Everything else makes
 faces this module does not predict, and so claims none.
+
+2026-12-09: faces were picked in the Mac app and read by the pipeline's lead;
+both are gone (MCP_ONLY.md, PIPELINE_REMOVAL.md). `rewind`'s `split` still
+reads this.
 """
 from __future__ import annotations
 

@@ -34,7 +34,10 @@ from . import helpers, model
 from .helpers import V
 from .model import KernelError
 
-AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0),
+        # A joint may turn about a NEGATIVE axis: a positive value then turns
+        # right-handed about it. Refusing it cost 4 of 39 exp5 program calls.
+        "-x": (-1.0, 0.0, 0.0), "-y": (0.0, -1.0, 0.0), "-z": (0.0, 0.0, -1.0)}
 MOTIONS = ("rigid", "revolute", "slider", "cylindrical", "ball")
 
 
@@ -203,8 +206,13 @@ def find_joint(name, m=None):
 
 def joint(joint_name, component_one, component_two, motion,
           origin_x_mm=None, origin_y_mm=None, origin_z_mm=None, axis="z",
-          at_gear=None):
-    """Say what one part may do relative to another."""
+          at_gear=None, loop=False):
+    """Say what one part may do relative to another.
+
+    `loop=True` marks the joint that CLOSES a loop of parts (a four-bar's
+    last pin, SIMULATION_DYNAMICS.md 3.3): the pose, which needs a tree,
+    leaves it out, and the dynamics model (`dyn_export`, `dyn_engine`) holds
+    the two parts together at its origin."""
     m = model.meta()
     if find_joint(joint_name, m) is not None:
         raise KernelError(
@@ -256,10 +264,13 @@ def joint(joint_name, component_one, component_two, motion,
             swapped = mover != component_one
             m["grounded"].append(fixed)
             grounded_frame = fixed
-    m["joints"].append({
+    record = {
         "name": joint_name, "motion": motion, "part_one": mover,
         "part_two": fixed, "origin": origin, "axis": axis, "value": 0.0,
-        "min": None, "max": None, "is_suppressed": False})
+        "min": None, "max": None, "is_suppressed": False}
+    if loop:
+        record["loop"] = True
+    m["joints"].append(record)
     model.set_meta(m)
     model.log("JointFeature", base="Joint", joint=joint_name)
     where = f"({origin[0]:.2f}, {origin[1]:.2f}, {origin[2]:.2f})"
@@ -375,10 +386,15 @@ def linked_values(values, m=None):
     return {j["name"]: known.get(j["name"], 0.0) for j in m["joints"]}
 
 
-def pose(values=None, clamp=False):
-    """Put the assembly in the pose *values* ({joint: deg or mm}) describes.
+def pose_state(values=None, clamp=False):
+    """What a pose IS, computed and applied to nothing.
 
-    With no values, the rest pose. Returns the value each joint ended at.
+    Returns (wanted, motions, bases): every joint's value, and for each part
+    the motion its joints give it (the chain of its joints from the grounded
+    part down, in world coordinates as built) and the placement it was filed
+    with. A part's placement in the pose is `motions[part] * bases[part]`.
+    `pose` applies it to the document; the simulation queries
+    (`mechanics.py`) read it and touch nothing, so the two cannot disagree.
     """
     m = model.meta()
     wanted = linked_values(values or {}, m)
@@ -402,18 +418,32 @@ def pose(values=None, clamp=False):
                 f"be computed for a tree of parts")
         transform = App.Placement()
         for record in m["joints"]:
-            if record["part_one"] != name or record.get("is_suppressed"):
-                continue
+            if record["part_one"] != name or record.get("is_suppressed") \
+                    or record.get("loop"):
+                continue          # a loop's closing joint is not in the tree
             parent = motion_of(record["part_two"], trail + (name,))
             transform = parent.multiply(_motion(record, wanted[record["name"]]))
             break
         moved[name] = transform
         return transform
 
+    motions, bases = {}, {}
     for part in model.parts():
-        base = _placement_from(rest[part.Label]) if part.Label in rest \
-            else App.Placement()
-        part.Placement = motion_of(part.Label).multiply(base)
+        bases[part.Label] = _placement_from(rest[part.Label]) \
+            if part.Label in rest else App.Placement()
+        motions[part.Label] = motion_of(part.Label)
+    return wanted, motions, bases
+
+
+def pose(values=None, clamp=False):
+    """Put the assembly in the pose *values* ({joint: deg or mm}) describes.
+
+    With no values, the rest pose. Returns the value each joint ended at.
+    """
+    wanted, motions, bases = pose_state(values, clamp)
+    m = model.meta()
+    for part in model.parts():
+        part.Placement = motions[part.Label].multiply(bases[part.Label])
     for record in m["joints"]:
         record["value"] = wanted[record["name"]]
     model.set_meta(m)

@@ -23,7 +23,7 @@ import re
 
 import Part
 
-from . import helpers, model, pick, surface
+from . import helpers, kinds, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
 from .core import (helix, primitive, scale_body,  # noqa: F401
@@ -2021,8 +2021,9 @@ def _one_pattern(a, b):
 def _copies(body_name, shapes):
     """Add each shape as a new body named after the original."""
     names = [f"{body_name}_{n}" for n in range(2, len(shapes) + 2)]
+    original = model.get_body(body_name)
     for name, shape in zip(names, shapes):      # a taken name is refused here
-        model.add_body(name, shape)
+        kinds.carry(original, model.add_body(name, shape))
     _PATTERN_COPIES[(model.doc().Name, body_name)] = list(names)
     return names
 
@@ -2196,6 +2197,15 @@ def set_material(material, body_names=None):
         raise KernelError("there is no body to give a material to")
     for name in names:
         obj = model.get_body(name)
+        have = model.stamp_of(obj, "material") or {}
+        part_kind = kinds.kind_of(obj)[0]
+        if have.get("key") == "library" and part_kind in ("bought", "hardware", "reference"):
+            # such a body is never weighed from the table (`kinds.mass_of`), so
+            # replacing the density its entry cites would only lose its mass
+            print(f"{name}: keeps the library's density ({have.get('density_g_cm3'):g} g/cm3): "
+                  f"a {part_kind} body is not weighed from the material table, so {material} "
+                  f"is not applied to it")
+            continue
         model.stamp(obj, "material", {"name": str(material), "key": key,
                                       "density_g_cm3": density,
                                       "colour": list(colour)})

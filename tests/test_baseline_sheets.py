@@ -32,9 +32,9 @@ NOTE = (ROOT / "BASELINE_BRIEFS.md").read_text(encoding="utf-8")
 
 #: brief id -> (heading of its section in the note, items it must have)
 BRIEFS = {
-    "vase": ("## 2. Brief 1", 6),
-    "iphone16-case": ("## 3. Brief 2", 8),
-    "pi5-case": ("## 4. Brief 3", 8),
+    "vase": ("## 2. Brief 1", 5),
+    "iphone16-case": ("## 3. Brief 2", 7),
+    "pi5-case": ("## 4. Brief 3", 7),
     "hinged-box": ("## 5. Brief 4", 8),
     "shelf-bracket": ("## 6. Brief 5", 8),
 }
@@ -207,10 +207,10 @@ check("a blocked item was never sent to the measurer",
                                 & set(sent_for_blocked)), sent_for_blocked)
 check("the unblocked ones were, and passed",
       all(results[n]["result"] == "pass"
-          for n in ("standoffs", "screw-holes", "board-fits", "lid-seats", "wall")))
-check("five items pass, of seven counted, and two could not be measured",
+          for n in ("standoffs", "screw-holes", "board-fits", "lid-seats")))
+check("four items pass, of six counted, and two could not be measured",
       (scored["passed"], scored["measured_items"], scored["could_not_measure"])
-      == (5, 7, 2), (scored["passed"], scored["measured_items"],
+      == (4, 6, 2), (scored["passed"], scored["measured_items"],
                          scored["could_not_measure"]))
 check("with two blocked items the sheet does not pass", scored["pass"] is False)
 check("the visual item stays for a person",
@@ -235,8 +235,15 @@ check("the report line names the item as not measured",
 section("What the validator now allows and still refuses")
 
 
+#: The Pi sheet's wall item, taken out on 2026-12-04 (the brief states no wall,
+#: BENCHMARK_SPECS.md); kept here as an item with one number to block.
+WALL = {"id": "wall", "says": "no wall thinner than 1.6 mm",
+        "kind": "wall", "of": "min", "body": "all", "min_mm": 1.6}
+
+
 def problems(change):
     s = copy.deepcopy(pi)
+    s["items"].insert(-1, dict(WALL))
     change(s)
     return scorer.validate(s)
 

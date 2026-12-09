@@ -2,7 +2,7 @@
   "schema": 1,
   "brief": "hinged-box",
   "title": "Brief 4: hinged box (BASELINE_BRIEFS.md section 5)",
-  "note": "No reference numbers; the tolerances are the owner's. Items 1 and 7 are measured on the file as exported (a model that exports the box open fails both). The lid is the body with the highest top, the base the body with the lowest bottom, the pin the third by volume; a part exported upside down is read upside down.",
+  "note": "RETIRED FROM QUALITY A/Bs (2026-12-04, BENCHMARK_SPECS.md): this sheet scores obedience to a drawing (given sizes, places and features), not what the part does; jewellery-box replaces it there. Kept for the Fusion baseline (BASELINE_BRIEFS.md). No reference numbers; the tolerances are the owner's. Items 1 and 7 are measured on the file as exported (a model that exports the box open fails both). The lid is the body with the highest top, the base the body with the lowest bottom, the pin the third by volume; a part exported upside down is read upside down.",
   "sources": {
     "numbers": "80 x 60 x 45 mm and 2 mm walls are in the brief; every tolerance is the owner's (BASELINE_BRIEFS.md section 5). The 6 mm hinge edge distance is a tolerance, not a researched number."
   },

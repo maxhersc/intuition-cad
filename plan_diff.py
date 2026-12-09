@@ -22,7 +22,7 @@ Four edit shapes, every step number in the plan's CURRENT numbering:
     {"op": "remove", "step": N}
     {"op": "parameter", "name": "...", "value_mm": 4, "description": "..."}
 
-No model and no Fusion, like `plan_repair.py`. `apply` returns an `Amended`,
+No model and no Fusion. `apply` returns an `Amended`,
 or a string saying why the edits cannot be applied; a refusal is a result
 the caller reports, never a guess at what was meant.
 """
@@ -33,7 +33,6 @@ import copy
 import re
 from dataclasses import dataclass, field
 
-import plan_repair
 
 #: More edits than this is not an amendment: it is a new plan, and `replan`
 #: is the honest way to ask for one. Six covers adding a feature and its
@@ -44,6 +43,64 @@ MAX_AMEND_EDITS = 6
 OPS = ("insert", "replace", "remove", "parameter")
 
 _LEADING_NUMBER = re.compile(r"^\s*\d+\s*[.)]\s*")
+
+
+# Step renumbering, from `plan_repair.py` (removed with the pipeline,
+# PIPELINE_REMOVAL.md): the one agent's rewinds still renumber its plan.
+_NUMBER_PREFIX = re.compile(r"^\s*(\d+)\s*[.)]\s*")
+
+
+#: "step 4", "steps 8-11", "steps 2, 3 and 5", "step 4a". Each number in the
+#: run is remapped on its own, so a range of geometry steps stays a range.
+_STEP_REFS = re.compile(
+    r"\b([Ss]teps?)(\s+)(\d+(?:[a-z]\b)?(?:\s*(?:-|–|—|to|,|and|&)\s*\d+(?:[a-z]\b)?)*)")
+
+
+def _renumber(plan: dict, order: list[int], steps: list[str],
+              alias: dict[int, int] | None = None) -> None:
+    """Install *steps* (already in *order*), renumbered, every "step N" following.
+
+    A plan cites its own steps everywhere — `closed_by` names the step that
+    builds each wall, a parameter says which step it sizes — and checks read
+    those citations, so a step moved without them would leave the plan
+    pointing at the wrong one.
+    """
+    # None in *order* is a step that is new here (`plan_diff` inserts them):
+    # it has no old number to be cited by.
+    new_of = {old + 1: new + 1 for new, old in enumerate(order)
+              if old is not None}
+    # A step that was REMOVED is cited as the step that now does its job.
+    for gone, kept in (alias or {}).items():
+        new_of[gone + 1] = new_of[kept + 1]
+
+    def remap(text: str) -> str:
+        def one(match: re.Match) -> str:
+            numbers = re.sub(r"\d+", lambda n: str(new_of.get(int(n.group()),
+                                                               n.group())),
+                             match.group(3))
+            return match.group(1) + match.group(2) + numbers
+        return _STEP_REFS.sub(one, text)
+
+    renumbered = []
+    for position, line in enumerate(steps, start=1):
+        prefix = _NUMBER_PREFIX.match(line)
+        body = line[prefix.end():] if prefix else line
+        head = (line[:prefix.end()].replace(prefix.group(1), str(position), 1)
+                if prefix else "")
+        renumbered.append(head + remap(body))
+    plan["steps"] = renumbered
+    plan["design_intent"] = _map_strings(plan.get("design_intent"), remap)
+    plan["parameters"] = _map_strings(plan.get("parameters"), remap)
+
+
+def _map_strings(value, fn):
+    if isinstance(value, str):
+        return fn(value)
+    if isinstance(value, dict):
+        return {k: _map_strings(v, fn) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_map_strings(v, fn) for v in value]
+    return value
 
 
 @dataclass
@@ -208,7 +265,7 @@ def apply(plan: dict | None, edits) -> Amended | str:
         put_inserts(n)
 
     out = copy.deepcopy(plan)
-    plan_repair._renumber(out, order, new_steps)
+    _renumber(out, order, new_steps)
     for j, old in enumerate(order):
         if old is None:
             lines.append(f"added step {j + 1}: {_clip(_text(out['steps'][j]))}")
@@ -251,7 +308,7 @@ def _same_step(text: str) -> str:
     is inserted before it, and neither changes what the step builds.
     """
     body = _LEADING_NUMBER.sub("", str(text or ""))
-    return " ".join(plan_repair._STEP_REFS.sub(
+    return " ".join(_STEP_REFS.sub(
         lambda m: m.group(1) + m.group(2) + "#", body).split())
 
 

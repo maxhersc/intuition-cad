@@ -1,5 +1,7 @@
 # Intuition CAD licence — DRAFT
 
+> **2026-12-09:** Written for the Mac app, which was removed on 2026-12-08 (`MCP_ONLY.md`): the product is now the local MCP server and this checkout's Python, and it talks to no model provider. Re-read every clause that says "the app" before using it.
+
 **This is a draft, not legal advice, and it is not in force.** It was written to
 be read by the owner and then by a lawyer in the owner's country before it is
 shown to anyone as terms. Square brackets are blanks only the owner can fill.

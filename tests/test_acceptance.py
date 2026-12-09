@@ -92,14 +92,33 @@ if True:
     check("a declaration adds to the list, it does not replace it",
           [i["id"] for i in A.merge(lst, [{"id": "n", "says": "s", "kind": "stated"}])[0]]
           == ["ribs", "tall", "n"])
-    got, problems, _ = A.merge(lst, [ribs, {"id": "x", "says": "s", "kind": "pretty"}])
-    check("one bad item refuses the whole call and keeps the list",
-          got is None and problems)
-    got, problems, _ = A.merge([], [ribs, ribs])
-    check("an id declared twice in one call is refused", got is None and problems)
-    many = [{"id": f"i{n}", "says": "s", "kind": "stated"} for n in range(A.MAX_ITEMS + 1)]
-    check("more than the most is refused", A.merge([], many)[0] is None)
-    check("an empty declaration is refused", A.merge([], [])[0] is None)
+    # NOTHING IS REFUSED (2026-11-28): refusing the whole call over one item
+    # cost a turn in 12 of 20 exp6-7 runs. An item that cannot be measured is
+    # kept under its id and says why; a fix to it is not a revision.
+    got, problems, notes = A.merge(lst, [ribs, {"id": "x", "says": "s", "kind": "pretty"}])
+    x = next((i for i in got if i["id"] == "x"), None)
+    check("an item of an unknown kind is KEPT, the rest of the call goes in, and the note says why",
+          got and not problems and x and x["kind"] == "stated" and "`kind`" in x["problem"]
+          and any("cannot be measured" in n for n in notes), (got, notes))
+    res = A.evaluate([x], {"bodies": []})
+    check("  ...and reads NOT MEASURED with what is missing",
+          res[0].status == A.UNMEASURED and "`kind`" in res[0].measured, res[0].measured)
+    mended, _, notes = A.merge(got, [{"id": "x", "says": "s", "kind": "stated"}])
+    check("  ...and mending it with the same id is not a revision",
+          not next(i for i in mended if i["id"] == "x").get("revised"), mended)
+    nonum, _, _ = A.merge([], [{"id": "b", "says": "bodies", "kind": "bodies"}])
+    check("an item with no number to check is kept, NOT MEASURED, with what to add",
+          nonum[0]["kind"] == "stated" and "number" in nonum[0]["problem"], nonum)
+    got, problems, notes = A.merge([], [ribs, {**ribs, "min": 50}])
+    check("an id declared twice in one call keeps the last, and says so",
+          len(got) == 1 and got[0]["lo"] == 50 and any("twice" in n for n in notes), (got, notes))
+    got, _, notes = A.merge([], [{"says": "s", "kind": "stated"}])
+    check("an item with no id cannot be kept: it is named in the notes",
+          got == [] and any("no usable `id`" in n for n in notes), notes)
+    many = [{"id": f"i{n}", "says": "s", "kind": "stated"} for n in range(20)]
+    check("a long list is a list: there is no cap", len(A.merge([], many)[0]) == 20)
+    check("an empty declaration changes nothing and says so",
+          A.merge(lst, [])[0] == lst and A.merge(lst, [])[2])
 
     # ═══════════════════════════════════════════════════════════════════════
     section("each kind is checked against the state, with the number")
@@ -240,6 +259,22 @@ if True:
     check("an unnamed body is caught before the kernel is asked",
           one([item(id="g", says="s", kind="clearance", a="Base", b="Nope", min_mm=1)],
               two, measure=kernel)["g"].status == A.FAIL)
+    cut = lambda thin: (lambda q, **a: {"min_mm": thin, "complete": False,  # noqa: E731
+                                        "cut_short": ["GearA"]})
+    got = one(geo[3:4], two, measure=cut(2.0))["wall"]
+    check("a wall sample CUT SHORT that is thick enough so far is NOT MEASURED, never passed, and names what was cut",
+          got.status == A.UNMEASURED and "GearA" in got.measured, got)
+    got = one(geo[3:4], two, measure=cut(1.0))["wall"]
+    check("  ...and one already thinner than the minimum FAILS (a sample never reads thinner)",
+          got.status == A.FAIL and "1.000 mm" in got.measured, got)
+    many = lambda q, **a: {"min_mm": 1.0, "body": "Mid", "complete": True,  # noqa: E731
+                           "bodies": [{"body": "Base", "min_mm": 3.0},
+                                      {"body": "Mid", "min_mm": 1.0}],
+                           "skipped_library": ["Screw0"]}
+    got = one(geo[3:4], two, measure=many)["wall"]
+    check("a wall over several bodies names the thinnest one, each body's wall and what was left out",
+          got.status == A.FAIL and "on Mid" in got.measured and "Base 3.000" in got.measured
+          and "Screw0" in got.measured, got.measured)
     check("a wall the kernel cannot find is NOT MEASURED",
           one(geo[3:4], two, measure=lambda q, **a: {"min_mm": None})["wall"].status
           == A.UNMEASURED)
@@ -252,6 +287,15 @@ if True:
           r[A.CHECK_ID].status == A.FAIL and "too thin" in r[A.CHECK_ID].measured)
     check("no blocking finding passes it",
           one([], vase, blocking=[])[A.CHECK_ID].status == A.PASS)
+    findings = [f"D{i}: " + "a long finding " * 20 + f"END{i}" for i in range(5)]
+    r = one([], vase, blocking=findings)[A.CHECK_ID].measured
+    check("EVERY blocking finding is in the item, whole (FULL_ANSWERS.md §1: the first "
+          "3, each cut to 140 characters, before)",
+          r.startswith("5 blocking: ") and all(f"END{i}" in r for i in range(5)), r)
+    long_says = "the lid " + "really " * 60 + "closes"
+    check("an item's `says` is kept whole, and a kept-as-is item's problem too",
+          item(id="lid", says=long_says, kind="bodies", count=1)["says"] == long_says
+          and A._kept_as_is({"id": "odd", "says": long_says}, ["p" * 600])["problem"] == "p" * 600)
     check("left out when the caller has no findings to give",
           A.CHECK_ID not in one([], vase))
 
@@ -325,4 +369,4 @@ if True:
           P.clean_options(["a", " b ", "a", ""]) == ["a", "b"]
           and P.clean_options(["only"]) == [] and P.clean_options("x") == []
           and len(P.clean_options([str(n) for n in range(10)])) == 6)
-raise SystemExit(report(min_checks=93))
+raise SystemExit(report(min_checks=100))

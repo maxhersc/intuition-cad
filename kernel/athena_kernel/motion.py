@@ -1,0 +1,601 @@
+"""`simulate("motion", ...)`: the design run forward in time under gravity,
+the drives the caller states and a payload (SIMULATION_DYNAMICS.md 3.4).
+
+The kernel's part of it. Read-only, like every query in `mechanics.py`:
+
+1. the arguments are read, each physical number with its source (`datasheet |
+   brief | measured | calculated | guess`); a number with no source is KEPT and
+   tagged `guess` (the caller's own estimate), USED like any other and listed in
+   the answer (`guessed`, the summary), never a reason to withhold a result
+   (SOURCES_INFORM.md);
+2. the design is exported (`dyn_export.export`), as built, into a folder kept
+   by the design state;
+3. the ENGINE (`dyn_engine.py`, MuJoCo) runs in A PROCESS OF ITS OWN with the
+   harness's Python (`ATHENA_ENGINE_PYTHON`, set by kernel_client), on two
+   files, so a crash or a long run never touches the design;
+4. every contact the engine saw between two parts (on convex collision shapes,
+   which can be bigger than the part) is checked again on the EXACT solids at
+   that pose (`mechanics._pair_state`) before it is called a collision;
+5. the answer: each joint's value and load against time with the peak and when
+   it happens, what each joint's shaft carries, each base's reaction and
+   whether it leaves the table, contacts, the energy balance, and the full
+   series in a file.
+
+THE HARNESS INFORMS AND NEVER REFUSES on a result: no engine, a crash, a run
+cut by its time limit, an incomplete mass, an energy drift over 1 % are each
+said, and an answer that rests on one is not `measured` cleanly (an acceptance
+item reading it would say NOT MEASURED). A figure that is the caller's own
+estimate is not one of them: it is used and named. Only an argument that
+names nothing there (a joint, a body) or is the wrong shape is refused, in a
+sentence naming what exists.
+
+THE DRIVE INTERFACE, for a motor model to sit behind (`motors.py` is another
+session's): per joint, one of
+
+    "hold" | {"hold": true}            held where it starts
+    {"path": [[t_s, value], ...]}      made to follow it (minimum-jerk between
+                                       points: rest to rest)
+    {"torque": v | [[t_s, v], ...], "source": ...}   a stated torque (N*m, or N
+                                       on a slider), straight between points
+    {"servo": {"target": v | [[t_s, v], ...], "kp": {value, source} (N*m per
+               deg), "kd": {value, source} (N*m*s per deg),
+               "max_torque": {value, source} (N*m)}}   a position loop
+    "free" (or not named)              swings free
+
+A hold and a path report the torque they took (`drive_*`): what a motor would
+have to give. Servo gains are published nowhere, so a servo's tracking rests on
+them and the answer names them when they are the caller's own estimate.
+"""
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+
+import FreeCAD as App
+
+from . import assembly, dyn_export, model, structural
+from .model import KernelError
+
+ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py")
+#: The step when the caller states none. MuJoCo's semi-implicit Euler
+#: (`dyn_engine.INTEGRATOR`) loses energy in proportion to the step: a 100 mm
+#: pendulum swinging 30 deg for 100 periods drifts 0.49 % at 1 ms, 0.097 % at
+#: 0.2 ms and 0.049 % at 0.1 ms (`test_dyn_engine`); the energy balance of every
+#: answer says whether it was fine enough for the design.
+DT_S = 0.0002
+#: The longest a run may take, by default and at most. Seconds of wall time.
+TIME_LIMIT_S = 30.0
+MAX_TIME_LIMIT_S = 120.0
+#: Most steps one run may ask for.
+MAX_STEPS = 2_000_000
+#: An energy residual over this fraction of the run's energy scale says the
+#: step was too coarse.
+DRIFT_WARN = 0.01
+#: A shared volume under this is a touch, not a collision (as `sweep`). mm3.
+HIT_MM3 = 1e-3
+
+NOT_MEASURED = "NOT MEASURED"
+
+
+def _r(v, places=6):
+    return None if v is None else round(float(v), places) + 0.0
+
+
+def engine_python():
+    """The Python that runs the engine: `AI_CAD_DYN_PYTHON`, else the
+    harness's (`ATHENA_ENGINE_PYTHON`), else None."""
+    for var in ("AI_CAD_DYN_PYTHON", "ATHENA_ENGINE_PYTHON"):
+        named = os.environ.get(var, "").strip()
+        if named:
+            return named
+    return None
+
+
+# ── reading the arguments ───────────────────────────────────────────────────
+
+class _Inputs:
+    def __init__(self):
+        self.guessed, self.notes = [], []
+
+    def sourced(self, raw, what, positive=False, nonneg=False, vector=False):
+        """A stated number (or [x, y, z]) and its source: `v`, or
+        {value, source}. A missing or untagged source is kept as a guess."""
+        source = None
+        if isinstance(raw, dict):
+            stray = set(raw) - {"value", "source"}
+            if stray:
+                raise ValueError(f"{what} has no field {sorted(stray)[0]!r}: it is "
+                                 f"{{value, source}}")
+            source, raw = raw.get("source"), raw.get("value")
+        value = (structural.point(raw, what) if vector else
+                 structural.number(raw, what, positive=positive, nonneg=nonneg))
+        return value, self.tag(source, what)
+
+    def tag(self, source, what):
+        text = " ".join(str(source or "").split())
+        head = text.split(":", 1)[0].strip().lower()
+        if head not in structural.SOURCE_TAGS:
+            self.guessed.append(what)
+            self.notes.append(f"{what} has {'no source' if not text else f'the source {text!r}, which starts with no tag'}, "
+                              f"so it is kept as a guess")
+            return "guess: " + (text or "no source given")
+        if head == "guess":
+            self.guessed.append(what)
+        return text
+
+
+def _points(raw, what, positive_time=True):
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return [[0.0, float(raw)]]
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"{what} is a number or a list of [t_s, value] points")
+    out, last = [], -math.inf
+    for k, p in enumerate(raw):
+        if not isinstance(p, (list, tuple)) or len(p) != 2:
+            raise ValueError(f"{what}[{k}] must be [t_s, value]")
+        t = structural.number(p[0], f"{what}[{k}][0]", nonneg=True)
+        if t < last:
+            raise ValueError(f"{what}: the times must not go backwards (point {k})")
+        last = t
+        out.append([t, structural.number(p[1], f"{what}[{k}][1]")])
+    return out
+
+
+def _drives(drive, joints, inputs):
+    if drive in (None, {}):
+        return {}, {}
+    if not isinstance(drive, dict):
+        raise ValueError("`drive` is {joint: \"hold\" | {path} | {torque, source} | "
+                         "{servo} | \"free\"}")
+    out, said = {}, {}
+    for name, spec in drive.items():
+        if name not in joints:
+            raise ValueError(f"`drive` names {name!r}, which is not a joint. The "
+                             f"joints are {sorted(joints) or 'none'}")
+        motion = joints[name]["motion"]
+        if motion in ("rigid", "ball"):
+            raise ValueError(f"`drive[{name}]`: a {motion} joint cannot be driven")
+        if spec in ("free", None):
+            continue
+        if spec == "hold" or spec == {"hold": True}:
+            out[name], said[name] = {"kind": "hold"}, "held where it starts"
+            continue
+        if not isinstance(spec, dict) or len(set(spec) - {"source"}) != 1:
+            raise ValueError(f"`drive[{name}]` is one of \"hold\", {{\"path\": ...}}, "
+                             f"{{\"torque\": ..., \"source\": ...}}, {{\"servo\": ...}}, "
+                             f"\"free\"")
+        unit = "N" if motion == "slider" else "N*m"
+        if "path" in spec:
+            out[name] = {"kind": "path", "points": _points(spec["path"], f"drive[{name}].path")}
+            said[name] = "made to follow a path (minimum-jerk between its points)"
+        elif "torque" in spec:
+            pts = _points(spec["torque"], f"drive[{name}].torque")
+            src = inputs.tag(spec.get("source"), f"the torque on {name}")
+            out[name] = {"kind": "torque", "points": pts}
+            said[name] = f"a stated torque in {unit} ({src})"
+        elif "servo" in spec:
+            sv = spec["servo"]
+            if not isinstance(sv, dict) or "target" not in sv:
+                raise ValueError(f"`drive[{name}].servo` is {{target, kp, kd, max_torque}}")
+            stray = set(sv) - {"target", "kp", "kd", "max_torque"}
+            if stray:
+                raise ValueError(f"`drive[{name}].servo` has no field {sorted(stray)[0]!r}")
+            tgt = sv["target"]
+            target = _points(tgt, f"drive[{name}].servo.target") if isinstance(tgt, list) \
+                else structural.number(tgt, f"drive[{name}].servo.target")
+            kp, kps = inputs.sourced(sv.get("kp"), f"the servo gain kp of {name}", positive=True)
+            kd, kds = inputs.sourced(sv.get("kd", {"value": 0, "source": kps}),
+                                     f"the servo gain kd of {name}", nonneg=True)
+            item = {"kind": "servo", "target": target, "kp": kp, "kd": kd}
+            words = f"a servo loop, kp {kp:g} {unit}/{'mm' if motion == 'slider' else 'deg'} ({kps})"
+            if sv.get("max_torque") is not None:
+                mx, mxs = inputs.sourced(sv["max_torque"], f"the servo torque limit of {name}",
+                                         positive=True)
+                item["max"] = mx
+                words += f", limited to {mx:g} {unit} ({mxs})"
+            out[name], said[name] = item, words
+        else:
+            raise ValueError(f"`drive[{name}]` has no field {sorted(spec)[0]!r}")
+    return out, said
+
+
+def _per_joint(raw, what, joints, inputs):
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"`{what}` is {{joint: {{value, source}}}}")
+    out = {}
+    for name, v in raw.items():
+        if name not in joints:
+            raise ValueError(f"`{what}` names {name!r}, which is not a joint. The joints "
+                             f"are {sorted(joints)}")
+        out[name] = inputs.sourced(v, f"the {what} of {name}", nonneg=True)[0]
+    return out
+
+
+def _payloads(payload, bodies, inputs):
+    if payload in (None, [], {}):
+        return []
+    items = payload if isinstance(payload, list) else [payload]
+    out = []
+    for n, p in enumerate(items):
+        label = "payload" if len(items) == 1 else f"payload[{n}]"
+        if not isinstance(p, dict):
+            raise ValueError(f"`{label}` is {{body, mass_g, source, at}}")
+        stray = set(p) - {"body", "mass_g", "source", "at", "name"}
+        if stray:
+            raise ValueError(f"`{label}` has no field {sorted(stray)[0]!r}")
+        if p.get("body") not in bodies:
+            raise ValueError(f"`{label}` needs `body`, the body that carries it (one of "
+                             f"{sorted(bodies)})")
+        source = inputs.tag(p.get("source"), f"the {label}'s mass")
+        entry = {"name": p.get("name") or label, "mass_g": p.get("mass_g"),
+                 "source": source, "body": p["body"]}
+        if p.get("at") is not None:
+            entry["at"] = p["at"]
+        out.append(entry)
+    return out
+
+
+# ── the exact re-check ──────────────────────────────────────────────────────
+
+def _members(scene):
+    out = {}
+    for o in scene.bodies:
+        label = scene.part[o.Label]
+        out.setdefault(label if label else f"loose:{o.Label}", []).append(o.Label)
+    return out
+
+
+def _values_for_pose(joints_at, scene):
+    values = {}
+    for dof, v in joints_at.items():
+        name = dof.split(":")[0]
+        if name in scene.joints and (":" not in dof or dof.endswith(":turn")
+                                     or scene.joints[name]["motion"] == "slider"):
+            values.setdefault(name, v)
+    return values
+
+
+def _recheck(contacts, export, scene):
+    """Each contact the engine reported, judged on the exact solids."""
+    from . import mechanics
+    members = _members(scene)
+    subtree = {p["name"]: set(p.get("subtree") or []) for p in export["parts"] if p["base"]}
+    out = []
+    for c in contacts:
+        a, b = c["parts"]
+        row = {"parts": [a, b], "t_s": c["t_s"], "hull_depth_mm": c["depth_mm"],
+               "hull_deepest_mm": c.get("deepest_mm")}
+        try:
+            pose = scene.at(_values_for_pose(c["joints"], scene), limits=False)
+            shapes = pose.shapes()
+            if "table" in (a, b):
+                other = b if a == "table" else a
+                place = App.Placement()
+                for base, state in (c.get("base") or {}).items():
+                    if other in subtree.get(base, ()):
+                        q = state["quat"]           # MuJoCo: w, x, y, z
+                        place = App.Placement(App.Vector(*state["pos_mm"]),
+                                              App.Rotation(q[1], q[2], q[3], q[0]))
+                low = min(model.bbox(shapes[x].transformed(place.toMatrix())).ZMin
+                          for x in members.get(other, []))
+                row["exact_lowest_mm"] = _r(low, 4)
+                if low < -0.01:
+                    row["verdict"] = "collision"
+                    row["words"] = (f"{other} reaches {-low:.3f} mm below the table at "
+                                    f"t = {c['t_s']:g} s (exact solids)")
+                else:
+                    row["verdict"] = "hull only"
+                    row["words"] = (f"{other}'s collision shape touched the table at "
+                                    f"t = {c['t_s']:g} s, but its exact solid stays "
+                                    f"{low:.3f} mm above it: not a collision")
+            else:
+                overlap, gap = mechanics._pair_state(
+                    shapes, members.get(a, []), members.get(b, []), True, 0.5)
+                row["exact_overlap_mm3"] = _r(overlap, 4)
+                row["exact_gap_mm"] = None if gap is None or gap == math.inf else _r(gap, 4)
+                if overlap > HIT_MM3:
+                    row["verdict"] = "collision"
+                    row["words"] = (f"{a} and {b} collide at t = {c['t_s']:g} s: their "
+                                    f"exact solids share {overlap:.3f} mm3")
+                elif gap is not None and gap <= 0.01:
+                    row["verdict"] = "touch"
+                    row["words"] = f"{a} and {b} touch at t = {c['t_s']:g} s (exact solids)"
+                else:
+                    row["verdict"] = "hull only"
+                    row["words"] = (f"{a} and {b} met only on their collision shapes at "
+                                    f"t = {c['t_s']:g} s; their exact solids are "
+                                    f"{gap:.3f} mm apart: not a collision")
+        except Exception as exc:            # a pose the kernel cannot make
+            row["verdict"] = NOT_MEASURED
+            row["words"] = (f"{a} and {b} met on their collision shapes at t = "
+                            f"{c['t_s']:g} s; the exact solids could not be checked "
+                            f"({exc})")
+        out.append(row)
+    return out
+
+
+# ── the query ───────────────────────────────────────────────────────────────
+
+def _not_measured(reasons, extra=None):
+    out = {"measured": False, "status": NOT_MEASURED, "ok": None, "reasons": reasons,
+           "summary": "NOT MEASURED: " + "; ".join(reasons)}
+    out.update(extra or {})
+    return out
+
+
+def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
+           friction=None, damping=None, table_friction=None, base="auto",
+           masses=None, extra=None, tip=None, collisions=True,
+           frame_acceleration=None, gravity=True, samples=21,
+           time_limit_s=TIME_LIMIT_S, load_case=None):
+    """The design run forward in time (SIMULATION_DYNAMICS.md 3.4): gravity,
+    the stated drives and payload; each joint's motion and load against time
+    with its peak, each base's reaction and lift-off, collisions checked on
+    the exact solids, the energy balance. `load_case` {joint, side, instant,
+    faces, body, fixed} (or a list) also gives `simulate("stress")`'s
+    arguments for the worst instant at that joint (`dyn_loads.py`)."""
+    from . import dyn_loads
+    from . import mechanics
+    inputs = _Inputs()
+    scene = mechanics.Scene()
+    if not scene.bodies:
+        raise KernelError("there is no body to move")
+    joints = scene.joints
+    bodies = {o.Label for o in scene.bodies}
+    duration = structural.number(duration_s, "duration_s", positive=True)
+    dt = DT_S if dt_s is None else structural.number(dt_s, "dt_s", positive=True)
+    limit = min(MAX_TIME_LIMIT_S, structural.number(time_limit_s, "time_limit_s",
+                                                    positive=True))
+    if duration / dt > MAX_STEPS:
+        raise ValueError(f"{duration:g} s at {dt:g} s is {duration / dt:.0f} steps; at "
+                         f"most {MAX_STEPS} may be asked for: a shorter run or a "
+                         f"longer step")
+    if base not in ("auto", "fixed", "table"):
+        raise ValueError("`base` is \"auto\" (free on the table when it stands on it), "
+                         "\"fixed\" or \"table\"")
+    drives, drive_words = _drives(drive, joints, inputs)
+    fr = _per_joint(friction, "friction", joints, inputs)
+    dm = _per_joint(damping, "damping", joints, inputs)
+    mu = None
+    if table_friction is not None:
+        mu = inputs.sourced(table_friction, "the table's friction coefficient",
+                            nonneg=True)[0]
+    acc = None
+    if frame_acceleration is not None:
+        acc = inputs.sourced(frame_acceleration, "the frame's acceleration (m/s2)",
+                             vector=True)[0]
+    starts = {}
+    if start not in (None, {}):
+        if not isinstance(start, dict):
+            raise ValueError("`start` is {joint: degrees or mm}")
+        for name, v in start.items():
+            if name not in joints:
+                raise ValueError(f"`start` names {name!r}, which is not a joint. The "
+                                 f"joints are {sorted(joints)}")
+            starts[name] = structural.number(v, f"start[{name}]")
+        starts = assembly.linked_values(starts)
+    tip_spec = None
+    if tip is not None:
+        if not isinstance(tip, dict) or tip.get("body") not in bodies:
+            raise ValueError(f"`tip` is {{body, at}}: a body (one of {sorted(bodies)}) "
+                             f"and a point on it [x, y, z] as built")
+        part = scene.part[tip["body"]]
+        if part is None:
+            raise ValueError(f"`tip`: {tip['body']!r} is in no part, so it does not move")
+        tip_spec = {"part": part, "at_mm": list(structural.point(tip.get("at"), "tip.at"))}
+    pays = _payloads(payload, bodies, inputs)
+    cases = [] if load_case in (None, [], {}) else (
+        load_case if isinstance(load_case, list) else [load_case])
+    for n, c in enumerate(cases):
+        if not isinstance(c, dict) or c.get("joint") not in joints:
+            raise ValueError(f"`load_case` is {{joint, side, instant, faces, body, fixed, moment}} "
+                             f"naming a joint (one of {sorted(joints)})")
+        stray = set(c) - {"joint", "side", "instant", "faces", "body", "fixed", "moment"}
+        if stray:
+            raise ValueError(f"`load_case` has no field {sorted(stray)[0]!r}")
+    extras = list(extra or [])
+    if not isinstance(extras, list):
+        raise ValueError("`extra` is a list of {name, mass_g, source, body, at}")
+
+    python = engine_python()
+    if not python:
+        return _not_measured(["no Python for the dynamics engine is known to the "
+                              "kernel (ATHENA_ENGINE_PYTHON is set by kernel_client; "
+                              "AI_CAD_DYN_PYTHON names one)"])
+    try:
+        export = dyn_export.export(masses=masses, extra=extras + pays)
+    except ValueError as exc:
+        raise KernelError(str(exc)) from None
+    run = {"duration_s": duration, "dt_s": dt, "time_limit_s": limit,
+           "drives": drives, "friction": fr, "damping": dm,
+           "table_friction": mu or 0.0, "base": base, "start": starts,
+           "collisions": bool(collisions), "gravity": bool(gravity),
+           "samples": int(structural.number(samples, "samples", positive=True))}
+    if acc is not None:
+        run["frame_acceleration_mps2"] = list(acc)
+    if tip_spec:
+        run["tip"] = tip_spec
+    work = tempfile.mkdtemp(prefix="athena-dyn-")
+    started = time.monotonic()
+    try:
+        req, ans = os.path.join(work, "request.json"), os.path.join(work, "answer.json")
+        with open(req, "w", encoding="utf-8") as fh:
+            json.dump({"export": export, "run": run}, fh)
+        try:
+            done = subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
+                                  text=True, timeout=limit + 180, stdin=subprocess.DEVNULL,
+                                  cwd=work)    # MuJoCo writes its log where it runs
+        except subprocess.TimeoutExpired:
+            return _not_measured([f"the engine did not finish within {limit + 180:g} s"])
+        except OSError as exc:
+            return _not_measured([f"the engine's Python {python!r} could not be started "
+                                  f"({exc})"])
+        if not os.path.exists(ans):
+            tail = (done.stderr or "").strip().splitlines()[-3:]
+            reason = " ".join(tail)
+            if "No module named 'mujoco'" in (done.stderr or ""):
+                reason = f"mujoco is not installed in {python} (pip install mujoco)"
+            return _not_measured([f"the engine wrote no answer: {reason or 'no output'}"])
+        with open(ans, encoding="utf-8") as fh:
+            got = json.load(fh)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if got.get("error"):
+        reason = got["error"]
+        if "mujoco" in reason and "No module" in reason:
+            reason = f"mujoco is not installed in {python} (pip install mujoco)"
+        return _not_measured([f"the engine failed: {reason}"])
+
+    # the full series, kept beside the export by the run's own arguments
+    runs = os.path.join(export["folder"], "runs")
+    os.makedirs(runs, exist_ok=True)
+    key = hashlib.sha256(json.dumps(run, sort_keys=True).encode()).hexdigest()[:16]
+    series_path = os.path.join(runs, f"{key}.json")
+    with open(series_path, "w", encoding="utf-8") as fh:
+        json.dump(got.pop("series"), fh)
+    contacts = _recheck(got.get("contacts", []), export, scene)
+    out = _answer(got, export, run, inputs, drive_words, contacts, series_path,
+                  joints, time.monotonic() - started)
+    if cases:
+        out["load_cases"] = [dyn_loads.load_case(out, **c) for c in cases]
+        out["summary"] += "".join("\nload case: " + c["summary"] for c in out["load_cases"])
+    return out
+
+
+def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints, took):
+    free = [j for j in joints if j not in run["drives"]
+            and joints[j]["motion"] not in ("rigid",)]
+    rows, lines, warnings = [], [], []
+    for name, dof_rows in got["joints"].items():
+        for r in dof_rows:
+            unit, lu = r["unit"], r["load_unit"]
+            row = {"joint": name, "dof": r["dof"], "unit": unit, "load_unit": lu,
+                   "moving": joints[name]["part_one"], "fixed": joints[name]["part_two"],
+                   "drive": drive_words.get(name, "free"),
+                   "start": r["start"], "end": r["end"], "min": r["min"], "max": r["max"],
+                   "speed_peak": r["speed_peak"],
+                   "load_start": r["load_start"], "load_end": r["load_end"],
+                   "load_peak": r["load_peak"], "load_peak_t_s": r["load_peak_t_s"],
+                   "carried_peak": r["carried_peak"], "carried_end": r["carried_end"],
+                   "at_peak": r["at_peak"]}
+            for k in ("drive_start", "drive_end", "drive_peak", "drive_peak_t_s",
+                      "tracking_error_peak", "worst"):
+                if k in r:
+                    row[k] = r[k]
+            rows.append(row)
+            words = (f"{r['dof']}: {r['start']:g} to {r['end']:g} {unit} (range "
+                     f"{r['min']:g}..{r['max']:g}); peak load {abs(r['load_peak']):.4g} {lu} "
+                     f"at t = {r['load_peak_t_s']:g} s")
+            if "drive_peak" in r:
+                noun = {"hold": "hold", "path": "path", "torque": "stated torque",
+                        "servo": "servo"}[run["drives"][name]["kind"]]
+                words += f"; the {noun} gave up to {abs(r['drive_peak']):.4g} {lu}"
+            if "tracking_error_peak" in r:
+                words += f"; it lagged its path by up to {r['tracking_error_peak']:.3g} {unit}"
+            lines.append(words)
+    bases = got.get("bases", {})
+    for b, e in bases.items():
+        if e["mode"] == "table":
+            if e.get("lifts_off"):
+                lines.append(f"{b} LEAVES THE TABLE at t = {e['lifts_off_t_s']:g} s (a "
+                             f"support point rose over {0.1:g} mm; tilt up to "
+                             f"{e['tilt_peak_deg']:.3g} deg)")
+            else:
+                lines.append(f"{b} stays on the table (tilt at most "
+                             f"{e['tilt_peak_deg']:.3g} deg); the table pushes "
+                             f"{e['vertical_min_n']:.4g}..{e['vertical_max_n']:.4g} N up")
+        else:
+            lines.append(f"{b} is fixed in space; its fixing carries up to "
+                         f"{e['reaction_peak_n']:.4g} N")
+    hits = [c for c in contacts if c["verdict"] in ("collision", "touch", NOT_MEASURED)]
+    for c in contacts:
+        lines.append(c["words"])
+    if not contacts and run["collisions"]:
+        lines.append("no parts met that are not meant to touch")
+    energy = got["energy"]
+    drift = energy.get("drift_fraction")
+    if drift is not None and drift > DRIFT_WARN:
+        warnings.append(f"the energy balance is off by {drift * 100:.2g} % of the run's "
+                        f"energy scale: the step {run['dt_s']:g} s is too coarse for this "
+                        f"design (or a contact dissipates it); try a smaller dt_s")
+    if not export["complete"]:
+        warnings.append(f"INCOMPLETE: no mass for {', '.join(export['missing'])}, so "
+                        f"every load is that of the known masses only and can be wrong "
+                        f"either way")
+    guessed = sorted(set(inputs.guessed) | set(export.get("guessed", [])))
+    if guessed:
+        lines.append("resting on the caller's own estimate of: " + "; ".join(guessed))
+    if any(d.get("kind") == "servo" for d in run["drives"].values()):
+        warnings.append("a servo's tracking (lag, overshoot, settling) rests on its "
+                        "gains kp and kd; whether it can hold the load at all rests "
+                        "only on the torque it took against its limit")
+    if got.get("cut_short"):
+        warnings.append(f"CUT SHORT at t = {got['duration_s']:g} s of "
+                        f"{got['duration_wanted_s']:g}: {got['cut_short']}; nothing after "
+                        f"it is known")
+    clean = (got["ok"] and export["complete"]
+             and (drift is None or drift <= DRIFT_WARN))
+    status = ("measured" if clean else
+              "CUT SHORT" if got.get("cut_short") else
+              "INCOMPLETE" if not export["complete"] else "COARSE STEP")
+    assumptions = [
+        "gravity acts along -Z (Z is up); g = 9.80665 m/s2" if run["gravity"]
+        else "no gravity",
+        "each part is one rigid body: mass, centre and inertia from the exact solids "
+        "(mass as `simulate('mass')` counts it; a stated mass spread uniformly over "
+        "its solid); no part bends",
+        f"{got.get('integrator', 'Euler')} (MuJoCo's semi-implicit) at {run['dt_s']:g} s "
+        f"for {run['duration_s']:g} s, from rest at the as-built pose"
+        + (f" with {', '.join(f'{k} = {v:g}' for k, v in run['start'].items() if v)}"
+           if any(run["start"].values()) else ""),
+        "a positive value turns the moving part right-handed about the joint's axis, "
+        "or slides it toward +axis; a LOAD is in statics' sign: the torque (N*m) or "
+        "force (N) the joint must hold against everything outboard of it, gravity and "
+        "inertia together, read about the joint's origin; a DRIVE is what the hold, "
+        "path, torque or servo gave, opposite at rest",
+        "gear links turn their joints together at the ratio and lose nothing: no "
+        "efficiency is modelled; whether the teeth mesh is the sweep's question",
+        "holds and contacts are MuJoCo's soft constraints (time constant "
+        f"{got.get('contact_time_constant_s', 0):g} s): a hold sags a little under load",
+        f"friction at the joints: {', '.join(f'{k} {v:g}' for k, v in run['friction'].items()) or 'none stated, so 0'}; "
+        f"the table's: {run['table_friction']:g}"
+        + ("" if run["table_friction"] else " (none stated, so a base can slide freely)"),
+        "collision shapes are convex hulls (or convex pieces of a concave body); a "
+        "contact on them is checked again on the exact solids before it is called a "
+        "collision; parts joined by a joint or a link, and parts whose shapes touch at "
+        "the start, are not tested (listed in `excluded`)",
+        f"joints not driven swing free: {', '.join(sorted(free))}" if free
+        else "every joint is driven"]
+    if export.get("floating"):
+        assumptions.append(f"a stated mass on no body does not move with anything: "
+                           f"{', '.join(export['floating'])}")
+    if export.get("loose"):
+        assumptions.append("bodies in no part are held fixed with the table: "
+                           + ", ".join(x["name"] for x in export["loose"]))
+    out = {"measured": True, "status": status, "ok": None if got.get("cut_short") else True,
+           "complete": export["complete"], "missing": export["missing"],
+           "guessed": guessed, "joints": rows, "bases": bases,
+           "contacts": contacts, "collisions": [c for c in hits if c["verdict"] == "collision"],
+           "excluded": got.get("excluded", []), "energy": energy,
+           "tip": got.get("tip"), "samples": got.get("table_samples"),
+           "series_path": series_path, "export_folder": export["folder"],
+           "collision_shapes": got.get("hulls", {}),
+           "steps": got["steps"], "dt_s": run["dt_s"], "duration_s": got["duration_s"],
+           "engine_wall_s": got.get("wall_s"), "seconds": _r(took, 3),
+           "engine": f"MuJoCo {got.get('mujoco')} in a process of its own",
+           "warnings": warnings + inputs.notes, "assumptions": assumptions}
+    if got.get("tip"):
+        lines.append(f"the tip moves at up to {got['tip']['speed_peak_mm_s']:.4g} mm/s "
+                     f"(t = {got['tip']['t_s']:g} s)")
+    head = f"{status}: {run['duration_s']:g} s of motion"
+    if got.get("cut_short"):
+        head = f"CUT SHORT after {got['duration_s']:g} s of {run['duration_s']:g}"
+    out["summary"] = "\n".join([head] + lines + warnings)
+    return out
+

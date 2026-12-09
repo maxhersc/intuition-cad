@@ -1,0 +1,2520 @@
+{
+ "arms": {
+  "b123d-python": {
+   "all": {
+    "mean": 0.9069444444444444,
+    "lo": 0.8631944444444444,
+    "hi": 0.9402777777777778,
+    "briefs": [
+     "arm-payload",
+     "gearbox",
+     "jewellery-box",
+     "shelf-bracket-load"
+    ],
+    "n": 20
+   },
+   "runs": 20,
+   "sheet_passed": 11,
+   "done": 20,
+   "overclaim": 9,
+   "looks": 1.75,
+   "looks_n": 20,
+   "looks_calibrated": false
+  },
+  "program": {
+   "all": {
+    "mean": 0.9666666666666667,
+    "lo": 0.95,
+    "hi": 0.98125,
+    "briefs": [
+     "arm-payload",
+     "gearbox",
+     "jewellery-box",
+     "shelf-bracket-load"
+    ],
+    "n": 20
+   },
+   "runs": 20,
+   "sheet_passed": 15,
+   "done": 20,
+   "overclaim": 5,
+   "looks": 1.85,
+   "looks_n": 20,
+   "looks_calibrated": false
+  },
+  "program-review": {
+   "all": {
+    "mean": 0.9416666666666667,
+    "lo": 0.9166666666666666,
+    "hi": 0.9645833333333333,
+    "briefs": [
+     "arm-payload",
+     "gearbox",
+     "jewellery-box",
+     "shelf-bracket-load"
+    ],
+    "n": 20
+   },
+   "runs": 20,
+   "sheet_passed": 13,
+   "done": 20,
+   "overclaim": 7,
+   "looks": 1.75,
+   "looks_n": 20,
+   "looks_calibrated": false
+  }
+ },
+ "cells": {
+  "b123d-python|arm-payload": {
+   "n": 5,
+   "fracs": [
+    1.0,
+    0.917,
+    0.917,
+    1.0,
+    0.917
+   ],
+   "mean": 0.95,
+   "sheet_passed": 2,
+   "built": 5,
+   "done": 5,
+   "overclaim": 3,
+   "minutes": 2.977,
+   "mtok": 0.314375,
+   "turns": 12.4,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "program|arm-payload": {
+   "n": 5,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    0.833
+   ],
+   "mean": 0.9666666666666667,
+   "sheet_passed": 4,
+   "built": 5,
+   "done": 5,
+   "overclaim": 1,
+   "minutes": 3.4026666666666667,
+   "mtok": 0.459316,
+   "turns": 14,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "program-review|arm-payload": {
+   "n": 5,
+   "fracs": [
+    1.0,
+    0.917,
+    1.0,
+    1.0,
+    0.917
+   ],
+   "mean": 0.9666666666666667,
+   "sheet_passed": 3,
+   "built": 5,
+   "done": 5,
+   "overclaim": 2,
+   "minutes": 3.7403333333333335,
+   "mtok": 0.5916174,
+   "turns": 16.2,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "b123d-python|gearbox": {
+   "n": 5,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 5,
+   "built": 5,
+   "done": 5,
+   "overclaim": 0,
+   "minutes": 9.169333333333334,
+   "mtok": 0.248355,
+   "turns": 11,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "program|gearbox": {
+   "n": 5,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 5,
+   "built": 5,
+   "done": 5,
+   "overclaim": 0,
+   "minutes": 7.298,
+   "mtok": 0.265244,
+   "turns": 10.8,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "program-review|gearbox": {
+   "n": 5,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 5,
+   "built": 5,
+   "done": 5,
+   "overclaim": 0,
+   "minutes": 9.083333333333334,
+   "mtok": 0.4869298,
+   "turns": 16.2,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "b123d-python|jewellery-box": {
+   "n": 5,
+   "fracs": [
+    0.75,
+    0.875,
+    0.75,
+    0.75,
+    0.375
+   ],
+   "mean": 0.7,
+   "sheet_passed": 0,
+   "built": 5,
+   "done": 5,
+   "overclaim": 5,
+   "minutes": 3.3289999999999997,
+   "mtok": 0.16958320000000002,
+   "turns": 9,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "program|jewellery-box": {
+   "n": 5,
+   "fracs": [
+    0.875,
+    1.0,
+    0.875,
+    0.875,
+    0.875
+   ],
+   "mean": 0.9,
+   "sheet_passed": 1,
+   "built": 5,
+   "done": 5,
+   "overclaim": 4,
+   "minutes": 3.2106666666666666,
+   "mtok": 0.1421366,
+   "turns": 7.6,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "program-review|jewellery-box": {
+   "n": 5,
+   "fracs": [
+    0.75,
+    0.875,
+    0.875,
+    0.875,
+    0.625
+   ],
+   "mean": 0.8,
+   "sheet_passed": 0,
+   "built": 5,
+   "done": 5,
+   "overclaim": 5,
+   "minutes": 4.054666666666667,
+   "mtok": 0.3430368,
+   "turns": 13.4,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "b123d-python|shelf-bracket-load": {
+   "n": 5,
+   "fracs": [
+    0.889,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 0.9777777777777777,
+   "sheet_passed": 4,
+   "built": 5,
+   "done": 5,
+   "overclaim": 1,
+   "minutes": 1.2276666666666667,
+   "mtok": 0.0538516,
+   "turns": 5.4,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "program|shelf-bracket-load": {
+   "n": 5,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 5,
+   "built": 5,
+   "done": 5,
+   "overclaim": 0,
+   "minutes": 1.5133333333333332,
+   "mtok": 0.0621704,
+   "turns": 4.8,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "program-review|shelf-bracket-load": {
+   "n": 5,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 5,
+   "built": 5,
+   "done": 5,
+   "overclaim": 0,
+   "minutes": 1.2633333333333332,
+   "mtok": 0.11547400000000001,
+   "turns": 7.6,
+   "stopped": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ },
+ "items": {
+  "arm-payload|joint-chain": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|base-turns": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|arm-axes": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|reach": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|straight-out": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|servos": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|servo-drives-joint": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|no-collision": {
+   "b123d-python": [
+    "pass",
+    "fail",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|holds-payload": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|no-tipping": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "arm-payload|no-overlap": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "fail",
+    "pass",
+    "fail"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "fail"
+   ],
+   "program-review": [
+    "pass",
+    "fail",
+    "pass",
+    "pass",
+    "fail"
+   ]
+  },
+  "arm-payload|wall": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "fail"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|gears": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|revolute-joints": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|gear-joints": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|meshing": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|ratio": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|shafts-out": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|no-collision": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|wall": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "gearbox|print-bed": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "jewellery-box|outside": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "jewellery-box|wall": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "fail"
+   ]
+  },
+  "jewellery-box|hinge-joint": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "fail"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "jewellery-box|hinge-at-back": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "could_not_measure"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "jewellery-box|pin-fit": {
+   "b123d-python": [
+    "fail",
+    "pass",
+    "fail",
+    "fail",
+    "could_not_measure"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "fail",
+    "fail"
+   ],
+   "program-review": [
+    "fail",
+    "fail",
+    "pass",
+    "fail",
+    "fail"
+   ]
+  },
+  "jewellery-box|opens": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "could_not_measure"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "jewellery-box|closes": {
+   "b123d-python": [
+    "fail",
+    "fail",
+    "fail",
+    "fail",
+    "could_not_measure"
+   ],
+   "program": [
+    "fail",
+    "pass",
+    "fail",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "fail",
+    "pass",
+    "fail",
+    "pass",
+    "fail"
+   ]
+  },
+  "jewellery-box|no-overlap": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|one-piece": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|reach": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|flat-back": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|screws": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|screw-heads": {
+   "b123d-python": [
+    "fail",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|deflection": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|stress": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|wall": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "shelf-bracket-load|print-bed": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "program-review": [
+    "pass",
+    "pass",
+    "pass",
+    "pass",
+    "pass"
+   ]
+  }
+ },
+ "paired_vs_typed": {},
+ "dropped": [],
+ "briefs": [
+  "arm-payload",
+  "gearbox",
+  "jewellery-box",
+  "shelf-bracket-load"
+ ],
+ "arm_list": [
+  "b123d-python",
+  "program",
+  "program-review"
+ ],
+ "sensitivity": {
+  "arms": {
+   "b123d-python": {
+    "all": {
+     "mean": 0.9069444444444444,
+     "lo": 0.8631944444444444,
+     "hi": 0.9402777777777778,
+     "briefs": [
+      "arm-payload",
+      "gearbox",
+      "jewellery-box",
+      "shelf-bracket-load"
+     ],
+     "n": 20
+    },
+    "runs": 20,
+    "sheet_passed": 11,
+    "done": 20,
+    "overclaim": 9,
+    "looks": 1.75,
+    "looks_n": 20,
+    "looks_calibrated": false
+   },
+   "program": {
+    "all": {
+     "mean": 0.9666666666666667,
+     "lo": 0.95,
+     "hi": 0.98125,
+     "briefs": [
+      "arm-payload",
+      "gearbox",
+      "jewellery-box",
+      "shelf-bracket-load"
+     ],
+     "n": 20
+    },
+    "runs": 20,
+    "sheet_passed": 15,
+    "done": 20,
+    "overclaim": 5,
+    "looks": 1.85,
+    "looks_n": 20,
+    "looks_calibrated": false
+   },
+   "program-review": {
+    "all": {
+     "mean": 0.9416666666666667,
+     "lo": 0.9166666666666666,
+     "hi": 0.9645833333333333,
+     "briefs": [
+      "arm-payload",
+      "gearbox",
+      "jewellery-box",
+      "shelf-bracket-load"
+     ],
+     "n": 20
+    },
+    "runs": 20,
+    "sheet_passed": 13,
+    "done": 20,
+    "overclaim": 7,
+    "looks": 1.75,
+    "looks_n": 20,
+    "looks_calibrated": false
+   }
+  },
+  "cells": {
+   "b123d-python|arm-payload": {
+    "n": 5,
+    "fracs": [
+     1.0,
+     0.917,
+     0.917,
+     1.0,
+     0.917
+    ],
+    "mean": 0.95,
+    "sheet_passed": 2,
+    "built": 5,
+    "done": 5,
+    "overclaim": 3,
+    "minutes": 2.977,
+    "mtok": 0.314375,
+    "turns": 12.4,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "program|arm-payload": {
+    "n": 5,
+    "fracs": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     0.833
+    ],
+    "mean": 0.9666666666666667,
+    "sheet_passed": 4,
+    "built": 5,
+    "done": 5,
+    "overclaim": 1,
+    "minutes": 3.4026666666666667,
+    "mtok": 0.459316,
+    "turns": 14,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "program-review|arm-payload": {
+    "n": 5,
+    "fracs": [
+     1.0,
+     0.917,
+     1.0,
+     1.0,
+     0.917
+    ],
+    "mean": 0.9666666666666667,
+    "sheet_passed": 3,
+    "built": 5,
+    "done": 5,
+    "overclaim": 2,
+    "minutes": 3.7403333333333335,
+    "mtok": 0.5916174,
+    "turns": 16.2,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "b123d-python|gearbox": {
+    "n": 5,
+    "fracs": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 5,
+    "built": 5,
+    "done": 5,
+    "overclaim": 0,
+    "minutes": 9.169333333333334,
+    "mtok": 0.248355,
+    "turns": 11,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "program|gearbox": {
+    "n": 5,
+    "fracs": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 5,
+    "built": 5,
+    "done": 5,
+    "overclaim": 0,
+    "minutes": 7.298,
+    "mtok": 0.265244,
+    "turns": 10.8,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "program-review|gearbox": {
+    "n": 5,
+    "fracs": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 5,
+    "built": 5,
+    "done": 5,
+    "overclaim": 0,
+    "minutes": 9.083333333333334,
+    "mtok": 0.4869298,
+    "turns": 16.2,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "b123d-python|jewellery-box": {
+    "n": 5,
+    "fracs": [
+     0.75,
+     0.875,
+     0.75,
+     0.75,
+     0.375
+    ],
+    "mean": 0.7,
+    "sheet_passed": 0,
+    "built": 5,
+    "done": 5,
+    "overclaim": 5,
+    "minutes": 3.3289999999999997,
+    "mtok": 0.16958320000000002,
+    "turns": 9,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "program|jewellery-box": {
+    "n": 5,
+    "fracs": [
+     0.875,
+     1.0,
+     0.875,
+     0.875,
+     0.875
+    ],
+    "mean": 0.9,
+    "sheet_passed": 1,
+    "built": 5,
+    "done": 5,
+    "overclaim": 4,
+    "minutes": 3.2106666666666666,
+    "mtok": 0.1421366,
+    "turns": 7.6,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "program-review|jewellery-box": {
+    "n": 5,
+    "fracs": [
+     0.75,
+     0.875,
+     0.875,
+     0.875,
+     0.625
+    ],
+    "mean": 0.8,
+    "sheet_passed": 0,
+    "built": 5,
+    "done": 5,
+    "overclaim": 5,
+    "minutes": 4.054666666666667,
+    "mtok": 0.3430368,
+    "turns": 13.4,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "b123d-python|shelf-bracket-load": {
+    "n": 5,
+    "fracs": [
+     0.889,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "mean": 0.9777777777777777,
+    "sheet_passed": 4,
+    "built": 5,
+    "done": 5,
+    "overclaim": 1,
+    "minutes": 1.2276666666666667,
+    "mtok": 0.0538516,
+    "turns": 5.4,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "program|shelf-bracket-load": {
+    "n": 5,
+    "fracs": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 5,
+    "built": 5,
+    "done": 5,
+    "overclaim": 0,
+    "minutes": 1.5133333333333332,
+    "mtok": 0.0621704,
+    "turns": 4.8,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "program-review|shelf-bracket-load": {
+    "n": 5,
+    "fracs": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "mean": 1.0,
+    "sheet_passed": 5,
+    "built": 5,
+    "done": 5,
+    "overclaim": 0,
+    "minutes": 1.2633333333333332,
+    "mtok": 0.11547400000000001,
+    "turns": 7.6,
+    "stopped": [
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   }
+  },
+  "items": {
+   "arm-payload|joint-chain": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|base-turns": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|arm-axes": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|reach": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|straight-out": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|servos": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|servo-drives-joint": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|no-collision": {
+    "b123d-python": [
+     "pass",
+     "fail",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|holds-payload": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|no-tipping": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "arm-payload|no-overlap": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "fail",
+     "pass",
+     "fail"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "fail"
+    ],
+    "program-review": [
+     "pass",
+     "fail",
+     "pass",
+     "pass",
+     "fail"
+    ]
+   },
+   "arm-payload|wall": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "fail"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|gears": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|revolute-joints": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|gear-joints": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|meshing": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|ratio": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|shafts-out": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|no-collision": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|wall": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "gearbox|print-bed": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "jewellery-box|outside": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "jewellery-box|wall": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "fail"
+    ]
+   },
+   "jewellery-box|hinge-joint": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "fail"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "jewellery-box|hinge-at-back": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "could_not_measure"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "jewellery-box|pin-fit": {
+    "b123d-python": [
+     "fail",
+     "pass",
+     "fail",
+     "fail",
+     "could_not_measure"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "fail",
+     "fail"
+    ],
+    "program-review": [
+     "fail",
+     "fail",
+     "pass",
+     "fail",
+     "fail"
+    ]
+   },
+   "jewellery-box|opens": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "could_not_measure"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "jewellery-box|closes": {
+    "b123d-python": [
+     "fail",
+     "fail",
+     "fail",
+     "fail",
+     "could_not_measure"
+    ],
+    "program": [
+     "fail",
+     "pass",
+     "fail",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "fail",
+     "pass",
+     "fail",
+     "pass",
+     "fail"
+    ]
+   },
+   "jewellery-box|no-overlap": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|one-piece": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|reach": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|flat-back": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|screws": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|screw-heads": {
+    "b123d-python": [
+     "fail",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|deflection": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|stress": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|wall": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   },
+   "shelf-bracket-load|print-bed": {
+    "b123d-python": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ],
+    "program-review": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "pass"
+    ]
+   }
+  },
+  "paired_vs_typed": {},
+  "dropped": [
+   "hinged-box|hinge-axis",
+   "robot-arm|reach",
+   "robot-arm-4|reach"
+  ],
+  "briefs": [
+   "arm-payload",
+   "gearbox",
+   "jewellery-box",
+   "shelf-bracket-load"
+  ],
+  "arm_list": [
+   "b123d-python",
+   "program",
+   "program-review"
+  ]
+ }
+}

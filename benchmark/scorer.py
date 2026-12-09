@@ -1,6 +1,8 @@
 """Score a built part against its acceptance sheet.
 
     python -m benchmark.scorer SHEET.json PART.step [--before START.step] [--json]
+    python -m benchmark.scorer SHEET.json --run RUN_DIR [--json]
+    python -m benchmark.scorer SHEET.json PART.step --joints J.json --state S.json
 
 The part is a STEP file, the one artefact every condition shares (condition A
 builds in Fusion, K, B and B2 on the kernel). This file reads and validates
@@ -60,6 +62,9 @@ SELECTOR_BY = ("volume", "zmax", "zmin")
 
 RESULTS = ("pass", "fail", "could_not_measure", "for_a_person")
 
+#: A joint's motion, as `joints.json` names it.
+MOTIONS = ("revolute", "slider", "cylindrical", "ball", "rigid")
+
 #: Every `kind/of` the scorer measures: (required fields, optional fields),
 #: each field mapped to the type `_check_value` knows. `measure.MEASURES` has
 #: one function per key, and `test_benchmark_sheets` pins that the two agree.
@@ -82,7 +87,8 @@ SPEC: dict[str, tuple[dict, dict]] = {
     "count/openings": ({"face": "face_or_either"},
                        {"equals": "int", "min": "int", "max": "int",
                         "body": "body", "min_mm": "nums2",
-                        "depth_mm": "num", "grid_mm": "num"}),
+                        "depth_mm": "num", "grid_mm": "num",
+                        "clear_of": ("all",)}),
     "count/ribs": ({"equals": "int"},
                    {"body": "body", "spacing_tol_deg": "num",
                     "min_height_mm": "num", "min_coverage": "num",
@@ -108,7 +114,8 @@ SPEC: dict[str, tuple[dict, dict]] = {
                                 {"body": "body",
                                  "diameter_mm": "range"}),
     "wall/min": ({"min_mm": "num"},
-                 {"body": "body", "axes": "axes", "grid_mm": "num"}),
+                 {"body": "body", "axes": "axes", "grid_mm": "num",
+                  "part": ("grounded",)}),
     "wall/faces": ({"faces": "faces", "range_mm": "range"},
                    {"body": "body", "grid_mm": "num", "depth_mm": "num"}),
     "interference/overlap": ({"a": "body", "b": "body"},
@@ -150,6 +157,78 @@ SPEC: dict[str, tuple[dict, dict]] = {
                                "rotations_deg": "nums", "max_mm3": "num"}),
     "edit/unchanged": ({"tol_mm3": "num", "size_tol_mm": "num"},
                        {"except": "boxes"}),
+    # A machine: read from `joints.json` (and `state.json`, to find each body
+    # among the STEP's solids). Joints are numbered from 1 in chain order.
+    "interference/held": ({}, {"move_mm": "num", "across_axis": "bool"}),
+    "interference/apart": ({}, {}),
+    "count/joints": ({}, {"equals": "int", "min": "int", "max": "int",
+                          "motion": MOTIONS, "chained": "bool"}),
+    "position/joint_axis": ({"joint": "jindex", "axis": "axis",
+                             "through_mm": "nums2", "tol_mm": "num"}, {}),
+    "position/joint_axes_alike": ({"joints": "jindexes"}, {"horizontal": "bool"}),
+    "size/reach": ({"from_joint": "jindex", "to_joint": "jindex",
+                    "min_mm": "num"},
+                   {"towards": "nums2", "tol_deg": "num"}),
+    "count/servos": ({"box_mm": "nums3", "tol_mm": "num", "volume_mm3": "num"},
+                     {"volume_tol": "num", "equals": "int", "min": "int",
+                      "max": "int"}),
+    "position/servo_axes": ({"box_mm": "nums3", "tol_mm": "num",
+                             "volume_mm3": "num", "shaft_mm": "num",
+                             "shaft_tol_mm": "num", "axis_tol_mm": "num"},
+                            {"volume_tol": "num"}),
+    "motion/sweep": ({"sweeps": "sweeps"},
+                     {"combined": "turns", "step_deg": "num", "max_mm3": "num"}),
+    "size/envelope": ({"bed_mm": "nums2", "max_height_mm": "num"},
+                      {"body": "body"}),
+    "size/footprint": ({"max_mm": "nums2"}, {}),
+    # Written for the briefs a person would ask (BENCHMARK.md 3.3): a hinged
+    # box and an arm that holds a weight.
+    "size/outside": ({"mm": "nums3", "tol_mm": "num"}, {}),
+    "position/joint_orientation": ({"joint": "jindex",
+                                    "axis": ("Z", "horizontal")}, {}),
+    "position/joint_at_edge": ({"joint": "jindex", "within_fraction": "fraction"},
+                               {}),
+    "interference/hinge_fit": ({"joint": "jindex", "diametral_mm": "range"},
+                               {"axis_tol_mm": "num"}),
+    "interference/joint_closed": ({"joint": "jindex", "max_gap_mm": "num"},
+                                  {"max_mm3": "num"}),
+    "size/reach_distance": ({"from_joint": "jindex", "to_joint": "jindex",
+                             "min_mm": "num"}, {"max_mm": "num"}),
+    "position/arm_level": ({"base_joint": "jindex", "shoulder_joint": "jindex",
+                            "to_joint": "jindex", "max_deg": "num"}, {}),
+    "position/servo_on_axis": ({"box_mm": "nums3", "tol_mm": "num",
+                                "volume_mm3": "num", "axis_tol_mm": "num"},
+                               {"volume_tol": "num"}),
+    "motion/static_torque": ({"base_joint": "jindex", "payload_g": "num",
+                              "density_g_cm3": "num", "servo_g": "num",
+                              "rating_nm": "num", "box_mm": "nums3",
+                              "tol_mm": "num", "volume_mm3": "num"},
+                             {"volume_tol": "num", "joints": "jindexes"}),
+    "position/balance": ({"base_joint": "jindex", "payload_g": "num",
+                          "density_g_cm3": "num", "servo_g": "num",
+                          "box_mm": "nums3", "tol_mm": "num",
+                          "volume_mm3": "num"},
+                         {"volume_tol": "num", "foot_band_mm": "num",
+                          "min_margin_mm": "num"}),
+    # A cantilever read off the part's own sections (BENCHMARK.md 3.4): the
+    # load, the material the BRIEF states, and the one limit this item checks.
+    "size/cantilever": ({"axis": "axis", "up": "axis", "wall_at_mm": "num",
+                         "load_at_mm": "pos", "load_n": "pos", "e_gpa": "pos",
+                         "yield_mpa": "pos", "check": ("deflection", "stress")},
+                        {"max_mm": "pos", "max_fraction_of_yield": "fraction"}),
+    "size/wall_contact": ({"face": "face", "at_mm": "num", "tol_mm": "num",
+                           "min_area_mm2": "num"}, {}),
+    "size/depth": ({"axis": "axis", "from_mm": "num", "min_mm": "num"},
+                   {"max_mm": "num"}),
+    # A gearbox, read off the teeth of the solids (BENCHMARK.md 3.5). `tol_mm`
+    # is how far a centre distance may be from the sum of the pitch radii.
+    "count/gears": ({}, {"equals": "int", "min": "int", "max": "int"}),
+    "position/gear_joints": ({}, {"tol_mm": "num"}),
+    "position/gear_mesh": ({}, {"tol_mm": "num"}),
+    "size/gear_ratio": ({"ratio": "pos"}, {"tol_rel": "fraction", "tol_mm": "num"}),
+    "size/shaft_ends": ({"min_mm": "num"}, {"tol_mm": "num"}),
+    "motion/gear_turn": ({"turn_deg": "pos", "step_deg": "pos"},
+                         {"max_mm3": "num", "tol_mm": "num"}),
 }
 
 #: Fields every item may carry whatever its kind.
@@ -190,8 +269,16 @@ def _check_value(kind: str | tuple, value, sheet: dict) -> str:
     if kind == "int":
         return ("" if isinstance(value, int) and not isinstance(value, bool)
                 and value >= 0 else "must be a whole number")
+    if kind == "fraction":
+        return ("" if _is_num(value) and 0 < value <= 1
+                else "must be a fraction above 0 and at most 1")
     if kind == "bool":
         return "" if isinstance(value, bool) else "must be true or false"
+    if kind == "pos":
+        return "" if _is_num(value) and value > 0 else "must be a number above 0"
+    if kind == "fraction":
+        return ("" if _is_num(value) and 0 < value <= 1
+                else "must be a fraction above 0, at most 1")
     if kind == "nums3":
         return "" if _nums(value, 3) else "must be three numbers"
     if kind == "nums2":
@@ -270,6 +357,30 @@ def _check_value(kind: str | tuple, value, sheet: dict) -> str:
               and _is_num(value.get("inset_mm"))
               and _is_num(value.get("min_fraction")))
         return "" if ok else "must be {side, inset_mm, min_fraction}"
+    if kind == "jindex":
+        return ("" if isinstance(value, int) and not isinstance(value, bool)
+                and value >= 1 else "must be a joint number from 1")
+    if kind == "jindexes":
+        return ("" if isinstance(value, list) and len(value) >= 2
+                and all(isinstance(n, int) and not isinstance(n, bool) and n >= 1
+                        for n in value) else "must be two or more joint numbers")
+    if kind == "sweeps":
+        ok = isinstance(value, list) and bool(value)
+        for sw in value if ok else []:
+            ways = {"both_ways_deg", "either_way_deg"} & set(sw or {})
+            ok = (ok and isinstance(sw, dict) and set(sw) <= {"joint", *ways}
+                  and len(ways) == 1
+                  and _check_value("jindex", sw.get("joint"), sheet) == ""
+                  and all(_is_num(sw[w]) and sw[w] > 0 for w in ways))
+        return "" if ok else ("must be a list of {joint, both_ways_deg} or "
+                              "{joint, either_way_deg}, the angle above 0")
+    if kind == "turns":
+        ok = isinstance(value, list) and bool(value)
+        for t in value if ok else []:
+            ok = (ok and isinstance(t, dict) and set(t) == {"joint", "deg"}
+                  and _check_value("jindex", t["joint"], sheet) == ""
+                  and _is_num(t["deg"]) and t["deg"] > 0)
+        return "" if ok else "must be a list of {joint, deg}, deg above 0"
     if kind == "ports":
         if not isinstance(value, list) or not value:
             return "must be a list of ports"
@@ -330,6 +441,65 @@ def _check_frame(frame) -> str:
             "['longest', 'middle', 'shortest'] for X, Y and Z")
 
 
+FIGURE_FIELDS = {"name", "item", "measure", "key", "reduce", "better", "says"}
+#: A figure that carries its own measurement is scored as a hidden item with
+#: this id, never counted; only its number is read.
+FIGURE_PREFIX = "figure:"
+#: Limits a hidden figure item is given where its kind requires one, so it
+#: judges nothing (the result is never counted).
+_FIGURE_OPEN = {"size/volume": {"max_mm3": 1e12}}
+
+
+def figure_items(sheet: dict) -> list[dict]:
+    """The hidden items of the figures that measure for themselves."""
+    out = []
+    for f in sheet.get("figures") or []:
+        m = f.get("measure") if isinstance(f, dict) else None
+        if isinstance(m, dict):
+            kind = f"{m.get('kind')}/{m.get('of')}"
+            out.append({**_FIGURE_OPEN.get(kind, {}), **m, "id": FIGURE_PREFIX + str(f.get("name")),
+                        "says": str(f.get("says") or "a figure")})
+    return out
+
+
+def _check_figures(figs, items) -> list[str]:
+    """A sheet's optional `figures`: [{name, item | measure, key, better, says,
+    reduce?}]. `item` reads an item of the sheet; `measure` is an item's own
+    fields (kind, of, ...), scored hidden and never counted."""
+    if figs is None:
+        return []
+    if not isinstance(figs, list):
+        return ["figures must be a list"]
+    ids = {i.get("id") for i in items if isinstance(i, dict)}
+    problems, names = [], set()
+    for n, f in enumerate(figs, 1):
+        where = f"figure {n}"
+        if not isinstance(f, dict):
+            problems.append(f"{where} must be an object")
+            continue
+        if extra := set(f) - FIGURE_FIELDS:
+            problems.append(f"{where} has unknown fields {sorted(extra)}")
+        name = f.get("name")
+        if not isinstance(name, str) or not name or name in names:
+            problems.append(f"{where} needs a name of its own")
+        names.add(name)
+        if ("item" in f) == ("measure" in f):
+            problems.append(f"{where} names an item or a measure, one of the two")
+        elif "item" in f and f["item"] not in ids:
+            problems.append(f"{where} reads item {f.get('item')!r}, which the sheet lacks")
+        elif "measure" in f and not isinstance(f["measure"], dict):
+            problems.append(f"{where} measure is an item's fields: kind, of, ...")
+        if not isinstance(f.get("key"), str) or not f["key"]:
+            problems.append(f"{where} needs a key (a dotted path into the item's measured)")
+        if f.get("reduce", "min") not in ("min", "max"):
+            problems.append(f"{where} reduce must be min or max")
+        if f.get("better") not in ("lower", "higher"):
+            problems.append(f"{where} better must be lower or higher")
+        if not isinstance(f.get("says"), str) or not f["says"]:
+            problems.append(f"{where} says what it is")
+    return problems
+
+
 def validate(sheet, *, strict: bool = True) -> list[str]:
     """Every reason *sheet* cannot be scored, or [] for a good one.
 
@@ -343,8 +513,9 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
         problems.append(f"schema must be {SCHEMA}")
     if not isinstance(sheet.get("brief"), str) or not sheet["brief"].strip():
         problems.append("brief must name the brief")
-    if sheet.get("kind", "new") not in ("new", "edit"):
-        problems.append("kind must be 'new' or 'edit'")
+    if sheet.get("kind", "new") not in ("new", "edit", "standing"):
+        problems.append("kind must be 'new', 'edit' or 'standing' (a check scored "
+                        "beside any brief's own sheet, `held.json`)")
     if sheet.get("kind") == "edit" and not isinstance(
             sheet.get("base_sheet"), str):
         problems.append("an edit sheet names its base_sheet")
@@ -370,13 +541,22 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
     items = sheet.get("items")
     if not isinstance(items, list):
         return problems + ["items must be a list"]
+    problems += _check_figures(sheet.get("figures"), items)
+    hidden = figure_items(sheet)
+    if hidden:
+        problems += ["figures: " + why for why in validate(
+            {"schema": SCHEMA, "brief": sheet.get("brief") or "figures", "items": hidden},
+            strict=False)]
     limit = sheet.get("max_items", MAX_ITEMS)
     if not (isinstance(limit, int) and not isinstance(limit, bool)
             and MAX_ITEMS <= limit <= CEILING_ITEMS):
         problems.append(f"max_items must be a whole number from {MAX_ITEMS} "
                         f"to {CEILING_ITEMS}")
         limit = MAX_ITEMS
-    if strict and not MIN_ITEMS <= len(items) <= limit:
+    if sheet.get("kind") == "standing":
+        if not 1 <= len(items) <= MIN_ITEMS:
+            problems.append(f"a standing sheet has 1-{MIN_ITEMS} items")
+    elif strict and not MIN_ITEMS <= len(items) <= limit:
         problems.append(f"a sheet has {MIN_ITEMS}-{limit} items, "
                         f"this one has {len(items)}")
     seen = set()
@@ -503,14 +683,54 @@ def measure(jobs: list[dict], *, timeout: float = 900.0) -> list[dict]:
     return data["results"]
 
 
-def _summarise(sheet: dict, results: list[dict]) -> dict:
+def _walk(value, parts: list[str]) -> list:
+    """Every number at the dotted path *parts* under *value*; a part ending in
+    `[]` goes into each element of a list."""
+    if not parts:
+        return [value] if isinstance(value, (int, float)) and not isinstance(value, bool) else []
+    head, rest = parts[0], parts[1:]
+    many = head.endswith("[]")
+    key = head[:-2] if many else head
+    if not isinstance(value, dict) or key not in value:
+        return []
+    inner = value[key]
+    if many:
+        if not isinstance(inner, list):
+            return []
+        return [v for e in inner for v in _walk(e, rest)]
+    return _walk(inner, rest)
+
+
+def figures(sheet: dict, results: list[dict]) -> dict:
+    """The sheet's FIGURES: numbers read off what its items measured (a
+    machine's mass, its smallest torque margin, how far inside its footprint
+    its centre of mass is), to compare designs by, never judged pass or fail.
+    None where the item measured nothing (`could_not_measure`)."""
+    by_id = {r["id"]: r for r in results}
+    out = {}
+    for f in sheet.get("figures") or []:
+        source = f["item"] if "item" in f else FIGURE_PREFIX + f["name"]
+        got = _walk((by_id.get(source) or {}).get("measured") or {}, f["key"].split("."))
+        if not got:
+            out[f["name"]] = None
+        elif len(got) == 1 and "reduce" not in f:
+            out[f["name"]] = got[0]
+        else:
+            out[f["name"]] = (min if f.get("reduce", "min") == "min" else max)(got)
+    return out
+
+
+def _summarise(sheet: dict, results: list[dict], hidden: list[dict] = ()) -> dict:
     counted = [r for r in results if r["result"] != "for_a_person"]
     passed = sum(r["result"] == "pass" for r in counted)
     unmeasured = sum(r["result"] == "could_not_measure" for r in counted)
-    return {"brief": sheet["brief"], "items": results,
-            "passed": passed, "measured_items": len(counted),
-            "could_not_measure": unmeasured,
-            "pass": bool(counted) and passed == len(counted)}
+    out = {"brief": sheet["brief"], "items": results,
+           "passed": passed, "measured_items": len(counted),
+           "could_not_measure": unmeasured,
+           "pass": bool(counted) and passed == len(counted)}
+    if sheet.get("figures"):
+        out["figures"] = figures(sheet, list(results) + list(hidden))
+    return out
 
 
 def _visual(item: dict) -> dict:
@@ -541,9 +761,30 @@ def _in_order(part: dict, measured: list[dict], prefix: str = "") -> list[dict]:
     return out
 
 
-def score_many(pairs: list[tuple[dict, str, str | None]], *,
+def read_machine_file(source, what: str) -> dict | None:
+    """A run folder's `joints.json` or `state.json` as a dict.
+
+    *source* is a dict (passed through), a path, or None. A file that is not
+    there or not JSON is refused in words: the caller said it exists.
+    """
+    if source is None or isinstance(source, dict):
+        return source
+    try:
+        data = json.loads(Path(source).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SheetError(f"{what} {source}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SheetError(f"{what} {source}: a JSON object was expected")
+    return data
+
+
+def score_many(pairs: list[tuple], *,
                sheets_dir: Path | None = None) -> list[dict]:
-    """Score several (sheet, step, before) in one measuring process.
+    """Score several (sheet, step, before[, machine]) in one measuring process.
+
+    *machine* is optional: `{"joints": ..., "state": ...}`, each a dict or a
+    path (see `score`). Without it, an item that reads joints is
+    `could_not_measure`.
 
     An edit sheet is scored twice over: its own items against the result, and
     every item of its starting part's sheet again (`FRONTIER.md` §4.7: an edit
@@ -551,7 +792,11 @@ def score_many(pairs: list[tuple[dict, str, str | None]], *,
     """
     sheets_dir = Path(sheets_dir or SHEETS)
     jobs, layout = [], []
-    for sheet, step, before in pairs:
+    for pair in pairs:
+        sheet, step, before = pair[:3]
+        machine = pair[3] if len(pair) > 3 and pair[3] else {}
+        joints = read_machine_file(machine.get("joints"), "joints")
+        state = read_machine_file(machine.get("state"), "state")
         problems = validate(sheet, strict=False)
         if problems:
             raise SheetError("\n  ".join(problems))
@@ -567,8 +812,11 @@ def score_many(pairs: list[tuple[dict, str, str | None]], *,
             measured["items"] = [i for i in part["items"]
                                  if i.get("kind") != "visual"
                                  and "blocked" not in i]
+            if part is sheet:
+                measured["items"] += figure_items(part)
             jobs.append({"sheet": measured, "step": str(step),
-                         "before": str(before) if before else None})
+                         "before": str(before) if before else None,
+                         "joints": joints, "state": state})
     raw = measure(jobs) if jobs else []
     out, cursor = [], 0
     for sheet, n in layout:
@@ -579,15 +827,40 @@ def score_many(pairs: list[tuple[dict, str, str | None]], *,
             results += [r for r in _in_order(
                 _base_sheet(sheet, sheets_dir), chunks[1], "base:")
                 if r["result"] != "for_a_person"]
-        out.append(_summarise(sheet, results))
+        hidden = [r for r in chunks[0] if str(r.get("id", "")).startswith(FIGURE_PREFIX)]
+        out.append(_summarise(sheet, results, hidden))
     return out
 
 
-def score(sheet, step, *, before=None, sheets_dir=None) -> dict:
-    """Score the part in *step* against *sheet* (a dict or a path)."""
+def score(sheet, step, *, before=None, sheets_dir=None, joints=None,
+          state=None) -> dict:
+    """Score the part in *step* against *sheet* (a dict or a path).
+
+    *joints* and *state* are a machine's `joints.json` and `state.json` (a dict
+    or a path each), written by `run_output.py` beside `part.step`. The joints
+    name the bodies that move; the state is what finds those bodies among the
+    STEP's solids. Without them every item that reads a joint is
+    `could_not_measure`, and the rest is scored as before.
+    """
     if not isinstance(sheet, dict):
         sheet = load_sheet(sheet)
-    return score_many([(sheet, step, before)], sheets_dir=sheets_dir)[0]
+    return score_many([(sheet, step, before, {"joints": joints, "state": state})],
+                      sheets_dir=sheets_dir)[0]
+
+
+def _machine_files(run_dir: Path) -> dict:
+    return {k: (run_dir / f"{k}.json" if (run_dir / f"{k}.json").is_file() else None)
+            for k in ("joints", "state")}
+
+
+def score_run(sheet, run_dir, *, sheets_dir=None) -> dict:
+    """Score a run folder: its `part.step`, with its `joints.json` and
+    `state.json` when they are there."""
+    run_dir = Path(run_dir)
+    step = run_dir / "part.step"
+    if not step.is_file():
+        raise SheetError(f"{run_dir} has no part.step")
+    return score(sheet, step, sheets_dir=sheets_dir, **_machine_files(run_dir))
 
 
 def format_result(result: dict) -> str:
@@ -603,6 +876,10 @@ def format_result(result: dict) -> str:
         lines.append(f"  {mark[r['result']]}  {r['id']}: {r['says']}")
         if r.get("why"):
             lines.append(f"        {r['why']}")
+    if result.get("figures"):
+        lines.append("  figures (compared, not judged):")
+        for name, value in result["figures"].items():
+            lines.append(f"        {name}: {'not measured' if value is None else value}")
     return "\n".join(lines)
 
 
@@ -610,13 +887,27 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m benchmark.scorer",
                                      description=__doc__.splitlines()[0])
     parser.add_argument("sheet")
-    parser.add_argument("step")
+    parser.add_argument("step", nargs="?",
+                        help="the part's STEP (or give --run)")
     parser.add_argument("--before", help="the starting part, for an edit sheet")
+    parser.add_argument("--run", help="a run folder: part.step, and its "
+                        "joints.json and state.json when present")
+    parser.add_argument("--joints", help="joints.json, for a machine's joints")
+    parser.add_argument("--state", help="state.json, which finds the bodies "
+                        "joints.json names among the STEP's solids")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if bool(args.step) == bool(args.run):
+        parser.error("give the STEP, or --run DIR, and not both")
     try:
-        result = score(args.sheet, args.step, before=args.before,
-                       sheets_dir=Path(args.sheet).resolve().parent)
+        files = _machine_files(Path(args.run)) if args.run else {}
+        step = Path(args.run) / "part.step" if args.run else args.step
+        if not Path(step).is_file():
+            raise SheetError(f"{step}: no such file")
+        result = score(args.sheet, step, before=args.before,
+                       sheets_dir=Path(args.sheet).resolve().parent,
+                       joints=args.joints or files.get("joints"),
+                       state=args.state or files.get("state"))
     except SheetError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2

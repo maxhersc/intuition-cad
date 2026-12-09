@@ -43,7 +43,6 @@ def no_model(*args, **kwargs):
     raise AssertionError("a model was reached")
 
 
-pipeline.call_vision_model = pipeline.get_agent_decision = pipeline.lead_turn = no_model
 
 LIB = parts_library.library()
 SIZES = ["2", "2.5", "3", "4", "5", "6", "8"]

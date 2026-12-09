@@ -1,0 +1,665 @@
+"""Linear-static finite elements, by two SEPARATE PROGRAMS on files
+(GENERATIVE.md section 5, `stress`).
+
+`gmsh` meshes a copy of a body's exact solid into second-order tetrahedra and
+`ccx` (CalculiX) solves the linear-elastic problem. Both are run as child
+processes on files in a temporary folder and never imported into the kernel; both
+are GPL, which is why the release decision about them is the owner's
+(ENGINEERING_MCP.md section 10).
+
+THE INTERFACE IS `solve(mesh, boundary, material) -> Fields`. A different solver
+(a scipy one, BSD) can replace `solve_ccx` without any other line changing: the
+mesh, the boundary conditions and the material are plain data here, and so are the
+fields that come back.
+
+No FreeCAD in this file, so its arithmetic (reading a mesh, writing an input deck,
+reading the results, the von Mises stress, the consistent nodal load of a face) runs
+and is tested on any machine, like `structural.py`. The part that needs the kernel
+(taking a body's faces and shape) is `mechanics.stress`.
+
+Units: millimetres, newtons, megapascals, tonnes for mass (so a density is in
+tonne/mm3 = g/cm3 x 1e-9), seconds, which makes N, mm and MPa consistent.
+"""
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+
+#: Where each program is looked for, beside the kernel's own `freecadcmd` (the
+#: FreeCAD bundle keeps `gmsh` and `ccx` in the same `bin/`), else on PATH.
+#: `AI_CAD_GMSH` / `AI_CAD_CCX` name one explicitly.
+TOOLS = {"gmsh": "AI_CAD_GMSH", "ccx": "AI_CAD_CCX"}
+
+
+class Unavailable(Exception):
+    """The solver cannot run here at all (a tool missing, a run that failed or
+    ran out of time). The answer is NOT MEASURED, with this sentence."""
+
+
+def find_tool(name: str) -> str | None:
+    named = os.environ.get(TOOLS[name], "").strip()
+    if named:
+        return named if os.path.isfile(named) and os.access(named, os.X_OK) else None
+    beside = os.path.join(os.path.dirname(os.path.realpath(sys.executable)), name)
+    if os.path.isfile(beside) and os.access(beside, os.X_OK):
+        return beside
+    return shutil.which(name)
+
+
+# ── plain data ──────────────────────────────────────────────────────────────
+
+@dataclass
+class Mesh:
+    """Second-order tetrahedra. `nodes` are (x, y, z) in mm; `tets` are 10 node
+    indices (0-based, gmsh's order: 4 corners, then the middles of edges 01, 12,
+    20, 30, 32, 31); `tris` are the 6-node triangles on the surface (3 corners,
+    then the middles of edges 01, 12, 20)."""
+    nodes: list
+    tets: list
+    tris: list
+    seconds: float = 0.0
+    tool: str = ""
+    #: per tetrahedron, the number of the solid (gmsh's volume entity, 1-based in the
+    #: order the solids stand in the BREP) it lies in; empty when not read
+    regions: list = field(default_factory=list)
+
+
+@dataclass
+class Boundary:
+    """`fixed`: node indices held in all three translations. `forces`: node index
+    -> (fx, fy, fz) newtons. `gravity`: an acceleration vector in mm/s2 (needs a
+    density), or None."""
+    fixed: set
+    forces: dict = field(default_factory=dict)
+    gravity: tuple | None = None
+    #: node index -> the translations (1 = x, 2 = y, 3 = z) held at that node, for a
+    #: support that holds some directions and lets the others move
+    held: dict = field(default_factory=dict)
+
+
+@dataclass
+class Material:
+    E_mpa: float
+    nu: float
+    density_t_mm3: float | None = None
+    #: an orthotropic material instead of (E, nu): the nine engineering constants
+    #: (E1, E2, E3, nu12, nu13, nu23, G12, G13, G23), moduli in MPa, in the frame
+    #: `axes` = (a, b): direction 1 along a, 2 along b's part across a, 3 = 1 x 2
+    ortho: tuple | None = None
+    axes: tuple | None = None
+
+
+@dataclass
+class Fields:
+    """What a solve returns, per node (same order as the mesh): the displacement
+    (ux, uy, uz) and the stress (sxx, syy, szz, sxy, syz, szx), the reaction
+    summed over the fixed nodes, and how long the program ran."""
+    u: list
+    s: list
+    reaction: tuple
+    seconds: float = 0.0
+    tool: str = ""
+
+
+# ── reading what gmsh wrote ─────────────────────────────────────────────────
+
+def parse_msh2(text: str) -> Mesh:
+    """A gmsh 2.2 ASCII mesh: its nodes, 10-node tetrahedra (type 11) and 6-node
+    triangles (type 9)."""
+    lines = text.splitlines()
+    i = 0
+    nodes: list = []
+    index: dict = {}
+    tets: list = []
+    tris: list = []
+    regions: list = []
+    while i < len(lines):
+        tag = lines[i].strip()
+        if tag == "$Nodes":
+            n = int(lines[i + 1])
+            for k in range(n):
+                parts = lines[i + 2 + k].split()
+                index[int(parts[0])] = len(nodes)
+                nodes.append((float(parts[1]), float(parts[2]), float(parts[3])))
+            i += n + 2
+        elif tag == "$Elements":
+            n = int(lines[i + 1])
+            for k in range(n):
+                parts = lines[i + 2 + k].split()
+                kind, ntags = int(parts[1]), int(parts[2])
+                ids = [index[int(p)] for p in parts[3 + ntags:]]
+                if kind == 11 and len(ids) == 10:
+                    tets.append(tuple(ids))
+                    # with SaveAll, the second tag is the elementary (volume) entity
+                    regions.append(int(parts[4]) if ntags >= 2 else 1)
+                elif kind == 9 and len(ids) == 6:
+                    tris.append(tuple(ids))
+            i += n + 2
+        i += 1
+    if not tets:
+        raise Unavailable("gmsh wrote no tetrahedra (the shape is not a closed solid, or "
+                          "the mesh size is too coarse for it)")
+    return Mesh(nodes, tets, tris, regions=regions)
+
+
+# ── the surface integrals a load needs ──────────────────────────────────────
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def norm(a):
+    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+
+
+def tri_area_normal(p0, p1, p2):
+    """(area mm2, unit normal) of the triangle p0 p1 p2 (right-handed)."""
+    c = cross(sub(p1, p0), sub(p2, p0))
+    length = norm(c)
+    if length == 0:
+        return 0.0, (0.0, 0.0, 0.0)
+    return length / 2.0, (c[0] / length, c[1] / length, c[2] / length)
+
+
+def consistent_nodal_forces(tri6, nodes, traction):
+    """The nodal forces equivalent to a UNIFORM traction (N/mm2, a vector) over
+    one 6-node triangle: the corners carry none and each of the three edge
+    middles carries a third of the force (the exact result for a straight-sided
+    quadratic triangle). Returns {node: (fx, fy, fz)}; the sum is traction x area."""
+    area, _ = tri_area_normal(nodes[tri6[0]], nodes[tri6[1]], nodes[tri6[2]])
+    share = area / 3.0
+    return {n: (traction[0] * share, traction[1] * share, traction[2] * share)
+            for n in tri6[3:]}
+
+
+def add_forces(into: dict, more: dict) -> None:
+    for node, f in more.items():
+        old = into.get(node, (0.0, 0.0, 0.0))
+        into[node] = (old[0] + f[0], old[1] + f[1], old[2] + f[2])
+
+
+# ── writing the input deck ──────────────────────────────────────────────────
+
+#: gmsh's second-order tetrahedron to CalculiX's C3D10: the corners agree, the
+#: edge middles are 4:(0,1) 5:(1,2) 6:(2,0) 7:(0,3) in both; gmsh's 8 is the edge
+#: (3,2) and its 9 is (3,1), CalculiX's 9 is (1,3) and its 10 is (2,3), so the
+#: last two swap.
+CCX_ORDER = (0, 1, 2, 3, 4, 5, 6, 7, 9, 8)
+
+
+def _material_lines(name, material: Material):
+    out = [f"*MATERIAL, NAME={name}"]
+    if material.ortho is not None:
+        c = [f"{v:.9g}" for v in material.ortho]
+        out.append("*ELASTIC, TYPE=ENGINEERING CONSTANTS")
+        out.append(", ".join(c[:8]) + ",")
+        out.append(c[8])
+    else:
+        out.append("*ELASTIC")
+        out.append(f"{material.E_mpa:.9g}, {material.nu:.9g}")
+    if material.density_t_mm3 is not None:
+        out.append("*DENSITY")
+        out.append(f"{material.density_t_mm3:.9g}")
+    return out
+
+
+def _id_lines(ids):
+    ids = list(ids)
+    return [", ".join(str(n) for n in ids[k:k + 8]) for k in range(0, len(ids), 8)]
+
+
+#: The procedures a deck can ask for: a linear static solve, the lowest natural
+#: frequencies and their mode shapes (`*FREQUENCY`), or the linear buckling factors of
+#: the load case and their mode shapes (`*BUCKLE`).
+PROCEDURES = ("static", "frequency", "buckle")
+
+
+def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static",
+              modes: int = 0) -> str:
+    """A CalculiX deck: the mesh, the material (one `Material`, or {region: Material}
+    when the mesh holds several solids, `Mesh.regions`), the fixed and held nodes, and
+    one step:
+
+      * `static`: the nodal forces, gravity if asked, and the output the reader needs
+        (displacement and stress at every node in the `.frd`, the reaction summed over
+        the fixed nodes in the `.dat`);
+      * `frequency`: the lowest *modes* eigenfrequencies (needs a density) and each
+        mode's shape in the `.frd`; loads play no part;
+      * `buckle`: the lowest *modes* buckling factors of the loads (the load that
+        buckles it is the factor times the load given) and each mode's shape."""
+    if procedure not in PROCEDURES:
+        raise ValueError(f"procedure is one of {PROCEDURES}")
+    out = ["*NODE, NSET=NALL"]
+    out += [f"{i + 1}, {x:.9g}, {y:.9g}, {z:.9g}" for i, (x, y, z) in enumerate(mesh.nodes)]
+    materials = material if isinstance(material, dict) else None
+    if materials is not None and len(mesh.regions) != len(mesh.tets):
+        raise ValueError("several materials need the mesh's regions")
+    sets: dict = {}
+    for e in range(len(mesh.tets)):
+        key = mesh.regions[e] if materials is not None else 0
+        sets.setdefault(key, []).append(e)
+    for key in sorted(sets):
+        elset = "EALL" if materials is None else f"E{key}"
+        out.append(f"*ELEMENT, TYPE=C3D10, ELSET={elset}")
+        for e in sets[key]:
+            ids = [mesh.tets[e][k] + 1 for k in CCX_ORDER]
+            out.append(f"{e + 1}, " + ", ".join(str(n) for n in ids[:8]))
+            out[-1] += ",\n" + ", ".join(str(n) for n in ids[8:])
+    if materials is not None:
+        out.append("*ELSET, ELSET=EALL")
+        out += [f"E{key}" for key in sorted(sets)]
+    for key in sorted(sets):
+        mat = material if materials is None else materials[key]
+        name = "M" if materials is None else f"M{key}"
+        elset = "EALL" if materials is None else f"E{key}"
+        out += _material_lines(name, mat)
+        if mat.ortho is not None:
+            a, b = mat.axes or ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+            out.append(f"*ORIENTATION, NAME=O{name}, SYSTEM=RECTANGULAR")
+            out.append(", ".join(f"{v:.9g}" for v in (*a, *b)))
+            out.append(f"*SOLID SECTION, ELSET={elset}, MATERIAL={name}, ORIENTATION=O{name}")
+        else:
+            out.append(f"*SOLID SECTION, ELSET={elset}, MATERIAL={name}")
+    fixed = sorted(boundary.fixed)
+    if fixed:
+        out.append("*NSET, NSET=NFIX")
+        out += _id_lines(n + 1 for n in fixed)
+        out.append("*BOUNDARY")
+        out.append("NFIX, 1, 3")
+    held = {n: dofs for n, dofs in boundary.held.items() if n not in boundary.fixed}
+    if held:
+        out.append("*NSET, NSET=NHELD")
+        out += _id_lines(n + 1 for n in sorted(held))
+        out.append("*BOUNDARY")
+        for node in sorted(held):
+            for dof in sorted(held[node]):
+                out.append(f"{node + 1}, {dof}, {dof}")
+    out.append("*STEP")
+    if procedure == "frequency":
+        out.append("*FREQUENCY")
+        out.append(f"{int(modes)}")
+        out.append("*NODE FILE")
+        out.append("U")
+        out.append("*END STEP")
+        return "\n".join(out) + "\n"
+    if procedure == "buckle":
+        out.append("*BUCKLE")
+        out.append(f"{int(modes)}")
+    else:
+        out.append("*STATIC")
+    if boundary.forces:
+        out.append("*CLOAD")
+        for node in sorted(boundary.forces):
+            fx, fy, fz = boundary.forces[node]
+            for dof, value in ((1, fx), (2, fy), (3, fz)):
+                if value != 0.0:
+                    out.append(f"{node + 1}, {dof}, {value:.9g}")
+    if boundary.gravity is not None:
+        g = norm(boundary.gravity)
+        d = tuple(c / g for c in boundary.gravity)
+        out.append("*DLOAD")
+        out.append(f"EALL, GRAV, {g:.9g}, {d[0]:.9g}, {d[1]:.9g}, {d[2]:.9g}")
+    if procedure == "buckle":
+        out.append("*NODE FILE")
+        out.append("U")
+        out.append("*END STEP")
+        return "\n".join(out) + "\n"
+    out.append("*NODE FILE")
+    out.append("U, S")
+    sets_printed = [name for name, nodes in (("NFIX", fixed), ("NHELD", held)) if nodes]
+    for name in sets_printed:
+        out.append(f"*NODE PRINT, NSET={name}, TOTALS=ONLY")
+        out.append("RF")
+    out.append("*END STEP")
+    return "\n".join(out) + "\n"
+
+
+# ── reading what ccx wrote ──────────────────────────────────────────────────
+
+def _frd_block(lines, name, width):
+    """{node (1-based): [values]} of the result block called *name* in an ASCII
+    `.frd`: records are ` -1`, the node in 10 characters, then 12 characters a value."""
+    out: dict = {}
+    on = False
+    for line in lines:
+        if line.startswith(" -4"):
+            on = line.split()[1] == name
+        elif on and line.startswith(" -1"):
+            node = int(line[3:13])
+            vals = [float(line[13 + 12 * k:25 + 12 * k]) for k in range(width)
+                    if line[13 + 12 * k:25 + 12 * k].strip()]
+            out[node] = vals
+        elif on and line.startswith(" -3"):
+            on = False
+    return out
+
+
+def parse_frd(text: str, n_nodes: int):
+    """(u, s): per node (0-based order) the displacement (3) and stress (6:
+    sxx syy szz sxy syz szx). A block that is missing is an `Unavailable`."""
+    lines = text.splitlines()
+    disp = _frd_block(lines, "DISP", 3)
+    stress = _frd_block(lines, "STRESS", 6)
+    if len(disp) < n_nodes or len(stress) < n_nodes:
+        raise Unavailable("ccx's result file holds no displacement or stress for the "
+                          "whole mesh (the solve did not finish)")
+    u = [tuple(disp[i + 1]) for i in range(n_nodes)]
+    s = [tuple(stress[i + 1]) for i in range(n_nodes)]
+    return u, s
+
+
+_TOTAL = re.compile(r"total force \(fx,fy,fz\)[^\n]*\n\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)")
+
+
+def parse_dat_reaction(text: str):
+    """The reaction (fx, fy, fz) summed over the fixed nodes (and the held ones,
+    when the deck has both sets), from the `.dat`."""
+    found = list(_TOTAL.finditer(text))
+    if not found:
+        raise Unavailable("ccx printed no reaction force for the fixed nodes")
+    return tuple(sum(float(f.group(k)) for f in found) for k in (1, 2, 3))
+
+
+_EIGEN_ROW = re.compile(r"^\s*(\d+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*$")
+
+
+def parse_dat_frequencies(text: str):
+    """[(eigenvalue (rad/s)^2, frequency Hz)] from the `.dat` of a `*FREQUENCY` step,
+    lowest first. A negative eigenvalue (a rigid-body mode solved to round-off) is
+    kept, with frequency 0."""
+    head = text.find("E I G E N V A L U E   O U T P U T")
+    if head < 0:
+        raise Unavailable("ccx printed no eigenvalues (the frequency step did not finish)")
+    rows = []
+    for line in text[head:].splitlines()[1:]:
+        if "P A R T I C I P A T I O N" in line or "E F F E C T I V E" in line:
+            break
+        m = _EIGEN_ROW.match(line)
+        if m:
+            rows.append((float(m.group(2)), float(m.group(4))))
+    if not rows:
+        raise Unavailable("ccx printed an empty eigenvalue table")
+    return rows
+
+
+_BUCKLE_ROW = re.compile(r"^\s*(\d+)\s+([-+0-9.eE]+)\s*$")
+
+
+def parse_dat_buckling(text: str):
+    """[factor] from the `.dat` of a `*BUCKLE` step, lowest first."""
+    head = text.find("B U C K L I N G   F A C T O R   O U T P U T")
+    if head < 0:
+        raise Unavailable("ccx printed no buckling factors (the buckling step did not finish)")
+    rows = []
+    for line in text[head:].splitlines()[1:]:
+        m = _BUCKLE_ROW.match(line)
+        if m:
+            rows.append(float(m.group(2)))
+        elif rows and line.strip():
+            break
+    if not rows:
+        raise Unavailable("ccx printed an empty buckling table")
+    return rows
+
+
+def parse_frd_modes(text: str, n_nodes: int):
+    """Each mode's displacement (a list of (ux, uy, uz) per node), in the order the
+    `.frd` holds them (one DISP block per mode)."""
+    modes = []
+    current = None
+    for line in text.splitlines():
+        if line.startswith(" -4"):
+            if line.split()[1] == "DISP":
+                current = {}
+                modes.append(current)
+            else:
+                current = None
+        elif current is not None and line.startswith(" -1"):
+            node = int(line[3:13])
+            current[node] = tuple(float(line[13 + 12 * k:25 + 12 * k]) for k in range(3))
+        elif line.startswith(" -3"):
+            current = None
+    out = []
+    for block in modes:
+        if len(block) < n_nodes:
+            raise Unavailable("ccx's result file holds a mode shape for only part of the mesh")
+        out.append([block[i + 1] for i in range(n_nodes)])
+    return out
+
+
+def _solve_linear(a, b):
+    """x with a x = b for a small dense system (Gaussian elimination, partial
+    pivoting); None when it is singular."""
+    n = len(b)
+    m = [list(a[i]) + [b[i]] for i in range(n)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(m[r][c]))
+        if abs(m[p][c]) < 1e-300:
+            return None
+        m[c], m[p] = m[p], m[c]
+        for r in range(n):
+            if r != c:
+                f = m[r][c] / m[c][c]
+                for k in range(c, n + 1):
+                    m[r][k] -= f * m[c][k]
+    return [m[i][n] / m[i][i] for i in range(n)]
+
+
+def rigid_residual(nodes, u) -> float:
+    """How far a mode shape is from a RIGID motion u = t + w x (p - c): the part of
+    the displacement a best-fitting translation and small rotation leaves
+    unexplained, as a fraction of the whole (0 for a rigid-body mode, near 1 for a
+    mode that bends or stretches). This, not a frequency threshold, is how a
+    rigid-body mode of an unsupported body is told apart from an elastic one."""
+    n = len(nodes)
+    c = [sum(p[k] for p in nodes) / n for k in range(3)]
+    # unknowns t (3) and w (3): u_i = t + w x r_i = t - r_i x w
+    ata = [[0.0] * 6 for _ in range(6)]
+    atb = [0.0] * 6
+    total = 0.0
+    for p, d in zip(nodes, u):
+        r = (p[0] - c[0], p[1] - c[1], p[2] - c[2])
+        # rows of the 3 x 6 block [I | -[r]x]
+        rows = ((1, 0, 0, 0, r[2], -r[1]), (0, 1, 0, -r[2], 0, r[0]),
+                (0, 0, 1, r[1], -r[0], 0))
+        for k in range(3):
+            row = rows[k]
+            for i in range(6):
+                if row[i]:
+                    atb[i] += row[i] * d[k]
+                    for j in range(6):
+                        if row[j]:
+                            ata[i][j] += row[i] * row[j]
+            total += d[k] * d[k]
+    if total == 0.0:
+        return 0.0
+    x = _solve_linear(ata, atb)
+    if x is None:
+        return 1.0
+    left = 0.0
+    for p, d in zip(nodes, u):
+        r = (p[0] - c[0], p[1] - c[1], p[2] - c[2])
+        w = x[3:]
+        fit = (x[0] + w[1] * r[2] - w[2] * r[1], x[1] + w[2] * r[0] - w[0] * r[2],
+               x[2] + w[0] * r[1] - w[1] * r[0])
+        left += sum((d[k] - fit[k]) ** 2 for k in range(3))
+    return math.sqrt(max(0.0, left / total))
+
+
+def von_mises(s) -> float:
+    """The von Mises stress of (sxx, syy, szz, sxy, syz, szx)."""
+    sxx, syy, szz, sxy, syz, szx = s
+    return math.sqrt(max(0.0, 0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2)
+                         + 3.0 * (sxy * sxy + syz * syz + szx * szx)))
+
+
+# ── running the two programs ────────────────────────────────────────────────
+
+def _run(argv, cwd, limit_s, what):
+    started = time.monotonic()
+    env = dict(os.environ)
+    env.setdefault("OMP_NUM_THREADS", "4")
+    try:
+        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=max(1.0, limit_s),
+                              stdin=subprocess.DEVNULL, env=env)
+    except subprocess.TimeoutExpired:
+        raise Unavailable(f"{what} did not finish inside its time limit ({limit_s:.0f} s)") from None
+    except OSError as exc:
+        raise Unavailable(f"{what} could not be started: {exc}") from None
+    return done, time.monotonic() - started
+
+
+def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float) -> Mesh:
+    """Mesh the solid in *brep_path* with `gmsh` into second-order tetrahedra of
+    about *mesh_mm*. Needs a closed solid."""
+    exe = find_tool("gmsh")
+    if exe is None:
+        raise Unavailable("`gmsh` was not found beside the kernel or on PATH (it is not "
+                          "installed here, or was stripped from this build)")
+    geo = os.path.join(workdir, "model.geo")
+    with open(geo, "w", encoding="utf-8") as handle:
+        handle.write(f'Merge "{brep_path}";\n'
+                     f"Mesh.MshFileVersion = 2.2;\nMesh.SaveAll = 1;\nMesh.ElementOrder = 2;\n"
+                     f"Mesh.MeshSizeMax = {mesh_mm:.9g};\nMesh.MeshSizeMin = {mesh_mm / 4:.9g};\n"
+                     f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n")
+    msh = os.path.join(workdir, "model.msh")
+    done, seconds = _run([exe, geo, "-3", "-o", msh, "-format", "msh2", "-v", "1"],
+                         workdir, limit_s, "gmsh")
+    if done.returncode != 0 or not os.path.isfile(msh):
+        tail = (done.stdout + done.stderr).strip().splitlines()[-2:]
+        raise Unavailable("gmsh could not mesh the shape: " + (" ".join(tail) or "no message"))
+    with open(msh, encoding="utf-8") as handle:
+        mesh = parse_msh2(handle.read())
+    mesh.seconds, mesh.tool = seconds, "gmsh"
+    return mesh
+
+
+def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
+              limit_s: float) -> Fields:
+    """`solve(mesh, boundary, material) -> Fields` by CalculiX."""
+    exe = find_tool("ccx")
+    if exe is None:
+        raise Unavailable("`ccx` (CalculiX) was not found beside the kernel or on PATH (it is "
+                          "not installed here, or was stripped from this build)")
+    with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
+        handle.write(write_inp(mesh, boundary, material))
+    done, seconds = _run([exe, "-i", "job"], workdir, limit_s, "ccx")
+    frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
+    if done.returncode != 0 or not os.path.isfile(frd):
+        tail = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-3:]
+        raise Unavailable("ccx could not solve it: " + (" | ".join(t.strip() for t in tail)
+                                                          or "no message"))
+    with open(frd, encoding="utf-8", errors="replace") as handle:
+        u, s = parse_frd(handle.read(), len(mesh.nodes))
+    with open(dat, encoding="utf-8", errors="replace") as handle:
+        reaction = parse_dat_reaction(handle.read())
+    return Fields(u, s, reaction, seconds, "ccx")
+
+
+def _run_deck(deck: str, workdir: str, limit_s: float):
+    """Write *deck* as `job.inp`, run ccx on it, return (frd text, dat text, seconds)."""
+    exe = find_tool("ccx")
+    if exe is None:
+        raise Unavailable("`ccx` (CalculiX) was not found beside the kernel or on PATH (it is "
+                          "not installed here, or was stripped from this build)")
+    with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
+        handle.write(deck)
+    done, seconds = _run([exe, "-i", "job"], workdir, limit_s, "ccx")
+    frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
+    if done.returncode != 0 or not os.path.isfile(frd) or not os.path.isfile(dat):
+        tail = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-3:]
+        raise Unavailable("ccx could not solve it: " + (" | ".join(t.strip() for t in tail)
+                                                          or "no message"))
+    with open(frd, encoding="utf-8", errors="replace") as handle:
+        frd_text = handle.read()
+    with open(dat, encoding="utf-8", errors="replace") as handle:
+        dat_text = handle.read()
+    return frd_text, dat_text, seconds
+
+
+@dataclass
+class Modes:
+    """What an eigenvalue solve returns: per mode its value (a frequency in Hz, or a
+    buckling factor) and its shape (a displacement per node, scaled as ccx scaled it)."""
+    values: list
+    shapes: list
+    seconds: float = 0.0
+    tool: str = ""
+
+
+def solve_frequencies(mesh: Mesh, boundary: Boundary, material, modes: int, workdir: str,
+                      limit_s: float) -> Modes:
+    """The lowest *modes* natural frequencies (Hz) and their shapes, by CalculiX."""
+    frd, dat, seconds = _run_deck(write_inp(mesh, boundary, material, "frequency", modes),
+                                  workdir, limit_s)
+    rows = parse_dat_frequencies(dat)
+    shapes = parse_frd_modes(frd, len(mesh.nodes))
+    n = min(len(rows), len(shapes))
+    return Modes([hz for _, hz in rows[:n]], shapes[:n], seconds, "ccx")
+
+
+def solve_buckling(mesh: Mesh, boundary: Boundary, material, modes: int, workdir: str,
+                   limit_s: float) -> Modes:
+    """The lowest *modes* buckling factors of the boundary's loads and their shapes."""
+    frd, dat, seconds = _run_deck(write_inp(mesh, boundary, material, "buckle", modes),
+                                  workdir, limit_s)
+    factors = parse_dat_buckling(dat)
+    # the `.frd` of a buckling step holds the static solution of the loads FIRST, then
+    # one block per mode: the modes are the last ones
+    shapes = parse_frd_modes(frd, len(mesh.nodes))[-len(factors):]
+    n = min(len(factors), len(shapes))
+    return Modes(factors[:n], shapes[:n], seconds, "ccx")
+
+
+def _scaled(boundary: Boundary, k: float) -> Boundary:
+    return Boundary(fixed=boundary.fixed, held=boundary.held, gravity=None,
+                    forces={n: (f[0] * k, f[1] * k, f[2] * k) for n, f in boundary.forces.items()})
+
+
+def solve_buckling_scaled(mesh: Mesh, boundary: Boundary, material, modes: int, workdir: str,
+                          limit_s: float) -> Modes:
+    """The buckling factors RELATIVE TO THE STATED LOADS, found where CalculiX finds them
+    reliably. Measured on ccx 2.23: its eigen-solver shifts about a factor of 1, and with
+    the stated load above the critical one (a true factor of 0.41) it returned the third
+    mode (3.47) and missed the first; at a reference load a million times below critical
+    it returned a factor 40 % off. So the loads are solved twice: once scaled to a 1 N
+    total to find the critical load roughly (a factor in [1, 1e5] came back within
+    0.01 %), then again at HALF that critical load (a factor near 2), and the factors are
+    scaled back. A critical load under 1 N is looked for at 1 mN and then 1 uN."""
+    total = math.sqrt(sum(sum(f[k] for f in boundary.forces.values()) ** 2 for k in range(3)))
+    size = sum(norm(f) for f in boundary.forces.values())
+    if size == 0.0:
+        raise Unavailable("the buckling step has no load to multiply")
+    ref = total if total > 0 else size
+    started = time.monotonic()
+    found = None
+    for reference in (1.0, 1e-3, 1e-6):
+        k = reference / ref
+        probe = solve_buckling(mesh, _scaled(boundary, k), material, modes, workdir,
+                               max(2.0, limit_s - (time.monotonic() - started)))
+        positive = [f for f in probe.values if f > 0]
+        if positive and min(positive) >= 1.05:
+            found = (k, min(positive))
+            break
+    if found is None:
+        raise Unavailable("no buckling factor could be located (the solver's factors stayed "
+                          "below 1 even at a load of a micronewton)")
+    k, f = found
+    k2 = k * f / 2.0
+    final = solve_buckling(mesh, _scaled(boundary, k2), material, modes, workdir,
+                           max(2.0, limit_s - (time.monotonic() - started)))
+    return Modes([v * k2 for v in final.values], final.shapes, time.monotonic() - started, "ccx")
+
+
+def solve(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
+          limit_s: float) -> Fields:
+    """The one door a caller uses; a different solver replaces `solve_ccx` here."""
+    return solve_ccx(mesh, boundary, material, workdir, limit_s)

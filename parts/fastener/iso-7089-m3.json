@@ -76,6 +76,16 @@
       "tol_source": [
         "torqbolt-iso7089"
       ]
+    },
+    "density": {
+      "value": 7.85,
+      "unit": "g/cm3",
+      "tol": null,
+      "source": [
+        "fastenit-iso7089"
+      ],
+      "status": "single-source",
+      "note": "the density the source's mass table is computed at (its caption, read 2026-11-28: 'weight in Kg x 1000 pcs (ρ=7,85 kg/dm3)'); the material itself is not stated by the source (a buyer chooses steel or stainless), so this is the mass basis of its table, not a measured part"
     }
   },
   "interfaces": [

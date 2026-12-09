@@ -63,8 +63,8 @@ An entry may say where it mates (`interfaces`) and how to build it (`body`), and
 - A frame's `origin` and `axis` are in the part's own frame; each value is 0, 1, -1,
   a parameter's name or a formula over parameters (`+ - * /`). A `seat`'s axis points
   OUT of the part, toward what it rests on; a `shaft` runs along its axis into a hole.
-- A `body` step adds or cuts a `cylinder` (`dia`) or a `hex_prism` (`across_flats`)
-  between `z0` and `z1` along Z. `length` is the one name that is not a parameter: a
+- A `body` step adds or cuts a `cylinder` (`dia`, and optionally a centre `cx`, `cy`), a
+  `hex_prism` (`across_flats`) or a `box` (`x0`, `x1`, `y0`, `y1`) between `z0` and `z1` along Z. `length` is the one name that is not a parameter: a
   screw's length is chosen per use (`length_mm` of `place_part`).
 - An interface's `status` and `source` are those of the parameters it is made of. If
   the entry lacks a number an interface or the body needs, leave that out.

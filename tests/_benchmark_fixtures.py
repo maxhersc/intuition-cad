@@ -39,6 +39,13 @@ def cyl(r, h, at, axis=(0, 0, 1)):
 def save(name, *solids):
     Part.export([_obj(s, f"{name}_{k}") for k, s in enumerate(solids)],
                 os.path.join(OUT, name + ".step"))
+    # ...and its B-SPLINE TWIN: an identity `transformGeometry` turns every
+    # face and edge into a B-spline, planes and circles included, which is what
+    # an agent's mirrored parts were (2026-11-26). The scorer must measure the
+    # twin as it measures the part.
+    Part.export([_obj(s.transformGeometry(App.Matrix()), f"{name}_nurbs_{k}")
+                 for k, s in enumerate(solids)],
+                os.path.join(OUT, name + "__nurbs.step"))
 
 
 _doc = App.newDocument("fixtures")

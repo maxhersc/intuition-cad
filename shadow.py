@@ -2,36 +2,37 @@
 
 CURSOR.md section 3.3 (the shadow workspace), MAX-52. The edits that need no
 model (rewind changes, face edits and hand edits; every one of them is
-`pipeline.run_from(sess, "rewind")`) are a recipe with a change in it,
+`run_from(sess, "rewind")`) are a recipe with a change in it,
 replayed from the first entry the change touches. Today the replay runs on the
 user's own part, and a change that cannot be built is put back afterwards, a
 rewind and a second replay. This module runs the replay FIRST, on a copy of
-the design in another kernel process (`kernel_pool.fork`), and reads the blocking
-checks off the copy:
+the design in another kernel process (`kernel_pool.fork`), and reads the
+design's own acceptance list off the copy:
 
-  * a step that does not build, or a blocking finding the change brings, ends
-    the edit there. The real design is never asked to do any of it, so it is
-    byte-for-byte what it was, and the user is told what was asked, what
+  * a step that does not build, or an acceptance item that held and fails
+    after the change, ends the edit there. The real design is never asked to
+    do any of it, so it is byte-for-byte what it was, and the user is told what was asked, what
     blocked it and the numbers, exactly as a failed replay says it;
   * otherwise the real design gets the same replay it always did, and the edit
     is shown with Accept / Reject as before.
 
 THE REPLAY IS THE REAL ONE. `kernel_client.using(member)` aims this thread's
-bridge requests at the fork, and `pipeline._replay_entries` (the function every
+bridge requests at the fork, and `recipe_runs._replay_entries` (the function every
 rewind, undo and reopened file already runs) is called as it is, so the copy is
 held to exactly the guards the part would be. Nothing here renders a script of
 its own, and the fork writes no render file (`render_last=False`).
 
-WHAT BLOCKS. A finding is blocking when `design_checks` marks it so AND the
-part did not already have it: a part that was accepted with a thin wall is not
-made uneditable by it, the same rule `_run_rewind` already applied to what it
-reported. The same for the acceptance list a design holds (`acceptance.py`): an
-item that fails after the change and did not fail before. Plan-level findings
-stay what they were (reported, not blocking). Findings are read off the fork's
-state and, for an item that needs one, the fork's own measurement.
+WHAT BLOCKS. A replay that fails, and an item of the acceptance list the design
+holds (`acceptance.py`) that PASSED before the change and FAILS after it, read
+off the fork's state and, for an item that needs one, the fork's own
+measurement. An item that already failed, or could not be measured, is the
+part's own and does not block. Until the ten-agent pipeline was removed
+(PIPELINE_REMOVAL.md) a new blocking finding of its rulebook
+(`design_checks.check_geometry`) also blocked; the one agent does not run the
+rulebook, so neither does this.
 
 WHEN IT DOES NOT RUN, IT SAYS SO AND THE EDIT GOES AHEAD AS IT DID: switched
-off, Fusion (frozen, CAD_BACKEND.md section 11; there is no pool), no kernel,
+off, no kernel,
 the pool busy, the copy not made, the fork's kernel crashing. None of these is
 a statement about the edit, so none of them can refuse it, and none can touch
 the design: the fork is a copy in another process, closed and its process kept
@@ -44,14 +45,11 @@ is not previewed; it needs a different design.
 """
 from __future__ import annotations
 
-import collections
 import os
-import re
 import time
 from dataclasses import dataclass, field
 
 import acceptance
-import design_checks
 import kernel_client
 import kernel_pool
 import llm
@@ -60,9 +58,9 @@ ENV = "AI_CAD_SHADOW"
 #: See CURSOR.md, "Shadow workspace": the extra time is measured there.
 DEFAULT_ON = True
 
-#: The sentence a refusal ends with, which `lead_turn` reads to know the part
-#: was left as it was and the lead may write the change again
-#: (`pipeline.REWIND_ROLLED_BACK`; `shadow.py` cannot import `pipeline`).
+#: The sentence a refusal ends with, saying the part was left as it was and
+#: the change may be written again (`recipe_runs.REWIND_ROLLED_BACK`;
+#: `shadow.py` cannot import `recipe_runs`, which imports it).
 UNTOUCHED = "Checked on a copy of the part first, so nothing was changed."
 
 
@@ -90,7 +88,7 @@ class Verdict:
 
 
 _pool: kernel_pool.KernelPool | None = None
-#: Reasons already said this process, so Fusion does not say it every edit.
+#: Reasons already said this process, so a missing kernel does not say it every edit.
 _said: set[str] = set()
 
 
@@ -130,45 +128,18 @@ def _clip(text: str, n: int = 160) -> str:
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
-def _key(text: str) -> str:
-    """A finding as compared before and after: its numbers set aside. A finding
-    quotes the state ("no fillet in the 3-entry timeline", "2 separate bodies"),
-    so an edit that adds an entry rewrites the words of one the part already had.
-    The cost: a standing finding made WORSE (a thinner wall, a longer overhang) is
-    still the part's own and does not block."""
-    return re.sub(r"\d+(?:\.\d+)?", "#", " ".join(str(text).split()))
-
-
-def _standing(state: dict | None, requirements: dict | None) -> collections.Counter:
-    return collections.Counter(_key(t) for t in design_checks.blocking_texts(
-        design_checks.check_geometry(None, state, requirements)))
-
-
-def _blockers(state: dict | None, requirements: dict | None,
-              standing: collections.Counter) -> list[str]:
-    """The blocking findings *state* has that the part did not already have."""
-    left = collections.Counter(standing)
-    out = []
-    for text in design_checks.blocking_texts(
-            design_checks.check_geometry(None, state, requirements)):
-        if left[_key(text)] > 0:
-            left[_key(text)] -= 1
-        else:
-            out.append(text)
-    return out
-
-
-def _failing(results) -> dict[str, "acceptance.Result"]:
-    return {r.id: r for r in results if r.status == acceptance.FAIL}
+def _status(results) -> dict[str, str]:
+    return {r.id: r.status for r in results}
 
 
 def preview(p, sess, ctx, base_recipe: list, rewound) -> str:
     """Build *rewound*'s changed recipe on a copy of the design and check it.
 
-    *p* is the pipeline module (as `face_edit.serve` takes it). Returns "" when
-    the edit may go onto the real part, whether the copy passed it or could not
-    be made (a note was said), and otherwise the refusal, in words, ending with
-    the sentence `lead_turn` reads. Never changes the real design.
+    *p* is the module holding the replay (`recipe_runs`; a test hands in its
+    own). Returns "" when the edit may go onto the real part, whether the copy
+    passed it or could not be made (a note was said), and otherwise the
+    refusal, in words, ending with `REWIND_ROLLED_BACK`. Never changes the
+    real design.
     """
     verdict = run(p, sess, ctx, base_recipe, rewound)
     if verdict.note:
@@ -227,11 +198,9 @@ def run(p, sess, ctx, base_recipe: list, rewound) -> Verdict:
 def _check(p, sess, ctx, rewound, start: int, old_tail: list) -> Verdict:
     """The replay and the checks, with this thread's kernel being the copy."""
     state0 = p.get_fusion_state().get("state") or {}
-    requirements = ctx.requirements
-    standing = _standing(state0, requirements)
     items = [dict(i) for i in (sess.acceptance or []) if isinstance(i, dict)]
-    failing_before = (_failing(acceptance.evaluate(items, state0, measure=llm.measure))
-                      if items else {})
+    before = (_status(acceptance.evaluate(items, state0, measure=llm.measure))
+              if items else {})
     if old_tail:
         # THE COPY CANNOT BE REWOUND: a kernel's undo history is its own memory
         # and does not travel in the saved file, so "back to before entry N" is
@@ -254,10 +223,10 @@ def _check(p, sess, ctx, rewound, start: int, old_tail: list) -> Verdict:
         return Verdict(ran=True, ok=False, why=f"the change would not build: {why}.",
                        blockers=[error])
     state = p.get_fusion_state().get("state") or state
-    brought = _blockers(state, requirements, standing)
+    brought = []
     if items:
         for result in acceptance.evaluate(items, state, measure=llm.measure):
-            if result.status == acceptance.FAIL and result.id not in failing_before:
+            if result.status == acceptance.FAIL and before.get(result.id) == acceptance.PASS:
                 brought.append(f"acceptance item `{result.id}`: {result.says} - "
                                f"measured {result.measured}")
     if brought:
@@ -265,6 +234,6 @@ def _check(p, sess, ctx, rewound, start: int, old_tail: list) -> Verdict:
         more = f" (+{len(brought) - 3} more)" if len(brought) > 3 else ""
         return Verdict(
             ran=True, ok=False, blockers=brought,
-            why=f"the change would leave the part failing {len(brought)} blocking "
-                f"check{'s' if len(brought) != 1 else ''}: {shown}{more}.")
+            why=f"the change would make {len(brought)} acceptance "
+                f"item{'s' if len(brought) != 1 else ''} that held fail: {shown}{more}.")
     return Verdict(ran=True, ok=True)

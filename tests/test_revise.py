@@ -387,178 +387,18 @@ check("topology words and dimension words do not overlap",
            & (set(revise.COMPARATIVES) | set(revise.ADJECTIVES))))
 
 # ══════════════════════════════════════════════════════════════════════════
-section("the fast path is actually WIRED IN (drives the real handle_input)")
-
-# Everything above tests `revise.py` in isolation, and all of it passes with
-# the call site deleted — the exact miss CLAUDE.md records twice, for the
-# settled-row chip at `_settle` and for `format_history` at `run_builder`. So
-# this drives the REAL `pipeline.handle_input` with only the Fusion boundary
-# faked, and asserts on what actually happened: no agent call, one script, and
-# the script being the edit.
+# "the fast path is actually WIRED IN" drove `handle_input`, the app's and the
+# terminal's turn, which went with them (MCP_ONLY.md): 15 of its 17 check() calls.
+# `try_parametric_edit` itself is kept (MCP_ONLY.md, "For the owner"), and the
+# two names it reads parts by are still checked here.
 import pipeline                                                # noqa: E402
 
-STATE = {
-    "design_name": "Mug",
-    "bodies": [{"name": "MugBody", "volume_cm3": 120.0, "is_solid": True,
-                "bounding_box_mm": {"min": [0, 0, 0], "max": [85, 85, 95]}}],
-    "parameters": [
-        {"name": "height", "expression": "95 mm", "value_mm": 95.0},
-        {"name": "wall", "expression": "3.5 mm", "value_mm": 3.5},
-    ],
-    "timeline": [{"name": "Revolve1", "entity_type": "RevolveFeature"}],
-}
-
-calls = {"agent": 0, "scripts": [], "pipeline": 0, "state_reads": 0}
-
-
-def _fake_state():
-    calls["state_reads"] += 1
-    return {"state": STATE, "render_updated": False}
-
-
-def _fake_script(script, timeout=None):
-    calls["scripts"].append(script)
-    return {"status": "success", "output": "ok", "state": STATE,
-            "render_updated": False}
-
-
-def _fake_agent(agent_name, prompt, **k):
-    """Stands in for the lead agent — the ONLY agent a fast edit
-    must never reach. It answers `start_design` for anything that names a
-    part, so the "a new design still reaches the pipeline" case exercises the
-    real route rather than being triaged into chat by a stub that always
-    said so."""
-    calls["agent"] += 1
-    if "design" in prompt.lower().split("USER MESSAGE")[-1]:
-        return {"tool": "start_design", "brief": "a mug", "thought": ""}
-    return {"tool": "chat", "message": "hi", "thought": ""}
-
-
-def _fake_pipeline(brief, reference_image=None, session=None):
-    calls["pipeline"] += 1
-    return "built something"
-
-
-pipeline.ensure_fusion_ready = lambda: None
-pipeline.get_fusion_state = _fake_state
-pipeline.run_script_in_fusion = _fake_script
-pipeline.get_agent_decision = _fake_agent
-pipeline.run_pipeline = _fake_pipeline
-NOTES: list[str] = []
-pipeline.set_event_sink(lambda ev: NOTES.append(str(ev.get("text", "")))
-                        if ev.get("kind") == "note" else None)
-
-
-_drive_n = [0]
-
-
-def drive(text):
-    """Run one turn through the real handle_input, recording what it did.
-
-    An exception is RECORDED, not allowed out: a module that raises aborts
-    every check below it instead of failing one, and the "no Fusion falls
-    through" case is precisely a mutation that makes handle_input raise.
-    """
-    calls["agent"] = calls["pipeline"] = calls["state_reads"] = 0
-    calls["scripts"] = []
-    calls["raised"] = ""
-    NOTES.clear()
-    # A fresh session per turn. The lead reads the document before deciding
-    # anything when its session already HAS a design (`sync_session`), which
-    # is a deliberate read; what this module measures is the fast path's
-    # trigger, so every turn starts from a conversation with no design.
-    _drive_n[0] += 1
-    try:
-        pipeline.handle_input(text, [], session=f"revise-drive-{_drive_n[0]}")
-    except Exception as exc:                                   # noqa: BLE001
-        calls["raised"] = f"{type(exc).__name__}: {exc}"
-    return calls
-
-
-# Intuition CAD's own CAD models directly: a parameter is a recorded number and no
-# solid is recomputed from it, so with no recipe to replay (this session has
-# none) the edit is RESOLVED, said, and handed on rather than scripted.
-got = drive("make it 20 mm taller")
-check("an edit with no recipe runs no script", not got["scripts"],
-      f"{len(got['scripts'])} scripts")
-check("...says which parameter it resolved and to what",
-      any("height = 115" in n for n in NOTES), NOTES)
-check("...and goes on to the lead rather than raising",
-      got["agent"] == 1 and not got["raised"], got["raised"])
-
-got = drive("design a coffee mug")
-check("a new design still reaches the pipeline", got["pipeline"] == 1)
-check("...and runs no edit script", not got["scripts"])
-check("...after one call to the lead", got["agent"] == 1)
-
-got = drive("hello")
-check("chat runs no script", not got["scripts"])
-check("...and is still triaged", got["agent"] == 1)
-
-# THE TRIGGER'S WHOLE JOB is to keep the fast path from touching Fusion on
-# input that is not an edit — it runs on every message typed. Asserting only
-# that chat still reaches the lead is vacuous: `plan_edit` refuses
-# "hello" anyway, so deleting the trigger outright left all 137 assertions
-# passing. What changes is whether the bridge was read at all.
-for text in ["hello", "design a coffee mug", "what did you just build?"]:
-    got = drive(text)
-    check(f"no Fusion read for {text!r}", got["state_reads"] == 0,
-          f"{got['state_reads']} reads")
-check("...but an edit does read it", drive("make it 20 mm taller")["state_reads"])
-
-# The fast path must not fire on an empty document — there is nothing built to
-# edit, and resizing a leftover from a previous session is not what was asked.
-_saved_bodies = STATE["bodies"]
-STATE["bodies"] = []
-got = drive("make it 20 mm taller")
-check("an empty document falls through to the pipeline",
-      not got["scripts"] and got["pipeline"] == 1)
-STATE["bodies"] = _saved_bodies
-
-# An enhancement, never a dependency. A machine with no add-in running is a
-# working configuration for chat, and for this whole suite — calling
-# ensure_fusion_ready before the trigger made every message raise, which
-# test_image_attach caught.
-def _no_fusion():
-    raise pipeline.PipelineError("no add-in")
-
-
-pipeline.ensure_fusion_ready = _no_fusion
-got = drive("make it 20 mm taller")
-check("no Fusion falls through instead of raising",
-      not got["scripts"] and got["pipeline"] == 1 and not got["raised"],
-      got["raised"] or "")
-pipeline.ensure_fusion_ready = lambda: None
-
-# The kill switch.
-pipeline.FAST_EDIT = False
-got = drive("make it 20 mm taller")
-check("AI_CAD_FAST_EDIT=0 disables the whole path",
-      not got["scripts"] and got["pipeline"] == 1)
-pipeline.FAST_EDIT = True
-
-# A Fusion failure must not swallow the request: the user asked for a change
-# and has to get one, so the full pipeline runs.
-pipeline.run_script_in_fusion = lambda s, timeout=None: {
-    "status": "error", "error": "boom"}
-got = drive("make it 20 mm taller")
-check("a failed assignment falls back to the pipeline", got["pipeline"] == 1)
-pipeline.run_script_in_fusion = _fake_script
-
-# `_part_names` reads the two sources the harness already holds. Without it
-# "make the mug 20 mm taller" refuses, which is the commonest phrasing there
-# is — so this pins that the pipeline actually supplies them.
+section("the fast path's part names")
+STATE = {"bodies": [{"name": "MugBody", "volume_cm3": 120.0}]}
 check("_part_names reads the body names",
       "MugBody" in pipeline._part_names(STATE, None))
 check("_part_names reads the spec's part",
       "coffee mug" in pipeline._part_names(STATE, {"part": "coffee mug"}))
-# ...and is actually THREADED, which the two checks above cannot see: passing
-# `part_names=()` at the call site left them both passing. "Mug" reaches this
-# request only off the body name `MugBody`, so a broken hand-off refuses the
-# commonest phrasing of the commonest edit and nothing else notices.
-got = drive("make the mug 20 mm taller")
-check("part_names reaches plan_edit from the live state",
-      any("height = 115" in n for n in NOTES), NOTES)
 
 section("replay: which steps read a parameter, and what a parameters step sets")
 # The kernel half of replay is driven end to end in test_kernel_pipeline. These
@@ -649,4 +489,4 @@ check("a replayed entry takes its plan step from the amendment's map",
       not _err and len(_sent) == 1 and _moved[0]["plan_step"] == 4
       and _moved[0]["seq"] == 4, (_err, _moved))
 
-raise SystemExit(report(min_checks=142))
+raise SystemExit(report(min_checks=127))

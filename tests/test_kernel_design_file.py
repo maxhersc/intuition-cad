@@ -40,8 +40,7 @@ import llm  # noqa: E402
 import pipeline  # noqa: E402
 import rewind_edit  # noqa: E402
 import session as S  # noqa: E402
-from _harness import install_script_builder  # noqa: E402
-install_script_builder()
+from _harness import build_by_replay  # noqa: E402
 
 llm.RENDER_PATH = TMP / "latest_render.png"
 llm.RENDER_VIEW_PATHS = {"FRONT": TMP / "latest_render_front.png",
@@ -93,30 +92,17 @@ def state_now(sid):
 
 
 def build_plate(sid):
-    """The plate, built by the real builder in design *sid*: its session and
+    """The plate, built by replaying its recipe in design *sid*: its session and
     the state it ended in."""
-    at = {"i": 0}
-
-    def model(prompt, image_path=None, text_model=None):
-        i = min(at["i"], len(BUILD) - 1)
-        at["i"] += 1
-        return json.dumps({"thought": "scripted", **BUILD[i]})
-
-    real = pipeline.call_vision_model
-    pipeline.call_vision_model = model
-    try:
-        llm.ensure_fusion_ready()
-        llm.use_design(sid)
-        llm.send_request_to_fusion("new_document")
-        ctx = pipeline.PipelineContext(brief="a lid plate")
-        ctx.requirements = {"part": "lid plate"}
-        ctx.plan = copy(PLATE)
-        ctx.refresh_state()
-        outcome = pipeline.run_builder("geometryAgent", ctx, "geometry", None,
-                                       lambda *a: None, max_steps=12)
-        ctx.refresh_state()
-    finally:
-        pipeline.call_vision_model = real
+    llm.ensure_fusion_ready()
+    llm.use_design(sid)
+    llm.send_request_to_fusion("new_document")
+    ctx = pipeline.PipelineContext(brief="a lid plate")
+    ctx.requirements = {"part": "lid plate"}
+    ctx.plan = copy(PLATE)
+    ctx.refresh_state()
+    outcome = build_by_replay(ctx, BUILD[0]["actions"])
+    ctx.refresh_state()
     assert outcome.ended == "done", outcome.final_error
     sess = pipeline.get_session(sid)
     pipeline._absorb(sess, ctx, "completed")
@@ -126,18 +112,13 @@ def build_plate(sid):
 def rewind(sess, change):
     """Change the design by rewind, with no model reachable. (ok, why, ctx);
     the result is folded back into the session."""
-    pipeline._direct_kernel_at(sess)         # what handle_input does first
+    pipeline._direct_kernel_at(sess)         # what a turn does first
     ctx = pipeline._context_from_session(sess)
     ctx.refresh_state()
     rewound = rewind_edit.apply(copy(sess.recipe), copy(sess.plan), [change])
     assert not isinstance(rewound, str), rewound
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        ok, why = pipeline.build_rewind(ctx, copy(sess.plan), copy(sess.recipe),
-                                        rewound)
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    ok, why = pipeline.build_rewind(ctx, copy(sess.plan), copy(sess.recipe),
+                                    rewound)
     if ok:
         pipeline._absorb(sess, ctx, "completed")
     return ok, why, ctx

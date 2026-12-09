@@ -24,6 +24,7 @@ from _harness import ROOT, check, report, section
 
 import kernel_client
 
+os.environ["AI_CAD_KERNEL_UNFENCED"] = "1"   # this module probes the kernel's internals through scripts (server.UNFENCED)
 from _kernel_harness import (INFO, K, SLOW, TMP, body, fresh,  # noqa: E402
                              names, ok, refused, run)
 
@@ -1966,7 +1967,7 @@ reply = ok("ops.make_component(component_name='BasePart', body_names='Box', "
 check("filing a body makes a part that holds it",
       reply["state"]["components"] == [{
           "name": "BasePart", "component_name": "BasePart", "body_count": 1,
-          "origin_mm": [0.0, 0.0, 0.0], "is_grounded": True}],
+          "origin_mm": [0.0, 0.0, 0.0], "is_grounded": True, "kind": "made", "bodies": ["Box"]}],
       reply["state"]["components"])
 check("the body says which part it is in, and the other is still loose",
       body(reply["state"], "Box")["component"] == "BasePart"

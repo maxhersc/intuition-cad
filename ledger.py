@@ -95,6 +95,10 @@ network, like `design_checks.py` and `lessons.py`.
   configuration would ever reach two runs.
 
 `AI_CAD_LEDGER=0` turns it off.
+
+2026-12-09: rows are written by the MCP server now (conditions `B`, `B-mcp`
+and a research arm's); the pipeline's stages, the lead and the `B2` / `T`
+conditions below are what older rows record (MCP_ONLY.md §6 item 4).
 """
 
 from __future__ import annotations
@@ -156,7 +160,11 @@ MAX_ROWS_READ = 500
 #: budget and in `tokens`, and a row can still say which part was the workers'.
 WORKER_AGENT_PREFIX = "worker:"
 
-CONDITIONS = ("A", "K", "B", "B2", "T", "D", "pipeline")
+#: `B-mcp` is condition B reached over MCP by Claude Code (`benchmark_launch.py`):
+#: Intuition CAD's tools under a client whose own harness (its system prompt,
+#: tool descriptions, turn handling) is not the app's, so it is NOT the in-app
+#: agent's `B` and is never grouped with it.
+CONDITIONS = ("A", "K", "B", "B2", "T", "D", "B-mcp", "pipeline")
 
 #: What a row with no condition, or one outside the set, reads as.
 UNKNOWN_CONDITION = "unknown"
@@ -266,6 +274,12 @@ class Row:
     #: above INCLUDES every agent in the tree. {} on every run without one and
     #: on every row written before this field.
     tree: dict = field(default_factory=dict)
+    #: The folder a benchmark runner started this run in (`ATHENA_RUN_DIR`, the
+    #: server's `--run-dir`): the join key between this row, the client's own
+    #: record of the run (`claude_run.json`) and the part it wrote. OUTCOME, not
+    #: configuration: in `config` it would make every run its own group. "" on
+    #: every run that was not given one and on every row written before this.
+    run_dir: str = ""
     #: The models and switches THIS run used. See the module docstring: this is
     #: filled at record time and never at read time.
     config: dict = field(default_factory=dict)
@@ -302,6 +316,18 @@ def config_now() -> dict[str, str]:
     `os.environ` would record two of the four fields as absent on the default
     configuration and make it indistinguishable from a partly-configured one.
     """
+    condition = condition_now()
+    if condition == "B-mcp":
+        # The model is the CLIENT's, not this process's (this process calls
+        # none): what the runner asked `claude -p` for, passed in the
+        # environment. What it actually used is only known from the client's
+        # stream, after this process is gone, so the runner records that in
+        # `claude_run.json` beside the run and joins on `run_dir`.
+        client = os.environ.get("ATHENA_CLIENT_MODEL", "").strip() or "(unrecorded)"
+        return {"provider": "claude-code", "model": client,
+                "code_model": client, "review_model": client,
+                "vision_model": client, "no_think": "0",
+                "cad": backend.name(), "condition": condition}
     return {
         "provider": str(getattr(getattr(llm, "ACTIVE", None), "name", "")
                         or PRE_PROVIDER),
@@ -317,15 +343,15 @@ def config_now() -> dict[str, str]:
         # a different configuration: what an operation costs, and which ones
         # fail, both change underneath them.
         "cad": backend.name(),
-        "condition": condition_now(),
+        "condition": condition,
     }
 
 
 def condition_now() -> str:
     """The benchmark condition this process runs as: `AI_CAD_CONDITION`.
 
-    Unset is today's pipeline, which is what this process is unless a
-    benchmark runner says otherwise, or `AI_CAD_AGENT=one` (condition B). A value outside `CONDITIONS` is recorded
+    Unset is the one agent (condition B), the only runtime since the
+    pipeline was removed, unless a benchmark runner says otherwise. A value outside `CONDITIONS` is recorded
     as unknown rather than refused, because the ledger never raises.
     """
     # The one agent is condition B (FRONTIER.md 4.3: Intuition CAD's tools, one agent),
@@ -463,7 +489,7 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         instruction: str = "", commit: str | None = None,
         items: int = 0, items_passed: int = 0, items_given_up: int = 0,
         delegated: int = 0, worker_model: str = "",
-        tree: dict | None = None) -> Row:
+        tree: dict | None = None, run_dir: str | None = None) -> Row:
     """Build one row. Pure: reads the clock and the usage table, writes nothing.
 
     *usage* defaults to `llm.usage_by_agent()` and is summed here rather than
@@ -501,6 +527,8 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         items_given_up=int(items_given_up),
         delegated=int(delegated), worker_model=str(worker_model or ""),
         tree=dict(tree or {}),
+        run_dir=(os.environ.get("ATHENA_RUN_DIR", "").strip()
+                 if run_dir is None else str(run_dir)),
         worker_tokens=int(sum(r.get("tokens", 0) for a, r in usage.items()
                               if a.startswith(WORKER_AGENT_PREFIX))),
         worker_calls=int(sum(r.get("calls", 0) for a, r in usage.items()

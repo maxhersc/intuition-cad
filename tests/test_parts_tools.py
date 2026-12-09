@@ -23,7 +23,6 @@ from pathlib import Path
 
 from _harness import check, report, section
 
-import agents
 import one_agent
 import parts_library as pl
 import pipeline
@@ -170,70 +169,6 @@ with tempfile.TemporaryDirectory() as tmp:
           "STATUS PROPOSED" in text and "NO numbers" in text and "Parameters" not in text, text)
 
 # ═══════════════════════════════════════════════════════════════════════════
-section("the lead has it as a cheap tool, and the result reaches its next prompt")
-spec = pipeline.AGENT_TOOL_SPECS["leadAgent"]
-check("`part` is in the lead's output contract, with a typed `query`", spec.get("part") == {"query": str})
-check("  as a cheap tool: it changes nothing and may chain", "part" in pipeline.LEAD_CHEAP_TOOLS
-      and "part" not in pipeline.LEAD_RUN_TOOLS)
-lead = agents.AGENTS["leadAgent"].INSTRUCTIONS
-check("the prompt documents it, with its field", '"tool": "part", "query"' in lead)
-check("  and says never to write such a dimension from memory", "Never state such a dimension from memory" in lead)
-try:
-    pipeline.parse_agent_output(json.dumps({"thought": "t", "tool": "part", "query": 3}), "leadAgent")
-    refused = False
-except Exception:                                   # noqa: BLE001
-    refused = True
-check("a `part` call whose query is not text is refused at the boundary", refused)
-ok = pipeline.parse_agent_output(json.dumps({"thought": "t", "tool": "part", "query": "M3 nut"}), "leadAgent")
-check("  and one with a text query parses", ok["tool"] == "part" and ok["query"] == "M3 nut")
-
-PROMPTS, CALLS, LEAD = [], [], []
-
-
-def fake_decision(agent, prompt, image_path=None, status=None):
-    CALLS.append(agent)
-    if agent != "leadAgent":
-        raise SystemExit(f"{agent} was called: `part` must not start a run")
-    PROMPTS.append(prompt)
-    return pipeline.parse_agent_output(json.dumps(LEAD.pop(0)), agent)
-
-
-pipeline.get_agent_decision = fake_decision
-pipeline.emit = lambda kind, **kw: None
-pipeline.ensure_fusion_ready = lambda: None
-pipeline.get_fusion_state = lambda *a, **k: {"state": {}}
-T = lambda tool, **kw: {"thought": "t", "tool": tool, **kw}
-LEAD[:] = [T("part", query="M3 socket head cap screw"), T("chat", message="Head 5.5 mm.")]
-sess = pipeline.get_session("parts-tools")
-result = pipeline.lead_turn("what is the head of an M3 cap screw?", [], sess)
-check("the lead looked up the part, then answered: two lead calls and no run",
-      CALLS == ["leadAgent", "leadAgent"] and result.kind == "chat", CALLS)
-check("the second prompt carries the sourced numbers the first call returned",
-      "head_dia = 5.5 mm" in PROMPTS[1] and "fastenit-iso4762" in PROMPTS[1])
-check("  next to the call that asked for them", 'part {"query": "M3 socket head cap screw"}' in PROMPTS[1])
-check("the first prompt did not have them", "head_dia = 5.5 mm" not in PROMPTS[0])
-LEAD[:] = [T("part", query="M7 nut"), T("chat", message="Not in the library.")]
-CALLS.clear(), PROMPTS.clear()
-pipeline.lead_turn("an M7 nut?", [], pipeline.get_session("parts-tools-2"))
-check("a miss reaches the lead as a miss, with `research` offered",
-      "No part in the library matches" in PROMPTS[1] and "`research`" in PROMPTS[1])
-
-pipeline.use_project(None)
-with tempfile.TemporaryDirectory() as tmp:
-    (Path(tmp) / "parts").mkdir()
-    (Path(tmp) / "parts" / "b.json").write_text(json.dumps(board("testboard-9", "9", "Test Board 9", ["TB9"])))
-    pipeline.use_project(tmp)
-    LEAD[:] = [T("part", query="test board 9"), T("chat", message="ok")]
-    CALLS.clear(), PROMPTS.clear()
-    pipeline.lead_turn("test board 9?", [], pipeline.get_session("parts-tools-3"))
-    check("the lead reads the project's own parts through the folder the app set",
-          "Test Board 9" in PROMPTS[1] and "private to the project" in PROMPTS[1])
-    pipeline.use_project(None)
-    LEAD[:] = [T("part", query="test board 9"), T("chat", message="ok")]
-    CALLS.clear(), PROMPTS.clear()
-    pipeline.lead_turn("test board 9?", [], pipeline.get_session("parts-tools-4"))
-    check("  and no longer once the project is gone", "No part in the library matches" in PROMPTS[1])
-
 # ═══════════════════════════════════════════════════════════════════════════
 section("the one agent has it as a tool, and cannot be told to research")
 tools = {t["name"]: t for t in one_agent.tools()}
@@ -253,13 +188,28 @@ check("a miss tells the one agent to ask the user, not to research",
       not is_error and "Ask the user" in out and "`research`" not in out)
 out, _ = one_agent._Run.part(fake, {})
 check("a call with no query says what it needs", "needs a `query`" in out)
+pipeline.use_project(None)
+with tempfile.TemporaryDirectory() as tmp:
+    (Path(tmp) / "parts").mkdir()
+    (Path(tmp) / "parts" / "b.json").write_text(json.dumps(board("testboard-9", "9", "Test Board 9", ["TB9"])))
+    pipeline.use_project(tmp)
+    out, _ = one_agent._Run.part(fake, {"query": "test board 9"})
+    check("the one agent reads the project's own parts through the folder the app set",
+          "Test Board 9" in out and "private to the project" in out, out[:200])
+    pipeline.use_project(None)
+    out, _ = one_agent._Run.part(fake, {"query": "test board 9"})
+    check("  and no longer once the project is gone", "Test Board 9" not in out, out[:200])
 call = types.SimpleNamespace(name="part", input={"query": "M5 washer"})
 dispatched = types.SimpleNamespace(pl=pipeline, part=lambda a: one_agent._Run.part(fake, a))
 dispatched.state = dispatched.check = dispatched.accept = dispatched.script = None
 dispatched.rewind = dispatched.ask_user = dispatched.done = dispatched.delegate = None
-dispatched.measure = dispatched.look = None
+dispatched.review = dispatched.study = None
+dispatched.measure = dispatched.look = dispatched.simulate = None
+dispatched.program = dispatched.program_edit = dispatched.intent_ = dispatched.critique = None
 out, is_error = one_agent._Run.dispatch(dispatched, call)
 check("`dispatch` routes a `part` call to the handler",
       not is_error and "ISO 7089 M5 plain washer" in out, out[:120])
 
-raise SystemExit(report(min_checks=68))
+# 13 checks of the lead's `part` tool were deleted with the lead and 2 added
+# for the one agent (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=57))

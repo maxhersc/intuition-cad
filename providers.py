@@ -1,5 +1,12 @@
 """
-providers.py — where the models come from, as one object.
+providers.py — where the models came from, as one object.
+
+**Since MCP_ONLY.md nothing here calls a model**: the model client
+(`llm._get_client`, `anthropic_client.py`, `tool_backend.py`) went with the
+app's model loop, and the MCP server runs on the client's own model. What is
+left is the configuration `llm` holds and the ledger records with each run
+(`config_now`, the condition label). The text below describes the call path
+as it was.
 
 The default configuration is Claude through the native `anthropic` SDK
 (`anthropic_provider`); NVIDIA's hosted endpoint, which everything before
@@ -230,26 +237,28 @@ EFFORTS = ("low", "medium", "high")
 DEFAULT_EFFORT = "low"
 
 AGENT_ENV = "AI_CAD_AGENT"
-EFFORT_ENV = "AI_CAD_EFFORT"
 
-#: The two runtimes: the ten-agent pipeline (default) and the one agent.
-RUNTIMES = ("pipeline", "one")
+#: What `AI_CAD_AGENT` says when it asks for the removed pipeline.
+PIPELINE_NAMES = ("pipeline", "ten", "ten-agent", "multi", "multi-agent", "lead")
+
+#: Said when `AI_CAD_AGENT` names the pipeline.
+PIPELINE_REMOVED = ("The ten-agent pipeline was removed (PIPELINE_REMOVAL.md): Intuition "
+                    "CAD is an MCP server driven by your own client now. Unset AI_CAD_AGENT.")
 
 
 def agent_selected(raw: str | None = None) -> str:
-    """Which runtime a run uses: `AI_CAD_AGENT` as "one", else the pipeline.
+    """Which runtime a run uses: "one", or "pipeline" when `AI_CAD_AGENT`
+    asks for the ten-agent pipeline, which was removed.
 
-    Anything that is not clearly "one" is the pipeline, for the reason
-    `gateway_retry_waits` keeps its default on a typo: a misspelt value in
-    `.env` must not be what silently moves a user onto a runtime they did not
-    pick, and the pipeline is the one that has always worked.
+    The one agent's tools over MCP are the only runtime, so unset, a typo and
+    "tree" are all "one" (the agent tree went with the model loop on
+    2026-12-08, MCP_ONLY.md; "tree" only labels a ledger row `T`). Nothing in
+    the server reads this to choose a runtime; "pipeline" is returned so a
+    caller can say the pipeline is gone (`PIPELINE_REMOVED`).
     """
     raw = os.environ.get("AI_CAD_AGENT") if raw is None else raw
     value = (raw or "").strip().lower()
-    # "tree" is the one agent with the lead tools of `agent_tree.py` (root of a
-    # tree of agents): the same runtime, provider and tool loop.
-    return "one" if value in ("one", "1", "single", "one-agent", "one_agent",
-                              "tree") else "pipeline"
+    return "pipeline" if value in PIPELINE_NAMES else "one"
 
 
 def tree_selected(raw: str | None = None, condition: str | None = None) -> bool:
@@ -266,28 +275,6 @@ def tree_selected(raw: str | None = None, condition: str | None = None) -> bool:
     wanted = (raw or "").strip().lower() == "tree" or named == "T"
     return wanted and agent_selected(raw if raw is not None else None) == "one" \
         and named in ("", "T")
-
-
-def tree_models(env: Mapping[str, str] | None = None,
-                table: ModelTable = ANTHROPIC_MODELS) -> dict[str, str]:
-    """The model at each level of a tree: `root` (the provider's own agent
-    model, `AI_CAD_EFFORT`), `lead` (sub-leads: the table's `medium`, Sonnet,
-    unless `AI_CAD_TREE_LEAD_MODEL`) and `worker` (`worker_model`, Haiku).
-    Claude models only; recorded in the ledger row."""
-    if env is None:
-        env = {"AI_CAD_TREE_ROOT_MODEL": os.environ.get("AI_CAD_TREE_ROOT_MODEL") or "",
-               "AI_CAD_TREE_LEAD_MODEL": os.environ.get("AI_CAD_TREE_LEAD_MODEL") or "",
-               "AI_CAD_WORKER_MODEL": os.environ.get("AI_CAD_WORKER_MODEL") or "",
-               "AI_CAD_MODEL": os.environ.get("AI_CAD_MODEL") or "",
-               "AI_CAD_EFFORT": os.environ.get("AI_CAD_EFFORT") or ""}
-    effort = effort_selected(env.get("AI_CAD_EFFORT"))
-    root = ((env.get("AI_CAD_TREE_ROOT_MODEL") or "").strip()
-            or (env.get("AI_CAD_MODEL") or "").strip() or table.agent(effort))
-    return {"root": root,
-            "lead": (env.get("AI_CAD_TREE_LEAD_MODEL") or "").strip() or table.medium,
-            "worker": worker_model(env, table)}
-
-
 
 
 def delegate_selected(raw: str | None = None, condition: str | None = None) -> bool:
@@ -308,14 +295,6 @@ def delegate_selected(raw: str | None = None, condition: str | None = None) -> b
             and not tree_selected())
 
 
-def worker_model(env: Mapping[str, str] | None = None,
-                 table: ModelTable = ANTHROPIC_MODELS) -> str:
-    """The model `delegate` workers run on: the table's `low` (Haiku) unless
-    `AI_CAD_WORKER_MODEL` names another, recorded in the ledger either way."""
-    env = {"AI_CAD_WORKER_MODEL": os.environ.get("AI_CAD_WORKER_MODEL") or ""} if env is None else env
-    return (env.get("AI_CAD_WORKER_MODEL") or "").strip() or table.agent("low")
-
-
 def effort_selected(raw: str | None = None) -> str:
     """`AI_CAD_EFFORT` as low / medium / high; the default for anything else."""
     raw = os.environ.get("AI_CAD_EFFORT") if raw is None else raw
@@ -323,10 +302,8 @@ def effort_selected(raw: str | None = None) -> str:
     return value if value in EFFORTS else DEFAULT_EFFORT
 
 
-#: Which host serves the models. Claude (Anthropic) is the default for every
-#: agent, in both runtimes; `nvidia` is the old free endpoint, kept only as an
-#: explicit opt-in until its code is deleted.
-PROVIDER_ENV = "AI_CAD_PROVIDER"
+#: Which host the recorded configuration names: Anthropic by default; `nvidia`
+#: is the old free endpoint. No call is made to either (MCP_ONLY.md).
 ANTHROPIC = "anthropic"
 NVIDIA = "nvidia"
 
@@ -343,24 +320,8 @@ def provider_selected(raw: str | None = None) -> str:
 
 def anthropic_wanted() -> bool:
     """True unless the environment names the NVIDIA endpoint outright. Which
-    runtime a run uses no longer decides the host: the one agent runs on any
-    provider through `tool_backend.py`."""
+    runtime a run uses no longer decides the host."""
     return provider_selected() == ANTHROPIC
-
-
-def use_one_agent_by_default() -> None:
-    """Make the one agent the runtime of this process unless the environment
-    already names one (`AI_CAD_AGENT=pipeline` is how a person goes back to the
-    ten-agent pipeline, `tree` for the tree). Called by the entry points (the
-    Mac app's bridge and the terminal UI) and by nothing a test imports, so the
-    library's own default, and every test of the pipeline's functions, is
-    unchanged."""
-    os.environ.setdefault(AGENT_ENV, "one")
-
-
-def anthropic_key_set() -> bool:
-    """Whether `ANTHROPIC_API_KEY` is set, for a message before the first call."""
-    return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
 
 def anthropic_provider(env: Mapping[str, str] | None = None,
@@ -402,57 +363,10 @@ def anthropic_provider(env: Mapping[str, str] | None = None,
         gateway_retry_waits=gateway_retry_waits(
             env.get(GATEWAY_RETRY_ENV) or None),
         key_env=("ANTHROPIC_API_KEY",),
-        key_hint=("Anthropic API key not set.\n"
-                  "  export ANTHROPIC_API_KEY=sk-ant-... or add it to .env — see .env.example"),
+        key_hint=("Anthropic API key not set. Intuition CAD's MCP server needs none: "
+                  "it calls no model (MCP_ONLY.md)."),
         kind="anthropic",
         effort=effort,
         research_model=research,
     )
 
-
-def openai_compatible_provider(pid: str, host: str, base_url: str, model: str,
-                               key_env: tuple[str, ...] = (),
-                               env: Mapping[str, str] | None = None) -> Provider:
-    """Any host that speaks the OpenAI chat-completions API (PROVIDERS.md).
-
-    One object for OpenAI, Ollama, LM Studio, OpenRouter, Gemini's compatibility
-    endpoint and a company's own gateway, because what differs between them is a
-    base URL, a key and a model id, and those are the person's to supply
-    (`provider_store.py`). Every role runs on *model*: the stages are not routed
-    to different models on a host nothing has been measured on.
-
-    **NO VISION, ON PURPOSE.** `vision_model=None` is a value, not a failure
-    (see this module's docstring): whether a given model reads images is a fact
-    about that model that nothing here can know, and attempting a call that cannot
-    succeed is the bill run `20260813_233134` paid. A render is therefore reviewed
-    from the numbers alone on these hosts until a person says otherwise.
-    `no_think` is False: `/no_think` is an NVIDIA reasoning-model contract and
-    would be a stray system turn on every call anywhere else.
-
-    The retry budget is the same SDK-level one the Anthropic provider has
-    (`AI_CAD_MODEL_RETRIES`, `AI_CAD_MODEL_TIMEOUT`), with the harness's gateway
-    layer on top; a local model that takes minutes to answer wants the long
-    timeout, which is why it is 600 s and not the hosted gateway's 300.
-    """
-    if env is None:
-        env = {"AI_CAD_MODEL_RETRIES": os.environ.get("AI_CAD_MODEL_RETRIES") or "",
-               "AI_CAD_MODEL_TIMEOUT": os.environ.get("AI_CAD_MODEL_TIMEOUT") or "",
-               "AI_CAD_GATEWAY_RETRY_WAITS": os.environ.get("AI_CAD_GATEWAY_RETRY_WAITS") or ""}
-    return Provider(
-        name=pid,
-        host=host,
-        base_url=base_url.rstrip("/"),
-        model=model,
-        code_model=model,
-        review_model=model,
-        vision_model=None,
-        no_think=False,
-        max_retries=int(env.get("AI_CAD_MODEL_RETRIES") or "2"),
-        timeout=float(env.get("AI_CAD_MODEL_TIMEOUT") or "600"),
-        gateway_retry_waits=gateway_retry_waits(env.get(GATEWAY_RETRY_ENV) or None),
-        key_env=tuple(key_env),
-        key_hint=(f"No key for {host}. Add it in Settings > Models." if key_env else ""),
-        kind="openai",
-        effort="",
-        research_model="",
-    )

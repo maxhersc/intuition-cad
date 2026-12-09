@@ -149,6 +149,13 @@ class Slot:
     #: the same thing another way (`open_face` or `open_faces`). The operation
     #: itself refuses a call that gives neither.
     kernel_optional: bool = False
+    #: The value a REPLAY gives a required slot that a recipe saved before the
+    #: slot became required does not carry. Never offered to a new call: a
+    #: fit-deciding number has no default (2026-11-26: both typed hinged-box
+    #: runs took the 0.35 mm-per-side default and failed a 0.2–0.5 mm
+    #: diametral pin fit), but a design saved with the old default must still
+    #: open as the part it was.
+    replay_default: object = None
 
 
 @dataclass(frozen=True)
@@ -409,6 +416,8 @@ SLOT_ALIASES = {
     "target": "target_body", "tool_body_name": "tool_body", "tool": "tool_body",
     # A base height by any other name (`base_mm`, 2026-10-10).
     "base_mm": "base_z_mm", "base_z": "base_z_mm", "z_base_mm": "base_z_mm",
+    # A joint named by role, which says which part moves (2026-11-26).
+    "moving": "component_one", "fixed": "component_two",
 }
 
 #: A slot an action does not have, given the value that slot would mean
@@ -567,12 +576,15 @@ def _slot_hints(action: Action, unknown: list[str], known: set[str]) -> str:
     return " " + text + ("" if text.endswith("?") else ".")
 
 
-def render(action: Action, args: dict) -> str:
+def render(action: Action, args: dict, replay: bool = False) -> str:
     """The kernel call for *action* with *args* filled in.
 
     Raises ActionError with a message written FOR THE BUILDER — it is handed
     straight back as the step's failure, and the builder's next move depends on
     knowing which slot was wrong and what it wanted.
+
+    *replay* is for a recipe entry already saved: a required slot it lacks is
+    given the slot's `replay_default`, the default it was built with.
     """
     if not isinstance(args, dict):
         raise ActionError(f"`args` must be an object of slot values, got "
@@ -591,6 +603,8 @@ def render(action: Action, args: dict) -> str:
     for slot in action.slots:
         if slot.name in args and args[slot.name] is not None:
             values[slot.name] = _render_value(slot, args[slot.name])
+        elif replay and slot.replay_default is not None:
+            values[slot.name] = repr(slot.replay_default)
         elif slot.required and not slot.kernel_optional:
             missing.append(f"{slot.name} ({slot.describe})")
         else:
@@ -666,11 +680,11 @@ def _part_spec(values: dict[str, str]) -> dict:
         # A project component (`components.py`): its solid is the BREP its
         # chat published, in the project folder the pipeline is pointed at.
         import components
-        import pipeline
+        import runtime
         if raw.get("length_mm") is not None:
             raise ActionError("a component has no length: leave length_mm out")
         try:
-            return components.solid_spec(pipeline._project_folder, raw["part_id"], raw["revision"])
+            return components.solid_spec(runtime._project_folder, raw["part_id"], raw["revision"])
         except components.ComponentError as exc:
             raise ActionError(str(exc)) from None
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", str(raw.get("part_id", ""))):
@@ -876,8 +890,9 @@ def _applied_defaults(action: "Action") -> str:
     one thing a reviewer kept asking a planner to add by hand. All three of
     20260911_152344's verdicts objected that "the hinge is created with no
     clearance ... add a 0.35 mm clearance per side", and `hinge`'s own
-    `clearance_mm` slot defaults to 0.35 — the same number. The planner
-    complied twice on a plan that was already correct.
+    `clearance_mm` slot defaulted to 0.35 — the same number. The planner
+    complied twice on a plan that was already correct. (Since 2026-11-26 a
+    fit has no default at all, so the clearance is required and not listed.)
 
     A DEFAULT OF ZERO IS LEFT OUT, and that is the point rather than a
     filter: `base_z_mm=0.0`, `corner_r_mm=0.0`, `rotate_deg=0.0` all mean the
@@ -2612,8 +2627,16 @@ ACTIONS: tuple[Action, ...] = (
         tags=("assembly", "mechanism"),
         slots=(
             Slot("joint_name", "name", "name for the joint"),
-            Slot("component_one", "name", "the first part"),
-            Slot("component_two", "name", "the second part"),
+            # WHICH PART MOVES WAS NOT SAID (2026-11-26): "the first part" and
+            # "the second part" let a research run declare two arm joints
+            # backwards, and five robot-arm items failed on it. The kernel
+            # turns component_one about the axis; the slot says so.
+            Slot("component_one", "name",
+                 "the part that MOVES (the lid, the arm link, the drawer); "
+                 "`moving` is accepted for it"),
+            Slot("component_two", "name",
+                 "the part it moves RELATIVE TO (the base, the link below, "
+                 "the cabinet); `fixed` is accepted for it"),
             Slot("motion", "enum",
                  "rigid: bolted solid, no movement. revolute: a hinge, turns "
                  "about the axis. slider: travels along the axis. "
@@ -2716,8 +2739,10 @@ ACTIONS: tuple[Action, ...] = (
             # read as diametral is half the gap and the two parts jam.
             Slot("clearance_mm", "mm",
                  "the gap on EACH SIDE between pin and socket wall — a RADIUS "
-                 "difference, not a diameter one. 0.2 is an FDM slip fit; see "
-                 "ASSEMBLY_FIT", required=False, default=0.2),
+                 "difference, not a diameter one, so the diametral fit is twice "
+                 "it. No default: state the fit the brief or the printer needs "
+                 "(0.2 is an FDM slip fit; see ASSEMBLY_FIT)",
+                 replay_default=0.2),
         ),
         template="",
     ),
@@ -2819,8 +2844,10 @@ ACTIONS: tuple[Action, ...] = (
                  required=False, default=5),
             Slot("span_mm", "coord", "length of edge the knuckles occupy, "
                  "centred; 0 takes 80%", required=False, default=0.0),
-            Slot("clearance_mm", "mm", "per SIDE between pin and bore",
-                 required=False, default=0.35),
+            Slot("clearance_mm", "mm", "per SIDE between pin and bore, a "
+                 "RADIUS difference: the diametral fit is twice it. No default: "
+                 "state the fit the brief or the printer needs (0.35 is "
+                 "ASSEMBLY_FIT's free fit)", replay_default=0.35),
             Slot("gap_mm", "mm", "between knuckles, and knuckle to the other "
                  "part", required=False, default=0.4),
             Slot("wall_mm", "mm", "the wall on the hinge side; each leaf sinks "

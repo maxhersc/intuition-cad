@@ -278,6 +278,22 @@ check("an edit sheet scores the starting part's items again, as base:",
       [r["id"] for r in ok_edit["items"]])
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("Every kind reads a part's B-spline twin as it reads the part")
+# `transformGeometry` turns every plane and circle into a B-spline; a scorer
+# that tests the surface's type name finds no flat face on the twin at all
+# (2026-11-26, the agents' mirrored parts). Each case's good AND bad part is
+# scored again as its twin, and must get the same result.
+twins = [(sh, STEP[part + "__nurbs"], None)
+         for _, sh, good, bad, _ in CASES for part in (good, bad)]
+twin_results = scorer.score_many(twins, sheets_dir=SHEETS)
+for k, (label, sh, good, bad, _w) in enumerate(CASES):
+    for j, part in enumerate((good, bad)):
+        want = first(results[2 * k + j])["result"]
+        got = first(twin_results[2 * k + j])
+        check(f"{label}: {part}'s B-spline twin is a {want} too", got["result"] == want,
+              f"{got['result']}: {got['why']} {json.dumps(got['measured'])[:300]}")
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("What the measurements read, beyond pass and fail")
 
 by_label = {label: k for k, (label, *_rest) in enumerate(CASES)}

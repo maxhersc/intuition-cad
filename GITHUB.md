@@ -1,5 +1,7 @@
 # Git and GitHub for designs — design note
 
+> **2026-12-09:** The Git page and the rest of the Mac app went on 2026-12-08 (`MCP_ONLY.md`). `git_repo.py` and `github_api.py` stay, unused by the product: over MCP the client's own git is used.
+
 Status: **built 2026-11-10, first pass** (slices 1–6 and the Library page's
 removal from the app; §11 lists what is not done). Refs MAX-66.
 

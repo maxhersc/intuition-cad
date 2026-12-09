@@ -19,14 +19,11 @@ import os
 
 from _harness import check, report, section
 
-import agents
 import backend
 import fusion_actions
 import kernel_client
 import llm
 import pipeline
-from _harness import install_script_builder  # noqa: E402
-install_script_builder()  # a test-only builder that writes run_script
 
 SAVED = os.environ.pop("AI_CAD_BACKEND", None)
 
@@ -156,7 +153,8 @@ with on_kernel():
     try:
         fusion_actions.render(fusion_actions._BY_ID["hinge"],
                               {"base_body": "A", "lid_body": "B",
-                               "edge": "max_y", "pin_dia_mm": 4})
+                               "edge": "max_y", "pin_dia_mm": 4,
+                               "clearance_mm": 0.35})
         said = ""
     except fusion_actions.ActionError as exc:
         said = str(exc)
@@ -292,13 +290,16 @@ with on_kernel():
                "    print('rim filleted')\n"
                "except Exception as e:\n"
                "    print('rim fillet failed:', e)")
-    why = llm.check_script(SWALLOW) or ""
-    check("an except that swallows a failed operation is refused",
-          "swallows a failed operation" in why and "line 4" in why, why)
-    check("...and so is one round a direct body change",
-          "swallows" in (llm.check_script(
+    # Since FULL_ANSWERS.md §3 (2026-12-08) that is NOT refused: a fallback
+    # (`try: fillet 2 mm except: fillet 1 mm`) is fair, and the kernel reports
+    # every operation that raised and was caught (test_kernel_program).
+    why = llm.check_script(SWALLOW)
+    check("an except round a failed operation is not refused by the preflight",
+          why is None, why)
+    check("...nor one round a direct body change",
+          llm.check_script(
               "try:\n    set_body('M', body('M').cut(body('T')))\n"
-              "except Exception:\n    pass") or ""))
+              "except Exception:\n    pass") is None)
     check("an except that re-raises is fine",
           llm.check_script(
               "try:\n    ops.shell_body(body_name='M', wall_mm=3)\n"
@@ -309,13 +310,11 @@ with on_kernel():
           llm.check_script(
               "try:\n    size = bbox(body('M')).ZLength\n"
               "except Exception:\n    size = 0\nprint(size)") is None)
+    why = llm.check_script("ops.shell(body_name='M')") or ""
     check("a rejection is in the form the override reads back",
-          len(llm.preflight_objections(why)) == 1)
+          len(llm.preflight_objections(why)) == 1, why)
     check("the kernel's script names are what `script_globals` returns",
           llm.script_globals() is llm.KERNEL_SCRIPT_GLOBALS)
-    check("a Fusion NameError is not read as a stale add-in",
-          llm.missing_injected_helper(
-              "NameError: name 'poly' is not defined") is None)
 
 fusion_actions.KERNEL_PORTED = REAL_PORTED
 
@@ -381,12 +380,10 @@ try:
         check("a revert carries its baseline unchanged",
               kind == "revert" and fields == {"timeline_marker": 3,
                                               "param_names": ["h"],
-                                              "design_name": "Intuition CAD"}, fields)
+                                              "design_name": "Athena"}, fields)
         llm.ensure_fusion_ready()
         check("being ready means STARTING the kernel, not checking a file",
               fake.started == 1)
-        check("the CAD is never reported gone: the kernel restarts on demand",
-              llm.addin_gone() is False)
 
         fake.reply = {"status": "success", "answer": "ops.shell_body(...)"}
         check("an API lookup is answered by the kernel",
@@ -432,59 +429,10 @@ finally:
     kernel_client.shared = real
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The pipeline's own call sites")
+section("The run's own call sites on the kernel")
 
-geometry = agents.AGENTS["geometryAgent"]
-materials = agents.AGENTS["scriptBuilderAgent"]
 with on_kernel():
-    check("on the kernel the geometry builder gets the kernel sheet",
-          pipeline._instructions("geometryAgent") is geometry.KERNEL_INSTRUCTIONS)
-    check("and so does the materials builder",
-          pipeline._instructions("scriptBuilderAgent") is materials.KERNEL_INSTRUCTIONS)
-    planning = agents.AGENTS["materialsPlanningAgent"]
-    check("the materials planner picks from the kernel's materials",
-          pipeline._instructions("materialsPlanningAgent")
-          is planning.KERNEL_INSTRUCTIONS
-          and "stainless steel" in planning.KERNEL_INSTRUCTIONS
-          and "Fusion" not in planning.KERNEL_INSTRUCTIONS,
-          planning.KERNEL_INSTRUCTIONS[-700:])
-    check("an agent with no kernel sheet keeps its own",
-          pipeline._instructions("designPlannerAgent")
-          is agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)
-    ctx = pipeline.PipelineContext(brief="a mug")
-    ctx.plan = {"steps": ["1. [extrude_rectangle] body", "2. [shell_body] it"],
-                "parameters": [], "design_intent": {}}
-    prompt = pipeline._builder_instructions("geometryAgent", ctx)
-    check("the catalog is spliced into the kernel sheet",
-          fusion_actions.CATALOG_MARK not in prompt
-          and "[extrude_rectangle]" in prompt and "wall_mm" in prompt)
-    check("the kernel sheet teaches no Fusion API",
-          "adsk" not in prompt and "val_mm" not in prompt
-          and "xYConstructionPlane" not in prompt)
-    # The builder builds with catalog actions only, so its kernel sheet is
-    # the action protocol plus the catalog, not a script cheatsheet.
-    check("it is the action protocol and the catalog, not a script sheet",
-          len(prompt) < 22000 and "run_script" not in prompt, len(prompt))
-    check("every name it tells a script it can use is one the kernel injects",
-          all(name in llm.KERNEL_SCRIPT_GLOBALS for name in (
-              "body", "set_body", "add_body", "remove_body", "rename_body",
-              "body_names", "bbox", "genus", "V", "ops", "face_xy", "face_xz",
-              "round_loop", "cap_face", "flat_faces", "pick_edges",
-              "one_solid", "Part", "math", "App")))
-    for agent, module in (("geometryAgent", geometry),
-                          ("scriptBuilderAgent", materials)):
-        allowed = set(pipeline.AGENT_TOOL_SPECS[agent])
-        named = {word for word in allowed
-                 if f'"tool": "{word}"' in module.KERNEL_INSTRUCTIONS}
-        check(f"{agent}: every tool the kernel sheet shows is one it may call",
-              all(f'"tool": "{tool}"' not in module.KERNEL_INSTRUCTIONS
-                  or tool in allowed
-                  for tool in ("run_script", "run_action", "run_actions",
-                               "get_state", "lookup_api", "done", "pause",
-                               "unknown_action", "plan", "verdict")), named)
-        builds_with = "run_action" if agent == "geometryAgent" else "run_script"
-        check(f"{agent}: and it shows {builds_with}, done and pause",
-              {builds_with, "done", "pause"} <= named, named)
+    # The builders' kernel sheets went with the ten agents (PIPELINE_REMOVAL.md).
     check("the kernel sheet's example script passes the kernel preflight",
           llm.check_script("add_body('Peg', Part.makeCylinder(4, 20))") is None)
 
@@ -560,9 +508,7 @@ check("a body with none says nothing about material: Fusion's state is unchanged
       "material" not in text, text)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("Choosing the CAD: one switch, asked by the app and by the terminal")
-
-import tui  # noqa: E402
+section("Choosing the CAD: one switch")
 
 os.environ.pop("AI_CAD_BACKEND", None)
 REAL_FIND = kernel_client.find_kernel
@@ -609,54 +555,7 @@ check("with a kernel its one row is available, under its menu title",
                 "available": True}], rows)
 
 
-def said(renderable) -> str:
-    return renderable.plain
-
-
-check("/cad is offered in the terminal", "/cad" in tui.COMMANDS, list(tui.COMMANDS))
-asked = said(tui.run_cad("", running=False))
-check("bare /cad says which CAD is in use",
-      "Intuition CAD's own CAD" in asked.splitlines()[0], asked)
-held = said(tui.run_cad("fusion", running=False))
-check("/cad fusion is refused with the reason",
-      "not switched" in held and "Fusion was removed" in held, held)
-check("/cad with a word it does not know is refused the same way",
-      "not switched" in said(tui.run_cad("plasticine", running=False)))
-check("/cad athena says it is already in use",
-      "already building in Intuition CAD's own CAD" in said(tui.run_cad("athena", running=False)))
-
-# The call sites. Every check above passes with `/cad` wired to nothing, so
-# both front ends are driven: the plain loop here, the bridge in
-# test_gui_bridge, and the full-screen shell's dispatch by source below.
-import io  # noqa: E402
-
-from rich.console import Console  # noqa: E402
-
-
-class _Idle:
-    running = False
-
-
-_real_console = tui.console
-tui.console = Console(file=io.StringIO(), width=80, force_terminal=False, no_color=True)
-try:
-    keep_going = tui.run_command("/cad athena", _Idle())
-    printed = tui.console.file.getvalue()
-finally:
-    tui.console = _real_console
-check("typed at the plain prompt, /cad athena answers",
-      keep_going is not False and "Intuition CAD's own CAD" in printed, printed)
-import inspect  # noqa: E402
-
-check("the full-screen shell dispatches /cad to the same function",
-      'name == "/cad"' in inspect.getsource(tui.Shell._command)
-      and "run_cad(" in inspect.getsource(tui.Shell._command))
-
-banner = tui._banner_renderable(80).plain
-check("the banner says which CAD builds the part",
-      "builds in Intuition CAD's own CAD" in banner, banner[-200:])
-check("  and dropped where it does not fit, like the line above it",
-      "builds in" not in tui._banner_renderable(24).plain)
+# `/cad` in the terminal and the banner went with the terminal UI (MCP_ONLY.md): 9 checks.
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Measurements: asked of the kernel (MAX-43)")
@@ -736,4 +635,6 @@ os.environ.pop("AI_CAD_BACKEND", None)
 if SAVED is not None:
     os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=131))
+# 12 checks of the removed agents' kernel sheets were deleted with them
+# (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=108))

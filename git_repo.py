@@ -20,6 +20,10 @@ What is load-bearing:
     as lines of JSON.
   * EVERY FAILURE IS A SENTENCE (`GitError`), never a traceback, and a git
     that is not there says so.
+
+2026-12-09: the Project page and its Commit button went with the Mac app
+(MCP_ONLY.md), and the one agent's `git` tool is left off the MCP server;
+nothing in the product calls this module now (MCP_ONLY.md §6 item 3).
 """
 from __future__ import annotations
 

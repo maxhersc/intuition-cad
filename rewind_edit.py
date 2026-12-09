@@ -34,6 +34,9 @@ a step cites and the `plan_step` on every entry move together.
 No model and no CAD, like `plan_diff.py`. `apply` returns a `Rewound`, or a
 string saying why the changes cannot be applied; a refusal is a result the
 caller reports, never a guess at what was meant.
+
+2026-12-09: "the lead" below is the pipeline's lead agent (removed
+2026-11-29); the changes now come from the MCP tool `rewind`.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ import design_checks
 import face_origin
 import fusion_actions
 import plan_diff
+import program_recipe
 
 #: More than this is not a change to a part: it is a new design, and `replan`
 #: is the honest way to ask for one. The same figure as `plan_diff`'s, for the
@@ -86,6 +90,61 @@ class Rewound:
     #: Notes on where the changes did not land as asked.
     notes: list[str] = field(default_factory=list)
 
+
+
+#: HOW TO WRITE A REWIND: the one agent's `rewind` tool carries it in its
+#: description (moved from the lead's prompt when the lead was removed,
+#: PIPELINE_REMOVAL.md).
+REWIND_PROTOCOL = """\
+HOW TO WRITE A REWIND. `changes` is a list of at most 6 changes, each ONE of
+four kinds. Every number is the number the action has in the list below, and
+every value is in millimetres.
+  {"change": "number", "entry": 3, "slot": "dia_mm", "to": 4}
+  {"change": "number", "parameter": "lid_thickness", "to": 4}
+  {"change": "add", "after": 3, "action": "counterbore",
+   "slots": {"body_name": "Lid", "center_x_mm": 20, ...}}
+  {"change": "remove", "entry": 4}
+  {"change": "split", "entry": 2, "centre": 2, "set": {"dia_mm": 10}}
+number  changes one slot of one action (or a parameter, by name). If that
+        action's plan step states the old number, also give `step`: the plan
+        line reworded with the new number.
+add     puts a catalog action in after action `after` (0 puts it first),
+        filling its slots exactly as the catalog lists them. `step`, the plan
+        line for it ([action] marker, body, numbers), is optional: leave it
+        out and the harness writes one from the slots.
+remove  takes one action out; what came after it is built again without it.
+split   takes ONE centre out of a `hole` that cuts several at once (`centre`
+        counts them in the order the hole lists them, 1 for its own centre) and
+        makes it a hole of its own, with the slots in `set` changed. Use it
+        when only one of several alike holes is to change: a `number` on the
+        hole changes every one of them. The others stay as they were. Do not
+        also change that entry with `number` or `remove`; put it in `set`.
+- When the user picked faces, the section FACES THE USER SELECTED says which
+  action made each one, if the harness could tell. The change belongs to THAT
+  action, and to the picked centre if it cut several: write the split for that
+  centre and do not change the others.
+- Change only what was asked. A resize is a `number`, not a remove and an add.
+- Copy body names and numbers from the actions shown. Positions are from the
+  same origin they use: a hole at (20, 10) with another 15 mm to its left is
+  at (5, 10).
+- A new action goes after the one that makes the body it cuts, and before the
+  finishing actions (fillet, chamfer) when the finish should cover it.
+- A value is a number, or an expression of the plan's PARAMETERS listed below
+  ("plate_t + 1") where the slot takes a number: not the name of another
+  action's slot.
+- An action you leave as it is may still need a change of its own: when a
+  thickness grows, an opening cut through it needs a depth to match.
+- Do not remove an action that later ones depend on without changing them.
+- The harness checks every change before anything runs. One it refuses comes
+  back with the reason: keep every change that was right, fix only what the
+  reason names, and write the list again. Do not switch to a different
+  approach because one change was refused; a slot of an action you already
+  have (a hole's `dia_mm`, say) is often the whole answer.
+- A size the user did not give is yours to choose only where the change cannot
+  be made without one; say what you chose when the harness reports back.
+- A change no action in the catalog can make is a change to the program
+  (`program_edit`) or a new one; a different form is a new design.
+"""
 
 def _is_step(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
@@ -181,7 +240,10 @@ def with_value(args: dict, name: str, value_mm: float) -> dict:
 
 
 def _sets(entry: dict, name: str) -> bool:
-    """Does this `[user_parameters]` entry set parameter *name*?"""
+    """Does this `[user_parameters]` entry set parameter *name*? A program
+    entry sets every number its `P` states (`program_recipe.py`)."""
+    if program_recipe.states(entry, name):
+        return True
     if entry.get("action") != "user_parameters":
         return False
     raw = (entry.get("args") or {}).get("names")
@@ -324,6 +386,11 @@ def validate(changes, recipe: list[dict] | None,
         if isinstance(n, str):
             return f"change {k} changes an entry that does not exist: {n}"
         action = fusion_actions.get(str(recipe[n - 1].get("action") or ""))
+        if program_recipe.is_program(recipe[n - 1]):
+            return (f"change {k}: entry {n} is a [program], which has no slots. "
+                    f"Change a number its P states with "
+                    f"{{\"change\": \"number\", \"parameter\": name, \"to\": value}}, "
+                    f"or run a changed program")
         if recipe[n - 1].get("action") == "script":
             return (f"change {k}: entry {n} is a [script], which has no slots to "
                     f"change by number. Remove it and write the new one with "
@@ -407,6 +474,26 @@ def apply(recipe: list[dict] | None, plan: dict | None, changes) -> Rewound | st
     # NUMBERS
     for i, items in sorted(numbered_at.items()):
         entry = old[i]
+        if program_recipe.is_program(entry):
+            # A whole-design program: its stated numbers are rewritten in `P`
+            # and the program runs again on replay.
+            args = dict(entry.get("args") or {})
+            try:
+                args["code"] = program_recipe.with_params(
+                    str(args.get("code") or ""),
+                    {c["parameter"]: c["to"] for c in items if "parameter" in c})
+            except program_recipe.ProgramError as exc:
+                return f"entry {i + 1} [program]: {exc}"
+            if any("parameter" not in c for c in items):
+                return (f"entry {i + 1} is a [program], which has no slots; change "
+                        f"a number in its P by name, or run a changed program")
+            for c in items:
+                lines.append(f"{c['parameter']} -> {c['to']:g} mm (entry {i + 1}, [program] P)")
+                plan_edits.append({"op": "parameter", "name": c["parameter"],
+                                   "value_mm": c["to"]})
+            entry["args"] = args
+            changed_old.add(i)
+            continue
         action = fusion_actions.get(entry["action"])
         args = dict(entry.get("args") or {})
         for c in items:

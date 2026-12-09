@@ -2,8 +2,8 @@
 
 STDOUT BELONGS TO THE PROTOCOL. FreeCAD prints progress and solver chatter to
 file descriptor 1, so the real stdout is duplicated and fd 1 is pointed at
-stderr before anything that could print is imported. `gui_bridge.py` makes
-the same move for the same reason.
+stderr before anything that could print is imported. The MCP server
+(`athena_mcp.py`) makes the same move for the same reason.
 
 A SCRIPT EITHER HAPPENS OR IT DOES NOT. Each one runs inside a document
 transaction; an exception aborts it, which restores every body and the
@@ -24,10 +24,18 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import (PROTOCOL, assembly, guard, helpers, measure, mesh,  # noqa: E402
-               model, ops, parts, pick, render, state)
+from . import (PROTOCOL, assembly, dyn_export, geom, guard, helpers, measure, mesh,  # noqa: E402
+               model, ops, parts, pick, plus, program, render, sandbox, state)
 
+PROGRAM_NAME = "<design program>"      # what program.py compiles a design program as
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
+
+#: A kernel started with this in its environment runs scripts WITHOUT the fence
+#: (sandbox.py). Only the tests that probe the kernel's own internals through a
+#: script set it (they stub a private function, import a kernel module, kill
+#: the process); the product never does, and a script cannot, because the kernel is
+#: already running.
+UNFENCED = os.environ.get("AI_CAD_KERNEL_UNFENCED") == "1"
 
 #: What a script can use without importing anything. `kernel_client` pins the
 #: harness's copy of this list against the kernel's own answer.
@@ -48,6 +56,14 @@ def script_globals():
         "round_loop": helpers.round_loop, "cap_face": helpers.cap_face,
         "flat_faces": helpers.flat_faces, "pick_edges": helpers.pick_edges,
         "one_solid": helpers.one_solid,
+        # The research arm's whole-design program (`geom.py`); the harness
+        # calls it, and no catalog action or prompt names it.
+        "geom_program": geom.run,
+        "geom_file_breps": geom.file_breps,
+        "plus": plus,
+        # The product's `program` tool: the whole design as one FreeCAD Part
+        # program, run fenced and replacing the design (`program.py`).
+        "program_run": program.run,
     }
 
 
@@ -101,6 +117,11 @@ def _short_error():
     for frame in traceback.extract_tb(tb):
         if frame.filename == SCRIPT_NAME:
             lines.append(f'  File "{SCRIPT_NAME}", line {frame.lineno}')
+        elif frame.filename == PROGRAM_NAME:
+            # the line of the person's own program that raised, and what it says
+            lines.append(f'  File "{PROGRAM_NAME}", line {frame.lineno}')
+            if frame.line:
+                lines.append(f"    {frame.line.strip()}")
     name = "ValueError" if isinstance(value, model.KernelError) else kind.__name__
     lines.append(f"{name}: {value}")
     return "\n".join(lines)
@@ -186,11 +207,43 @@ def handle_execute_script(request):
     before.pop("params", None)
     snapshot = _guard_snapshot() if expect is not None else None
     document.openTransaction("script")
+    sandbox.begin()
     try:
         code = compile(script, SCRIPT_NAME, "exec")
+        # Only what a script may use: math, FreeCAD and the kernel's own names
+        # (sandbox.py). Refused before anything runs, inside the transaction,
+        # so the design is exactly as it was. This also replaced the research
+        # arms' own switch (ATHENA_SCRIPT_SANDBOX, 2026-11-26): every agent
+        # script is fenced, the arms' included.
+        problems = [] if UNFENCED else sandbox.check(script)
+        if problems:
+            raise sandbox.SandboxError(sandbox.refusal(problems))
+        namespace = bare_globals() if request.get("bare") else script_globals()
+        if request.get("bare") and request.get("with_assembly"):
+            # The research arm `freecad-python`: FreeCAD's API, plus the three
+            # calls that declare parts and joints (the scorer reads joints).
+            namespace.update({"make_part": assembly.make_component,
+                              "make_joint": assembly.joint,
+                              "joint_limit": assembly.joint_limit})
+        if request.get("bare") and request.get("with_plus"):
+            # The research arm `freecad-plus`: FreeCAD's API, plus frames,
+            # explicit parts and joints, measurements and requirements
+            # (`plus.py`).
+            namespace.update(plus.API)
+        if not UNFENCED:
+            namespace = sandbox.sandboxed(namespace)
         with contextlib.redirect_stdout(out):
-            exec(code, bare_globals() if request.get("bare") else
-                 script_globals())
+            exec(code, namespace)
+            if request.get("bare") and request.get("with_plus"):
+                # `mount(...)` declared before its carrier is in a part waits; a
+                # program run makes it at its end, and a script of this arm does
+                # the same at the end of each script, saying what still waits.
+                for mt, why in plus.resolve_mounts():
+                    print(f"mount: {mt['body']!r} on {mt['on']!r} is not made yet ({why}): "
+                          f"there is no joint until a later script files the carrier in a part")
+        if sandbox.REFUSED:
+            # the script caught a refusal and carried on: it still fails
+            raise sandbox.SandboxError(sandbox.REFUSED[0] + " " + sandbox.ALLOWED_SAY)
         # A script that changed the design without going through an
         # operation still has to show up in the log, or the harness reads it
         # as one that built nothing. Parameters alone are not a build step:
@@ -229,7 +282,10 @@ def handle_execute_script(request):
     model.remember(document)
     reply = {"status": "success", "stdout": out.getvalue(), "error": None,
              "state": _state(), "render_updated": _render(request),
-             "autosave": _autosave()}
+             "autosave": _autosave(),
+             # what the fence SAYS of a script that ran (an unseeded random
+             # draw): never a refusal (FULL_ANSWERS.md §2)
+             "notes": sandbox.said()}
     if held is not None:
         reply["postconditions"] = held
     return reply
@@ -350,6 +406,36 @@ def handle_export(request):
             "render_updated": False, "bytes": os.path.getsize(path)}
 
 
+def handle_export_bodies(request):
+    """Write every body of the design as its own exact BREP file in
+    `request["dir"]`, in the design's coordinates, and answer what was written:
+    `bodies: [{name, brep, stamps: {material, library}}]`. This is how one
+    design's solids reach another design's kernel (an assembly's `use(...)`,
+    `program.py`): a BREP keeps the solid exactly, nothing is meshed. Reads the
+    design and changes nothing. A `placed` library part (`reference`) is left
+    out, as `export` leaves it out."""
+    folder = str(request.get("dir") or "")
+    if not folder:
+        raise model.KernelError("export_bodies needs `dir`: where to write the files")
+    os.makedirs(folder, exist_ok=True)
+    written = []
+    for index, obj in enumerate(o for o in model.bodies() if not parts.is_reference(o)):
+        shape = model.shape_of(obj)
+        path = os.path.join(folder, f"{index:03d}.brep")
+        shape.exportBrep(path)
+        stamps = {}
+        for key in program.CARRIED_STAMPS:
+            value = model.stamp_of(obj, key)
+            if value is not None:
+                stamps[key] = value
+        written.append({"name": obj.Label, "brep": path, "stamps": stamps})
+    if not written:
+        raise model.KernelError("the design has no body to export")
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "bodies": written,
+            "mounts": program.exported_mounts()}
+
+
 def handle_mesh(request):
     payload = mesh.scene(request.get("deflection_mm"))
     path = request.get("path")
@@ -385,6 +471,14 @@ def handle_measure(request):
 
 
 def handle_render(request):
+    """Draw the design: one PNG per view named in `render`. `options` (a
+    section, a pose, only some bodies, labels; `render.render_views`) change
+    what is drawn and never the design: no transaction, no history step."""
+    options = request.get("options")
+    if options:
+        drawn = render.render_views(request.get("render") or {}, options=options)
+        return {"status": "success", "stdout": "", "error": None, "state": {},
+                "render_updated": False, "views": drawn["views"], "drawn": drawn}
     written = render.render_views(request.get("render") or {})
     return {"status": "success", "stdout": "", "error": None, "state": {},
             "render_updated": "iso" in written, "views": written}
@@ -472,7 +566,11 @@ def handle_describe(request):
                 or target.__module__.endswith((".helpers", ".model"))):
             continue
         found[name] = [
-            {"name": p.name, "required": p.default is inspect.Parameter.empty}
+            {"name": p.name, "required": p.default is inspect.Parameter.empty,
+             # a plain literal default, so the harness can hold its own
+             # replay defaults to the kernel's (`Slot.replay_default`)
+             **({"default": p.default} if isinstance(
+                 p.default, (int, float, str, bool, type(None))) else {})}
             for p in inspect.signature(target).parameters.values()]
     return {"status": "success", "stdout": "", "error": None, "state": {},
             "render_updated": False,
@@ -490,9 +588,11 @@ HANDLERS = {
     "close_document": handle_close_document,
     "designs": handle_designs,
     "export": handle_export,
+    "export_bodies": handle_export_bodies,
     "mesh": handle_mesh,
     "part_mesh": handle_part_mesh,
     "measure": handle_measure,
+    "dynamics_export": dyn_export.handle_request,
     "render": handle_render,
     "describe": handle_describe,
     "lookup": handle_lookup,
@@ -500,11 +600,11 @@ HANDLERS = {
 
 
 #: The requests that act on a design's document. One that names a design
-#: (`design`: the front end's session id) finds it activated first, so the
+#: (`design`: the MCP server's design id) finds it activated first, so the
 #: part it reads or changes is that design's and nobody else's.
 ON_A_DESIGN = frozenset({
     "execute_script", "get_state", "revert", "save_document", "export",
-    "mesh", "measure", "render"})
+    "export_bodies", "mesh", "measure", "render", "dynamics_export"})
 
 
 def _dispatch(kind, request):

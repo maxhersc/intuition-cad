@@ -1,5 +1,7 @@
 # Prompt: make Intuition CAD produce better CAD with frontier models
 
+> **2026-12-09:** Written for the app-and-pipeline era; the product is now the local MCP server (`MCP_ONLY.md`). Kept as history; do not paste it as written.
+
 Paste everything below the line into a new Claude Code session in the Intuition CAD
 repo. Recommended model: **Opus 5.5** for Phase 0 and Phase 2; **Sonnet 5.5**
 is enough for Phase 1 and Phase 3 once their designs are approved.

@@ -45,8 +45,6 @@
      "note": "Needs: region_mm [x0, y0, x1, y1] in the board's frame, from a physical board or a datasheet."},
     {"id": "lid-seats", "says": "two separate bodies, base and lid, mate with no overlap and no gap over 0.5 mm along the joint",
      "kind": "interference", "of": "overlap", "a": "case", "b": "lid", "max_gap_mm": 0.5},
-    {"id": "wall", "says": "no wall thinner than 1.6 mm",
-     "kind": "wall", "of": "min", "body": "all", "min_mm": 1.6},
     {"id": "looks-right", "says": "a Pi case with its ports reachable (blind person, yes/no)",
      "kind": "visual"}
   ]

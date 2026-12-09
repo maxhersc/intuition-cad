@@ -97,8 +97,13 @@ def box_overflow(inner: dict, outer: dict) -> list[str]:
     return out
 
 
+def _empty_section() -> dict:
+    return {"brief": "", "envelope": None, "bodies": [], "tokens": None, "overlaps_ok": []}
+
+
 class Contract:
-    """The contract. Build with `from_data`; every method is thread-safe."""
+    """The contract. Build with `from_data` (all or nothing, for an agent tree)
+    or `restore` (tolerant, for a project's file); every method is thread-safe."""
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -109,6 +114,11 @@ class Contract:
         self.requests: list[dict] = []
         #: section -> the reasons it must look again.
         self.recheck: dict[str, list[str]] = {}
+        #: The caps on what one contract holds (an agent tree's, by default; a
+        #: project's file raises them, `project_contract.py`).
+        self.max_sections = MAX_SECTIONS
+        self.max_interfaces = MAX_INTERFACES
+        self.max_requests = MAX_REQUESTS
 
     # ── building it ─────────────────────────────────────────────────────────
 
@@ -195,6 +205,163 @@ class Contract:
                 "spec": copy.deepcopy(spec) if isinstance(spec, dict) else {}}
         problems += c.envelope_problems()
         return (None, problems) if problems else (c, [])
+
+    # ── the same record, read tolerantly and grown a piece at a time ────────
+    #
+    # `from_data` is all-or-nothing, as a tree's contract must be: a half-valid
+    # one never reaches a lead. A PROJECT's contract is a file people and agents
+    # edit and several processes write, and it informs rather than refuses
+    # (`project_contract.py`): `restore` keeps every piece it can read and says
+    # what it dropped, and the methods below add one piece with the same
+    # normalisation `from_data` applies.
+
+    @classmethod
+    def restore(cls, data, *, max_sections=None, max_interfaces=None,
+                max_requests=None) -> tuple["Contract", list[str]]:
+        """`(contract, notes)` from `as_dict()`'s own shape, whatever state it is
+        in: never raises. A piece that cannot be read is dropped and named."""
+        c = cls()
+        if max_sections:
+            c.max_sections = max_sections
+        if max_interfaces:
+            c.max_interfaces = max_interfaces
+        if max_requests:
+            c.max_requests = max_requests
+        notes: list[str] = []
+        if not isinstance(data, dict):
+            return c, ["the contract file is not an object, so it was read as empty"]
+        version = _num(data.get("version"))
+        c.version = int(version) if version and version >= 1 else 1
+        c.goal = _text(data.get("goal"))
+        raw = data.get("sections")
+        items = (raw.items() if isinstance(raw, dict)
+                 else [(i.get("name"), i) for i in raw if isinstance(i, dict)]
+                 if isinstance(raw, list) else [])
+        for name, item in items:
+            name = _name(name)
+            item = item if isinstance(item, dict) else {}
+            if not name or name == ROOT:
+                notes.append(f"a section with the name {name!r} was dropped")
+                continue
+            box = _box(item.get("envelope"))
+            if item.get("envelope") is not None and box is None:
+                notes.append(f"the envelope of '{name}' is not {{min:[x,y,z], max:[x,y,z]}}: ignored")
+            c.sections[name] = {
+                "brief": _text(item.get("brief")), "envelope": box,
+                "bodies": [_name(b) for b in item.get("bodies") or [] if _name(b)]
+                if isinstance(item.get("bodies"), list) else [],
+                "tokens": None,
+                "overlaps_ok": [_name(o) for o in item.get("overlaps_ok") or []]
+                if isinstance(item.get("overlaps_ok"), list) else []}
+        raw = data.get("interfaces")
+        items = (raw.items() if isinstance(raw, dict)
+                 else [(i.get("id"), i) for i in raw if isinstance(i, dict)]
+                 if isinstance(raw, list) else [])
+        for iid, item in items:
+            iid = _name(iid)
+            item = item if isinstance(item, dict) else {}
+            if not iid:
+                notes.append("an interface with no id was dropped")
+                continue
+            owner = _name(item.get("owner")) or ROOT
+            if not _name(item.get("owner")):
+                notes.append(f"interface '{iid}' had no owner: the root owns it")
+            for who in (owner, *[_name(u) for u in item.get("users") or []
+                                 if isinstance(item.get("users"), list)]):
+                if who and who != ROOT and who not in c.sections:
+                    c.sections[who] = _empty_section()
+            users = [_name(u) for u in item.get("users") or [] if _name(u)] \
+                if isinstance(item.get("users"), list) else []
+            spec = item.get("spec")
+            c.interfaces[iid] = {
+                "owner": owner, "kind": _name(item.get("kind")),
+                "says": _text(item.get("says")),
+                "users": [u for u in dict.fromkeys(users) if u != owner],
+                "spec": copy.deepcopy(spec) if isinstance(spec, dict) else {}}
+        raw = data.get("requests")
+        for item in raw if isinstance(raw, list) else []:
+            if not (isinstance(item, dict) and item.get("interface") in c.interfaces
+                    and isinstance(item.get("change"), dict)
+                    and item.get("status") in ("held", "accepted", "rejected")):
+                notes.append(f"a change request that names no interface here or is malformed "
+                             f"({str(item.get('id') or '?')[:20]}) was dropped")
+                continue
+            by = _name(item.get("by")) or ROOT
+            if by != ROOT and by not in c.sections:
+                c.sections[by] = _empty_section()
+            c.requests.append({
+                "id": _name(item.get("id")) or f"r{len(c.requests) + 1}",
+                "interface": item["interface"], "by": by,
+                "change": copy.deepcopy(item["change"]), "why": _text(item.get("why")),
+                "status": item["status"], "decided_by": _name(item.get("decided_by")),
+                "reason": _text(item.get("reason")),
+                "marked": [_name(m) for m in item.get("marked") or []]
+                if isinstance(item.get("marked"), list) else []})
+        raw = data.get("recheck")
+        for name, why in (raw.items() if isinstance(raw, dict) else []):
+            name = _name(name)
+            if name and isinstance(why, list):
+                if name != ROOT and name not in c.sections:
+                    c.sections[name] = _empty_section()
+                c.recheck[name] = [_text(w) for w in why if _text(w)]
+        return c, notes
+
+    def ensure_section(self, name: str) -> bool:
+        """Make *name* a section if it is not one (a part named by an owner, a
+        user or a requester before anyone declared it). True when it was made."""
+        with self.lock:
+            name = _name(name)
+            if not name or name == ROOT or name in self.sections:
+                return False
+            self.sections[name] = _empty_section()
+            return True
+
+    def set_envelope(self, section: str, box) -> str:
+        """Give *section* an envelope (`None` clears it). '' when done, else why
+        not. The section is made if it is new."""
+        with self.lock:
+            name = _name(section)
+            if not name or name == ROOT:
+                return f"'{section}' is not a part name."
+            if box is not None:
+                box = _box(box)
+                if box is None:
+                    return "`box` must be {min:[x,y,z], max:[x,y,z]} in mm."
+                if any(box["max"][i] <= box["min"][i] for i in range(3)):
+                    return f"the box has no volume (min {box['min']}, max {box['max']})."
+            self.ensure_section(name)
+            self.sections[name]["envelope"] = box
+            return ""
+
+    def declare_interface(self, iid: str, owner: str, kind: str = "", says: str = "",
+                          users=None, spec=None):
+        """`(interface, problem)`. A new interface with ONE owner (a part name,
+        or the root) and its users, made with the same normalisation as
+        `from_data`. One that exists is not changed here: changing a spec is a
+        request, so the owner's rules apply."""
+        with self.lock:
+            iid, owner = _name(iid), _name(owner)
+            if not iid:
+                return None, "an interface needs an `id`."
+            if iid in self.interfaces:
+                held = self.interfaces[iid]
+                return None, (f"interface '{iid}' already exists (owner {held['owner']}): "
+                              f"change its spec with a request, which its owner accepts.")
+            if not owner:
+                return None, (f"interface '{iid}' needs an `owner`: the part or assembly that "
+                              f"answers for it, or '{ROOT}'.")
+            if len(self.interfaces) >= self.max_interfaces:
+                return None, f"this contract holds {self.max_interfaces} interfaces."
+            users = [_name(u) for u in (users if isinstance(users, list) else [])
+                     if _name(u)]
+            for who in (owner, *users):
+                self.ensure_section(who)
+            self.interfaces[iid] = {
+                "owner": owner, "kind": _name(kind), "says": _text(says),
+                "users": [u for u in dict.fromkeys(users) if u != owner],
+                "spec": copy.deepcopy(spec) if isinstance(spec, dict) else {}}
+            self.version += 1
+            return copy.deepcopy(self.interfaces[iid]), ""
 
     def envelope_problems(self) -> list[str]:
         """Two sections whose envelopes overlap contradict each other, unless
@@ -303,8 +470,8 @@ class Contract:
                 return None, "`change` must be an object: the spec keys to set."
             if by != ROOT and by not in self.sections:
                 return None, f"'{by}' is not a section."
-            if len(self.requests) >= MAX_REQUESTS:
-                return None, f"this contract has had {MAX_REQUESTS} requests."
+            if len(self.requests) >= self.max_requests:
+                return None, f"this contract has had {self.max_requests} requests."
             req = {"id": f"r{len(self.requests) + 1}", "interface": interface,
                    "by": by, "change": copy.deepcopy(change), "why": _text(why),
                    "status": "held", "decided_by": "", "reason": "",

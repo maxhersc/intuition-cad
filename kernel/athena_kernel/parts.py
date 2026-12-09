@@ -34,7 +34,7 @@ import os
 import FreeCAD as App
 import Part
 
-from . import helpers, model, pick
+from . import helpers, kinds, model, pick
 from .helpers import V, need_solid
 from .model import KernelError
 
@@ -54,9 +54,13 @@ _CACHE: dict[str, "Part.Shape"] = {}
 
 def _tool(step):
     z0, z1 = float(step["z0"]), float(step["z1"])
+    if step["shape"] == "box":
+        x0, x1, y0, y1 = (float(step[k]) for k in ("x0", "x1", "y0", "y1"))
+        return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, V(x0, y0, z0))
     if step["shape"] == "cylinder":
         return Part.makeCylinder(float(step["dia"]) / 2.0, z1 - z0,
-                                 V(0, 0, z0), V(0, 0, 1))
+                                 V(float(step.get("cx", 0)), float(step.get("cy", 0)), z0),
+                                 V(0, 0, 1))
     flats = float(step["across_flats"])
     corner = flats / math.sqrt(3.0)             # circumradius of a hexagon
     pts = [V(corner * math.cos(math.radians(60 * k)),
@@ -66,20 +70,25 @@ def _tool(step):
 
 
 def _expected_box(steps):
-    """The box the ADDED steps span, by arithmetic: x and y are the widest of
-    them (a hexagon's corners lie on x, its flats on y), z their extremes."""
-    xs = ys = 0.0
-    z0, z1 = math.inf, -math.inf
+    """The box the ADDED steps span, by arithmetic: the extremes of each step's
+    own extent in x, y and z (a hexagon's corners lie on x, its flats on y)."""
+    lo = [math.inf] * 3
+    hi = [-math.inf] * 3
     for s in steps:
         if s["op"] != "add":
             continue
-        if s["shape"] == "cylinder":
-            xs, ys = max(xs, float(s["dia"])), max(ys, float(s["dia"]))
+        if s["shape"] == "box":
+            ext = ((s["x0"], s["x1"]), (s["y0"], s["y1"]))
+        elif s["shape"] == "cylinder":
+            r, cx, cy = float(s["dia"]) / 2.0, float(s.get("cx", 0)), float(s.get("cy", 0))
+            ext = ((cx - r, cx + r), (cy - r, cy + r))
         else:
             flats = float(s["across_flats"])
-            xs, ys = max(xs, 2.0 * flats / math.sqrt(3.0)), max(ys, flats)
-        z0, z1 = min(z0, float(s["z0"])), max(z1, float(s["z1"]))
-    return xs, ys, z1 - z0, z0
+            ext = ((-flats / math.sqrt(3.0), flats / math.sqrt(3.0)), (-flats / 2.0, flats / 2.0))
+        ext += ((s["z0"], s["z1"]),)
+        for i, (a, b) in enumerate(ext):
+            lo[i], hi[i] = min(lo[i], float(a)), max(hi[i], float(b))
+    return hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], lo[2]
 
 
 def _from_brep(spec):
@@ -324,6 +333,44 @@ def solve(spec, mates, spin_deg=0.0):
 
 # ── place_part ──────────────────────────────────────────────────────────────
 
+def stamp_library(obj, spec):
+    """Mark *obj* as built from the library entry *spec*. When the entry
+    states the density its source computes masses at, the body takes it as
+    its material with that source, so its mass counts (a library screw had
+    none, and every mass, balance and torque item of an exp5 arm with
+    screws read INCOMPLETE). A body that already has a material keeps it.
+
+    The stamp carries the entry's KIND (PART_KINDS.md: a fastener is
+    `hardware`; a servo, board, bearing, cell or connector is `bought`; the
+    entry may say otherwise), and the body gets the same kind as a stamp of
+    its own, with the library part's size so a later change to it can be told
+    (`kinds.drift`) and the maker's mass when the entry states one."""
+    kind = spec.get("kind") or kinds.for_category(spec.get("category"))
+    model.stamp(obj, "library", {"id": spec.get("id"), "category": spec.get("category"),
+                                 "kind": kind})
+    density = spec.get("density") or {}
+    if density.get("g_cm3") and not model.stamp_of(obj, "material"):
+        model.stamp(obj, "material", {"name": f"{spec.get('id')} (library)",
+                                      "key": "library",
+                                      "density_g_cm3": float(density["g_cm3"]),
+                                      "source": density.get("source")})
+    kinds.set_kind(obj, kind, stands_for=spec.get("id"), revision=spec.get("revision"),
+                   ref=reference_of(spec),
+                   mass_g=(spec.get("mass") or {}).get("g"),
+                   mass_source=(spec.get("mass") or {}).get("source"))
+
+
+def reference_of(spec):
+    """The library part's own size and volume (`kinds.reference`), or None when
+    its solid cannot be built from *spec*."""
+    try:
+        shape = build(spec)
+        box = model.bbox(shape)
+        return kinds.reference((box.XLength, box.YLength, box.ZLength), shape.Volume)
+    except Exception:
+        return None
+
+
 def place_part(part_id, revision, result_name, mates, role="reference",
                length_mm=None, spin_deg=0.0, spec=None):
     """Put a library part in the design, positioned by its mates.
@@ -380,6 +427,7 @@ def place_part(part_id, revision, result_name, mates, role="reference",
         "length_mm": spec.get("length_mm"), "interfaces": spec["interfaces"],
         "mates": [{"interface": i, "body": b, "selector": s}
                   for i, b, s in parsed]})
+    stamp_library(obj, spec)
     model.log("PlaceFeature", base="Place", body=result_name,
               part=spec["id"], role=role)
     return obj

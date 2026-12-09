@@ -213,8 +213,8 @@ TINTS = ((172, 186, 204), (204, 190, 168), (176, 204, 184),
 
 def colours(objs):
     """The colour each body is drawn in: its material's, else a tint by its
-    place in the design. The review pictures and the app's own view both
-    read this, so they cannot disagree about what a part looks like."""
+    place in the design. The pictures and the mesh payload (`scene`, which
+    the Mac app drew its view from) both read this, so they cannot disagree about what a part looks like."""
     out = []
     for index, obj in enumerate(objs):
         own = (model.stamp_of(obj, "material") or {}).get("colour")
@@ -223,7 +223,7 @@ def colours(objs):
 
 
 def scene(deflection=None):
-    """Every body's mesh. The payload the Mac app's own view is drawn from."""
+    """Every body's mesh (`latest_mesh.json`; the Mac app drew its view from it)."""
     objs = model.bodies()
     shapes = [model.shape_of(o) for o in objs]
     deflection = deflection or deflection_for(shapes)

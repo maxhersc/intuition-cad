@@ -14,15 +14,12 @@ What is load-bearing:
     deleted, so the bridge half drives the real `Bridge` in a real process.
 """
 
-import json
 import os
 import stat
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-from _harness import ROOT, check, report, section
+from _harness import check, report, section
 
 import projects  # noqa: E402 — _harness puts the repo on sys.path
 
@@ -127,57 +124,21 @@ with tempfile.TemporaryDirectory() as tmp:
             check("a read-only folder", raises(lambda: projects.export_run(run, locked), "Could not save"))
         finally:
             locked.chmod(stat.S_IRWXU)
+    else:
+        # Root writes through any mode bits (a Claude Code cloud container
+        # runs as root, docs/LINUX.md), so there the copy is made to fail the
+        # way a read-only folder fails it: the check still runs and the floor
+        # still holds.
+        real_copy = projects.shutil.copy2
 
-    # ──────────────────────────────────────────────────────────────────────
-    section("the bridge exports in _run's finally, and reports instead of raising")
+        def denied(*_args, **_kw):
+            raise PermissionError(13, "Permission denied")
 
-    probe_src = r"""
-import sys, json
-sys.path.insert(0, %(root)r)
-import gui_bridge
-from pathlib import Path
-b = gui_bridge.Bridge()
-run = Path(%(run)r)
-cases = []
+        projects.shutil.copy2 = denied
+        try:
+            check("a read-only folder", raises(lambda: projects.export_run(run, project), "Could not save"))
+        finally:
+            projects.shutil.copy2 = real_copy
 
-b._run_dirs = [run]
-b._project = %(project)r
-b._export_to_project("sess-1")
-
-b._run_dirs = [run]
-b._project = %(missing)r
-b._export_to_project("sess-2")
-
-b._run_dirs = [run]
-b._project = None
-b._export_to_project("sess-3")   # no project: must say nothing at all
-""" % {"root": str(ROOT), "run": str(run), "project": str(project),
-       "missing": str(tmp / "deleted-later")}
-    result = subprocess.run([sys.executable, "-c", probe_src], cwd=str(ROOT),
-                            capture_output=True, text=True, timeout=120)
-    events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-    check("the probe ran", result.returncode == 0, result.stderr[-400:])
-    exported = [e for e in events if e["kind"] == "project_export"]
-    notices = [e for e in events if e["kind"] == "notice"]
-    check("a project gets a project_export event for its session",
-          len(exported) == 1 and exported[0]["session"] == "sess-1", events)
-    check("naming the folder it saved to",
-          bool(exported) and Path(exported[0]["dir"]).is_dir()
-          and Path(exported[0]["dir"]).parent == project / ".athena")
-    check("a vanished project folder is ONE notice for its session",
-          len(notices) == 1 and notices[0]["session"] == "sess-2"
-          and "no longer exists" in notices[0]["text"], notices)
-    check("with no project nothing is sent for that session",
-          not any(e.get("session") == "sess-3" for e in events), events)
-
-    section("the call site: _run exports, and the project reaches it from the command")
-    src = (ROOT / "gui_bridge.py").read_text(encoding="utf-8")
-    run_body = src[src.index("    def _run("):src.index("    def _log_dir_hook")]
-    check("_run calls the export from its finally block",
-          run_body.index("self._export_to_project(session)") > run_body.index("finally:"))
-    check("the run folders are collected by the log-dir hook",
-          "self._run_dirs.append(run_dir)" in src)
-    check("start() hands the command's project to the worker",
-          "history, bool(cmd.get(\"demo\")), project, cmd.get(\"mentions\")," in src)
-
-raise SystemExit(report(min_checks=37))
+# 8 checks of the Mac app's bridge went with the app (MCP_ONLY.md).
+raise SystemExit(report(min_checks=29))

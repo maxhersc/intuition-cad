@@ -15,6 +15,11 @@ import sys
 
 from _harness import ROOT, check, report, section
 
+import os as _os  # noqa: E402
+# These drive the TYPED tools over MCP; the `program` default (2026-11-27)
+# is tested in test_program_recipe.py and test_kernel_program.py.
+_os.environ["AI_CAD_AUTHORING"] = "actions"
+
 import kernel_client
 
 if kernel_client.find_kernel() is None:
@@ -79,13 +84,14 @@ try:
     names = {t["name"] for t in tools}
     check("the catalog's actions and the harness's tools are listed",
           {"extrude_rectangle", "hole", "fillet_edges", "accept", "check",
-           "script", "rewind", "done", "begin", "render"} <= names, sorted(names)[:10])
+           "script", "rewind", "done", "build", "project", "render"} <= names, sorted(names)[:10])
+    check("begin, git, doc and note are not (the run ceremony and Claude Code's own tools)",
+          not ({"begin", "git", "doc", "note"} & names))
     check("ask_user is not", "ask_user" not in names)
-    bad, text, _ = c.call("begin", brief="a 60 x 40 x 8 mm plate with four holes",
-                          new_design=True)
-    check("begin opens a run on an empty part", not bad and "no bodies" in text, text)
+    bad, text, _ = c.call("state")
+    check("the first call opens a run on an empty part", not bad and "bodies: none" in text.lower(), text)
 
-    section("done is held to the acceptance list, for a client too")
+    section("done REPORTS the acceptance list to a client, which decides (owner, 2026-11-29)")
     bad, text, _ = c.call("accept", items=[HOLES, SIZE])
     check("accept takes the list", not bad and "2 item(s)" in text, text)
     bad, text, _ = c.call("extrude_rectangle", **box("Plate", 60, 40, 8))
@@ -94,10 +100,13 @@ try:
     c.call("fillet_edges", body_name="Plate", radius_mm=1.0)
     runs_before = len(ledger.read(llm.LOG_DIR))
     bad, text, _ = c.call("done", summary="A 60 x 40 plate with four holes.")
-    check("done on a plate with no holes is refused, naming the measured number",
-          bad and "REFUSED" in text and "0 through-hole" in text, text)
-    check("  ...and the refusal did not end the run (no ledger row)",
-          len(ledger.read(llm.LOG_DIR)) == runs_before)
+    check("done on a plate with no holes is NOT refused: it reports the measured number",
+          not bad and "Run ended." in text and "REFUSED" not in text
+          and "0 through-hole" in text and "1 measured item(s) fail: holes" in text, text)
+    rows_now = ledger.read(llm.LOG_DIR)
+    check("  ...and the run ended, recorded as not done (an item was not met)",
+          len(rows_now) == runs_before + 1 and rows_now[-1].ended.startswith("not done")
+          and "not met" in rows_now[-1].ended, [r.ended for r in rows_now[-2:]])
     bad, text, _ = c.call("hole", body_name="Plate", center_x_mm=-20, center_y_mm=-10,
                           dia_mm=4, more_centers_mm="20,-10,-20,10,20,10")
     check("the holes are cut", not bad, text)
@@ -140,9 +149,19 @@ try:
     check("render returns a PNG", image.get("type") == "image"
           and image.get("mimeType") == "image/png",
           {k: v for k, v in image.items() if k != "data"})
+    bad, _, msg = c.call("render", section={"axis": "z", "at": 3})
+    content = msg["content"]
+    check("render with a section: a sentence saying where it cut, then the iso and the "
+          "flat view onto the cut",
+          not bad and content[0]["type"] == "text" and "section at z = 3 mm" in content[0]["text"]
+          and [x["type"] for x in content[1:]] == ["image", "image"]
+          and "iso, top" in content[0]["text"], content[0])
+    bad, text, _ = c.call("render", view="back", bodies=["Gear"])
+    check("render naming a body that is not there is refused with the bodies there are",
+          bad and "no picture" in text and "Plate" in text, text)
 
     section("a client that leaves after building without done ends NOT DONE")
-    c.call("begin", brief="a cube", new_design=True)
+    c.call("state")
     c.call("accept", items=[{"id": "size", "says": "30 mm", "kind": "size",
                              "axis": "z", "mm": 30}])
     c.call("extrude_rectangle", **box("Cube", 30, 30, 30))

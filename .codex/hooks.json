@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash '/Users/Max/Documents/GitHub/ai_cad/.claude/worktrees/output-quality-research-b92973/.codex/hooks/session-start.sh'"
+          }
+        ]
+      }
+    ]
+  }
+}

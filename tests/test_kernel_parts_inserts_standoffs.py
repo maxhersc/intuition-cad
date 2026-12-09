@@ -44,7 +44,6 @@ def no_model(*args, **kwargs):
     raise AssertionError("a model was reached")
 
 
-pipeline.call_vision_model = pipeline.get_agent_decision = pipeline.lead_turn = no_model
 
 LIB = parts_library.library()
 IDS = ("ruthex-insert-m3x5.7", "generic-heat-set-insert-m3", "cnc-kitchen-insert-m5x9.5",

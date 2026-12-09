@@ -36,8 +36,7 @@ import ledger  # noqa: E402
 import llm  # noqa: E402
 import pipeline  # noqa: E402
 import session as design_session  # noqa: E402
-from _harness import install_script_builder  # noqa: E402
-install_script_builder()
+from _harness import build_by_replay  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-edits-"))
 llm.RENDER_PATH = TMP / "latest_render.png"
@@ -106,29 +105,16 @@ def kinds():
 
 
 def plate():
-    """The plate, built from scratch by the real builder, as a session."""
-    at = {"i": 0}
-
-    def model(prompt, image_path=None, text_model=None):
-        i = min(at["i"], len(BUILD) - 1)
-        at["i"] += 1
-        return json.dumps({"thought": "scripted", **BUILD[i]})
-
-    real = pipeline.call_vision_model
-    pipeline.call_vision_model = model
-    try:
-        llm.ensure_fusion_ready()
-        llm.use_design(SID)
-        llm.send_request_to_fusion("new_document")
-        ctx = pipeline.PipelineContext(brief="a lid plate")
-        ctx.requirements = {"part": "lid plate"}
-        ctx.plan = json.loads(json.dumps(PLATE))
-        ctx.refresh_state()
-        outcome = pipeline.run_builder("geometryAgent", ctx, "geometry", None,
-                                       lambda *a: None, max_steps=12)
-        ctx.refresh_state()
-    finally:
-        pipeline.call_vision_model = real
+    """The plate, built from scratch by replaying its recipe, as a session."""
+    llm.ensure_fusion_ready()
+    llm.use_design(SID)
+    llm.send_request_to_fusion("new_document")
+    ctx = pipeline.PipelineContext(brief="a lid plate")
+    ctx.requirements = {"part": "lid plate"}
+    ctx.plan = json.loads(json.dumps(PLATE))
+    ctx.refresh_state()
+    outcome = build_by_replay(ctx, BUILD[0]["actions"])
+    ctx.refresh_state()
     assert outcome.ended == "done", outcome.final_error
     sess = design_session.DesignSession(
         id=SID, brief="a lid plate", requirements={"part": "lid plate"},
@@ -143,24 +129,14 @@ def plate():
 def go(sess, instruction, *changes):
     """`run_from` with the lead's changes, no model reachable anywhere."""
     MODEL_CALLS.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        return pipeline.run_from(sess, "rewind", instruction,
-                                 user_words="in the user's words",
-                                 changes=list(changes))
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    return pipeline.run_from(sess, "rewind", instruction,
+                             user_words="in the user's words",
+                             changes=list(changes))
 
 
 def decide(*args, **kw):
     MODEL_CALLS.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        return pipeline.decide_edit(SID, *args, **kw)
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    return pipeline.decide_edit(SID, *args, **kw)
 
 
 def shape(recipe):

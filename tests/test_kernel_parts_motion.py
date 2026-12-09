@@ -46,10 +46,9 @@ def no_model(*args, **kwargs):
     raise AssertionError("a model was reached")
 
 
-pipeline.call_vision_model = pipeline.get_agent_decision = pipeline.lead_turn = no_model
 
 LIB = parts_library.library()
-REV = {i: LIB.entries[i]["revision"] for i in ("iso-4762-m8", "lm8uu", "nema17-42-frame", "lm10uu")}
+REV = {i: LIB.entries[i]["revision"] for i in ("iso-4762-m8", "lm8uu", "sg90-horn-set", "lm10uu")}
 TOP = 'faces(normal="+z", at="max z")'
 UNDER = 'faces(normal="-z", at="min z")'
 HOLE = 'faces(kind="cylinder", dia=8.4)'
@@ -143,9 +142,9 @@ if reply["status"] == "success":
 else:
     print("  note: refused:", last_line(reply))
 
-section("an entry with no body, and a proposed one, cannot be placed")
+section("a proposed entry, and a numbers-only one, cannot be placed")
 new("mot-nobody")
-for pid in ("nema17-42-frame", "lm10uu"):
+for pid in ("sg90-horn-set", "lm10uu"):
     try:
         act("place_part", part_id=pid, revision=REV[pid], result_name="X", mates="bore=Plate:" + TOP)
         wrong = ""

@@ -98,7 +98,7 @@ PRIORITY = ("test_design_checks.py", "design_coverage.py", "test_actions.py",
 
 
 def test_modules() -> list[Path]:
-    found = sorted(HERE.glob("test_*.py")) + sorted(HERE.glob("design_coverage.py"))
+    found = sorted(HERE.glob("test_*.py"))
     order = {name: i for i, name in enumerate(PRIORITY)}
     return sorted(found, key=lambda p: (order.get(p.name, len(PRIORITY)), p.name))
 

@@ -1,5 +1,7 @@
 # Lead agent — design note
 
+> **2026-12-09:** The lead agent went with the ten-agent pipeline on 2026-11-29 (`PIPELINE_REMOVAL.md`), `handle_input` with the Mac app on 2026-12-08 (`MCP_ONLY.md`), and Fusion on 2026-11-11.
+
 **Status: implemented** in five commits, in the order of section 6. The
 orchestrator is gone; `handle_input` runs the fast path, then `lead_turn`.
 Covered by `tests/test_session.py`, `test_run_from.py`, `test_lead.py` and
