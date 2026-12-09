@@ -646,6 +646,20 @@ def measure(query: str, design: str | None = None, **args) -> dict:
         # project's `electrical.json` (`motor_settings.py`)
         import motor_settings
         args = motor_settings.for_call(args)
+    if which == "motion" and args.get("controller") is not None:
+        # the person's controller file, found in the project (`controller_settings.py`)
+        import controller_settings
+        try:
+            args = controller_settings.for_call(args)
+        except ValueError as exc:
+            raise PipelineError(str(exc)) from None
+    if which == "motion":
+        # a run keeps its own time limit (`time_limit_s`, 30, at most 120) and a
+        # controller may add up to its step limit: the wait is that, and a margin
+        try:
+            wait = max(wait, min(float(args.get("time_limit_s", 30.0)), 120.0) + 80.0)
+        except (TypeError, ValueError):
+            wait = max(wait, 200.0)
     if which in ("stress", "print", "drive"):
         # these keep their own time limit (`time_limit_s`, at most 100 s, default
         # 45): the wait is that, and a margin, never less than the rest

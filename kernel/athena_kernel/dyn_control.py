@@ -1,0 +1,455 @@
+"""The person's controller in the loop of a dynamics run (CONTROLLER_SIM.md
+step 1): its process, its sensors and its actuators, on the engine's side.
+
+RUNS INSIDE THE ENGINE'S PROCESS (`dyn_engine.py`, which loads it by path),
+never in the kernel: no FreeCAD. The controller itself runs in a process of
+ITS OWN (`controller_host.py`, started with `python -I`), one pipe round trip
+per control step, so a controller that raises, hangs or crashes ends the run
+at that instant and never takes the engine with it.
+
+THE LOOP. Every `period` physics steps (the control rate, `rate_hz`, as a whole
+number of steps) the sensors are read at the state as it is, sent, and the
+commands that come back are HELD until the next control step (zero-order hold,
+as on a microcontroller). Between control steps the actuator's own model runs
+at the physics step (a stated torque is constant).
+
+    torque  {"torque": v}            N*m (N on a slider), clipped to a stated max
+
+Sensors (this build): `encoder` (the joint's angle, deg, or travel, mm) and
+`tachometer` (its speed per second), exact, or quantised by a stated
+`counts_per_rev` (`counts_per_mm` on a slider); a quantised tachometer reads
+the change of the quantised angle over one control period, as a counter does.
+
+A COMMAND THAT CANNOT BE TAKEN is clipped (a duty over 1, a torque over its
+max, volts over the supply) or ignored (an actuator that does not exist, a
+field it does not take, a value that is not a finite number), and every such
+event is listed with the first simulated time it happened and how often; the
+run goes on.
+"""
+import importlib.util
+import json
+import math
+import os
+import select
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOST = str(Path(__file__).with_name("controller_host.py"))
+#: Wall seconds the controller's import and `setup()` may take together.
+START_LIMIT_S = 20.0
+#: Wall seconds one call of `step()` may take before the run is cut there.
+STEP_LIMIT_S = 1.0
+MAX_STEP_LIMIT_S = 30.0
+#: The end of what the controller printed (it goes to stderr), kept for the answer.
+PRINTED_CHARS = 2000
+#: The most points one `log()` trace keeps in the series file.
+LOG_POINTS = 20000
+
+#: command field per actuator kind
+COMMANDS = {"torque": ("torque",)}
+
+
+def _motors():
+    name = "athena_dyn_motors"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("motors.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+def _f(x, places=6):
+    return None if x is None else round(float(x), places) + 0.0
+
+
+class Stop(Exception):
+    """The controller ended the run: `why` in words, `error` the record."""
+
+    def __init__(self, why, error=None):
+        super().__init__(why)
+        self.why, self.error = why, error or {}
+
+
+# ── the pipe ────────────────────────────────────────────────────────────────
+
+class _Pipe:
+    def __init__(self, proc):
+        self.proc, self.fd, self.buf = proc, proc.stdout.fileno(), b""
+
+    def send(self, obj):
+        try:
+            self.proc.stdin.write((json.dumps(obj) + "\n").encode())
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            raise EOFError from None
+
+    def recv(self, timeout):
+        deadline = time.monotonic() + timeout
+        while b"\n" not in self.buf:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            ready, _, _ = select.select([self.fd], [], [], left)
+            if not ready:
+                raise TimeoutError
+            chunk = os.read(self.fd, 1 << 16)
+            if not chunk:
+                raise EOFError
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return json.loads(line)
+
+
+# ── one actuator ────────────────────────────────────────────────────────────
+
+class Actuator:
+    """One named actuator on one joint (the engine's dof `jinfo` row)."""
+
+    def __init__(self, name, spec, j):
+        self.name, self.kind, self.joint = name, spec["kind"], spec["joint"]
+        self.scale, self.unit = j["scale"], j["unit"]
+        self.slider = j["kind"] == "slide"
+        self.max = spec.get("max")
+        self.motor = None
+        self.held = {}                 # the last command taken, field -> value
+
+    # the command
+
+    def take(self, cmd, said, t):
+        """Hold *cmd* (an object of one field), clipped as needed; what cannot be
+        taken is said and the last command stays."""
+        if not isinstance(cmd, dict):
+            said("ignored", self.name, f"a command for {self.name} is an object such as "
+                 f"{{{COMMANDS[self.kind][0]!r}: value}}, not {type(cmd).__name__}", t)
+            return
+        fields = COMMANDS[self.kind]
+        stray = [k for k in cmd if k not in fields]
+        if stray:
+            said("ignored", self.name, f"{stray[0]!r} is not a command of a {self.kind} "
+                 f"actuator (it takes {' or '.join(fields)})", t)
+            return
+        if len(cmd) != 1:
+            said("ignored", self.name, f"give one of {', '.join(fields)} at a time", t)
+            return
+        (field, value), = cmd.items()
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not math.isfinite(value)):
+            said("ignored", self.name, f"{field} {value!r} is not a finite number", t)
+            return
+        value = float(value)
+        if field == "torque" and self.max is not None and abs(value) > self.max:
+            said("clipped", self.name, f"torque {value:g} is past its max {self.max:g}: "
+                 f"clipped", t)
+            value = math.copysign(self.max, value)
+        self.held = {field: value}
+
+    def commanded(self):
+        """The held command as one number, or None."""
+        if not self.held:
+            return None
+        return next(iter(self.held.values()))
+
+    # the physics
+
+    def force(self, q, qd):
+        """(joint torque in SI, saturated, winding current A or None) at the
+        joint's value *q* and speed *qd* (SI: rad, rad/s, or m, m/s)."""
+        if not self.held:
+            return 0.0, False, None          # never commanded: nothing
+        tau = self.held["torque"]
+        return tau, self.max is not None and abs(tau) >= self.max * (1 - 1e-12), None
+
+
+# ── the controller ──────────────────────────────────────────────────────────
+
+class Loop:
+    """The controller process and the actuators and sensors it is wired to."""
+
+    def __init__(self, spec, dt, jinfo, workdir="."):
+        self.spec, self.dt = spec, dt
+        self.by_joint = {}
+        for j in jinfo:
+            self.by_joint.setdefault(j["joint"], j)        # the first dof of each joint
+        self.actuators = {n: Actuator(n, a, self.by_joint[a["joint"]])
+                          for n, a in sorted(spec.get("actuators", {}).items())}
+        self.sensors = spec.get("sensors", {})
+        self.workdir = workdir
+        self.proc = self.pipe = None
+        self.events = {}
+        self.host_us, self.trip_us = [], []
+        self.logs = {}
+        self.times, self.commands, self.readings = [], {}, {}
+        self.calls = 0
+        self.rate_asked = spec.get("rate_hz")
+        self.rate = self.period = None
+        self.limit = min(float(spec.get("step_limit_s") or STEP_LIMIT_S), MAX_STEP_LIMIT_S)
+        self.error = None
+        self.stderr_path = os.path.join(workdir, "controller_stderr.txt")
+        self._last_quantised = {}
+
+    # events
+
+    def said(self, kind, actuator, words, t):
+        key = (kind, actuator, words.split(":")[0] if kind == "clipped" else words)
+        e = self.events.get(key)
+        if e is None:
+            self.events[key] = {"kind": kind, "actuator": actuator, "what": words,
+                                "first_t_s": _f(t, 6), "count": 1}
+        else:
+            e["count"] += 1
+
+    # the process
+
+    def start(self, python=None):
+        """Start the controller and run `setup()`. Raises Stop."""
+        path = self.spec["path"]
+        err = open(self.stderr_path, "w+b")
+        try:
+            self.proc = subprocess.Popen(
+                [python or sys.executable, "-I", HOST, path], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=err, cwd=os.path.dirname(path) or None)
+        except OSError as exc:
+            raise Stop(f"the controller's Python could not be started ({exc})") from None
+        finally:
+            err.close()
+        self.pipe = _Pipe(self.proc)
+        hello = self._recv(START_LIMIT_S, "its import")
+        file_rate = hello.get("rate_hz")
+        rate = self.rate_asked if self.rate_asked is not None else file_rate
+        if rate is None or not rate > 0:
+            raise Stop("the controller states no RATE_HZ (a number above 0) and the "
+                       "call no `rate_hz`", {"stage": "setup"})
+        self.file_rate = file_rate
+        self.period = max(1, int(round(1.0 / (float(rate) * self.dt))))
+        self.rate = 1.0 / (self.period * self.dt)
+        self.rate_wanted = float(rate)
+        io = {"sensors": {n: {"kind": s["kind"], "joint": s["joint"],
+                              "unit": self._unit(s)} for n, s in sorted(self.sensors.items())},
+              "actuators": {n: {"kind": a.kind, "joint": a.joint,
+                                "command": list(COMMANDS[a.kind])
+                                if a.kind != "servo" else ["target_mm" if a.slider else "target_deg"]}
+                            for n, a in self.actuators.items()},
+              "rate_hz": self.rate, "dt_s": self.dt, "seed": self.spec.get("seed", 0)}
+        self._send({"setup": io})
+        got = self._recv(START_LIMIT_S, "setup()")
+        self._logs(got.get("log"))
+
+    def _unit(self, s):
+        j = self.by_joint[s["joint"]]
+        return j["unit"] if s["kind"] == "encoder" else j["unit"] + "/s"
+
+    def _send(self, obj):
+        try:
+            self.pipe.send(obj)
+        except EOFError:
+            self._died()
+
+    def _recv(self, limit, what):
+        try:
+            got = self.pipe.recv(limit)
+        except TimeoutError:
+            self.close(kill=True)
+            raise Stop(f"the controller's {what} gave no answer within {limit:g} s of wall "
+                       f"time: it was stopped there (a loop that never returns, or a wait)",
+                       {"stage": what, "hung": True}) from None
+        except EOFError:
+            self._died()
+        except ValueError as exc:
+            self.close()
+            raise Stop(f"the controller's process answered something that is not the "
+                       f"protocol ({exc}); does it write to sys.__stdout__?") from None
+        if "error" in got:
+            self.error = got
+            self.close()
+            where = f" at line {got['line']} ({got.get('code')})" if got.get("line") else ""
+            raise Stop(f"the controller raised {got['error']}{where} in "
+                       f"{got.get('stage', what)}", got)
+        return got
+
+    def _died(self):
+        code = self.proc.poll() if self.proc else None
+        self.close()
+        raise Stop(f"the controller's process ended with no answer (exit code {code}); "
+                   f"the end of what it printed is in `printed`", {"exit_code": code})
+
+    def close(self, kill=False):
+        if self.proc is None:
+            return
+        if kill:                         # a hung controller is not asked twice
+            self.proc.kill()
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        self.proc = None
+
+    def printed(self):
+        try:
+            with open(self.stderr_path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            return ""
+        return text[-PRINTED_CHARS:]
+
+    # one control step
+
+    def read_sensors(self, d):
+        out = {}
+        for name, s in sorted(self.sensors.items()):
+            j = self.by_joint[s["joint"]]
+            q = float(d.qpos[j["qadr"]]) / j["scale"]
+            qd = float(d.qvel[j["vadr"]]) / j["scale"]
+            res = s.get("resolution")
+            if s["kind"] == "encoder":
+                out[name] = q if res is None else round(q / res) * res
+            elif res is None:
+                out[name] = qd
+            else:
+                now = round(q / res) * res
+                last = self._last_quantised.get(name)
+                self._last_quantised[name] = now
+                out[name] = 0.0 if last is None else (now - last) / (self.period * self.dt)
+        return out
+
+    def control(self, t, d):
+        """Read the sensors, call `step()`, hold what it commands. Raises Stop."""
+        readings = self.read_sensors(d)
+        started = time.perf_counter()
+        self._send({"t": t, "s": readings})
+        got = self._recv(self.limit, f"step() at t = {t:g} s")
+        self.trip_us.append((time.perf_counter() - started) * 1e6)
+        self.calls += 1
+        self.host_us.append(float(got.get("us") or 0.0))
+        self._logs(got.get("log"))
+        if got.get("bad"):
+            self.said("ignored", "(all)", got["bad"], t)
+        commands = got.get("c")
+        if commands is not None and not isinstance(commands, dict):
+            self.said("ignored", "(all)", f"step() returned a {type(commands).__name__}, "
+                      f"not {{actuator: command}}", t)
+        elif commands:
+            for name, cmd in commands.items():
+                a = self.actuators.get(name)
+                if a is None:
+                    self.said("ignored", name, f"{name!r} is not an actuator (the actuators "
+                              f"are {', '.join(self.actuators) or 'none'})", t)
+                else:
+                    a.take(cmd, self.said, t)
+        self.times.append(t)
+        for name, v in readings.items():
+            self.readings.setdefault(name, []).append(v)
+        for name, a in self.actuators.items():
+            self.commands.setdefault(name, []).append(a.commanded())
+
+    def _logs(self, entries):
+        for name, t, value in entries or []:
+            self.logs.setdefault(name, []).append([t, value])
+
+    def apply(self, d, act_ids):
+        """The actuators' torques at the state as it is, put on `d.ctrl`.
+        Returns {name: (torque SI, saturated, current)}."""
+        out = {}
+        for name, a in self.actuators.items():
+            j = self.by_joint[a.joint]
+            got = a.force(float(d.qpos[j["qadr"]]), float(d.qvel[j["vadr"]]))
+            d.ctrl[act_ids[name]] = got[0]
+            out[name] = got
+        return out
+
+    # the answer
+
+    def report(self, times, tau, sat, cur, n):
+        """The controller's block of the answer. *tau*, *sat*, *cur*: arrays
+        [step, actuator] over the *n* steps run, in `self.actuators` order."""
+        import numpy as np
+        acts = {}
+        for c, (name, a) in enumerate(self.actuators.items()):
+            tq = tau[:n, c]
+            k = int(np.argmax(np.abs(tq))) if n else 0
+            s = sat[:n, c]
+            first = np.nonzero(s)[0]
+            row = {"kind": a.kind, "joint": a.joint,
+                   "command": (["target_mm"] if a.slider else ["target_deg"])
+                   if a.kind == "servo" else list(COMMANDS[a.kind]),
+                   "torque_unit": "N" if a.slider else "N*m",
+                   "torque_peak": _f(tq[k], 9) if n else None,
+                   "torque_peak_t_s": _f(times[k], 6) if n else None,
+                   "torque_mean_abs": _f(np.mean(np.abs(tq)), 9) if n else None,
+                   "torque_end": _f(tq[n - 1], 9) if n else None,
+                   "saturated_fraction": _f(float(np.mean(s)), 6) if n else None,
+                   "saturated_first_t_s": _f(times[first[0]], 6) if len(first) else None,
+                   "saturated_means": {"torque": "the command at its stated max",
+                                       "dc": "the duty at -1 or 1",
+                                       "servo": "the servo's loop asking for more torque "
+                                                "than its torque-speed line gives"}[a.kind]}
+            if a.kind == "torque":
+                row["max"] = a.max
+                if a.max is None:
+                    row["saturated_means"] = "no max was stated, so it never saturates"
+            if a.motor is not None:
+                ci = cur[:n, c]
+                if np.all(np.isfinite(ci)) and n:
+                    kc = int(np.argmax(ci))
+                    row.update(current_peak_a=_f(ci[kc], 6), current_peak_t_s=_f(times[kc], 6),
+                               current_mean_a=_f(np.mean(ci), 6))
+                else:
+                    row.update(current_peak_a=None, current_mean_a=None,
+                               current_why="NOT MEASURED: the motor states no stall current "
+                                           "(`stall_current_a`), so Kt is not known")
+                row["motor"] = a.motor.describe()
+                row["motor_notes"] = list(a.motor.notes)
+                if a.reduction != 1.0 or a.eta != 1.0:
+                    row["transmission"] = {"reduction": a.reduction, "efficiency": a.eta}
+                if a.kind == "servo":
+                    row["gains"] = {k: (_f(v, 9) if isinstance(v, float) else v)
+                                    for k, v in a.gains.items()}
+            acts[name] = row
+        host = np.array(self.host_us or [0.0])
+        trip = np.array(self.trip_us or [0.0])
+        out = {"rate_hz": _f(self.rate, 6) if self.rate else None,
+               "rate_hz_asked": self.rate_wanted if self.rate else None,
+               "rate_hz_from": ("the call's rate_hz" if self.rate_asked is not None
+                                else "the file's RATE_HZ") if self.rate else None,
+               "period_steps": self.period, "steps": self.calls,
+               "seed": self.spec.get("seed", 0),
+               "host_step_us": {"mean": _f(host.mean(), 2), "median": _f(np.median(host), 2),
+                                "max": _f(host.max(), 2)},
+               "round_trip_us": {"mean": _f(trip.mean(), 2), "max": _f(trip.max(), 2)},
+               "timing_note": ("how long step() took is measured on this computer's "
+                               "Python; it says nothing about how long the same logic "
+                               "takes on a microcontroller"),
+               "clipped": [e for e in self.events.values() if e["kind"] == "clipped"],
+               "ignored": [e for e in self.events.values() if e["kind"] == "ignored"],
+               "logs": sorted(self.logs), "printed": self.printed(),
+               "actuators": acts}
+        if self.rate and abs(self.rate - self.rate_wanted) > 1e-9 * self.rate_wanted:
+            out["rate_note"] = (f"{self.rate_wanted:g} Hz is not a whole number of "
+                                f"{self.dt:g} s steps: step() was called every "
+                                f"{self.period} steps, {self.rate:.6g} Hz")
+        return out
+
+    def series(self, step):
+        """The controller's series: at each control step the time, the sensors
+        read and the commands held; every `log()` trace."""
+        def thin(xs):
+            k = max(1, len(xs) // 20000)
+            return xs[::k]
+        logs = {}
+        for name, pts in self.logs.items():
+            k = max(1, len(pts) // LOG_POINTS)
+            logs[name] = [[_f(t, 6), (_f(v, 9) if isinstance(v, (int, float))
+                                      and not isinstance(v, bool) and math.isfinite(v)
+                                      else v)] for t, v in pts[::k]]
+        return {"t_s": [_f(t, 6) for t in thin(self.times)],
+                "sensors": {n: [_f(v, 9) for v in thin(vs)] for n, vs in self.readings.items()},
+                "commands": {n: [_f(v, 9) for v in thin(vs)]
+                             for n, vs in self.commands.items()},
+                "logs": logs}
