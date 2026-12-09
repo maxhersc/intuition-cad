@@ -842,8 +842,8 @@ try:
     finally:
         llm.measure = real_llm_measure
     got = tool_results(client)[0]["content"]
-    check("  ...and the app's turn loop is that caller: the model reads it sized to "
-          "SIMULATE_CHARS, summary first, numbers cut",
+    check("  ...and a client with a limit (the test driver) reads it inside that limit, "
+          "summary first, numbers cut",
           len(got) <= one_agent.SIMULATE_CHARS + 60 and got.startswith("COLLISION: A meets B")
           and "(numbers cut)" in got, len(got))
     fem = {"measured": True, "summary": "max von Mises 1.6 MPa", "assumptions": ["a"] * 4,

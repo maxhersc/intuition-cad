@@ -98,7 +98,13 @@ def _loop(state, user_input, client, tools=None) -> str:
             limit = agent_tools.RESULT_CHARS.get(call.name, one_agent.RESULT_CHARS)
             picture = (_picture_block(state.take_picture())
                        if call.name in ("look", "photo") else None)
-            results.append(_result(call.id, one_agent._clip(text, limit), bad, picture))
+            # sized as a client with a limit would: a `Sized` answer's own
+            # shorter form (its summary kept), else clipped (FULL_ANSWERS.md §1)
+            shorter = None
+            if call.name == "simulate" and isinstance(call.input, dict):
+                shorter = (one_agent.PRINT_CHARS if call.input.get("query") == "print"
+                           else one_agent.SIMULATE_CHARS)
+            results.append(_result(call.id, one_agent.fit(text, limit, shorter), bad, picture))
         messages.append({"role": "user", "content": results})
     if not state.finished:
         state.summary = (f"Stopped after {state.calls} call(s) without `done`; "
