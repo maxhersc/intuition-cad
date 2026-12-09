@@ -1,5 +1,7 @@
 # Athena as an MCP server: everything but the UI, in one easy install
 
+> **2026-12-09:** The MCP server is now the whole product (2026-12-08, `MCP_ONLY.md`), and the UI this note leaves out was removed.
+
 Status (2026-11-25): **partly built.** The owner asked for it ready for a
 research swarm and left the open questions to me, so I built what a swarm needs
 first and deferred the rest. See `SWARM.md` for how to use it.

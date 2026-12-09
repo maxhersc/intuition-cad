@@ -1,5 +1,7 @@
 # Vision 1: a tree of agents for big designs
 
+> **2026-12-09:** The built slice (`agent_tree.py`, condition T) went with the app's model loop on 2026-12-08 (`MCP_ONLY.md`); `contract.py` stays, as the project's `interfaces.json` over MCP.
+
 Status: **vision; one vertical slice is built** (see **Built** at the end).
 Written 2026-10-31. It says where the owner wants large designs to go and
 proposes how to get there. It is not a decision record, and the open questions

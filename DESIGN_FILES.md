@@ -1,5 +1,7 @@
 # Design files — a design is a file in the project folder
 
+> **2026-12-09:** Only the Mac app and the terminal opened and saved `.athena` files, and both went on 2026-12-08 (`MCP_ONLY.md`, For the owner, item 1). Over MCP a design is `parts/<name>.py` (`ENGINEERING_MCP.md`).
+
 **Status: built 2026-10-27 (MAX-63), in the simple form below.** The first
 proposal (2026-10-23) was larger; what it had and why it was dropped is the
 last section.

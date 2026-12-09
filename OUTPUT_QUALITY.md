@@ -1,5 +1,7 @@
 # Output quality, measured — design note
 
+> **2026-12-09:** The app this note calls released was removed on 2026-12-08 (`MCP_ONLY.md`); the product is the local MCP server.
+
 **Status: proposal, 2026-11-25. Nothing here is built. Written to be read
 and answered before any code.**
 

@@ -1,5 +1,7 @@
 # Moving off Fusion 360 — design note
 
+> **2026-12-09:** Fusion was removed on 2026-11-11 (§11, **Done**), so the kernel is the only CAD. The app this note hides the kernel inside went on 2026-12-08 (`MCP_ONLY.md`): the kernel is now started by the local MCP server.
+
 **Status: in progress.** Sections 1 to 8 were written before FreeCAD had been
 run and are from its documentation. Section 9 is the spike: what was measured
 on FreeCAD 1.1.4 on 2026-10-01, and the design decisions that followed. Where

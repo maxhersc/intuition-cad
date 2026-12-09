@@ -1,5 +1,7 @@
 # Removing the object-specific tools — design note
 
+> **2026-12-09:** The status line below predates the removals this note records later (each **Removed:** paragraph); the pipeline it names was removed on 2026-11-29 (`PIPELINE_REMOVAL.md`).
+
 **Status: proposal, 2026-10-23. Nothing is built.** This is your top
 priority (Linear MAX-23). Written to be answered (section 8) before any code;
 the removal then lands as small ordered commits.

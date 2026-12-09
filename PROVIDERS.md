@@ -1,5 +1,7 @@
 # Design note: choosing a model provider
 
+> **2026-12-09:** Settings > Models, `provider_store.py` and every model call went with the Mac app on 2026-12-08 (`MCP_ONLY.md`). Intuition CAD calls no model; `providers.py` only names the configuration a ledger row records.
+
 Status: **stage 3 built for the pipeline (2026-11-20); stages 1 and 2 as
 the note first drew them are not.** Settings > Models is a list of providers
 with a place for a key each and a way to add one, and the message box's model

@@ -1,5 +1,7 @@
 # Frontier pivot — design note
 
+> **2026-12-09:** Since this was written the ten-agent pipeline was removed (2026-11-29, `PIPELINE_REMOVAL.md`), and the Mac app, the terminal, the model loop and every model call (2026-12-08, `MCP_ONLY.md`). Intuition CAD is the local MCP server of §6.3; conditions B2 and T can no longer be run.
+
 **Status: proposal, 2026-10-14; revised 2026-10-22 and 2026-10-23.
 Only §5 step 1 is built (the Anthropic provider and the one agent).**
 Written to be reviewed and answered before any code. Supersedes

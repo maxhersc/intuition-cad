@@ -1,5 +1,7 @@
 # Removing the ten-agent pipeline
 
+> **2026-12-09:** Done. The Mac app and the terminal, which this note keeps, went too on 2026-12-08 (`MCP_ONLY.md`).
+
 Status: **approved 2026-11-29**, with the owner's addition: "I want all the
 tools and everything those agents were given to be ported to the single agent.
 But remember how this has to work as a Claude code mcp." Commit 0 is made

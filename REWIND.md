@@ -1,5 +1,7 @@
 # Rewind — change a built part by editing its recipe
 
+> **2026-12-09:** The lead that wrote the changes went with the pipeline on 2026-11-29 (`PIPELINE_REMOVAL.md`); `rewind` is now an MCP tool over the same machinery (`recipe_runs.py`). Fusion was removed on 2026-11-11.
+
 **Status: implemented 2026-10-13, run live on the kernel 2026-10-14**, in the
 commit order of section 5. Section 7 says what is and is not verified, and
 section 8 what the live runs found. Driven end to end on the real kernel with

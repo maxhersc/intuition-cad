@@ -1,5 +1,7 @@
 # Tree briefs — large briefs for the agent tree
 
+> **2026-12-09:** The agent tree went with the model loop on 2026-12-08 (`MCP_ONLY.md`); the briefs and sheets stay, for scoring any run.
+
 **Status: written 2026-11-04, for the owner's sign-off. Not frozen, and one
 item is blocked (§5).** `VISION_AGENT_TREE.md` proposes a tree of leads and
 sub-agents that builds a big design in sections. Whether that beats one agent

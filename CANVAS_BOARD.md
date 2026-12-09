@@ -1,5 +1,7 @@
 # Canvas board — design note
 
+> **2026-12-09:** What this note calls built (`board.py`, the Swift board and sheet) went with the Mac app on 2026-12-08 (`MCP_ONLY.md`) and is no longer in the repository.
+
 Status: **proposal; slice 1 (the Python half, `board.py`) and slice 2 (the Swift `Board` model and
 `BoardRender`, no UI, in `gui/Sources/AthenaApp/Board.swift`, `BoardRender.swift` and
 `gui/Tests/AthenaAppTests/BoardTests.swift`) and slice 3 (the sheet, the composer button and

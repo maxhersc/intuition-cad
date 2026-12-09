@@ -1,5 +1,7 @@
 # Canvas — design note
 
+> **2026-12-09:** The Mac app this canvas was for was removed on 2026-12-08 (`MCP_ONLY.md`); nothing here is in the product, which is now the local MCP server.
+
 Status: **proposal, no code written.** Open questions at the end.
 
 ## What it is

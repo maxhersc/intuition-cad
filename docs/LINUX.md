@@ -54,7 +54,7 @@ kernel environment, 4 s for Python, 15 s for the venv, the rest build123d);
 ### How the code finds it (no variable set)
 
 `kernel_client.find_kernel`, after `AI_CAD_KERNEL` (still first; a file, or a
-folder holding one of the layouts below) and the app's own kernel, looks off
+folder holding one of the layouts below) and an app bundle's kernel, looks off
 macOS in:
 
 1. `~/.local/share/Athena/kernel/` as an environment prefix (`bin/freecadcmd`)

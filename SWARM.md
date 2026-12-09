@@ -1,5 +1,7 @@
 # Running Intuition CAD from an agent swarm
 
+> **2026-12-09:** Since 2026-12-08 the server is the product, not a view of the app (`MCP_ONLY.md`); tool counts below are of when this was written.
+
 How to point many Claude Code agents at the app's CAD harness with no GUI and
 no API key, and get data you can write a paper from. The design and what is
 still unbuilt are in `MCP.md`; the protocol and tools are `athena_mcp.py`.

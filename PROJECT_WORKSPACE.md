@@ -1,5 +1,7 @@
 # The project as the workspace
 
+> **2026-12-09:** Step 6 (part windows) will not be built as drawn: the Mac app went on 2026-12-08 (`MCP_ONLY.md`). Components stay (`component` over MCP); the shelf, boards and `start_chat` went with the app.
+
 Status: **steps 1 to 5 built 2026-11-20; step 6 (part windows) not built,
 waiting on the owner's UX.** No live model run has exercised any of it: the
 tests script the model. Written 2026-11-20 from a conversation with the owner; every "decided" below is the owner's own word in

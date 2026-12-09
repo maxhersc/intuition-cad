@@ -1,5 +1,7 @@
 # What makes Cursor valuable, and which of it Intuition CAD can actually have
 
+> **2026-12-09:** `mentions.py`, the Mac app and the pipeline's `amend` are gone (`MCP_ONLY.md`, `PIPELINE_REMOVAL.md`); the product is the local MCP server.
+
 > **2026-10-23:** written in the Fusion era, when a user wrote one brief and
 > waited. Items 1, 2 and 7 of Part 4 are built (`revise.py`, `rewind`/`amend`,
 > `mentions.py`), and the kernel has replaced the add-in as the owned
