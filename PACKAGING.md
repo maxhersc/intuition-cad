@@ -89,6 +89,22 @@ Step 1 checks that each of these has a wheel for Python 3.14 on macOS arm64,
 macOS x86_64 and Linux x86_64. A dependency with no 3.14 wheel would need a
 compiler on the person's machine, which a one-command install cannot assume.
 
+**Step 1's result** (PyPI, 2026-12-09):
+
+| package | version | Python 3.14 wheels |
+|---|---|---|
+| `python-dotenv`, `rich`, `certifi` | 1.2.4, 15.0.0, 2026.11.20 | pure Python, any platform |
+| `pillow` | 13.0.0 | macOS arm64 and x86_64, Linux x86_64 and aarch64 |
+| `mujoco` | 4.1.0 | a pure wrapper over `mujoco-core` and `mujoco-studio`, which have 3.14 wheels for **macOS arm64**, Linux x86_64 and aarch64, and **none for macOS x86_64** (also `numpy`, `glfw`, `pyopengl`: all have wheels) |
+| `coacd` | 1.0.14 | abi3: macOS arm64, Linux x86_64 and aarch64; **none for macOS x86_64** |
+
+So `mujoco` is required everywhere except an Intel Mac, through a platform
+marker, and `coacd` goes in the `all` extra with the same marker. On an Intel
+Mac, `motion` and the controller read NOT MEASURED ("mujoco is not installed"),
+as they do today in a checkout without it, and `doctor` says so. `mujoco` is
+about 35 MB on macOS arm64 (`mujoco-core` 20.5 MB, `mujoco-studio` 14.3 MB),
+not the 10 MB section 9 guessed.
+
 **`requires-python = ">=3.14"`**: `uvx` fetches a 3.14 when the machine has
 none. The kernel runs on FreeCAD's own Python, as now.
 
@@ -202,5 +218,6 @@ Steps 1 to 4 can be built and tested without publishing anything.
    company's?
 3. Version numbering: the app shipped 0.2. Should the first MCP release be
    0.3, or 1.0?
-4. Is `mujoco` in the required dependencies acceptable? It adds about 10 MB
-   and is needed for `motion` and the controller.
+4. Is `mujoco` in the required dependencies acceptable (except on Intel
+   Macs, where it has no wheel)? It adds about 35 MB and is needed for
+   `motion` and the controller.
