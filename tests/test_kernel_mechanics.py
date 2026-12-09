@@ -116,7 +116,7 @@ check("the stated mass carries its source in the answer",
       got and "datasheet: SG90" in json.dumps(row(got, "Servo")), got)
 got, err = ask("mass", masses={"Servo": {"mass_g": 9.0, "source": "guess"}})
 check("a guessed mass is named as a guess in the summary and the list",
-      got and got["guessed"] == ["Servo"] and "GUESSED" in got["summary"], got or err)
+      got and got["guessed"] == ["Servo"] and "own estimate" in got["summary"], got or err)
 _, err = ask("mass", masses={"Servo": {"mass_g": 9.0}})
 check("a stated mass with no source is refused", "needs a `source`" in err, err)
 _, err = ask("mass", masses={"Servo": {"mass_g": 9.0, "source": "about right"}})

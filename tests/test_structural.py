@@ -243,7 +243,7 @@ huge = S.beam("cantilever_tip", 1000, {"rect": [10, 5]}, 200, SRC, load_n=500)
 check("a deflection over a tenth of the span warns the linear theory fails and is not reliable",
       any("no longer holds" in w for w in huge["warnings"]) and huge["reliable"] is False, huge["warnings"])
 check("a guessed source is printed as a guess",
-      "GUESSED" in S.beam("cantilever_tip", 100, SEC, 200, "guess", load_n=100)["summary"]
+      "own estimate" in S.beam("cantilever_tip", 100, SEC, 200, "guess", load_n=100)["summary"]
       and S.beam("cantilever_tip", 100, SEC, 200, "guess", load_n=100)["guessed"] is True)
 
 check("no source is refused", "needs a `source`" in raises(S.beam, "cantilever_tip", 100, SEC, 200, "", load_n=100))

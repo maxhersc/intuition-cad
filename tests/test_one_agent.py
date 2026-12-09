@@ -815,11 +815,16 @@ try:
               "input_schema"]["properties"]["query"]["enum"]
           == ["sweep", "mass", "balance", "statics", "beam", "buckle", "stress", "print",
               "motion", "drive", "modal", "buckling", "thrust", "drag"])
-    check("its description says nothing is looked up and a guess is a guess",
+    check("its description says nothing is looked up and a stated figure is used and listed",
           "No modulus, yield, mass or torque rating is stored anywhere"
+          in next(t for t in tl if t["name"] == "simulate")["description"]
+          and "they are used and listed in the answer"
           in next(t for t in tl if t["name"] == "simulate")["description"])
-    check("the prompt tells the agent to declare machine items and to source or say GUESS",
-          "declare `motion` items" in one_agent.SYSTEM and '`source: "guess"`' in one_agent.SYSTEM)
+    check("the prompt tells the agent to declare machine items and to give its figures, "
+          "its own estimate tagged guess, used and listed",
+          "declare `motion` items" in one_agent.SYSTEM and '`source: "guess"`' in one_agent.SYSTEM
+          and "used and listed in the answer" in one_agent.SYSTEM
+          and "cannot source reads NOT MEASURED" not in one_agent.SYSTEM)
     check("`accept` shows the six machine kinds",
           all(k in next(t for t in tl if t["name"] == "accept")["description"]
               for k in ("motion:", "reach:", "mass:", "balance:", "joint_torque:", "structure:")))

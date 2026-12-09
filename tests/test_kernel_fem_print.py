@@ -126,12 +126,13 @@ check("layers stacked along y, pulled along x: along the layers again",
 section("the harness informs, it does not refuse")
 m = stress(body="bar", fixed='faces(at="min x")', loads=PULL, mesh_mm=5,
            print_frame={"build_axis": "z", "E_across_gpa": 2.0})
-check("a modulus across with no source: NOT MEASURED, naming it",
-      m["measured"] is False and "E_across_gpa" in m["summary"], m["summary"])
+check("a modulus across with no source: SOLVED, named as the caller's own estimate",
+      m["measured"] and "print_frame.E_across_gpa" in m["estimates"], m.get("summary"))
 m = stress(body="bar", fixed='faces(at="min x")', loads=PULL, mesh_mm=5,
            print_frame={"build_axis": "z", "E_across_gpa": 2.0, "E_across_source": "guess"})
-check("a guessed modulus across: NOT MEASURED, saying GUESS",
-      m["measured"] is False and "GUESS" in m["summary"], m["summary"])
+check("a guessed modulus across: SOLVED, its source shown in the answer",
+      m["measured"] and m["print"]["E_across_gpa"]["source"].startswith("guess")
+      and "print_frame.E_across_gpa" in m["summary"], m.get("summary"))
 m = stress(body="bar", fixed='faces(at="min x")', loads=PULL, mesh_mm=5,
            print_frame={"build_axis": "z", "E_across_gpa": 2.0, "E_across_source": SRC})
 check("no interlayer strength: measured, the layers' bond NOT MEASURED in words",
@@ -139,8 +140,9 @@ check("no interlayer strength: measured, the layers' bond NOT MEASURED in words"
       and "NOT MEASURED" in m["print"]["across_layers"]["safety_factor_note"], m.get("summary"))
 m = stress(body="bar", fixed='faces(at="min x")', loads=PULL, mesh_mm=5,
            print_frame=frame("z", interlayer_source=None))
-check("an interlayer strength with no source costs only the judgement across",
-      m["measured"] and "NOT MEASURED" in m["print"]["across_layers"]["safety_factor_note"], m.get("summary"))
+check("an interlayer strength with no source is USED: judged across, marked guessed",
+      m["measured"] and m["print"]["across_layers"]["judged_against"]["guessed"]
+      and m["print"]["across_layers"]["safety_factor"] is not None, m.get("summary"))
 m = stress(body="bar", fixed='faces(at="min x")', loads=PULL, mesh_mm=5,
            print_frame=frame("w"))
 check("a build axis that is not x, y, z or a vector: NOT MEASURED", m["measured"] is False

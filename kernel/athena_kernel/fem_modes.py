@@ -22,11 +22,12 @@ load at which the PERFECT shape buckles is the factor times the load given. It i
 eigenvalue of a perfect, elastic shape: imperfection and yielding lower it, and the
 answer says so.
 
-EVERY NUMBER IS THE CALLER'S, WITH A TAGGED SOURCE: the modulus and Poisson's ratio as
-for `stress` (`stress_inputs.parse_material`), the density for `modal` (a frequency
-goes as 1/sqrt(density)): stated with a source, else each body's material stamp, said
-as citing no datasheet. A guessed modulus or density is NOT MEASURED; a guessed
-Poisson's ratio is used and said. Nothing refuses: what cannot be solved reads
+EVERY NUMBER IS THE CALLER'S, AND EVERY ONE STATED IS USED (SOURCES_INFORM.md): the
+modulus and Poisson's ratio as for `stress` (`stress_inputs.parse_material`), the
+density for `modal` (a frequency goes as 1/sqrt(density)): stated, else each body's
+material stamp, said as citing no datasheet. Each figure's source is listed; one that
+is the caller's own estimate (`guess`, or no source) is named in `estimates` and the
+summary and solved like any other. Nothing refuses: what cannot be solved reads
 `{"measured": false, "status": "NOT MEASURED", reasons}`.
 """
 import math
@@ -40,7 +41,8 @@ from .stress import (
     _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, body_materials,
     common_inputs, mesh_size, parse_print_frame)
 from .stress_inputs import (
-    DEFAULT_SECONDS, MAX_ELEMENTS, NotMeasured, estimate, not_measured, parse_loads,
+    DEFAULT_SECONDS, MAX_ELEMENTS, NotMeasured, estimate, estimate_words, not_measured,
+    parse_loads,
     parse_material)
 
 #: A mode is rigid when a rigid motion explains all but this fraction of it.
@@ -126,12 +128,24 @@ def _inputs_words(mat):
             "poisson": {"value": mat["nu"][0], "source": mat["nu"][2]}}
 
 
-def _guess_words(mat, out):
-    out["poisson_guessed"] = mat["nu"][1] == "guess"
-    if mat["nu"][1] == "guess":
-        out["warnings"].append(f"GUESS: Poisson's ratio {mat['nu'][0]:g} is a guess or has no "
-                               f"source; {mat['nu'][0]:g} was used")
-        out["assumptions"].append(f"Poisson's ratio {mat['nu'][0]:g} is a guess (used as given)")
+def _guess_words(mat, out, density=None, frame=None):
+    """Name the figures that are the caller's own estimate (information only: each was
+    used)."""
+    figures = {"E_gpa": mat["E"], "poisson": mat["nu"], "density_g_cm3": density}
+    if frame is not None:
+        figures["print_frame.E_across_gpa"] = frame["E_across"]
+    names, said = estimate_words(figures)
+    out["estimates"] = names
+    out["E_guessed"] = "E_gpa" in names
+    out["poisson_guessed"] = "poisson" in names
+    out["density_guessed"] = "density_g_cm3" in names
+    if said:
+        out["assumptions"].append(said)
+
+
+def _estimate_summary(out):
+    if out.get("estimates"):
+        out["summary"] += f"; resting on the caller's own estimate of {', '.join(out['estimates'])}"
 
 
 def _mesh_words(h, said, setup, result):
@@ -237,7 +251,7 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
     if any(src.startswith("kernel:") for _, src in per):
         out["warnings"].append("a density is the kernel's table's, which cites no datasheet: "
                                "give `density_g_cm3` with a source to rest on a stated one")
-    _guess_words(mat, out)
+    _guess_words(mat, out, given, frame)
     if converge:
         h2 = h / 2.0
         if estimate(mdl.volume, h2) > MAX_ELEMENTS:
@@ -262,6 +276,7 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
         + (f" ({len(rigid)} rigid-body modes at ~0 Hz set apart)" if rigid else "")
         + f"; mode 1 moves most at {rows[0]['moves_most_at_mm']} along {rows[0]['mostly_along']}"
         + f"; {len(setup.mesh.tets)} tetrahedra of {h:g} mm")
+    _estimate_summary(out)
     return out
 
 
@@ -338,7 +353,7 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
         out["assumptions"].append("the bodies are BONDED where they touch")
     if frame is not None:
         out["assumptions"] += frame["assumptions"]
-    _guess_words(mat, out)
+    _guess_words(mat, out, None, frame)
     if converge:
         h2 = h / 2.0
         if estimate(mdl.volume, h2) > MAX_ELEMENTS:
@@ -366,4 +381,5 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
     else:
         out["summary"] = ("no positive buckling factor in the lowest "
                           f"{len(rows)} modes: factors {[r['factor'] for r in rows]}")
+    _estimate_summary(out)
     return out

@@ -140,18 +140,20 @@ m = ask("modal", body="bar", fixed='faces(at="min x")', E_gpa=200, E_source=SRC,
         poisson_source=SRC, mesh_mm=5)[0]
 check("no density and no material: NOT MEASURED, saying what to give",
       m["measured"] is False and "needs a density" in m["summary"], m["summary"])
-m = modal(body="bar", fixed='faces(at="min x")', mesh_mm=5, density_source="guess")
-check("a guessed density is NOT MEASURED, saying GUESS",
-      m["measured"] is False and "GUESS" in m["summary"], m["summary"])
-m = modal(body="bar", fixed='faces(at="min x")', mesh_mm=5, E_source="guess")
-check("a guessed modulus is NOT MEASURED", m["measured"] is False and "GUESS" in m["summary"],
+m = modal(body="bar", fixed='faces(at="min x")', mesh_mm=5, density_source="guess", modes=1)
+check("a guessed density is SOLVED and named as the caller's own estimate (SOURCES_INFORM.md)",
+      m["measured"] and m["density_guessed"] and "own estimate of density_g_cm3" in m["summary"],
       m["summary"])
+m = modal(body="bar", fixed='faces(at="min x")', mesh_mm=5, E_source="guess", modes=1)
+check("a guessed modulus is SOLVED, named in `estimates` and the summary",
+      m["measured"] and m["E_guessed"] and "E_gpa" in m["estimates"]
+      and "own estimate of E_gpa" in m["summary"], m["summary"])
 m = modal(body="bar", fixed='faces(at="min x")', mesh_mm=5, modes=0)
 check("zero modes is NOT MEASURED with the range", m["measured"] is False and "1 to 30" in
       m["summary"], m["summary"])
 m = modal(body="bar", fixed='faces(at="min x")', mesh_mm=5, poisson_source="guess", modes=1)
 check("a guessed Poisson's ratio is used and said", m["measured"] and m["poisson_guessed"]
-      and any("GUESS" in w for w in m["warnings"]), m.get("summary"))
+      and any("own estimate" in a and "poisson" in a for a in m["assumptions"]), m.get("summary"))
 ok('ops.set_material("PLA", ["bar"])')
 m = ask("modal", body="bar", fixed='faces(at="min x")', E_gpa=3.5, E_source=SRC, poisson=0.36,
         poisson_source=SRC, mesh_mm=5, modes=1)[0]

@@ -36,8 +36,9 @@ shape; a joint has an origin and an axis. Nothing here knows what an arm is.
 EVERY ANSWER CARRIES ITS ASSUMPTIONS in words and the numbers it used, and
 says what it could not know. A mass nobody gave is `missing` and the answer is
 INCOMPLETE; it is never defaulted to zero and never guessed. A number the
-caller stated carries its `source`, and `guess` is an allowed source that is
-printed as one.
+caller stated carries its `source` and is USED whatever it is; `guess` (the
+caller's own estimate) is an allowed source that is printed as one and never
+withholds a result (SOURCES_INFORM.md).
 
 Units: millimetres, degrees, grams, newtons, newton-metres. Gravity is -Z.
 """
@@ -403,7 +404,7 @@ def mass(pose=None, masses=None, extra=None):
                  f"total is a lower bound and the centre of mass is only that "
                  f"of what has one")
     if guessed:
-        head += f". GUESSED: {', '.join(guessed)}"
+        head += f". The caller's own estimate: {', '.join(guessed)}"
     out["summary"] = head
     return out
 
@@ -482,7 +483,7 @@ def balance(pose=None, masses=None, extra=None, footprint=None,
                  f"mass can move the centre anywhere, so this proves neither "
                  f"that it stands nor that it tips")
     if guessed:
-        word += f". GUESSED: {', '.join(guessed)}"
+        word += f". The caller's own estimate: {', '.join(guessed)}"
     out["summary"] = word
     return out
 
@@ -664,7 +665,7 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
             words += (f"; rating {rating[name][0]:g} {unit} ({rating[name][2]}): "
                       f"{row['ratio'] * 100:.0f}% of it")
         if guessed:
-            words += f". GUESSED: {', '.join(guessed)}"
+            words += f". The caller's own estimate: {', '.join(guessed)}"
         row["summary"] = words
         rows.append(row)
     if not rows:
@@ -1649,9 +1650,10 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
     as `Name:faces(...)`), `materials` {body: {E_gpa, E_source, poisson, ...}} for one
     that differs. `print_frame`: a printed body's layers (build axis, modulus
     across them and the interlayer strength, each sourced). `E_gpa`, `poisson`,
-    `yield_mpa` each with a tagged source (`E_source`, ...; or one `source` for all):
-    none is looked up. A point load, a guess, a missing source, a solver that is not
-    here or that fails are answered NOT MEASURED with the reason, never refused."""
+    `yield_mpa` each with its source (`E_source`, ...; or one `source` for all; none or
+    `guess` is the caller's own estimate, used and listed): none is looked up. A point
+    load, a missing number, a solver that is not here or that fails are answered NOT
+    MEASURED with the reason, never refused."""
     from . import stress as _stress
     return _stress.stress(
         body, fixed, loads=loads, gravity=gravity, E_gpa=E_gpa, E_source=E_source,

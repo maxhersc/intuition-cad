@@ -280,11 +280,12 @@ requires. None names an object. Each says what measures it.
 > kind of error, because it is believed.
 >
 > Say it where the number is used, with where it would be found out. The harness
-> already tags `source` on masses, ratings and electrical numbers and reports
-> INCOMPLETE where one is a guess; the same habit applies to a dimension the
-> brief left out.
+> already tags `source` on masses, ratings and electrical numbers and names, in
+> every answer, the figures that are the caller's own estimate; the same habit
+> applies to a dimension the brief left out.
 >
-> Measured: INCOMPLETE and NOT MEASURED say what leans on a guess.
+> Measured: every answer lists what leans on a guess (since 2026-12-08,
+> `SOURCES_INFORM.md`, a guess is used and named rather than INCOMPLETE).
 
 ### 7.8 What the model does not show (topic: limits)
 

@@ -46,9 +46,9 @@ Per motored joint: `demand_joint` (N·m, or N for a slider, `statics`' own load 
 
 | `verdict` | When |
 |---|---|
-| `holds` | demand within stall, and every number it rests on is stated and not a guess |
-| `cannot_hold` | demand over stall on sourced numbers; an unstated efficiency (taken as 1) only reads the demand low, so it can still fail |
-| `incomplete` | a guess, an unstated efficiency, a missing mass or a cut sweep; `would` says what the numbers as given show (nothing for a missing mass) |
+| `holds` | demand within stall on the numbers stated; a guess among them is named in `why` |
+| `cannot_hold` | demand over stall on the numbers stated; an unstated efficiency (taken as 1, said) only reads the demand low, so it can still fail |
+| `incomplete` | a missing mass or a cut sweep; `would` says what the numbers as given show (nothing for a missing mass). Since 2026-12-08 (`SOURCES_INFORM.md`) a guess or an unstated efficiency no longer makes a verdict incomplete: both are named |
 | `not_measured` | no stall torque, an unresolved component, a rotary motor on a slider with no lead |
 
 `holds` (top level) is `true` only if every motor holds and no loaded joint lacks a motor; `false` if any cannot; else `null`.
@@ -59,7 +59,7 @@ Per motored joint: `demand_joint` (N·m, or N for a slider, `statics`' own load 
 - Motors on one linked train share its load in proportion to their stall torques.
 - Holding current is shaft torque / Kt plus the no-load current. Without a stall current it is NOT MEASURED.
 - The guessed gains are: full stall torque at 5° of error (`motors.GUESS_ERROR_DEG`), and no velocity gain beyond the motor's own torque-speed slope.
-- **The tip's force** is the most the stall torques allow along each direction (the six axes unless given), with gravity and the stated loads already carried, at `pose` only. `force_n: null` means no joint on the way has to turn for it. `least_n` above 0 means the motors cannot hold the pose with the tip free. A joint on the way with no motor makes it NOT MEASURED. With a guess or an unstated efficiency it is `incomplete` (the latter an upper bound).
+- **The tip's force** is the most the stall torques allow along each direction (the six axes unless given), with gravity and the stated loads already carried, at `pose` only. `force_n: null` means no joint on the way has to turn for it. `least_n` above 0 means the motors cannot hold the pose with the tip free. A joint on the way with no motor makes it NOT MEASURED. With a guess or an unstated efficiency it is measured and the estimate named (an unstated efficiency makes it an upper bound, said; until 2026-12-08 both made it `incomplete`).
 
 ## The actuator interface for the dynamics session
 
@@ -90,7 +90,7 @@ motors.train(root, motions, links)     # gain and efficiency of every linked joi
 
 1. **A way in that does not edit the file:** `power_report(rec, measured={component_id: {avg_a, peak_a, source}})`. For a load whose pin belongs to that component, `typ = avg_a`, `max = peak_a`, `duty = 1` (the average already holds the duty), the source `calculated: motion <name>`. A figure the person typed should be shown beside it, not silently replaced.
 2. **The right current.** `drive`'s `current_a` is the winding current. A PWM driver draws less from the supply while holding: `electrical_input(tau, w)["supply_current_a"]`. Report the duty from the supply figure, and size drivers and wires on the winding figure.
-3. **Guesses must travel.** A current that rests on a guessed gain or mass has to arrive tagged `guess`, so the rail reads INCOMPLETE.
+3. **Guesses must travel.** A current that rests on a guessed gain or mass has to arrive tagged `guess`, so the rail names it as the caller's own estimate (it read INCOMPLETE until 2026-12-08, `SOURCES_INFORM.md`).
 4. **Count.** `current_total_a` covers `count` motors on one joint. A component's own `count` is not read by `drive`.
 5. **Idle current** of a servo's electronics is in no motor figure. It stays a stated load.
 

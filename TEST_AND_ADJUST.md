@@ -75,7 +75,7 @@ E_gpa: {range: [1.6, 2.4]}, E_source: "guess: no sheet read"
   value still voids it, as before (a finite-element query reads a source per
   number, so there only the ranged number's is re-worded). The answer repeats the ranges and their
   sources, so a PASS reads as "for every end of what was assumed", never as
-  evidence that the range is right.
+  evidence that the range is right. (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, ranged or not, so no rewording is needed and `ranges.py` no longer does it.)
 - Only the ends are run. A result that is not monotonic in a number can differ
   between them; the answer says the ends are what was run.
 

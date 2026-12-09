@@ -11,10 +11,11 @@ distance and one list. Here, with no kernel:
     by hand survive a change;
   * SIX PROCESSES racing writes lose none (and the same race with the lock turned off
     does lose some, which is what proves the lock is the reason);
-  * `power` by hand-worked numbers: a rail with margin, one that is over, and every
-    INCOMPLETE case (a guess, a load with no current, a bare number, a supply with no
-    rating, no voltage), where a bound that already breaks the limit says OVER and a
-    guessed one never does; a battery's run time worked by hand;
+  * `power` by hand-worked numbers: a rail with margin, one that is over, every
+    INCOMPLETE case (a load with no current, a supply with no rating, no voltage), where
+    a bound that already breaks the limit says OVER; a guess or a bare number is USED,
+    OK or OVER on the numbers, and named in a note (SOURCES_INFORM.md); a battery's run
+    time worked by hand;
   * `harness`: the straight-line length of a wire from the pins' places (a turn of 90
     degrees worked by hand), labelled a lower bound, a stated route shorter than it is
     IMPOSSIBLE, the ampacity compared only when the person gave one, connector mates,
@@ -291,7 +292,7 @@ check("a rail that is over: OVER by 0.5 A (2.5 A of peak against 2.0 A)",
 check("  ...and the answer says OVER with the negative margin",
       "OVER" in el.power_text(over) and "-0.500 A" in el.power_text(over))
 
-section("power: instrument honesty (INCOMPLETE, never a pass)")
+section("power: instrument honesty (a missing number is INCOMPLETE; a guess is used and named)")
 base = {"voltage": Q(5), "supply": {"pin": "reg.OUT", "max_current": Q(3.0)}}
 
 
@@ -301,10 +302,12 @@ def status(**changes):
 
 
 r = status(loads=[{"pin": "a.V", "typ": Q(0.5), "max": Q(1.0, "guess")}])
-check("a guess among the loads: INCOMPLETE though it fits, and says it is a guess",
-      r.status == el.INCOMPLETE and any("maximum current: its source is a guess" in g for g in r.gaps), (r.status, r.gaps))
+check("a guess among the loads: OK on the numbers, and a note names the caller's estimate",
+      r.status == el.OK and not r.gaps
+      and any("maximum current 1: its source is a guess, used as stated" in n for n in r.notes), (r.status, r.notes))
 r = status(loads=[{"pin": "a.V", "typ": Q(0.5), "max": 1.0}])
-check("a bare number with no source: INCOMPLETE", r.status == el.INCOMPLETE and any("no source named" in g for g in r.gaps), r.gaps)
+check("a bare number with no source: OK, its missing source named", r.status == el.OK
+      and any("no source named" in n for n in r.notes), (r.status, r.notes))
 r = status(loads=[{"pin": "a.V", "typ": Q(0.5)}])
 check("a load with no maximum current: INCOMPLETE naming it",
       r.status == el.INCOMPLETE and any("load a.V has no maximum current" in g for g in r.gaps), r.gaps)
@@ -315,7 +318,9 @@ r = status(supply={"pin": "reg.OUT"})
 check("a supply with no rating: INCOMPLETE, and no margin is given",
       r.status == el.INCOMPLETE and r.margin_a is None and any("states no max current" in g for g in r.gaps), r.gaps)
 r = status(supply={"pin": "reg.OUT", "max_current": Q(3.0, "guess")})
-check("a supply rating that is a guess: INCOMPLETE, never OK", r.status == el.INCOMPLETE, r.gaps)
+check("a supply rating that is a guess: OK on the numbers, the guess named",
+      r.status == el.OK and any("supply reg.OUT max current 3: its source is a guess" in n for n in r.notes),
+      (r.status, r.notes))
 r = status(voltage=None)
 check("a rail with no voltage: INCOMPLETE, and no watts", r.status == el.INCOMPLETE and r.power_max_w is None
       and any("no voltage" in g for g in r.gaps), r.gaps)
@@ -329,18 +334,18 @@ r = el.power_report(el.normalize({"rails": {"r": {
     "loads": [{"pin": "a.V", "typ": Q(0.5), "max": Q(1.0)}]}}})).rails[0]
 check("a supply component that is not in the record is INCOMPLETE, and says so",
       r.status == el.INCOMPLETE and any("not in the record" in g for g in r.gaps), r.gaps)
-# a bound that already breaks the limit says OVER; a guessed one does not
+# a bound that already breaks the limit says OVER, whatever the sources of its numbers
 r = status(supply={"pin": "reg.OUT", "max_current": Q(1.0)},
            loads=[{"pin": "a.V", "typ": Q(0.5), "max": Q(1.5)}, {"pin": "b.V", "typ": Q(0.1)}])
-check("the sourced loads alone already exceed the supply, though one load has a gap: OVER, and says why",
-      r.status == el.OVER and any("trusted numbers alone" in n for n in r.notes), (r.status, r.notes))
+check("the stated loads alone already exceed the supply, though one load has a gap: OVER, and says why",
+      r.status == el.OVER and any("stated numbers alone" in n for n in r.notes), (r.status, r.notes))
 r = status(supply={"pin": "reg.OUT", "max_current": Q(1.0)},
            loads=[{"pin": "a.V", "typ": Q(0.5), "max": Q(1.5, "guess")}])
-check("a load that is only a guess over the limit is NOT enough for OVER: INCOMPLETE",
-      r.status == el.INCOMPLETE, (r.status, r.max_a))
+check("a load that is a guess over the limit is OVER on the numbers, the guess named",
+      r.status == el.OVER and any("its source is a guess" in n for n in r.notes), (r.status, r.max_a))
 r = status(supply={"pin": "reg.OUT", "max_current": Q(1.0, "guess")},
            loads=[{"pin": "a.V", "typ": Q(0.5), "max": Q(1.5)}])
-check("a sourced load over a GUESSED supply is not OVER either: INCOMPLETE", r.status == el.INCOMPLETE, r.status)
+check("a sourced load over a GUESSED supply is OVER on the numbers", r.status == el.OVER, r.status)
 r = status(loads=[{"pin": "a.V", "typ": Q(0.5), "max": Q(1.0)}])
 check("a load that states no duty is taken as on all the time and the answer says so",
       r.status == el.OK and any("states no duty: taken as 1" in n for n in r.notes), r.notes)
@@ -386,8 +391,9 @@ r = up(chain("linear", {"quiescent_a": Q(0.005, "datasheet")}))
 check("a sourced quiescent current is added to both: 1.505 + 0.2 = 1.705 A peak",
       r.status == el.OK and math.isclose(r.max_a, 1.705) and math.isclose(r.typ_a, 0.705), (r.status, r.max_a))
 r = up(chain("linear", {"quiescent_a": Q(0.005, "guess")}))
-check("a guessed quiescent current makes it INCOMPLETE, never OK",
-      r.status == el.INCOMPLETE and any("quiescent_a" in g for g in r.gaps), (r.status, r.gaps))
+check("a guessed quiescent current is added (1.705 A), OK, and named as the caller's estimate",
+      r.status == el.OK and math.isclose(r.max_a, 1.705) and any("quiescent_a" in n and "guess" in n for n in r.notes),
+      (r.status, r.notes))
 # switching, 0.9 efficient, 12 V in: typ 5 V x 0.6 A = 3.0 W -> 3 / (0.9 x 12) = 0.27778 A;
 # peak 5 x 1.5 = 7.5 W -> 0.69444 A; with the fan 0.89444 A peak, 0.37778 A average.
 r = up(chain("switching", {"efficiency": Q(0.9, "datasheet")}))
@@ -398,15 +404,15 @@ r = up(chain("switching"))
 check("a switching regulator with NO efficiency is INCOMPLETE, naming the missing efficiency",
       r.status == el.INCOMPLETE and any("efficiency" in g for g in r.gaps), (r.status, r.gaps))
 r = up(chain("switching", {"efficiency": Q(0.9, "guess")}))
-check("a guessed efficiency is INCOMPLETE (the value is still computed)",
-      r.status == el.INCOMPLETE and math.isclose(r.max_a, 0.2 + 7.5 / 10.8, rel_tol=1e-9)
-      and any("efficiency" in g for g in r.gaps), (r.status, r.max_a, r.gaps))
+check("a guessed efficiency is used: OK on the computed value, the guess named",
+      r.status == el.OK and math.isclose(r.max_a, 0.2 + 7.5 / 10.8, rel_tol=1e-9)
+      and any("efficiency" in n and "guess" in n for n in r.notes), (r.status, r.max_a, r.notes))
 r = up(chain(""))
 check("a regulator that states no topology is INCOMPLETE and says to state it, nothing is assumed",
       r.status == el.INCOMPLETE and any("topology" in g for g in r.gaps), (r.status, r.gaps))
 r = up(chain("linear", down_loads=[{"pin": "servo.V", "typ": Q(0.4), "max": Q(1.0, "guess")}]))
-check("a guessed load downstream makes the upstream rail INCOMPLETE too",
-      r.status == el.INCOMPLETE and any("output rail 5v" in g for g in r.gaps), (r.status, r.gaps))
+check("a guessed load downstream is carried up: the upstream rail is OK on the numbers, no gap",
+      r.status == el.OK and not r.gaps and math.isclose(r.max_a, 0.2 + 1.0), (r.status, r.gaps, r.max_a))
 r = up(chain("linear", in_load={"typ": Q(1.0), "max": Q(2.0)}))
 check("a stated input current on the regulator's pin stands: nothing is derived over it",
       r.status == el.OK and math.isclose(r.max_a, 2.2) and not any(l.get("derived_from") for l in r.loads),
@@ -437,8 +443,9 @@ b2 = el.power_report(el.normalize({
                    "mcu": {"kind": "board", "pins": {"V": {}}}},
     "rails": {"v": {"voltage": Q(5), "supply": {"pin": "cell.P", "max_current": Q(1)},
                     "loads": [{"pin": "mcu.V", "typ": Q(0.1), "max": Q(0.3)}]}}})).batteries[0]
-check("a guessed capacity: the run time is shown but INCOMPLETE, flagged not a result",
-      b2.status == el.INCOMPLETE and b2.run_h is not None and "NOT a result" in b2.line(), b2.line())
+check("a guessed capacity: the run time is a result (OK), the guess named in a note",
+      b2.status == el.OK and b2.run_h is not None and "NOT a result" not in b2.line()
+      and any("capacity_mah" in n and "guess" in n for n in b2.notes), (b2.line(), b2.notes))
 b3 = el.power_report(el.normalize({
     "components": {"cell": {"kind": "battery", "pins": {"P": {}}}, "mcu": {"kind": "board", "pins": {"V": {}}}},
     "rails": {"v": {"voltage": Q(5), "supply": {"pin": "cell.P", "max_current": Q(1)},
@@ -517,11 +524,14 @@ check("an ampacity with a source above the current: OK with the margin 1.8 A",
 t = wire_text(Q(1.0))
 check("an ampacity below the current: OVER", "against 1.2 A (rail 5v peak load): OVER" in t, t)
 t = wire_text(Q(3.0, "guess"))
-check("an ampacity that is a guess: INCOMPLETE, never OK", "INCOMPLETE" in t and "OK, margin" not in t, t)
+check("an ampacity that is a guess: OK on the numbers, the guess named", "OK, margin +1.800 A" in t
+      and "used as stated, the caller's own estimate" in t and "INCOMPLETE" not in t, t)
 t = wire_text(Q(3.0), rail_extra={"max": Q(1.2, "guess")})
-check("a current with a guess in it: the wire is INCOMPLETE, not OK", "INCOMPLETE" in t and "OK, margin" not in t, t)
+check("a current with a guess in it: the wire is OK on the numbers", "OK, margin +1.800 A" in t
+      and "INCOMPLETE" not in t, t)
 t = wire_text(Q(1.0), rail_extra={"max": Q(1.2, "guess")})
-check("a guessed current over the ampacity is not OVER either (INCOMPLETE)", "INCOMPLETE" in t and "OVER (already" not in t, t)
+check("a guessed current over the ampacity is OVER on the numbers", "(rail 5v peak load): OVER" in t
+      and "INCOMPLETE" not in t, t)
 
 section("harness: connector mates and the ends no mate covers")
 M = el.normalize({

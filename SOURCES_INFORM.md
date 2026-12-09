@@ -112,7 +112,14 @@ guess is solved, and listed", which keeps the count.
 - Measurement limits are not sources: time limits, coarse sweeps, mesh
   convergence, a peak at a constraint, a solver that is missing.
 
-## 6. Not verified (to be filled in by the build)
+## 6. Not verified
+
+Built 2026-12-08/09 in seven commits on `claude/compassionate-ptolemy-92y301`
+(f73544c, 573126e, c49e688, 6106903, e49d7f8, 0c8960a and the docs commit),
+on Linux with FreeCAD 1.1.3, gmsh 4.15.2, ccx 2.24 and MuJoCo 4.1.0, so every
+kernel test touched RAN; none skipped. Each rewritten check was broken on
+purpose once and seen to fail.
+
 
 - That agents, given the new text, run the simulations: needs the A/B on briefs
   where strength, speed or vibration decides the design (the next step after
@@ -120,3 +127,22 @@ guess is solved, and listed", which keeps the count.
 - That a frontier model's own figures are close enough: no comparison of its
   estimates with datasheets has been made.
 - The Mac app (being removed in the MCP-only work) is not touched or tested.
+- Left as they were, on purpose: `structural.parse_source` still refuses a
+  `masses` entry whose source is missing or untagged in `mass`, `balance` and
+  `statics` (§3 lists `mechanics` as wording only, so the refusal was not
+  touched; an agent that writes `"source": "guess"` gets its number used);
+  `motors.GUESS_ERROR_DEG`'s built-in gains are still labelled RESTING ON
+  GUESSED GAINS (rule 5: the code's own estimates); `bom` and `electrical`'s
+  validation still list an unsourced rating as information.
+- `drive`: an unstated transmission efficiency (taken as 1) no longer makes a
+  verdict `incomplete`; it is said, and the demand reads low. Following §3
+  literally; whether the owner wants an unstated efficiency treated as missing
+  data instead is not decided here.
+- The `AGENT_FIGURES_PASS = False` path is tested on the machine, fem and
+  print kinds without a kernel; with a kernel only through the True path.
+- No live agent has seen the new descriptions; `SIMULATE_HELP` is 4,981 of
+  5,200 characters, `accept`'s description is inside 5,200.
+- `test_kernel_stress` fails two Lame thick-tube checks (radial stress on the
+  2 mm and 1.5 mm meshes) under ccx 2.24 on Linux, as `docs/LINUX.md` records;
+  not loosened, and unrelated to this change (they fail before it too).
+- The full suite (Linux, 2026-12-09, after the seven commits): 216 of 217 modules passed, 14,174 assertions. The one failure is `test_kernel_stress` (101 assertions, 2 failed): the thick-tube Lamé checks on the 2 mm mesh (radial -8.97 MPa against -10, outside 10 %) and the 1.5 mm mesh (hoop -1.1 %, radial -9.64 against -10, outside 2 %), the ccx 2.24 difference `docs/LINUX.md` records; not loosened. No kernel module skipped.

@@ -36,14 +36,16 @@ A REGULATOR (`kind` regulator) may state `topology`: `linear` or `switching`. A 
 another rail that is the regulator's input pin and states no current of its own then takes the
 input current derived from the regulator's output rails (`power`): linear = output current
 (+ a sourced `quiescent_a` rating when stated), switching = output power / (`efficiency` rating,
-0 to 1, with a source, x the input rail's voltage). No topology, no efficiency or a guess is
-INCOMPLETE and says what to add; a figure stated on the load itself is used as stated.
+0 to 1, x the input rail's voltage). No topology or no efficiency is INCOMPLETE and says
+what to add; a figure stated on the load itself is used as stated.
 
 UNITS are fixed by the field: volts, amps, mAh, grams, mm, mm2. EVERY NUMBER THAT A
 CHECK USES CARRIES A SOURCE: `datasheet`, `brief` (the person said it), `measured`,
-`calculated` or `guess`, with an optional `ref` (the page, URL or sentence). A bare
-number, a missing source or a `guess` is KEPT and FLAGGED, and every check that
-leans on it says INCOMPLETE, never a pass, exactly as `mass` does. The parts
+`calculated` or `guess`, with an optional `ref` (the page, URL or sentence). Every
+stated number is USED (SOURCES_INFORM.md, 2026-12-08): `power` and `harness` say OK or
+OVER on the numbers, and a bare number, a missing source or a `guess` (the caller's
+own estimate) is KEPT and NAMED in a note beside the result, never a reason for
+INCOMPLETE. Only a number that is MISSING is a gap (INCOMPLETE). The parts
 library holds NO electrical rating (a library board or battery has dimensions and,
 for a cell, a mass), so a rating is the caller's, with where it was read.
 
@@ -80,7 +82,8 @@ FILE = "electrical.json"
 LOCK = "electrical.lock"
 FORMAT = 1
 SOURCES = ("datasheet", "brief", "measured", "calculated", "guess")
-#: A number from one of these is a stated fact; `guess` and a missing source are not.
+#: A number from one of these names where it was read; `guess` and a missing source are the
+#: caller's own estimate (used all the same, and named).
 TRUSTED = ("datasheet", "brief", "measured", "calculated")
 KINDS = ("board", "servo", "motor", "battery", "regulator", "connector", "sensor", "led", "other")
 #: A regulator's `topology` (an optional field of a component of kind `regulator`): how its
@@ -140,6 +143,14 @@ def untrusted(q: dict | None) -> str:
     if src not in TRUSTED:
         return f"its source {src!r} is none of {', '.join(SOURCES)}"
     return ""
+
+
+def _said(q: dict | None, what: str, notes: list) -> None:
+    """Name in *notes* a stated number whose source is a guess, missing or untagged: it is
+    used as stated (SOURCES_INFORM.md); a number that is missing is the caller's gap."""
+    why = untrusted(q)
+    if why and why != "no value":
+        notes.append(f"{what} {q['value']:g}: {why}, used as stated (the caller's own estimate)")
 
 
 def _fmt(q: dict | None, unit: str = "") -> str:
@@ -987,6 +998,7 @@ class BatteryResult:
     floor_h: float | None             # at every load's maximum, all the time
     rails: list = field(default_factory=list)
     gaps: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
 
     def line(self) -> str:
         if self.run_h is None:
@@ -1012,8 +1024,8 @@ def _reg_input(rec: Record, cid: str, vin_q: dict | None, stack: frozenset):
     ASSUMED, and said in the notes: a LINEAR regulator passes its output current through
     (input = output, plus a `quiescent_a` rating when one is stated with a source); a
     SWITCHING one draws output power / (efficiency x input voltage), which needs an
-    `efficiency` rating (0 to 1) with a source, and the rail voltages. No topology, no
-    efficiency, or a number that is a guess is a GAP (INCOMPLETE), never a silent default."""
+    `efficiency` rating (0 to 1) and the rail voltages. No topology or no efficiency is a
+    GAP (INCOMPLETE), never a silent default; a figure that is a guess is used and named."""
     comp = rec.components[cid]
     outs = [r for r in rec.rails.values()
             if r["supply"] and split_pin(r["supply"]["pin"])[0] == cid]
@@ -1036,8 +1048,7 @@ def _reg_input(rec: Record, cid: str, vin_q: dict | None, stack: frozenset):
         notes.append(f"{cid} is linear: input current = output current")
         iq = comp["ratings"].get("quiescent_a")
         if iq is not None and iq["value"] is not None:
-            if untrusted(iq):
-                gaps.append(f"regulator {cid} quiescent_a: {untrusted(iq)}")
+            _said(iq, f"regulator {cid} quiescent_a", notes)
             typ += iq["value"]
             mx += iq["value"]
             notes.append(f"plus its quiescent current {iq['value']:g} A")
@@ -1047,24 +1058,21 @@ def _reg_input(rec: Record, cid: str, vin_q: dict | None, stack: frozenset):
     eff = comp["ratings"].get("efficiency")
     if eff is None or eff["value"] is None:
         return None, None, gaps + [
-            f"regulator {cid} is switching and states no `efficiency` rating (0 to 1, with a "
-            f"source): its input current cannot be derived"], notes
-    if untrusted(eff):
-        gaps.append(f"regulator {cid} efficiency: {untrusted(eff)}")
+            f"regulator {cid} is switching and states no `efficiency` rating (0 to 1): its "
+            f"input current cannot be derived"], notes
+    _said(eff, f"regulator {cid} efficiency", notes)
     if not 0 < eff["value"] <= 1:
         return None, None, gaps + [f"regulator {cid} efficiency {eff['value']:g} is not a "
                                    f"fraction above 0 and up to 1"], notes
     if vin_q is None or vin_q["value"] is None:
         return None, None, gaps + [f"the rail that feeds {cid} states no voltage"], notes
-    if untrusted(vin_q):
-        gaps.append(f"input voltage of {cid}: {untrusted(vin_q)}")
+    _said(vin_q, f"input voltage of {cid}", notes)
     p_typ = p_max = 0.0
     for r, res in down:
         vq = r["voltage"]
         if vq is None or vq["value"] is None:
             return None, None, gaps + [f"output rail {r['id']} of {cid} states no voltage"], notes
-        if untrusted(vq):
-            gaps.append(f"output rail {r['id']} voltage: {untrusted(vq)}")
+        _said(vq, f"output rail {r['id']} voltage", notes)
         p_typ += vq["value"] * res.typ_a
         p_max += vq["value"] * res.max_a
     notes.append(f"{cid} is switching: input current = output power / (efficiency "
@@ -1079,20 +1087,19 @@ def _rail_power(rec: Record, r: dict, stack: frozenset = frozenset()) -> RailRes
     s = r["supply"]
     supply_q = s["max_current"] if s else None
     supply = supply_q["value"] if supply_q and supply_q["value"] is not None else None
-    supply_trusted = supply is not None and not untrusted(supply_q)
     if not s or not s["pin"]:
         gaps.append("the rail names no supply pin")
     elif supply is None:
         gaps.append(f"the supply {s['pin']} states no max current")
-    elif not supply_trusted:
-        gaps.append(f"supply {s['pin']} max current: {untrusted(supply_q)}")
+    else:
+        _said(supply_q, f"supply {s['pin']} max current", notes)
     if s and s["pin"] and split_pin(s["pin"])[0] not in rec.components:
         gaps.append(f"the supply component {split_pin(s['pin'])[0]!r} is not in the record")
     vq = r["voltage"]
     if vq is None or vq["value"] is None:
         gaps.append("the rail states no voltage (watts need it)")
-    elif untrusted(vq):
-        gaps.append(f"rail voltage: {untrusted(vq)}")
+    else:
+        _said(vq, "rail voltage", notes)
     if not r["loads"]:
         gaps.append("the rail has no loads listed")
     typ_sum = max_sum = 0.0
@@ -1104,8 +1111,7 @@ def _rail_power(rec: Record, r: dict, stack: frozenset = frozenset()) -> RailRes
         duty = 1.0
         if duty_q is not None and duty_q["value"] is not None and 0 <= duty_q["value"] <= 1:
             duty = duty_q["value"]
-            if untrusted(duty_q):
-                gaps.append(f"load {name} duty: {untrusted(duty_q)}")
+            _said(duty_q, f"load {name} duty", notes)
         elif duty_q is not None:
             gaps.append(f"load {name} has a duty that is not a fraction from 0 to 1")
         else:
@@ -1142,8 +1148,7 @@ def _rail_power(rec: Record, r: dict, stack: frozenset = frozenset()) -> RailRes
                 gaps.append(f"load {name} has no {label} current")
                 continue
             why = untrusted(q)
-            if why:
-                gaps.append(f"load {name} {label} current: {why}")
+            _said(q, f"load {name} {label} current", notes)
             row[f"{key}_a"] = q["value"]
             if key == "typ":
                 typ_sum += q["value"] * duty
@@ -1155,9 +1160,10 @@ def _rail_power(rec: Record, r: dict, stack: frozenset = frozenset()) -> RailRes
     margin = None if supply is None else supply - max_sum
     if not gaps:
         status = OK if margin >= -1e-9 else OVER
-    elif supply_trusted and max_trusted > supply + 1e-9:
+    elif supply is not None and max_sum > supply + 1e-9:
+        # the stated loads alone already break the supply: the missing ones only add
         status = OVER
-        notes.append(f"over by the trusted numbers alone: {max_trusted:g} A of sourced load "
+        notes.append(f"over by the stated numbers alone: {max_sum:g} A of stated load "
                      f"against {supply:g} A, whatever the gaps hold")
     else:
         status = INCOMPLETE
@@ -1177,13 +1183,13 @@ def power_report(rec: Record) -> PowerReport:
         if comp and comp in rec.components and rec.components[comp]["kind"] == "battery":
             fed.setdefault(comp, []).append(rr)
     for cid, from_rails in fed.items():
-        gaps = []
+        gaps, notes = [], []
         cap_q = rec.components[cid]["ratings"].get("capacity_mah")
         cap = cap_q["value"] if cap_q and cap_q["value"] is not None else None
         if cap is None:
-            gaps.append(f"battery {cid} has no `capacity_mah` rating (with a source)")
-        elif untrusted(cap_q):
-            gaps.append(f"battery {cid} capacity_mah: {untrusted(cap_q)}")
+            gaps.append(f"battery {cid} has no `capacity_mah` rating")
+        else:
+            _said(cap_q, f"battery {cid} capacity_mah", notes)
         avg = sum(r.typ_a for r in from_rails)
         peak = sum(r.max_a for r in from_rails)
         for r in from_rails:
@@ -1194,7 +1200,7 @@ def power_report(rec: Record) -> PowerReport:
         if cap is not None and avg <= 0:
             gaps.append("no average draw is stated, so there is nothing to divide the capacity by")
         batteries.append(BatteryResult(cid, INCOMPLETE if gaps else OK, cap, avg, peak, run, floor,
-                                       [r.id for r in from_rails], gaps))
+                                       [r.id for r in from_rails], gaps, notes))
     return PowerReport(rails, batteries, rec.problems)
 
 
@@ -1250,6 +1256,8 @@ def power_text(rec: Record) -> str:
                          "temperature or cut-off voltage.")
         for g in b.gaps:
             lines.append(f"  INCOMPLETE: {g}")
+        for n in b.notes:
+            lines.append(f"  note: {n}")
     if rec.problems:
         lines.append("")
         lines.append(f"The record has {len(rec.problems)} open problem(s); `electrical_show` lists them.")
@@ -1296,7 +1304,7 @@ def pin_world(rec: Record, ref: str, bodies=None) -> tuple[list[float] | None, s
 def _wire_current(rec: Record, rails: dict, ref: str):
     """`(amps, label, complete, floor)` of the current a wire on pin *ref* may carry: the
     rail's total at peak when it is the supply pin, the load's own maximum when it is a
-    load's. *floor* is the part of it that carries a stated source."""
+    load's. *floor* is the part of it that is stated (a missing load adds to it)."""
     for rr in rails.values():
         if rr.supply_pin == ref:
             return (rr.max_a, f"rail {rr.id} peak load", not rr.gaps and rr.status != INCOMPLETE,
@@ -1305,7 +1313,7 @@ def _wire_current(rec: Record, rails: dict, ref: str):
             if ld["pin"] == ref:
                 q = ld["max"]
                 have = q["value"] if q and q["value"] is not None else None
-                ok = bool(q) and not untrusted(q)
+                ok = have is not None
                 return have, f"load {ref} maximum on rail {rr.id}", ok, (have if ok else 0.0)
     return None, "", False, 0.0
 
@@ -1359,19 +1367,22 @@ def harness_text(rec: Record, bodies=None, assembly: str = "") -> str:
                             else "; no rail states the current it carries"))
         else:
             why = untrusted(amp)
+            said = (f" ({why}: used as stated, the caller's own estimate)"
+                    if why and why != "no value" else "")
             if amps is None:
                 lines.append(f"    ampacity {_fmt(amp, ' A')}: NOT MEASURED against anything: no rail "
                              f"names either end as a supply or a load")
             else:
-                if why or not complete:
-                    state = ("OVER (already, by the sourced numbers alone)"
-                             if floor > amp["value"] + 1e-9 and not why else "INCOMPLETE")
-                    reason = why or "the current has a gap or an unsourced number (`power`)"
-                    lines.append(f"    ampacity {_fmt(amp, ' A')} against {amps:g} A ({label}): {state}: {reason}")
+                if not complete:
+                    state = ("OVER (already, by the stated numbers alone)"
+                             if floor > amp["value"] + 1e-9 else "INCOMPLETE")
+                    reason = "the current has a gap: a number is missing (`power`)"
+                    lines.append(f"    ampacity {_fmt(amp, ' A')} against {amps:g} A ({label}): "
+                                 f"{state}: {reason}{said}")
                 else:
                     state = "OK" if amps <= amp["value"] + 1e-9 else "OVER"
                     lines.append(f"    ampacity {_fmt(amp, ' A')} against {amps:g} A ({label}): {state}, "
-                                 f"margin {amp['value'] - amps:+.3f} A")
+                                 f"margin {amp['value'] - amps:+.3f} A{said}")
     lines += _mate_lines(rec)
     lines.append("")
     lines.append(f"{counts['measured']} wire(s) measured, {counts['not']} NOT MEASURED"

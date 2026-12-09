@@ -147,8 +147,9 @@ check("`materials` for a body not analysed is NOT MEASURED", m["measured"] is Fa
       and "'q'" in m["summary"], m["summary"])
 m = stress(body="a", bodies=["b"], fixed='faces(at="min x")', mesh_mm=4, loads=DOWN_B,
            materials={"b": {"E_gpa": 70, "poisson": 0.33}})
-check("a body's modulus with no source is NOT MEASURED, naming the body",
-      m["measured"] is False and "materials['b']" in m["summary"], m["summary"])
+check("a body's modulus with no source is SOLVED, the body's figures named as the caller's estimate",
+      m["measured"] and "materials[b].E_gpa" in m["estimates"] and "materials[b].E_gpa" in m["summary"],
+      m.get("summary"))
 m, err = ask("stress", body="a", bodies=["nope"], fixed='faces(at="min x")', loads=DOWN, **MAT)
 check("a body that does not exist is NOT MEASURED, listing what does",
       m is not None and m["measured"] is False and "nope" in m["summary"], (m or {}).get("summary", err))

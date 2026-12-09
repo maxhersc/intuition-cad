@@ -12,7 +12,7 @@ Everything runs inside the existing boundary. `gmsh` and `ccx` (CalculiX) are se
 
 ## How to call it
 
-All of these go through `simulate(query, args)` and the `measure` request, as `stress` does. Every physical number is the caller's, with a tagged source (`datasheet | brief | measured | calculated | guess`). If one is missing or is a guess, the answer is `{"measured": false, "status": "NOT MEASURED", "reasons": [...]}`, saying which. Nothing refuses.
+All of these go through `simulate(query, args)` and the `measure` request, as `stress` does. Every physical number is the caller's, with a tagged source (`datasheet | brief | measured | calculated | guess`). If one is missing, the answer is `{"measured": false, "status": "NOT MEASURED", "reasons": [...]}`, saying which. One that is a guess or has no source is the caller's own estimate: it is SOLVED, listed in `estimates` and named in the assumptions and the summary (since 2026-12-08, `SOURCES_INFORM.md`; before, a guess was NOT MEASURED). Nothing refuses.
 
 ### `modal`: natural frequencies and mode shapes (`*FREQUENCY`)
 
@@ -28,7 +28,7 @@ The answer gives, for each mode:
 
 It also gives `first_frequency_hz`, the mass, the mesh, the inputs with their sources and the assumptions. With `converge`, the mesh is solved again at half the size and each frequency's change is given.
 
-**Where the density comes from.** It is the stated density with its source. Failing that, each body's material stamp is used, said as citing no datasheet. A guessed density is NOT MEASURED, because a frequency goes as 1/√ρ.
+**Where the density comes from.** It is the stated density with its source. Failing that, each body's material stamp is used, said as citing no datasheet. A guessed density is solved and named (`density_guessed`): a frequency goes as 1/√ρ, so the answer says the frequencies rest on it. Until 2026-12-08 it was NOT MEASURED.
 
 **Rigid-body modes.** A body that nothing holds (no `fixed`, no `supports`) is free, and has up to six rigid-body modes at about 0 Hz. So does a body held in only some directions.
 - They are told apart by **shape**, not by a frequency threshold. A mode is rigid when a translation plus a small rotation explains all but 5 % of its motion (`fem.rigid_residual`).

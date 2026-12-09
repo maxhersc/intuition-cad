@@ -7,9 +7,9 @@ The decisions that matter:
 * Every combination of the ends is run, and nothing between them.
 * PASS only when every end passes, FAIL only when every end fails; anything
   else is NOT MEASURED and names the ends.
-* A `guess` that speaks only for ranged numbers does not void the verdict (the
-  range states the doubt). A guess that also speaks for a number given as one
-  value still does, and the answer says why.
+* A `guess` never voids the verdict, ranged or not (SOURCES_INFORM.md): every
+  source is left as the caller wrote it, the ends are judged on their numbers,
+  and the verdict names the caller's own estimate.
 * An end the kernel refused proves nothing: it is not counted as a failure.
 * A range that is not `{"range": [low, high]}` is said so, never guessed at.
 """
@@ -62,45 +62,44 @@ check("more than four ranges at once is said so",
       "at most 4" in rejected({k: {"range": [1, 2]} for k in "abcde"}))
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("One end: the number is put in, and a guess is re-worded only when the range covers it")
+section("One end: the number is put in, and every source is left as the caller wrote it")
 
 end = R.ends(found)[0]
 got = R.at(beam, end)
 check("the numbers of that end are put in",
       got["E_gpa"] == 1.6 and got["load_n"] == 5, got)
-check("a guess speaking only for the ranged modulus is re-worded for the run",
-      got["source"].startswith("calculated: an end of the caller's range")
-      and "guess: no sheet read" in got["source"], got["source"])
+check("a guess speaking for the ranged modulus is left as written (nothing to re-word)",
+      got["source"] == "guess: no sheet read", got["source"])
 check("the caller's arguments are not changed",
       beam["E_gpa"] == {"range": [1.6, 2.4]} and beam["source"] == "guess: no sheet read")
 mixed = dict(beam, yield_mpa=30)
-check("a guess that also covers a yield given as one value stays a guess",
+check("a guess that also covers a yield given as one value is left as written too",
       R.at(mixed, end)["source"] == "guess: no sheet read")
-check("and the answer's words say why",
-      "also covers yield_mpa" in R.words(mixed) and "stays a guess" in R.words(mixed),
+check("and the answer's words give the range with its source, and no 'stays a guess'",
+      "E_gpa 1.6..2.4 [guess: no sheet read]" in R.words(mixed) and "stays a guess" not in R.words(mixed),
       R.words(mixed))
 both = dict(mixed, yield_mpa={"range": [25, 35]})
-check("with both ranged, the guess is re-worded",
-      R.at(both, R.ends(R.find(both))[0])["source"].startswith("calculated"))
+check("with both ranged, the source is still as written",
+      R.at(both, R.ends(R.find(both))[0])["source"] == "guess: no sheet read")
 own = {"E_gpa": {"range": [1, 2]}, "E_source": "guess", "poisson": 0.35,
        "poisson_source": "guess", "source": "guess"}
 put = R.at(own, R.ends(R.find(own))[0])
-check("a number's own source field is the one re-worded",
-      put["E_source"].startswith("calculated") and put["poisson_source"] == "guess"
-      and put["source"] == "guess", put)
+check("a number's own source field is left as written",
+      put["E_source"] == "guess" and put["poisson_source"] == "guess"
+      and put["source"] == "guess" and put["E_gpa"] == 1, put)
 solve = {"E_gpa": {"range": [70, 200]}, "poisson": 0.3, "yield_mpa": 100,
          "source": "guess: some metal"}
 put = R.at(solve, R.ends(R.find(solve))[0])
-check("a finite-element query reads a source per number: only the ranged modulus's is re-worded",
-      put["E_source"].startswith("calculated") and put["source"] == "guess: some metal", put)
+check("a finite-element query: no source field is added for the ranged modulus",
+      "E_source" not in put and put["source"] == "guess: some metal", put)
 check("and nothing says the modulus stays a guess", "stays a guess" not in R.words(solve),
       R.words(solve))
 sheet = {"E_gpa": {"range": [1, 2]}, "source": "datasheet: p.2"}
 check("a source that is not a guess is left as the caller wrote it",
       R.at(sheet, R.ends(R.find(sheet))[0])["source"] == "datasheet: p.2")
 load = {"payload": {"mass_g": {"range": [40, 60]}, "source": "guess: a cup"}}
-check("a payload's mass guess is re-worded when its mass is the range",
-      R.at(load, R.ends(R.find(load))[0])["payload"]["source"].startswith("calculated"))
+check("a payload's mass guess is left as written when its mass is the range",
+      R.at(load, R.ends(R.find(load))[0])["payload"]["source"] == "guess: a cup")
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("What the ends say together")
@@ -170,11 +169,13 @@ check("an item that holds at one end only is NOT MEASURED",
 check("and it names the value it passes at and the one it fails at",
       "passes at E_gpa=3" in got.measured and "Fails at E_gpa=1" in got.measured, got.measured)
 got, _ = run(declare(E_gpa=2), Beam())
-check("the same guess on one value still voids the item", got.status == A.UNMEASURED
-      and "ENDS" not in got.measured, got.measured)
+check("the same guess on one value is judged on its number (PASS), the estimate named",
+      got.status == A.PASS and "ENDS" not in got.measured and "own estimate" in got.measured,
+      got.measured)
 got, _ = run(declare(yield_mpa=30), Beam())
-check("a guess that also covers a single value still voids every end",
-      got.status == A.UNMEASURED and "stays a guess" in got.measured, got.measured)
+check("a guess that also covers a single value is judged at every end (PASS at both)",
+      got.status == A.PASS and "HOLDS AT BOTH ENDS" in got.measured
+      and "stays a guess" not in got.measured, got.measured)
 got, _ = run(declare(), Beam(refuse_at=1))
 check("an end the kernel refused is not judged, never failed",
       got.status == A.UNMEASURED and "NOT JUDGED AT EVERY END" in got.measured, got.measured)
@@ -225,7 +226,7 @@ class Statics:
 
 
 got = A.evaluate([item], {"bodies": []}, measure=Statics())[0]
-check("and the guess on a ranged limit does not void the verdict",
+check("and the guess on a ranged limit does not void the verdict (it depends on the value)",
       got.status == A.UNMEASURED and "passes at max_load=0.2" in got.measured, got.measured)
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -251,8 +252,8 @@ check("and says NOT MEASURED once",
 check("`read` picks the numbers by path, and says a path that is not there",
       R.headline("mass", {"total_mass_g": 3, "bodies": [{"mass_g": 1.5}]},
                  ["bodies.0.mass_g", "nope"]) == "bodies.0.mass_g 1.5, nope: not in the answer")
-check("a guessed beam is marked",
-      "GUESSED" in R.headline("beam", {"deflection_mm": 1, "guessed": True}))
+check("a guessed beam is marked as the caller's own estimate",
+      "the caller's own estimate" in R.headline("beam", {"deflection_mm": 1, "guessed": True}))
 check("statics judges only where a rating was given",
       R.verdict_of("statics", rows) is True
       and R.verdict_of("statics", {"joints": [{"joint": "a"}]}) is None

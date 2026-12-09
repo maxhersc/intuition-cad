@@ -45,9 +45,17 @@ check("it fits the 5,200 characters a tool description may have",
       len(one_agent.SIMULATE_HELP) <= 5200, len(one_agent.SIMULATE_HELP))
 check("stress's new arguments are named", all(
     w in one_agent.SIMULATE_HELP for w in ("bodies", "supports", "print_frame")))
-check("the motion text says a guess, an incomplete mass or a cut-short run is not "
-      "`measured`", all(w in one_agent.SIMULATE_DETAIL["motion"]
-                        for w in ("INCOMPLETE", "GUESSED", "CUT SHORT")))
+check("the motion text says an incomplete mass or a cut-short run is not "
+      "`measured`, and an own estimate is used and named, not a status",
+      all(w in one_agent.SIMULATE_DETAIL["motion"]
+          for w in ("INCOMPLETE", "CUT SHORT", "own estimate is used and named"))
+      and "GUESSED" not in one_agent.SIMULATE_DETAIL["motion"])
+check("the description says a stated figure is used and listed, and no longer "
+      "that a guess source is NOT MEASURED",
+      "they are used and listed in the answer" in one_agent.SIMULATE_HELP
+      and "A figure you are unsure of can be a range" in one_agent.SIMULATE_HELP
+      and "a `guess` source" not in one_agent.SIMULATE_HELP
+      and "NOT MEASURED" not in one_agent.SIMULATE_DETAIL["modal"])
 check("the thrust text never extrapolates", "never extrapolated"
       in one_agent.SIMULATE_DETAIL["thrust"])
 

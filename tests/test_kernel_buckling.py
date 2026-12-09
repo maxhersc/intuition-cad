@@ -28,7 +28,8 @@ at half of it; a column loaded to twice its critical load must come back with a 
 Breaks: the load doubled halves the factor and leaves the critical load where it was; the
 modulus doubled doubles it; the clamp on the loaded face (both ends fixed, nothing free
 to buckle in the first mode at that load) changes the answer. Nothing holds it, no load,
-a guessed modulus: NOT MEASURED in words.
+nothing holds it and no load: NOT MEASURED in words; a guessed modulus is solved and
+named as the caller's own estimate (SOURCES_INFORM.md).
 
 SKIPS when no kernel is installed, and when `gmsh` or `ccx` is not in it.
 """
@@ -159,8 +160,8 @@ m = buckling(body="col", fixed='faces(at="min x")', mesh_mm=5)
 check("no loads: NOT MEASURED, saying the factor multiplies them",
       m["measured"] is False and "needs `loads`" in m["summary"], m["summary"])
 m = buckling(body="col", fixed='faces(at="min x")', loads=PUSH_TIP, mesh_mm=5, E_source="guess")
-check("a guessed modulus: NOT MEASURED, saying GUESS", m["measured"] is False and "GUESS" in m["summary"],
-      m["summary"])
+check("a guessed modulus: SOLVED, named as the caller's own estimate",
+      m["measured"] and m["E_guessed"] and "own estimate of E_gpa" in m["summary"], m["summary"])
 m = buckling(body="col", fixed='faces(at="min x")', mesh_mm=5,
              loads=[{"faces": 'faces(at="max x")', "at": [200, 5, 5], "force_n": [-1, 0, 0]}])
 check("a point load: NOT MEASURED, as for stress", m["measured"] is False and "POINT" in m["summary"],

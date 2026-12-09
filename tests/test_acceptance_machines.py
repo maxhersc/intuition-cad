@@ -4,8 +4,10 @@ kernel: a fake `measure` returns the shape of answer the kernel's queries give
 
 The decisions that matter:
 
-* PASS needs a COMPLETE, SOURCED answer. A `guess` anywhere, a mass nobody gave,
-  a sweep cut short: NOT MEASURED, never passed.
+* PASS needs a COMPLETE answer. A mass nobody gave, a sweep cut short: NOT
+  MEASURED, never passed. A `guess` (the caller's own estimate) is judged on its
+  number and named in the verdict (SOURCES_INFORM.md); `AGENT_FIGURES_PASS =
+  False` puts back NOT MEASURED for it.
 * A figure that is only a BOUND can still FAIL an item it already breaks: a
   total mass that is a lower bound and is over its maximum, a reach cut short
   and already past its limit. It cannot pass one, except a lower bound that
@@ -80,16 +82,17 @@ check("a mass needs a bound", "a number" in refused(id="a", says="s", kind="mass
 check("a reach needs its body and a bound",
       "`body`" in refused(id="a", says="s", kind="reach", max_mm=300)
       and "a number" in refused(id="a", says="s", kind="reach", body="Bar"))
-check("a joint torque needs the joint, a limit and where the limit came from",
+check("a joint torque needs the joint and a limit; with no limit_source the limit is kept as a guess",
       "`joint`" in refused(id="a", says="s", kind="joint_torque", max_load=0.3,
                            limit_source="brief: x")
       and "max_load" in refused(id="a", says="s", kind="joint_torque", joint="J",
                                 limit_source="brief: x")
-      and "limit_source" in refused(id="a", says="s", kind="joint_torque", joint="J",
-                                    max_load=0.3))
-check("a limit source that is not tagged is refused",
-      "limit_source" in refused(id="a", says="s", kind="joint_torque", joint="J",
-                                max_load=0.3, limit_source="I think 0.3"))
+      and refused(id="a", says="s", kind="joint_torque", joint="J", max_load=0.3) == ""
+      and item(id="a", says="s", kind="joint_torque", joint="J",
+               max_load=0.3)["limit_source"] == A.NO_LIMIT_SOURCE)
+check("a limit source that is not tagged is kept as a guess, quoting what was said",
+      item(id="a", says="s", kind="joint_torque", joint="J", max_load=0.3,
+           limit_source="I think 0.3")["limit_source"].startswith("guess: 'I think 0.3'"))
 check("a structure beam needs a limit and the numbers it is computed from",
       "give a limit" in refused(id="a", says="s", kind="structure", case="cantilever_tip",
                                 section={"rect": [10, 10]}, E_gpa=200, source="datasheet: x",
@@ -226,8 +229,14 @@ r = result(item(id="m", says="s", kind="mass", min_g=250, max_g=500),
 check("but never a range: the unweighed body might push it past the maximum",
       r.status == A.UNMEASURED, r.as_dict())
 r = result(mm, Kernel(mass={**whole, "guessed": ["Servo"]}))
-check("a GUESSED mass in the total makes it NOT MEASURED, with the number shown",
-      r.status == A.UNMEASURED and "GUESSED" in r.measured and "392.50" in r.measured, r.as_dict())
+check("a GUESSED mass in the total is judged on the number (PASS), the estimate named",
+      r.status == A.PASS and "own estimate of the mass of Servo" in r.measured and "392.50" in r.measured,
+      r.as_dict())
+A.AGENT_FIGURES_PASS = False
+r = result(mm, Kernel(mass={**whole, "guessed": ["Servo"]}))
+check("  ...with AGENT_FIGURES_PASS off it reads NOT MEASURED, as before 2026-12-08",
+      r.status == A.UNMEASURED and "392.50" in r.measured, r.as_dict())
+A.AGENT_FIGURES_PASS = True
 mb = item(id="m", says="the servo 9-10 g", kind="mass", body="Servo", min_g=9, max_g=10)
 r = result(mb, Kernel(mass={**whole, "bodies": [{"name": "Servo", "mass_g": 9.0}]}),
            {"bodies": [{"name": "Servo", "volume_cm3": 1}]})
@@ -256,7 +265,8 @@ check("INCOMPLETE masses prove neither: NOT MEASURED even when the number is ins
 r = result(bal, Kernel(balance={**inside, "margin_mm": -50.0, "complete": False}))
 check("  ...and not even a failure when the number is outside", r.status == A.UNMEASURED, r.as_dict())
 r = result(bal, Kernel(balance={**inside, "guessed": ["Battery"]}))
-check("a guessed mass makes it NOT MEASURED", r.status == A.UNMEASURED, r.as_dict())
+check("a guessed mass is judged on the number (PASS), the estimate named",
+      r.status == A.PASS and "own estimate of the mass of Battery" in r.measured, r.as_dict())
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("joint_torque: the load against a limit with a source")
@@ -286,12 +296,18 @@ r = result(jt, Kernel(statics={"joints": [{**row, "load_abs": 5.0, "complete": F
 check("  ...even when the known masses alone are over the limit (the unweighed one might oppose them)",
       r.status == A.UNMEASURED, r.as_dict())
 r = result(jt, Kernel(statics={"joints": [{**row, "guessed": ["payload"]}], "skipped": []}))
-check("a guessed mass in the load makes it NOT MEASURED", r.status == A.UNMEASURED, r.as_dict())
+check("a guessed mass in the load is judged on the number (PASS), the estimate named",
+      r.status == A.PASS and "own estimate of payload" in r.measured, r.as_dict())
 guess_limit = item(id="s", says="s", kind="joint_torque", joint="Shoulder", max_load=0.35,
                    limit_source="guess: servo torque from memory")
 r = result(guess_limit, k)
-check("a GUESSED limit makes it NOT MEASURED even when the load is under it, and the number is shown",
-      r.status == A.UNMEASURED and "0.3012" in r.measured, r.as_dict())
+check("a GUESSED limit is judged (PASS under it), the number shown and the limit named an estimate",
+      r.status == A.PASS and "0.3012" in r.measured and "own estimate of the limit" in r.measured,
+      r.as_dict())
+A.AGENT_FIGURES_PASS = False
+check("  ...with AGENT_FIGURES_PASS off it reads NOT MEASURED, as before",
+      result(guess_limit, k).status == A.UNMEASURED)
+A.AGENT_FIGURES_PASS = True
 r = result(jt, Kernel(statics={"joints": [], "skipped": ["Shoulder (rigid): a fixed joint holds everything"]}))
 check("a joint that cannot be loaded is NOT MEASURED with the reason",
       r.status == A.UNMEASURED and "rigid" in r.measured, r.as_dict())
@@ -322,7 +338,8 @@ r = result(item(id="x", says="s", kind="structure", case="cantilever_tip", secti
                 min_safety_factor=5), k)
 check("a safety factor under its minimum fails", r.status == A.FAIL, r.as_dict())
 r = result(st, Kernel(beam={**beam, "guessed": True}))
-check("a GUESSED modulus makes it NOT MEASURED", r.status == A.UNMEASURED, r.as_dict())
+check("a GUESSED modulus is judged on the numbers (PASS), the material values named as estimates",
+      r.status == A.PASS and "own estimate of the material values" in r.measured, r.as_dict())
 r = result(st, Kernel(beam={**beam, "reliable": False}))
 check("a deflection past the linear theory's range is NOT MEASURED", r.status == A.UNMEASURED, r.as_dict())
 r = result(item(id="x", says="s", kind="structure", case="cantilever_tip", section={"rect": [10, 10]},
@@ -353,7 +370,8 @@ section("The gate: a failing machine item refuses done, an unmeasured one does n
 
 res = A.evaluate([m, jt], {"bodies": [{"name": "Bar", "volume_cm3": 10.0}]},
                  measure=Kernel(sweep={"ok": False, "complete": True, "summary": "COLLISION: A meets B"},
-                                statics={"joints": [{**row, "guessed": ["payload"]}], "skipped": []}))
+                                statics={"joints": [{**row, "complete": False, "missing": ["Servo"]}],
+                                         "skipped": []}))
 text = A.refusal(res, [])
 check("done is refused naming the collision, and says nothing of the unmeasured torque",
       "FAIL swing" in text and "COLLISION" in text and "shoulder" not in text.split("FAIL swing")[1], text)

@@ -75,7 +75,7 @@ got, _ = ask(direction=[0, 0, 1], cd=1.1, speed_m_s=10, speed_source="brief: x")
 check("no air density: an area and no force",
       got["measured"] and got["status"] == "NOT MEASURED" and got["drag_n"] is None
       and got["missing"] == ["air_density_kg_m3"] and abs(got["area_mm2"] - 5000) < 0.01, got)
-check("a Cd with no source is a guess", got["guessed"] == ["cd"] and "GUESSED" in got["summary"])
+check("a Cd with no source is a guess", got["guessed"] == ["cd"] and "own estimate" in got["summary"])
 got, _ = ask(direction=[0, 0, 0])
 check("no direction is NOT MEASURED", got["measured"] is False and "direction" in got["summary"])
 got, _ = ask(direction=[1, 0, 0], bodies=["Nope"])

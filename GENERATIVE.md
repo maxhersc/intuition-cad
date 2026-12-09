@@ -132,7 +132,7 @@ is a selection, a load is a vector.
 tagged source** (`structural.parse_source`: `datasheet`, `brief`, `measured`,
 `calculated`, `guess`). Nothing in the repo looks one up, this note adds no table,
 and a result built on `guess` says GUESS in its first line and reads `NOT MEASURED`
-in acceptance. `datasheet` is a claim the harness cannot check; only the sourced
+in acceptance. (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone.) `datasheet` is a claim the harness cannot check; only the sourced
 table of `SIMULATION_MACHINES.md` decision 2 would, and it is still not built.
 
 Also repeated here, because it is where generative tools go wrong: **a result
@@ -180,7 +180,7 @@ checks the design's fingerprint before and after, as every measurement does.
 
 **Acceptance.** `structure` gains checks `fem_stress` and `fem_displacement`
 (a limit with its source; the item reads `NOT MEASURED` on `guess`, with no solver,
-or for a refused setup).
+or for a refused setup). (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone.)
 
 **Validation, the bar for the commit.** Against the closed forms the repo already
 tests, on the real kernel:

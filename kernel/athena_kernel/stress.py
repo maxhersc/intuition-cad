@@ -19,19 +19,21 @@ separate programs (`fem.py`), the folder is removed, and no document, transactio
 log entry or history step is touched (the tests compare the design's fingerprint).
 
 THE HARNESS INFORMS, IT DOES NOT REFUSE. A setup the solver cannot take (a force at
-a point, a moment, a body with nothing holding it, a number with no source or a
-`guess` for one, a mesh too fine to solve in time, a solver that is not installed or
-that failed) is answered NOT MEASURED with the reason; the caller still gets a
+a point, a moment, a body with nothing holding it, a number that is missing, a mesh
+too fine to solve in time, a solver that is not installed or that failed) is answered NOT MEASURED with the reason; the caller still gets a
 sentence and a structure it can read, never a traceback. Only an argument the query
 does not have is refused, by the door every query goes through.
 
-EVERY NUMBER THE ANSWER RESTS ON IS THE CALLER'S, WITH A TAGGED SOURCE
-(`structural.parse_source`: datasheet | brief | measured | calculated | guess). The
-modulus and Poisson's ratio decide the answer, so without a source for each, or with
-`guess`, nothing is solved and the answer is NOT MEASURED. The yield stress decides
-only the safety factor: without it the stresses are given and the safety factor
-reads NOT MEASURED; with a `guess` it is marked `guessed`. No strength value is
-stored anywhere in the repository and none is looked up.
+EVERY NUMBER THE ANSWER RESTS ON IS THE CALLER'S, AND EVERY ONE STATED IS USED
+(SOURCES_INFORM.md, 2026-12-08). Its source (`structural.parse_source`: datasheet |
+brief | measured | calculated | guess; none or an untagged one is kept as `guess`) is
+INFORMATION: the answer lists each figure with its source in `inputs`, names the
+caller's own estimates in `estimates` (and `E_guessed`, `poisson_guessed`,
+`yield_guessed`, `density_guessed`) and says so in its summary, and never withholds a
+number for it. A MISSING modulus or Poisson's ratio is NOT MEASURED. The yield stress
+decides only the safety factor: without it the stresses are given and the safety
+factor reads NOT MEASURED. No strength value is stored anywhere in the repository and
+none is looked up.
 
 WHAT THE ANSWER SAYS ABOUT ITSELF. A stress at the edge of a fixed face or a loaded
 face depends on the mesh (a constraint singularity) and is NOT a yield prediction:
@@ -57,7 +59,8 @@ V = App.Vector
 
 from .stress_inputs import (  # noqa: E402
     ASSUMPTIONS, CONSTRAINT_BAND, CONVERGED_FRACTION, DEFAULT_SECONDS, MAX_ELEMENTS, MAX_SECONDS,
-    NotMeasured, default_mesh, estimate, not_measured, parse_loads, parse_material, selectors)
+    NotMeasured, default_mesh, estimate, estimate_words, not_measured, parse_loads,
+    parse_material, selectors)
 
 
 def _r(value, places=4):
@@ -589,6 +592,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
             row["poisson"] = {"value": m["nu"][0], "source": m["nu"][2]}
     if frame is not None:
         _print_answer(out, mdl, setup, fields, frame, constrained, away, yld)
+    _more_estimates(out, mdl, mats, own, frame)
     if converge:
         out["convergence"] = _converge(mdl, out, h, fixed_ids, held, load_specs, solver_mats,
                                        densities, bool(gravity), constrained, away, deadline)
@@ -598,15 +602,32 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     return out
 
 
+def _more_estimates(out, mdl, mats, own, frame):
+    """Name, beside the top-level figures, each body's own figure and each print-frame
+    figure that is the caller's own estimate (information only)."""
+    more = {}
+    if mdl.several:
+        for name, m, d in zip(mdl.names, mats, own or [None] * len(mdl.names)):
+            if m is not mats[0] or d is not None:
+                more[f"materials[{name}].E_gpa"] = m["E"]
+                more[f"materials[{name}].poisson"] = m["nu"]
+                more[f"materials[{name}].density_g_cm3"] = d
+    if frame is not None:
+        more["print_frame.E_across_gpa"] = frame["E_across"]
+        more["print_frame.interlayer_mpa"] = frame["interlayer"]
+    names, said = estimate_words(more)
+    names = [n for n in names if n not in out["estimates"]]
+    if names:
+        out["estimates"] += names
+        out["assumptions"].append(said)
+        out["summary"] += f"; the caller's own estimate also of {', '.join(names)}"
+
+
 def _stated_density(value, src):
     if value is None:
         return None
     from .stress_inputs import stated
-    d = stated(value, src, "density_g_cm3", "g/cm3")
-    if d[1] == "guess":
-        raise NotMeasured("GUESS: the density is a guess, so the weight of the body is no "
-                          "measurement")
-    return d
+    return stated(value, src, "density_g_cm3", "g/cm3")
 
 
 #: What one body's entry in `materials` may state.
@@ -649,8 +670,6 @@ def body_materials(mdl, materials, mat):
         if spec.get("density_g_cm3") is not None:
             d = stated(spec["density_g_cm3"], spec.get("density_source") or spec.get("source"),
                        f"materials[{name!r}].density_g_cm3", "g/cm3")
-            if d[1] == "guess":
-                raise NotMeasured(f"GUESS: materials[{name!r}].density_g_cm3 is a guess")
             dens[b] = d
     return mats, dens
 
@@ -678,9 +697,9 @@ def parse_print_frame(frame, mat, source):
     """The orthotropic constants of a printed body from `print_frame`:
     {build_axis: "z" | [x, y, z], E_across_gpa, E_across_source, interlayer_mpa,
     interlayer_source, G_across_gpa?, G_across_source?}. `E_gpa` is the modulus ALONG
-    the layers, `yield_mpa` the strength along them. Each number needs its source, as
-    E does; a missing one is NOT MEASURED naming it, an interlayer strength missing
-    costs only the across-layer safety factor."""
+    the layers, `yield_mpa` the strength along them. Each number is used with its source
+    shown, as E is; a missing one is NOT MEASURED naming it, an interlayer strength
+    missing costs only the across-layer safety factor."""
     from .stress_inputs import stated
     if not isinstance(frame, dict):
         raise NotMeasured("`print_frame` is {build_axis, E_across_gpa, E_across_source, "
@@ -712,9 +731,6 @@ def parse_print_frame(frame, mat, source):
     d = [c / length for c in d]
     src = frame.get("E_across_source") or source
     across = stated(frame.get("E_across_gpa"), src, "print_frame.E_across_gpa", "GPa")
-    if across[1] == "guess":
-        raise NotMeasured("GUESS: print_frame.E_across_gpa is a guess, so the stress that follows "
-                          "from it is no measurement")
     nu = mat["nu"][0]
     E1 = mat["E"][0] * 1000.0
     E3 = across[0] * 1000.0
@@ -747,12 +763,9 @@ def parse_print_frame(frame, mat, source):
     b = fem.cross(d, a)
     strength = None
     if frame.get("interlayer_mpa") is not None:
-        try:
-            strength = stated(frame.get("interlayer_mpa"),
-                              frame.get("interlayer_source") or source,
-                              "print_frame.interlayer_mpa", "MPa")
-        except NotMeasured as exc:
-            strength = ("unsourced", exc.args[0])
+        strength = stated(frame.get("interlayer_mpa"),
+                          frame.get("interlayer_source") or source,
+                          "print_frame.interlayer_mpa", "MPa")
     return {"axes": (a, b), "build": tuple(d),
             "constants": (E1, E1, E3, nu, nu, nu, G12, G13, G13),
             "E_across": across, "G_across": G_said, "interlayer": strength,
@@ -798,10 +811,8 @@ def _print_answer(out, mdl, setup, fields, frame, constrained, away, yld):
     a_val = across["tension_across_layers"]["away_from_constraints_mpa"]
     p_val = across["tension_across_layers"]["peak_mpa"]
     if strength is None:
-        across["safety_factor_note"] = ("NOT MEASURED: no `interlayer_mpa` with a source was "
-                                        "given, so the layers' bond is not judged")
-    elif strength[0] == "unsourced":
-        across["safety_factor_note"] = f"NOT MEASURED: {strength[1]}"
+        across["safety_factor_note"] = ("NOT MEASURED: no `interlayer_mpa` was given, so the "
+                                        "layers' bond is not judged")
     else:
         across["judged_against"] = {"interlayer_mpa": strength[0], "source": strength[2],
                                     "guessed": strength[1] == "guess"}
@@ -810,7 +821,7 @@ def _print_answer(out, mdl, setup, fields, frame, constrained, away, yld):
             across["safety_factor_away_from_constraints"] = _r(strength[0] / a_val, 3)
     along_out = spot(along)
     along_out["judged_against"] = None
-    if yld is not None and yld[0] != "unsourced":
+    if yld is not None:
         along_out["judged_against"] = {"yield_mpa": yld[0], "source": yld[2],
                                        "guessed": yld[1] == "guess"}
         if along_out["peak_mpa"] > 0:
@@ -819,8 +830,8 @@ def _print_answer(out, mdl, setup, fields, frame, constrained, away, yld):
             along_out["safety_factor_away_from_constraints"] = _r(
                 yld[0] / along_out["away_from_constraints_mpa"], 3)
     else:
-        along_out["safety_factor_note"] = ("NOT MEASURED: no `yield_mpa` with a source was "
-                                           "given for the strength along the layers")
+        along_out["safety_factor_note"] = ("NOT MEASURED: no `yield_mpa` was given for the "
+                                           "strength along the layers")
     out["print"] = {"build_axis": _pt(d), "across_layers": across, "along_layers": along_out,
                     "E_across_gpa": {"value": frame["E_across"][0],
                                      "source": frame["E_across"][2]},
@@ -837,7 +848,7 @@ def _print_answer(out, mdl, setup, fields, frame, constrained, away, yld):
             + (f", {a_val:.2f} away from constraints" if a_val is not None else "")
             + (f" (interlayer strength {strength[0]:g} MPa: safety factor "
                f"{across.get('safety_factor_away_from_constraints') or across.get('safety_factor')})"
-               if across["judged_against"] else " (not judged: no sourced interlayer strength)")
+               if across["judged_against"] else " (not judged: no interlayer strength given)")
             + f"; within the layers {along_out['peak_mpa']:.2f} MPa")
     out["summary"] += text
 
@@ -888,12 +899,6 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
     if setup.held_nodes:
         out["assumptions"].append("a `supports` face holds only the directions it names; the "
                                   "others move freely (a roller or a pin, not a clamp)")
-    if mat["nu"][1] == "guess":
-        # Poisson's ratio is a guess or unsourced: the result stands (it moves a bending
-        # answer by about 1 %), and says which value was used.
-        warnings.append(f"GUESS: Poisson's ratio {mat['nu'][0]:g} is a guess or has no source; "
-                        f"{mat['nu'][0]:g} was used. It changes a bending answer by about 1 %")
-        out["assumptions"].append(f"Poisson's ratio {mat['nu'][0]:g} is a guess (used as given)")
     if density is not None:
         out["inputs"]["density_g_cm3"] = {"value": density[0], "source": density[2]}
         out["assumptions"].append("gravity acts along -Z (Z is up); g = 9.80665 m/s2")
@@ -906,25 +911,29 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
         out["peak_away_from_constraints"] = None
         warnings.append(f"no node lies {away:g} mm or more from the constrained faces (the "
                         f"body is small against the mesh): there is no stress away from them")
-    if yld is not None and yld[0] == "unsourced":
-        out["guessed"] = False
-        out["safety_factor"] = None
-        out["safety_factor_note"] = f"NOT MEASURED: {yld[1]}"
-    elif yld is not None:
+    if yld is not None:
         value, tag, text = yld
         out["inputs"]["yield_mpa"] = {"value": value, "source": text}
-        out["guessed"] = tag == "guess"
         out["safety_factor"] = _r(value / peak, 3) if peak > 0 else None
         if away_node is not None and vm[away_node] > 0:
             out["safety_factor_away_from_constraints"] = _r(value / vm[away_node], 3)
-        if tag == "guess":
-            warnings.append("GUESS: the yield stress is a guess, so the safety factor is no "
-                            "measurement")
     else:
-        out["guessed"] = False
         out["safety_factor"] = None
-        out["safety_factor_note"] = ("NOT MEASURED: no `yield_mpa` with a source was given, so "
-                                     "there is no safety factor")
+        out["safety_factor_note"] = ("NOT MEASURED: no `yield_mpa` was given, so there is no "
+                                     "safety factor")
+    # The source of each figure is information (SOURCES_INFORM.md): the caller's own
+    # estimates are named, and nothing above was withheld for them.
+    figures = {"E_gpa": mat["E"], "poisson": mat["nu"], "yield_mpa": yld,
+               "density_g_cm3": density if density is not None and density[1] != "kernel"
+               else None}
+    estimates, said = estimate_words(figures)
+    out["estimates"] = estimates
+    out["E_guessed"] = "E_gpa" in estimates
+    out["yield_guessed"] = "yield_mpa" in estimates
+    out["density_guessed"] = "density_g_cm3" in estimates
+    out["guessed"] = out["yield_guessed"]
+    if said:
+        out["assumptions"].append(said)
     if probes:
         out["probes"] = _probes(mesh, fields, vm, probes, h)
     first = (f"max von Mises {peak:.2f} MPa at {out['max_von_mises_at_mm']}"
@@ -937,8 +946,8 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
         first += f"; safety factor {out['safety_factor']:.2f} on the peak"
         if "safety_factor_away_from_constraints" in out:
             first += f", {out['safety_factor_away_from_constraints']:.2f} away from constraints"
-    if out["guessed"]:
-        first = "GUESS in the yield stress. " + first
+    if estimates:
+        first += f"; resting on the caller's own estimate of {', '.join(estimates)}"
     out["summary"] = first
     return out
 

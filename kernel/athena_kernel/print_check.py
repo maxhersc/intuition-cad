@@ -15,8 +15,8 @@ IT READS AND NEVER WRITES: every shape is a copy, no document, transaction, log 
 or history step is touched (the tests compare the design's fingerprint).
 
 EVERY PRINTING NUMBER IS THE CALLER'S (`print_inputs.py`): nothing has a default, a
-missing setting leaves exactly the questions that need it NOT MEASURED, and a guess is
-marked. THE HARNESS INFORMS: no answer is a verdict, and no orientation is chosen.
+missing setting leaves exactly the questions that need it NOT MEASURED, and a setting
+that is the caller's own estimate (`guess`) is used and named. THE HARNESS INFORMS: no answer is a verdict, and no orientation is chosen.
 
 Only MADE bodies are sliced unless a body is named (`kinds.py`): a bought part,
 hardware, a reference or stock is named with its kind.
@@ -695,9 +695,8 @@ def print_check(body=None, nozzle_mm=None, nozzle_source=None, layer_mm=None,
     warnings = list(problems)
     guesses = [n for n, s in settings.items() if s.tag == "guess"]
     if guesses:
-        warnings.append(f"GUESS: {', '.join(guesses)} "
-                        f"{'is' if len(guesses) == 1 else 'are'} a guess or unsourced; "
-                        f"the figures that lean on a guess are no measurement of this printer")
+        warnings.append(f"the caller's own estimate (source `guess` or none): "
+                        f"{', '.join(guesses)}; used as stated")
     if cut:
         warnings.append(f"the {limit:g} s time limit cut short {', '.join(cut)}: their figures "
                         f"are lower bounds. Name one `body` or raise `time_limit_s` "
