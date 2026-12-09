@@ -1,6 +1,10 @@
 # Running a project's control code on the simulated hardware
 
-Status: **design note, nothing built** (2026-12-09). Waiting for the owner.
+Status: **steps 1 to 3 built** (2026-12-09; `docs/sim/controller.md`): the controller
+process, `encoder` / `tachometer` sensors and the `torque`, `dc` and `servo`
+actuators, with the surface lines of step 6. Steps 4 and 5 (the other sensors, the
+`electrical.json` binding) are not built. The owner approved the note with its own
+defaults for section 10 (questions 1 to 3).
 
 ## 1. What this is for
 
