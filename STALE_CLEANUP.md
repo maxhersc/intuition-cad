@@ -216,7 +216,9 @@ line is added under it saying what has changed and where:
 `CHANGES.md`, `REWIND.md`, `DESIGN_FILES.md`, `PROJECT_WORKSPACE.md`,
 `CAD_BACKEND.md`, `FRONTIER.md`, `MCP.md`, `SWARM.md`, `CURSOR.md`,
 `OBJECT_TOOLS.md`, `PROMPT_FRONTIER_PIVOT.md`, `TREE_BRIEFS.md`,
-`BENCHMARK.md`, `OUTPUT_QUALITY.md`, `PIPELINE_REMOVAL.md`, `docs/LICENSE-DRAFT.md`.
+`OUTPUT_QUALITY.md`, `PIPELINE_REMOVAL.md`, `DESIGN_REVIEW.md`,
+`ENGINEERING_MCP.md`, `docs/LICENSE-DRAFT.md`. (`BENCHMARK.md` was read and
+left: it states nothing about the app as current.)
 `MCP_ONLY.md`, `FULL_ANSWERS.md`, `SOURCES_INFORM.md` and the notes written
 after 2026-12-04 are current and are left.
 
