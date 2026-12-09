@@ -1,8 +1,8 @@
-"""The design state: what the pipeline's checks and prompts read.
+"""The design state: what the checks, `state` and the MCP answers read.
 
 The CONTRACT is the dict the Fusion add-in exported, key for key, because
-`design_checks.py`, `llm.format_state_for_prompt` and the two front ends were
-all written against it. What changes is how each number is obtained.
+`design_checks.py`, `llm.format_state_for_prompt` and the two front ends (gone
+since 2026-12-08) were all written against it. What changes is how each number is obtained.
 
 Two rules carried over unchanged, because both were paid for:
 

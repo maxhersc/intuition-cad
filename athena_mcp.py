@@ -17,7 +17,8 @@ the one agent: every action is a guarded operation that happens or is refused,
 only differences:
 
   * `ask_user` is left out: the client is the person's, so it asks them. So
-    are `git`, `doc` and `note`: Claude Code has its own (they stay in the app).
+    are `git`, `doc` and `note`: Claude Code has its own (they stay defined in
+    `one_agent` for a research arm).
   * `begin` is gone from the product (the run ceremony; only a research ARM
     still lists it). A run (one turn) opens at the first tool call. The run is
     `runtime._metered_run`, so the log directory, `summary.txt`, the ledger row
@@ -29,8 +30,8 @@ only differences:
     `done` ONLY REPORTS (owner, 2026-11-29: "only report and let Claude Code
     decide"): it answers with every failing, unmeasured and given-up item,
     ends the run, and records `not done` when something failed; it never
-    refuses and never keeps the run open (`_Run.client_decides`). The app's
-    one agent keeps its refusal.
+    refuses and never keeps the run open (`_Run.client_decides`). A research
+    arm keeps its refusal.
 
 The model behind the client is not known here, so the ledger row carries
 this process's configured model, not the client's.
@@ -196,7 +197,7 @@ from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  
 #: this server offers in MCP's own shape (`look` is `render` here: an MCP
 #: image, not an Anthropic image block).
 #: `git`, `doc` and `note` are Claude Code's own (its Bash, Edit and Write, its
-#: git, its memory): they stay in the app's one agent and are not offered here
+#: git, its memory): they stay defined in `one_agent` and are not offered here
 #: (ENGINEERING_MCP.md section 5, "Gone from the MCP surface").
 LEFT_OUT = (("ask_user", "look", "git", "doc", "note")
             + one_agent.agent_tools.APP_ONLY)
@@ -708,7 +709,7 @@ DESIGN = {"type": "string",
                           "name their own.")}
 
 #: `check`'s extra argument over MCP: what to measure (the one agent's own
-#: `check`, which the app keeps, takes none).
+#: `check`, which a research arm keeps, takes none).
 CHECK_SCOPE = {"type": "string",
                "description": ("What to check: `project`, `assembly:<path>` (that assembly and "
                                "every design it places) or a design path (`parts/base.py`). "
@@ -1012,7 +1013,7 @@ class AthenaServer(StdioServer):
         self.INSTRUCTIONS = instructions()
         # The project is the folder the client started the server in (Claude
         # Code starts it in the person's project): its ATHENA.md rules, its git,
-        # its notes and components. A front end that named one keeps it, and
+        # its notes and components. A caller that already named one keeps it, and
         # Intuition CAD's own checkout is never a person's project.
         here = Path.cwd().resolve()
         if (getattr(pl, "_project_folder", None) is None and hasattr(pl, "use_project")
@@ -1111,7 +1112,7 @@ class AthenaServer(StdioServer):
 
     def _open(self, brief: str, new_design: bool = False,
               slot: _Slot | None = None) -> None:
-        """Open a run as the app's `one_agent.turn` did, with no model loop
+        """Open a run as the app's `one_agent.turn` once did, with no model loop
         (the loop went with the app, MCP_ONLY.md; the client is the model).
         Inside `_aim` (it asks the kernel for the state)."""
         pl, slot = self.pl, slot or self.cur
@@ -2237,9 +2238,9 @@ class AthenaServer(StdioServer):
 
     def tool_error(self, exc: Exception):
         if isinstance(exc, llm.PipelineError):
-            return [text_block(f"Athena cannot continue: {exc}")]
+            return [text_block(f"Intuition CAD cannot continue: {exc}")]
         if isinstance(exc, kernel_client.KernelError):
-            return [text_block(f"Athena cannot continue: the CAD kernel is not "
+            return [text_block(f"Intuition CAD cannot continue: the CAD kernel is not "
                                f"available: {exc}")]
         return None
 

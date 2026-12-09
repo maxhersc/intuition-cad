@@ -31,6 +31,11 @@ A record (`new_record`) holds:
                  edit is decided against, superseded or too old to keep
 
 A decision never deletes a record: the list is the session's edit stream.
+
+2026-12-09: "the lead" and "the app" below are the ten-agent pipeline's lead
+(removed 2026-11-29) and the Mac app (removed 2026-12-08, MCP_ONLY.md). Over
+MCP an edit record is made by `rewind` and `undo` (`recipe_runs.py`); nothing
+draws the diff (`gui/`'s `EditDiff.swift` went with the app).
 """
 
 from __future__ import annotations

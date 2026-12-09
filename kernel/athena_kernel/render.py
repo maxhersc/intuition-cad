@@ -2,8 +2,9 @@
 
 A headless FreeCAD has no viewport to capture, and Intuition CAD draws the part
 itself anyway. This is a small orthographic z-buffer rasteriser over the
-triangles `mesh.py` produces, with the solid's real edges drawn on top. It is
-for the reviewers' contact sheet; the Mac app has its own view.
+triangles `mesh.py` produces, with the solid's real edges drawn on top. It draws
+every picture `render` returns over MCP (and the reviewers' contact sheet it
+was first written for).
 
 Needs numpy and Pillow, both in the kernel's bundle. Without either it
 returns False and the pipeline reviews from the state alone, which it already

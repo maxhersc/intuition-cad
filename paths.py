@@ -20,6 +20,10 @@ reads:
 
 `AI_CAD_RUNTIME_DIR` moves the writable folder in either mode. No model, no
 CAD, no network: pure functions over the environment and the file's location.
+
+2026-12-09: the release build that made THE APP (`gui/make-release.sh`,
+`tools/stage_bundle.py`) went with the Mac app on 2026-12-08 (MCP_ONLY.md), so
+only the checkout branch is reached; the bundle branch is kept and dead.
 """
 
 import os

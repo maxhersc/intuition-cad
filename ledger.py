@@ -95,6 +95,10 @@ network, like `design_checks.py` and `lessons.py`.
   configuration would ever reach two runs.
 
 `AI_CAD_LEDGER=0` turns it off.
+
+2026-12-09: rows are written by the MCP server now (conditions `B`, `B-mcp`
+and a research arm's); the pipeline's stages, the lead and the `B2` / `T`
+conditions below are what older rows record (MCP_ONLY.md §6 item 4).
 """
 
 from __future__ import annotations

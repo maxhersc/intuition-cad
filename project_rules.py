@@ -7,10 +7,12 @@ and both are the user's to read and edit:
 
     ATHENA.md              the rules: printer, nozzle, material, preferred wall
                            thickness, "no supports". Free-form markdown, read on
-                           every request, given to the lead and the one agent
-                           as a labelled block of USER PREFERENCES.
-    ATHENA-answers.md      answers the user gave to a question the agents asked
-                           (`runtime.ask_user`), one `- question :: answer`
+                           every request, and shown to the client by `project`
+                           and the review packet as a labelled block of USER
+                           PREFERENCES (the lead and the app's agent, which it
+                           was first given to, are gone).
+    ATHENA-answers.md      answers the user gave to a question the agent asked
+                           (`runtime.ask_user`; over MCP the client asks instead), one `- question :: answer`
                            line each, offered the next time the same question
                            comes up instead of asking it again.
 

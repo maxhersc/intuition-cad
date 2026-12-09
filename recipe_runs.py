@@ -6,6 +6,9 @@ names. A design's recipe is replayed into the CAD with no model
 `_run_rewind`), stepped back (`_run_undo`), and an edit is accepted, rejected
 or reverted (`decide_edit`, `_restore_design`, `_record_edit`). `pipeline.py`
 re-exports every name.
+
+2026-12-09: "the lead" in the comments below is the removed pipeline's lead
+agent; over MCP these are reached by `rewind` and `undo`.
 """
 
 import contextlib
@@ -354,7 +357,7 @@ def _replay_entries(entries: list, plan: dict | None, state: dict, *,
     return "", replayed, state
 
 
-def replay_recipe(sess: "design_session.DesignSession", label: str = "Athena"):
+def replay_recipe(sess: "design_session.DesignSession", label: str = "Intuition CAD"):
     """Build *sess*'s recipe from nothing into a fresh document for its design.
 
     What opening a `.athena` file does (DESIGN_FILES.md): a new kernel

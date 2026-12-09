@@ -33,7 +33,7 @@ so on its card and said so to every agent that is told about it. Nothing
 silently designs around a guess.
 
 INTERFACES are what other parts mate to: a `seat` (a flat face the part rests
-on), a `shaft` or `bore` (an axis), and `hole` / `port` / `face` for the lead
+on), a `shaft` or `bore` (an axis), and `hole` / `port` / `face` for the agent
 to read. A frame (origin, axis) is in the component's own coordinates, which
 are the design's coordinates when it was published. The kernel checks every
 seat and axis against the solid when the component is placed (`parts.build`),
@@ -76,7 +76,7 @@ _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
 
 
 class ComponentError(ValueError):
-    """A sentence for the lead or the user saying why."""
+    """A sentence for the agent or the user saying why."""
 
 
 # ─── where they live ────────────────────────────────────────────────────────
@@ -398,11 +398,3 @@ def listing(project: str | Path | None) -> str:
         f"- {r['name']} (component:{r['id']}){'' if r.get('status') == 'verified' else ' — unverified'}"
         for r in records)
 
-
-def card(record: dict) -> dict:
-    """What the app shows for one (the shelf, `@`)."""
-    return {"id": record["id"], "name": record["name"], "summary": record.get("summary", ""),
-            "status": record.get("status", "unverified"), "made_in": record.get("made_in"),
-            "made_in_name": record.get("made_in_name"), "size_mm": record.get("size_mm"),
-            "has_solid": bool(record.get("has_solid")), "brep": record.get("brep_path"),
-            "revision": record.get("revision")}

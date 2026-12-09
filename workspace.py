@@ -6,8 +6,8 @@ One server is one process with one CAD kernel. Two of them on one machine
 used to share four things, and the second silently damaged the first:
 
   * the kernel's settings folder (FreeCAD's configuration file);
-  * the renders and the run logs, written beside the code or in the app's
-    support folder (`paths.runtime_dir`);
+  * the renders and the run logs, written beside the code or in an app
+    bundle's support folder (`paths.runtime_dir`);
   * the ledger and the edit stream, which sit in the log folder;
   * the folder a design is parked in when the kernel closes it to make room.
 

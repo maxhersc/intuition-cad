@@ -18,6 +18,11 @@ drive a turn. What is here:
 fake`, as the tests do) assigns it here too; see the end of `pipeline.py`.
 The run's state (`_spend`, `_event_sink`, `_ask_handler`, `_project_folder`,
 `_chat_kind`) lives only here.
+
+2026-12-09: the one channel's only listener now is the MCP server; "the
+lead", "the stages" and "the front end" in the comments below are the removed
+pipeline's and app's (PIPELINE_REMOVAL.md, MCP_ONLY.md), and much of what they
+describe is kept for the owner (MCP_ONLY.md §6).
 """
 
 import contextlib
@@ -353,7 +358,7 @@ class PipelineContext:
         return bool(found.verified() or found.observed())
 
     def refresh_state(self):
-        """Pull the current Fusion design state into the context."""
+        """Pull the design's current state from the CAD kernel into the context."""
         response = get_fusion_state()
         self.state = response.get("state", {})
         self.state_text = format_state_for_prompt(self.state)
@@ -651,8 +656,10 @@ FRESH_DOCUMENT = os.environ.get(
 
 
 def start_in_clean_document(ctx: PipelineContext) -> str:
-    """Move the run into an empty Fusion document if the open one is not empty.
+    """Move the run into an empty kernel document if the open one is not empty.
 
+    The account below is from Fusion (removed 2026-11-11), where the rule was
+    measured; the kernel keeps it because a design is still opened by name.
     NOTHING IN THIS SYSTEM EVER CLEARED THE DOCUMENT BETWEEN RUNS, and every
     consequence below was measured off the logged runs rather than reasoned
     about:

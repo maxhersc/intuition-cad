@@ -24,7 +24,7 @@ Where each agent's tools went (PIPELINE_REMOVAL.md, section 3):
     planner, gate,  `check`, the measurements and `simulate` measure what the
     analysis,       reviewers judged; `look` / `render` show the part
     critique
-    (every agent's) `pause` is `ask_user` in the app; over MCP the client asks
+    (every agent's) `pause` was `ask_user` in the app; over MCP the client asks
 
 The design knowledge the prompts carried (published board drawings and
 connector openings) is answered by `part` when the parts library has no
@@ -48,13 +48,14 @@ MAX_SOURCES = 24
 PAGE_CHARS = 6000
 #: Programs kept for `undo`, per design.
 MAX_UNDO = 20
-#: The APP's result limits for the tools whose answer is whole or useless: a
-#: program (`recipe`), a page (`fetch`), the operations' index (`catalog`).
-#: Every other result is clipped from the front at `one_agent.RESULT_CHARS`
-#: in the app's loop. A handler answers whole (FULL_ANSWERS.md §1): the app's
-#: loop asks a `simulate` answer for its shorter form (`one_agent.fit`, the
-#: numbers cut to SIMULATE_CHARS / PRINT_CHARS), so its front is never clipped
-#: off here; over MCP these are only floors under the 20,000-character reply.
+#: Result limits, for a caller that has one, of the tools whose answer is
+#: whole or useless: a program (`recipe`), a page (`fetch`), the operations'
+#: index (`catalog`). Such a caller (the app's loop until 2026-12-08; now only
+#: the tests' scripted loop, `tests/_tool_driver.py`) clips every other result
+#: from the front at `one_agent.RESULT_CHARS`, and asks a `simulate` answer for
+#: its shorter form (`one_agent.fit`, the numbers cut to SIMULATE_CHARS /
+#: PRINT_CHARS). A handler answers whole (FULL_ANSWERS.md §1); over MCP these
+#: are only floors under the 20,000-character reply.
 RESULT_CHARS = {"recipe": 16000, "fetch": PAGE_CHARS + 400, "catalog": 6000, "simulate": 4000,
                 "study": 8000}
 
@@ -164,7 +165,8 @@ SPECS = [
                              ["title", "brief"])},
 ]
 
-#: Tools a client over MCP cannot offer: the app queues a new chat.
+#: Tools a client over MCP cannot offer: the app queued a new chat (the app
+#: went on 2026-12-08, MCP_ONLY.md, so nothing offers it now).
 APP_ONLY = ("start_chat",)
 NAMES = tuple(t["name"] for t in SPECS)
 
@@ -346,7 +348,9 @@ def note(run, args):
 # ─── the project ────────────────────────────────────────────────────────────
 
 def git_action(decision: dict, folder, ask) -> str:
-    """The project's git, over the same functions as the app's Git page.
+    """The project's git, through `git_repo` and `github_api` (the functions
+    the Mac app's Git page used until 2026-12-08). Defined for a research arm;
+    the MCP server leaves it out (`athena_mcp.LEFT_OUT`).
     *ask* returns the person's answer to a question, or None when the caller
     has already been told by them (MCP's `person_confirmed`)."""
     import git_repo
@@ -358,8 +362,8 @@ def git_action(decision: dict, folder, ask) -> str:
         return "REFUSED: this design is in no project folder, so it has no history."
     try:
         if not git_repo.is_repo(folder):
-            return ("REFUSED: this project's changes are not tracked yet. The person "
-                    "can start tracking them with Commit in the title bar.")
+            return ("REFUSED: this project's changes are not tracked yet: the folder "
+                    "is not the top of a git repository (`git init` there starts one).")
         if action == "status":
             st = git_repo.status(folder)
             changed = ", ".join(f"{c['name']} ({c['summary'] or c['status']})"
@@ -385,7 +389,7 @@ def git_action(decision: dict, folder, ask) -> str:
             return git_repo.push(folder, github_api.token())
         gh = git_repo.github_repo(git_repo.remote_url(folder))
         if gh is None:
-            return "REFUSED: this project is not on GitHub yet; the Git page publishes it."
+            return "REFUSED: this project is not on GitHub yet: it has no GitHub remote."
         branch = git_repo.branch(folder)
         git_repo.push(folder, github_api.token())
         pr = github_api.create_pull(gh[0], gh[1], title=str(decision.get("message") or branch),

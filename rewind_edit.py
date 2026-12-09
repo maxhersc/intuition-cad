@@ -34,6 +34,9 @@ a step cites and the `plan_step` on every entry move together.
 No model and no CAD, like `plan_diff.py`. `apply` returns a `Rewound`, or a
 string saying why the changes cannot be applied; a refusal is a result the
 caller reports, never a guess at what was meant.
+
+2026-12-09: "the lead" below is the pipeline's lead agent (removed
+2026-11-29); the changes now come from the MCP tool `rewind`.
 """
 
 from __future__ import annotations

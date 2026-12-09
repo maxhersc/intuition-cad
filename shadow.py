@@ -32,7 +32,7 @@ part's own and does not block. Until the ten-agent pipeline was removed
 rulebook, so neither does this.
 
 WHEN IT DOES NOT RUN, IT SAYS SO AND THE EDIT GOES AHEAD AS IT DID: switched
-off, Fusion (frozen, CAD_BACKEND.md section 11; there is no pool), no kernel,
+off, no kernel,
 the pool busy, the copy not made, the fork's kernel crashing. None of these is
 a statement about the edit, so none of them can refuse it, and none can touch
 the design: the fork is a copy in another process, closed and its process kept
@@ -88,7 +88,7 @@ class Verdict:
 
 
 _pool: kernel_pool.KernelPool | None = None
-#: Reasons already said this process, so Fusion does not say it every edit.
+#: Reasons already said this process, so a missing kernel does not say it every edit.
 _said: set[str] = set()
 
 

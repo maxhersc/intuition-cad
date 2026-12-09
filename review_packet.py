@@ -12,8 +12,8 @@ and each joint at its limits.
 MODEL-FREE, and it holds nothing of the builder's reasoning: no program, no
 parameters, no `why`, no reply, no `done` summary, no give-up reason. The CAD
 is two callables (`measure` and `render`), so the MCP server's `review` tool
-and the app's reviewer worker (`reviewer.py`, on a fork of the part) make the
-same packet, and a test makes it with neither. It reads and never writes the
+makes it, as the app's reviewer worker (`reviewer.py`, gone with the app on
+2026-12-08) did, and a test makes it with neither. It reads and never writes the
 design. A measurement that could not be made reads NOT MEASURED with the
 reason; a picture that could not be drawn is named.
 """
@@ -35,8 +35,7 @@ from render_args import SECTION_FLAT
 def switched(default: bool) -> bool:
     """`AI_CAD_REVIEWER`: `1` offers the review everywhere, `0` nowhere; unset,
     *default*. The MCP server lists it in the product (it costs nothing until
-    called) and the app's one agent does not (it spends the person's tokens and
-    nothing measured says it pays)."""
+    called); a research arm does not list it."""
     value = os.environ.get("AI_CAD_REVIEWER", "").strip()
     return value == "1" if value in ("0", "1") else default
 

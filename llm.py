@@ -1,25 +1,20 @@
 """
-Intuition CAD — agentic parametric CAD pipeline.
+Intuition CAD — the shared infrastructure.
 
-Usage:
-    python llm.py
+The CAD bridge (`send_request_to_fusion`, `run_script_in_fusion`,
+`get_fusion_state`, `measure`, `export_part`: the names are the bridge
+protocol's, kept from when Fusion was the other CAD; every request goes to
+Intuition CAD's own kernel), state formatting, the kernel `check_script`
+preflight, logging, the Rich console, the review sheet, and the provider
+configuration and usage counters the ledger records. `runtime.py`,
+`recipe_runs.py` and the MCP server import these from here.
 
-Prompts:
-    /design <request>   — run the agentic Fusion design loop
-    <anything else>     — normal chat with the LLM
-    /exit | /quit       — exit
-
-The agentic design loop gives the LLM three tools it can call iteratively:
-  • run_script  — execute Fusion API Python code; receive stdout + updated state
-  • get_state   — read current geometry/parameters without running code
-  • done        — declare the design complete
-
-Each LLM response is a JSON object describing one tool call.  The loop
-injects the current Fusion design state into every prompt so the LLM always
-knows what geometry exists.
+`python llm.py` was a single-agent loop that wrote Fusion API scripts; it was
+retired with Fusion on 2026-11-11 and now only says where to go. Nothing here
+calls a model (MCP_ONLY.md).
 """
 
-RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
+RESPONSE_TIMEOUT_SECONDS = 90       # max wait for the CAD kernel to respond
 
 #: Extra wait for each piece of a MACRO script (`── action i/N` lines). One
 #: request that builds a whole mechanism is long by construction: a train of
@@ -132,8 +127,9 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # docs/notes/budgets-and-measurement.md.
 MODEL                    = os.environ.get("NVIDIA_MODEL",
                                           "nvidia/nemotron-3.5-super-vl-120b-a12b")
-# Code-specialized model for the agents that write Fusion API Python
-# (geometryAgent). A general chat model makes far more API
+# Code-specialized model for the agents that wrote Fusion API Python
+# (geometryAgent, removed with the pipeline; only the ledger records this now).
+# A general chat model makes far more API
 # mistakes here — but NVIDIA's hosted "flagship coder" models have proven
 # unreliable as a hardcoded default (two retired outright within months, a
 # third returned "Function ... Not found for account", i.e. not enabled for
@@ -258,9 +254,8 @@ CLOUD = providers.Provider(
     # gone, wait tens of seconds and try again. See `call_with_gateway_retry`.
     gateway_retry_waits=providers.gateway_retry_waits(),
     key_env=("NVIDIA_API_KEY", "NVIDIA_API_TOKEN"),
-    key_hint=("NVIDIA API key not set.\n"
-              "  Get a free key at https://build.nvidia.com (format: nvapi-...).\n"
-              "  Export NVIDIA_API_KEY or create a .env file — see .env.example"),
+    key_hint=("NVIDIA API key not set. Intuition CAD's MCP server needs none: "
+              "it calls no model (MCP_ONLY.md)."),
 )
 
 
@@ -459,15 +454,15 @@ def call_interruptibly(fn, *args, **kwargs):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Fusion IPC helpers
+# The CAD bridge (the kernel; the names are the protocol's, from Fusion)
 # ═══════════════════════════════════════════════════════════════════════════
 
-#: The design (the front end's session id) the next kernel request is for.
+#: The design (the MCP server's design id) the next kernel request is for.
 #: The kernel holds several designs open and a request that names none acts on
 #: whichever was used last, which is how switching designs in the Mac app's
 #: sidebar used to leave the kernel on the wrong part. Set by whoever begins a
 #: turn for a session (`use_design`); a request can still name another with
-#: `design=`. Fusion has one document per design already and ignores it.
+#: `design=`.
 _active_design: str | None = None
 
 
@@ -606,7 +601,7 @@ def response_timeout(script: str | None) -> float:
 
 
 def get_fusion_state(timeout: float | None = None) -> dict:
-    """Ask Fusion for the current design state. Returns the full response dict.
+    """Ask the CAD kernel for the current design state. Returns the full response dict.
 
     *timeout* shortens the wait for a read that is only a convenience — the
     lead's pre-turn sync — so a kernel that does not answer costs a chat turn
@@ -618,7 +613,7 @@ def get_fusion_state(timeout: float | None = None) -> dict:
 
 
 def run_script_in_fusion(script: str) -> dict:
-    """Execute *script* in Fusion. Returns the full response dict.
+    """Execute *script* in the CAD kernel. Returns the full response dict.
 
     Inside a `no_render` block the response carries no new render: see there.
     """
@@ -632,9 +627,6 @@ def run_script_guarded(script: str, expect: dict) -> dict:
     (`kernel/athena_kernel/guard.py`). The reply is `run_script_in_fusion`'s,
     plus `postconditions`; a violated one comes back as a failure whose
     transaction was aborted, so the design is as it was.
-
-    Raises `PipelineError` on Fusion, which has no such operation (frozen,
-    CAD_BACKEND.md section 11).
     """
     if rendering():
         return send_request_to_fusion("execute_script", script=script, expect=expect)
@@ -649,7 +641,7 @@ def measure(query: str, design: str | None = None, **args) -> dict:
 
     Reads the design and changes nothing. Raises `PipelineError` with the
     kernel's sentence when it refuses (an unknown body, a plane that is not
-    one), and on Fusion, which has no such operation.
+    one).
     """
     fields = {"design": design} if design else {}
     wait = MEASURE_TIMEOUT_SECONDS
@@ -699,7 +691,7 @@ def export_part(path: str | Path, bodies: list[str] | None = None,
     """Write the part as it stands to *path*, in the format its extension names.
 
     Returns the kernel's response with `path` (absolute) and `bytes` set.
-    Raises `PipelineError` with a sentence a user can read: on Fusion, for a
+    Raises `PipelineError` with a sentence a user can read: for a
     format it does not write, for a folder that is not there, or for anything
     the kernel refused ("there is nothing to export").
 
@@ -779,7 +771,7 @@ def rendering() -> bool:
 def document_leftovers(state: dict | None) -> list[str]:
     """What an open document already holds that a fresh run would collide with.
 
-    Read from the state the pipeline already has rather than from Fusion, so
+    Read from the state the run already has rather than from the kernel, so
     the decision to move documents costs no extra round-trip and the note the
     user sees names the real contents.
     """
@@ -1084,7 +1076,8 @@ def image_data_url(path: Path | str) -> str | None:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def format_state_for_prompt(state: dict | None) -> str:
-    """Convert a Fusion design state dict to concise human-readable text."""
+    """Convert a design state dict (the kernel's; the keys the Fusion add-in
+    exported) to concise human-readable text."""
     if not state:
         return "(no state — the design is empty or the CAD did not answer)"
 
@@ -2423,13 +2416,12 @@ def create_run_log_dir(user_prompt: str) -> Path:
 
 def main():
     """`python llm.py` used to be a single-agent loop that wrote Fusion API
-    scripts. Fusion was removed (CAD_BACKEND.md section 11), and the one agent
-    (`AI_CAD_AGENT=one python pipeline.py`) is its replacement on Intuition CAD's own
-    CAD, so this only says where to go."""
-    console.print("The single-agent loop was retired with Fusion. Run "
-                  "`python pipeline.py` (the ten-agent pipeline), or "
-                  "`AI_CAD_AGENT=one python pipeline.py` for one agent with "
-                  "the catalog as tools.")
+    scripts. Fusion was removed (CAD_BACKEND.md section 11), and Intuition CAD
+    is now an MCP server driven by the person's own client (MCP_ONLY.md), so
+    this only says where to go."""
+    console.print("The single-agent loop was retired with Fusion. Intuition CAD "
+                  "runs as an MCP server: `python3 athena_mcp.py doctor`, then "
+                  "`python3 athena_mcp.py install` to register it with Claude Code.")
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 
 STDOUT BELONGS TO THE PROTOCOL. FreeCAD prints progress and solver chatter to
 file descriptor 1, so the real stdout is duplicated and fd 1 is pointed at
-stderr before anything that could print is imported. `gui_bridge.py` makes
-the same move for the same reason.
+stderr before anything that could print is imported. The MCP server
+(`athena_mcp.py`) makes the same move for the same reason.
 
 A SCRIPT EITHER HAPPENS OR IT DOES NOT. Each one runs inside a document
 transaction; an exception aborts it, which restores every body and the
@@ -33,7 +33,7 @@ SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 #: A kernel started with this in its environment runs scripts WITHOUT the fence
 #: (sandbox.py). Only the tests that probe the kernel's own internals through a
 #: script set it (they stub a private function, import a kernel module, kill
-#: the process); the app never does, and a script cannot, because the kernel is
+#: the process); the product never does, and a script cannot, because the kernel is
 #: already running.
 UNFENCED = os.environ.get("AI_CAD_KERNEL_UNFENCED") == "1"
 
@@ -600,7 +600,7 @@ HANDLERS = {
 
 
 #: The requests that act on a design's document. One that names a design
-#: (`design`: the front end's session id) finds it activated first, so the
+#: (`design`: the MCP server's design id) finds it activated first, so the
 #: part it reads or changes is that design's and nobody else's.
 ON_A_DESIGN = frozenset({
     "execute_script", "get_state", "revert", "save_document", "export",

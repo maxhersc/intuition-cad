@@ -14,8 +14,10 @@ action's guard runs again and the history rewind needs is recorded as it goes.
 If an entry fails, the answer names the action and says why, and the file is
 not touched: nothing here ever writes to a file it is opening.
 
-Only Intuition CAD's own kernel: Fusion is frozen (CAD_BACKEND.md, section 11), and a
-design built in Fusion stays in its Fusion document.
+Only Intuition CAD's own kernel (Fusion was removed on 2026-11-11,
+CAD_BACKEND.md section 11). Only the Mac app and the terminal opened and saved
+these files; both went on 2026-12-08, and nothing over MCP calls this module
+(`MCP_ONLY.md`, For the owner, item 1).
 
 No model. The CAD is reached only through `llm`'s bridge functions, like
 `exports.py`; `pipeline` is imported where it is used, because it calls this
@@ -57,10 +59,6 @@ class Opened:
     seconds: float | None = None
 
 
-def _needs_kernel() -> str | None:
-    return None
-
-
 # ── save ────────────────────────────────────────────────────────────────────
 
 def target_for(sess: "design_session.DesignSession", *,
@@ -94,10 +92,8 @@ def save(sess: "design_session.DesignSession", *, folder: str | Path | None = No
          path: str | Path | None = None, name: str | None = None,
          running: bool = False) -> Saved:
     """Write the design to its `.athena` file. Refused, with nothing written,
-    on Fusion; mid-run (the recipe is half written); and for a design with no
-    recipe, which could not be rebuilt from its file."""
-    if (why := _needs_kernel()):
-        return Saved(False, why)
+    mid-run (the recipe is half written); and for a design with no recipe,
+    which could not be rebuilt from its file."""
     if running:
         return Saved(False, "Wait for the run to finish, or stop it, before "
                             "saving: the part is half built.")
@@ -143,8 +139,6 @@ def open_file(path: str | Path, *, reuse: bool = False) -> Opened:
     *reuse* leaves a design the kernel already holds, and this process already
     has a session for, exactly as it is. The file is only ever read.
     """
-    if (why := _needs_kernel()):
-        return Opened(False, why)
     import recipe_runs
     import runtime
     path = Path(path).expanduser()

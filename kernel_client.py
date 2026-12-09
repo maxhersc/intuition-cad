@@ -100,8 +100,8 @@ class KernelTimeout(KernelError):
 def find_kernel() -> Path | None:
     """The `freecadcmd` to run, or None when there is none on this machine.
 
-    `AI_CAD_KERNEL` wins when set. Otherwise the FreeCAD inside the app
-    (`Resources/kernel`, paths.py), then the newest under Intuition CAD's own support
+    `AI_CAD_KERNEL` wins when set. Otherwise the FreeCAD inside an app bundle
+    (`Resources/kernel`, paths.py; no bundle is built since 2026-12-08), then the newest under Intuition CAD's own support
     folder, then one in /Applications.
     """
     named = os.environ.get("AI_CAD_KERNEL", "").strip()
@@ -149,7 +149,7 @@ def _in_folder(folder: Path) -> Path | None:
 
 
 def _find_off_macos() -> Path | None:
-    """Linux (docs/LINUX.md), after AI_CAD_KERNEL and the app's own kernel:
+    """Linux (docs/LINUX.md), after AI_CAD_KERNEL and an app bundle's kernel:
 
     1. Intuition CAD's kernel folder (`linux_kernel_dir`): the folder itself as
        an environment prefix or an unpacked AppImage, then each folder in it,

@@ -75,8 +75,10 @@ import study
 
 AGENT = "oneAgent"
 
-#: Tool results are clipped: a Fusion traceback is long and its end is the part
-#: that matters (`llm._condense_error` keeps the end for the same reason).
+#: The limit a caller with one clips a tool result to (`fit`; over MCP a
+#: handler answers whole, FULL_ANSWERS.md §1). Clipped from the front: a
+#: traceback is long and its end is the part that matters
+#: (`llm._condense_error` keeps the end for the same reason).
 RESULT_CHARS = 1800
 
 #: The sides `look` draws the part from (the kernel's render views).
@@ -795,7 +797,8 @@ class Sized(str):
 
 def fit(text, n: int, shorter_n: int | None = None) -> str:
     """*text* sized to *n* characters for a caller with a limit (the app's
-    loop, a worker): whole when it fits, else its own shorter form if it has
+    loop and its workers until 2026-12-08; now the tests' scripted loop,
+    `tests/_tool_driver.py`): whole when it fits, else its own shorter form if it has
     one (`Sized`, asked for *shorter_n* characters, else *n*), clipped from
     the front at *n* as every result is."""
     if isinstance(text, Sized) and len(text) > n:
@@ -805,7 +808,7 @@ def fit(text, n: int, shorter_n: int | None = None) -> str:
 
 def _failed(head: str, error) -> Sized:
     """A failed operation's answer: the whole error; its shorter form is the
-    one the app always had (the error's END, where a traceback says what)."""
+    one the app's loop had (the error's END, where a traceback says what)."""
     error = str(error or "")
     return Sized(head + error, lambda n: head + _clip(error))
 
@@ -923,12 +926,12 @@ class _Run:
         #: Set by the MCP server (owner, 2026-11-29: "only report and let
         #: Claude Code decide"): `done` reports what is failing, unmeasured
         #: or given up and ENDS the run; it never refuses and never keeps
-        #: the run open. The app's one agent leaves it False.
+        #: the run open. A research arm leaves it False.
         self.client_decides = False
         #: The design's file, when the MCP server named one (`project_files.py`,
         #: ENGINEERING_MCP.md section 4): the program is the FILE's text, and
         #: `program`, `program_edit`, `undo` and `rewind` write it back. None
-        #: for a scratch design and for the app's one agent.
+        #: for a scratch design and in a research arm.
         self.file = None
         self.history: list = []
 
@@ -1502,7 +1505,7 @@ PRINT_CHARS = 3600
 def simulate_text(answer, limit: int | None = None) -> str:
     """A machine-test answer for the model: the summary, the assumptions, then
     every number. With no *limit* (the handler's answer) it is WHOLE; a caller
-    with a limit (the app's loop: SIMULATE_CHARS, PRINT_CHARS) gets the summary
+    with a limit (`fit`: SIMULATE_CHARS, PRINT_CHARS) gets the summary
     and assumptions whole and the numbers cut to fit, so nothing is clipped off
     the top."""
     if not isinstance(answer, dict):

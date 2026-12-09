@@ -1,7 +1,7 @@
 """What an agent-written script may reach: geometry, and nothing else.
 
-A script is Python written by a model, and the app now runs models nobody has
-vetted. The first recorded `script` runs of a non-Claude model (20261122_222013,
+A script is Python written by a model, and the person's client may be any
+model, one nobody has vetted. The first recorded `script` runs of a non-Claude model (20261122_222013,
 Gemini) built no geometry at all: they called `os.getcwd`, `os.listdir`,
 `open()` and `struct.unpack` to find an STL on the disk, and every one ended
 `ok`, because `exec` with no `__builtins__` hands a script the whole of Python.

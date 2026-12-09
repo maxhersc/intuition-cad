@@ -1,6 +1,6 @@
 """The research tools of Intuition CAD's MCP server (`athena_mcp.py --dev`).
 
-A developer's or a research swarm's view of the app, for an agent that is
+A developer's or a research swarm's view of Intuition CAD, for an agent that is
 itself the model: which briefs exist, start one, SCORE the part it built with
 the real scorer, read what runs have done, compare configurations, and run
 the test suite. Nothing here talks to a model, and nothing here changes a
@@ -8,11 +8,11 @@ design: the tools read the logs the harness already writes and call the
 scorer, the ledger and the lessons miner exactly as the command line does.
 
 They are off in a normal install (`--dev` turns them on) because they expose
-the run logs and the test runner, which a person using the app has no use for.
+the run logs and the test runner, which a person designing a part has no use for.
 
 THE SCORER IS NOT BLIND HERE. `benchmark/scorer.py` reports every item of a
 sheet with the measured number, so an agent that scores, reads and rebuilds is
-tuning to the sheet. That is right for finding what is wrong with the app and
+tuning to the sheet. That is right for finding what is wrong with Intuition CAD and
 wrong for a held-out comparison; a paper that reports a pass rate must say
 which kind of run produced it (`SWARM.md`). `score` says so in its reply.
 

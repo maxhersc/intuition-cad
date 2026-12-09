@@ -4,13 +4,13 @@ Intuition CAD builds every design in its own hidden kernel (`kernel/`,
 `kernel_client.py`, CAD_BACKEND.md). Autodesk Fusion 360 was a second backend
 behind the same bridge protocol until 2026-11-11, when it was removed
 (CAD_BACKEND.md section 11): its add-in, templates and preflight are gone, and
-a part goes to Fusion only as a STEP file (`/export`).
+a part reaches Fusion only as a STEP file.
 
-`AI_CAD_BACKEND` is still read, so a `.env` that says `fusion` gets a sentence
-instead of being silently ignored, but nothing it says changes the CAD:
-`name()` is always `kernel`. `choose()` is the one place both front ends ask
-(the terminal's `/cad`, the Mac app's `backend` command), so the refusal is
-worded once.
+Nothing it says changes the CAD: `name()` is always `kernel`, and the MCP
+server sets `AI_CAD_BACKEND=kernel` itself. `choose()`, `choices()` and
+`fusion_requested()` answered the two front ends (the terminal's `/cad`, the
+Mac app's `backend` command); both went on 2026-12-08 (`MCP_ONLY.md`), and
+only `tests/test_backend.py` calls them now.
 
 No model and no CAD, like `design_checks.py`.
 """
@@ -42,8 +42,9 @@ TITLES: dict[str, str] = {KERNEL: "Intuition CAD's own CAD"}
 #: Said when anything asks for Fusion.
 FUSION_GONE = (
     f"Fusion was removed as a CAD on {FUSION_REMOVED}: Intuition CAD builds every "
-    f"design in its own CAD. To take a part into Fusion, export it as STEP "
-    f"(/export step, or File > Export in the app) and open that in Fusion.")
+    f"design in its own CAD. A part reaches Fusion as a STEP file opened there; "
+    f"the MCP server has no export tool yet (a benchmark run folder gets "
+    f"part.step).")
 
 
 def name() -> str:

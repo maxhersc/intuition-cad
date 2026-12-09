@@ -1,10 +1,12 @@
-"""exports.py — the part as a STEP, STL or 3MF file, for both front ends.
+"""exports.py — the part as a STEP, STL or 3MF file.
 
 The kernel writes the file (`handle_export`, by way of `llm.export_part`).
-What is decided here is everything around that call, once, for the reason
-`backend.choose` gives: the terminal's `/export` and the Mac app's File >
-Export (through `gui_bridge.py`) ask the same function, so they cannot come
-to disagree about what a file is called, where it goes or when one is refused.
+What is decided here is everything around that call: what a file is called,
+where it goes and when one is refused. Its callers were the terminal's
+`/export` and the Mac app's File > Export, which went on 2026-12-08: NOTHING
+OVER MCP CALLS THIS MODULE, and the server has no export tool yet
+(`MCP_ONLY.md` §5; a benchmark run folder's `part.step` is written by
+`run_output.py`).
 
     <project>/<Design name>.step      in the project folder, when there is one
     ./<Design name>.step              in the working directory, otherwise
@@ -14,7 +16,7 @@ live (DESIGN_FILES.md, section 5). A second export of the same design
 replaces the first: it is the same part, newer.
 
 THE KERNEL HOLDS ONE PART, AND IT MAY NOT BE THIS DESIGN'S. One bridge
-serves every design in the app's sidebar, and the kernel holds whatever was
+served every design in the app's sidebar, and the kernel holds whatever was
 built last. So before anything is written the part in the kernel is compared
 with the snapshot the design's session took (`session.compare`): a kernel
 holding none of this design's bodies is refused, rather than writing another
@@ -128,11 +130,10 @@ def export(fmt: object, *, sess: "design_session.DesignSession | None",
            name: str | None = None, running: bool = False) -> Exported:
     """Export the design *sess* is about.
 
-    *path* is a file the user chose (the app's save panel); otherwise the
+    *path* is a file the caller chose; otherwise the
     file is `filename(name)` in *folder* (the project), or in the working
     directory when there is no folder. Refused, with nothing written:
 
-    * on Fusion, where there is no export (`llm.EXPORT_NEEDS_KERNEL`);
     * mid-run, when the part is half built;
     * for a format it does not write;
     * when the kernel holds another design's part (`holds_design`).

@@ -272,7 +272,7 @@ def script_for(code: str) -> str:
 # kept by its content hash, has its kernel write each body as an exact BREP
 # file, and hands the program those files (`uses`). Only the server that knows
 # the project can do that, so it installs a RESOLVER for the length of a call
-# (`using_designs`); with none installed (the app, the pipeline) a `use(...)`
+# (`using_designs`); with none installed (a test, a research arm) a `use(...)`
 # is said to need a project, never guessed.
 
 _RESOLVER = threading.local()

@@ -178,7 +178,7 @@ def report(query: str, rows: list[tuple], warnings: list[str], value,
            limit: int | None = None) -> str:
     """A query's answers at the ends: WHOLE with no *limit* (a handler's answer,
     FULL_ANSWERS.md §1), else within *limit* characters (a caller that sizes
-    it, the app's loop). *rows* is `(label, verdict, headline)`; the verdict is
+    it: the app's loop until 2026-12-08, the tests' scripted loop now). *rows* is `(label, verdict, headline)`; the verdict is
     None where nothing judged."""
     many = len(rows) > 4
     per = None if limit is None else max(48, limit // 2 // len(rows))

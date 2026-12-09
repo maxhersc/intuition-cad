@@ -11,7 +11,7 @@ a person wants into a folder of Intuition CAD's own inside theirs:
         request.txt      the brief, in the user's words
         summary.txt      how the run ended, per stage, with what it cost
         context.json     the spec and plan the design was built from
-        render.png       the last picture Fusion produced for it
+        render.png       the last picture the CAD produced for it
 
 The ``.athena`` folder is hidden on purpose. What a person keeps in a project
 folder is THEIR files — it is what the message box offers when they type ``@`` —

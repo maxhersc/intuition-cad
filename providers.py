@@ -249,17 +249,18 @@ PIPELINE_NAMES = ("pipeline", "ten", "ten-agent", "multi", "multi-agent", "lead"
 
 #: Said when `AI_CAD_AGENT` names the pipeline.
 PIPELINE_REMOVED = ("The ten-agent pipeline was removed (PIPELINE_REMOVAL.md): Intuition "
-                    "CAD runs one agent now. Unset AI_CAD_AGENT, or set it to one or tree.")
+                    "CAD is an MCP server driven by your own client now. Unset AI_CAD_AGENT.")
 
 
 def agent_selected(raw: str | None = None) -> str:
     """Which runtime a run uses: "one", or "pipeline" when `AI_CAD_AGENT`
     asks for the ten-agent pipeline, which was removed.
 
-    The one agent is the only runtime, so unset, a typo and "tree" are all
-    "one" ("tree" is the one agent with the lead tools of `agent_tree.py`:
-    the same runtime, provider and tool loop). "pipeline" is returned only so
-    the turn can say the pipeline is gone (`PIPELINE_REMOVED`).
+    The one agent's tools over MCP are the only runtime, so unset, a typo and
+    "tree" are all "one" (the agent tree went with the model loop on
+    2026-12-08, MCP_ONLY.md; "tree" only labels a ledger row `T`). Nothing in
+    the server reads this to choose a runtime; "pipeline" is returned so a
+    caller can say the pipeline is gone (`PIPELINE_REMOVED`).
     """
     raw = os.environ.get("AI_CAD_AGENT") if raw is None else raw
     value = (raw or "").strip().lower()
@@ -384,8 +385,8 @@ def anthropic_provider(env: Mapping[str, str] | None = None,
         gateway_retry_waits=gateway_retry_waits(
             env.get(GATEWAY_RETRY_ENV) or None),
         key_env=("ANTHROPIC_API_KEY",),
-        key_hint=("Anthropic API key not set.\n"
-                  "  export ANTHROPIC_API_KEY=sk-ant-... or add it to .env — see .env.example"),
+        key_hint=("Anthropic API key not set. Intuition CAD's MCP server needs none: "
+                  "it calls no model (MCP_ONLY.md)."),
         kind="anthropic",
         effort=effort,
         research_model=research,
