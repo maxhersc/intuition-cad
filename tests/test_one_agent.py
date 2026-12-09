@@ -745,9 +745,10 @@ try:
             ("no declaration", {"code": CODE}, "expect"),
             ("a declaration with no volume", {"code": CODE, "expect": {"bodies": 1}}, "expect.volume"),
             ("an empty script", {"code": " ", "expect": EXPECT}, "empty"),
-            ("a script that swallows a failed operation",
-             {"code": "try:\n    set_body('Box', body('Box').cut(Part.makeBox(1,1,1)))\n"
-                      "except Exception:\n    pass", "expect": EXPECT}, "except"),
+            # a try/except round an operation is no longer refused (FULL_ANSWERS.md §3)
+            ("an operation that does not exist",
+             {"code": "ops.no_such_operation(body_name='Box')", "expect": EXPECT},
+             "does not exist"),
         ):
             result, client, sess = run(reply(ACC, BOX), reply(("script", args)),
                                        reply(("done", {"summary": "box"})), sess_id="oa-script-bad")
@@ -755,6 +756,20 @@ try:
             check(f"{what}: refused, with a reason naming it",
                   res[2].get("is_error") is True and word in res[2]["content"], str(res[2]))
         check("  ...and none of them reached the kernel", GUARDED == [])
+        SWALLOW = ("try:\n    set_body('Box', body('Box').cut(Part.makeBox(1,1,1)))\n"
+                   "except Exception:\n    pass")
+        caught = "Caught inside the program and not done: `set_body` at line 2 (ValueError: no)"
+        GUARD_REPLY["on"] = {"status": "success", "stdout": "", "error": None,
+                             "state": body_state(1), "render_updated": False,
+                             "notes": [caught], "postconditions": {"held": True, "measured": {}}}
+        result, client, sess = run(reply(ACC, BOX), reply(("script", {"code": SWALLOW, "expect": EXPECT})),
+                                   reply(("done", {"summary": "box"})), sess_id="oa-script-caught")
+        GUARD_REPLY["on"] = None
+        res = tool_results(client)
+        check("a try/except round an operation is NOT refused: it reaches the kernel, and "
+              "what the kernel caught is in the answer",
+              GUARDED and GUARDED[-1][0].startswith("try:") and not res[2].get("is_error")
+              and caught in res[2]["content"], str(res[2]))
 
         # Replay: rewind, undo and a reopened file run the script again, guarded.
         pipeline.run_script_in_fusion = fake_script

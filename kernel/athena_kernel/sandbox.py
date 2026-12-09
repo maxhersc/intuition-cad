@@ -46,6 +46,7 @@ another process with no file system and no network (a container, or macOS's
 """
 import ast
 import builtins
+import functools
 import re
 import sys
 import types
@@ -100,16 +101,61 @@ NOTES = []
 _RANDOM = {"seeded": False, "unseeded": False}
 
 
+#: Every operation that raised inside a script, as (name, line, error), in
+#: order; cleared by `begin()`. A script that SUCCEEDED caught each of them
+#: (one that did not would have failed the script), so `said` lists them as
+#: not done (FULL_ANSWERS.md §3: a try/except round an operation is allowed
+#: and reported, where the preflight used to refuse it).
+CAUGHT = []
+
+#: The program and script names that change the design, watched as `ops.*` is.
+WATCHED = ("add_body", "set_body", "remove_body", "rename_body", "round_edges",
+           "chamfer_edges", "boss", "rib", "hole", "counterbore", "make_part",
+           "joint", "mount", "link", "library_part", "use")
+
+#: The file names a script's and a program's own lines carry.
+_SCRIPT_FILES = ("<design program>", "<fusion_script>")
+
+
 def begin():
     del REFUSED[:]
     del NOTES[:]
+    del CAUGHT[:]
     _RANDOM.update(seeded=False, unseeded=False)
+
+
+def _script_line():
+    """The line of the script or program that made the call, or None."""
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_code.co_filename in _SCRIPT_FILES:
+            return frame.f_lineno
+        frame = frame.f_back
+    return None
+
+
+def _watching(label, fn):
+    """*fn*, recording a failure it raises before letting it raise."""
+    @functools.wraps(fn)
+    def operation(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except SandboxError:
+            raise
+        except Exception as exc:
+            CAUGHT.append((label, _script_line(),
+                           f"{type(exc).__name__}: {' '.join(str(exc).split())}"))
+            raise
+    return operation
 
 
 def said():
     """The lines to print after a script that ran: its `NOTES`, and a random
     number drawn with no seed (the design would differ on each build)."""
     lines = list(NOTES)
+    for label, line, error in CAUGHT:
+        at = f" at line {line}" if line else ""
+        lines.append(f"Caught inside the program and not done: `{label}`{at} ({error})")
     if _RANDOM["unseeded"]:
         lines.append("note: this program drew random numbers with no seed, so it may "
                      "build a different design each time; seed it (`random.seed(1)`, "
@@ -359,6 +405,9 @@ class Namespace:
             return _wrap(value, self._ns_c)
         if getattr(self._ns_module, "__name__", "") in _RANDOM_MODULES:
             return _watched(attr, value)
+        if (getattr(self._ns_module, "__name__", "") == "athena_kernel.ops"
+                and callable(value) and not isinstance(value, type)):
+            return _watching(f"ops.{attr}", value)
         return value
 
     def __setattr__(self, attr, value):
@@ -527,6 +576,8 @@ def sandboxed(names):
     for key, value in names.items():
         out[key] = wrap(value) if isinstance(value, types.ModuleType) \
             and key != "math" else value
+        if key in WATCHED and callable(value):
+            out[key] = _watching(key, value)
     out["__builtins__"] = builtins_for_script()
     out["__name__"] = "<fusion_script>"
     return out

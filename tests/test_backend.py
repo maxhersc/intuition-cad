@@ -290,13 +290,16 @@ with on_kernel():
                "    print('rim filleted')\n"
                "except Exception as e:\n"
                "    print('rim fillet failed:', e)")
-    why = llm.check_script(SWALLOW) or ""
-    check("an except that swallows a failed operation is refused",
-          "swallows a failed operation" in why and "line 4" in why, why)
-    check("...and so is one round a direct body change",
-          "swallows" in (llm.check_script(
+    # Since FULL_ANSWERS.md §3 (2026-12-08) that is NOT refused: a fallback
+    # (`try: fillet 2 mm except: fillet 1 mm`) is fair, and the kernel reports
+    # every operation that raised and was caught (test_kernel_program).
+    why = llm.check_script(SWALLOW)
+    check("an except round a failed operation is not refused by the preflight",
+          why is None, why)
+    check("...nor one round a direct body change",
+          llm.check_script(
               "try:\n    set_body('M', body('M').cut(body('T')))\n"
-              "except Exception:\n    pass") or ""))
+              "except Exception:\n    pass") is None)
     check("an except that re-raises is fine",
           llm.check_script(
               "try:\n    ops.shell_body(body_name='M', wall_mm=3)\n"
@@ -307,8 +310,9 @@ with on_kernel():
           llm.check_script(
               "try:\n    size = bbox(body('M')).ZLength\n"
               "except Exception:\n    size = 0\nprint(size)") is None)
+    why = llm.check_script("ops.shell(body_name='M')") or ""
     check("a rejection is in the form the override reads back",
-          len(llm.preflight_objections(why)) == 1)
+          len(llm.preflight_objections(why)) == 1, why)
     check("the kernel's script names are what `script_globals` returns",
           llm.script_globals() is llm.KERNEL_SCRIPT_GLOBALS)
 

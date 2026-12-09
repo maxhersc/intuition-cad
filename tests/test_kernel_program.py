@@ -359,9 +359,42 @@ joint("jw", moving="W1", fixed="Frame", kind="revolute", origin=(36, 0, 0), axis
           (got.get("error") or "")[-300:])
     check("  ...a 10 mm screw: its shank reaches 10 mm below the head seat",
           s0 and abs(s0["bounding_box_mm"]["min"][2] - (4 - 10)) < 0.01, s0.get("bounding_box_mm"))
+    section("A caught failure is reported, not refused (FULL_ANSWERS.md §3)")
+    FALLBACK = ('P = {"r": 50}\n'
+                'add_body("Box", Part.makeBox(20, 20, 10))\n'
+                'try:\n'
+                '    ops.fillet_edges(body_name="Box", radius_mm=P["r"], where="top")\n'
+                'except Exception:\n'
+                '    ops.fillet_edges(body_name="Box", radius_mm=1, where="top")\n'
+                'try:\n'
+                '    size = body("Nothing").Volume\n'
+                'except Exception:\n'
+                '    size = 0\n')
+    problem = llm.check_script(FALLBACK)
+    check("the preflight lets a fallback through (it refused any try round an operation)",
+          problem is None, problem)
+    got = run(FALLBACK)
+    notes = got.get("notes") or []
+    check("the program runs: the 1 mm fillet is made where the 50 mm one could not be",
+          got["status"] == "success" and body(got["state"], "Box") is not None,
+          (got.get("error") or "")[-300:])
+    check("  ...and the kernel lists the operation that raised and was caught, with its "
+          "line and error", len(notes) == 1 and notes[0].startswith(
+              "Caught inside the program and not done: `ops.fillet_edges` at line 4 ("), notes)
+    check("  ...and a READ that raised and fell back is not listed", not any(
+          "body" in n.split("`")[1] for n in notes if "`" in n), notes)
+    got = run('add_body("Box", Part.makeBox(20, 20, 10))\n'
+              'ops.fillet_edges(body_name="Box", radius_mm=50, where="top")\n')
+    check("an operation that raises and is NOT caught still fails the program, changing "
+          "nothing", got["status"] == "failure" and not got.get("notes"), got.get("error", "")[-200:])
+    got = run('add_body("A", Part.makeBox(5, 5, 5))\n'
+              'try:\n    add_body("A", Part.makeBox(1, 1, 1))\nexcept Exception as e:\n    pass\n')
+    check("a program name that changes the design is watched too (`add_body` of a name "
+          "already there)", got["status"] == "success" and any(
+              "`add_body` at line 3" in n for n in got.get("notes") or []), got.get("notes"))
 finally:
     KERNEL.stop()
 
 # 1 check of the removed rulebook (design_checks.check_geometry) was deleted
 # with it (PIPELINE_REMOVAL.md).
-raise SystemExit(report(min_checks=67))
+raise SystemExit(report(min_checks=73))
