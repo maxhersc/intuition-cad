@@ -3,8 +3,9 @@
 python-dotenv
 rich
 # Optional, and the code degrades rather than failing when it is missing.
-# pillow stitches the kernel's ortho views into one contact sheet for design
-# review. Without it, reviewers fall back to the single ISO render.
+# pillow draws the kernel's pictures (`render`), reads a fetched product photo
+# (`photo`, research.py) and stitches the review sheet. Without it the kernel
+# answers without a picture and says so.
 pillow>=10.1
 # certifi is the CA bundle research.py verifies https with when Python's own
 # store is empty — which it is on a python.org macOS install until "Install

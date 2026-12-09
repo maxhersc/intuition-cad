@@ -227,32 +227,33 @@ Claude Code session with subagents on a whole project.
 
 ## Configuration
 
-Configure it in `.env` (see `.env.example`). The server calls no model, so the
-**Models** settings below only name the configuration a run's ledger row
-records (`providers.py`); `NVIDIA_*` settings likewise.
+Nothing has to be configured. To change a setting, put it in `.env` (see
+`.env.example`, which says what reads each one today). The server calls no
+model, so the **Models** settings below only name the configuration a run's
+ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 
-**Models**
+**Models** (recorded in the ledger; no call is made)
 
 | Env var | Default | Description |
 |---|---|---|
-| `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high`: Haiku / Sonnet / Opus 5.5, from `providers.ANTHROPIC_MODELS`. Fixed for the run. |
-| `AI_CAD_MODEL` | — | Pins the model outright, over `AI_CAD_EFFORT`. |
-| `AI_CAD_PROVIDER` | `anthropic` | The host. `nvidia` names NVIDIA's endpoint and the `NVIDIA_*` settings. |
-| `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The model that judges a render. |
-| `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The model for research extraction (`providers.py`). |
-| `AI_CAD_MODEL_RETRIES` | `2` | The model client's own retries of a call. |
-| `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | Seconds the harness waits before each of its own retries of a call refused for a transient reason (429/5xx, no connection). `off` turns it off. |
-| `AI_CAD_MODEL_TIMEOUT` | `300` (NVIDIA), `600` (Anthropic) | Seconds one attempt may take. |
+| `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high`: names Haiku / Sonnet / Opus 5.5 from `providers.ANTHROPIC_MODELS` in the ledger row. |
+| `AI_CAD_MODEL` | — | Names the model outright, over `AI_CAD_EFFORT`. |
+| `AI_CAD_PROVIDER` | `anthropic` | The host recorded. `nvidia` names NVIDIA's endpoint and the `NVIDIA_*` settings. |
+| `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The vision role of the removed model loop, recorded. |
+| `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The research-extraction role of the removed research pass, recorded. |
+| `AI_CAD_MODEL_RETRIES` | `2` | The removed model client's retries, recorded with the configuration. |
+| `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | The removed client's waits before retrying a transient refusal (429/5xx, no connection), recorded. |
+| `AI_CAD_MODEL_TIMEOUT` | `300` (NVIDIA), `600` (Anthropic) | The removed client's per-attempt timeout, recorded. |
 
 **The agent**
 
 | Env var | Default | Description |
 |---|---|---|
-| `AI_CAD_AGENT` | `one` | `tree` only labels a ledger row `T` now (the tree went with the model loop, `MCP_ONLY.md`). `pipeline` answers that the ten-agent pipeline was removed (`PIPELINE_REMOVAL.md`). |
+| `AI_CAD_AGENT` | `one` | A ledger label only: `tree` labels a row `T` (the tree went with the model loop, `MCP_ONLY.md`); `pipeline` names the removed ten-agent pipeline (`PIPELINE_REMOVAL.md`). Nothing in the server reads it to choose a runtime. |
 | `AI_CAD_AUTHORING` | `program` | `program`: one Part program is the design. `actions`: the typed catalog tools and a guarded `script` instead. |
 | `AI_CAD_HELD` | on (off in a research arm) | `0` stops `check` and `done` asking whether the design holds together and comes apart. |
 | `AI_CAD_FACTS` | on (off in a research arm) | `0` stops `check` saying what it measured unasked: bodies sharing volume as built and each made body's thinnest wall, with where. |
-| `AI_CAD_DESIGN_REVIEW` | — | `1`: the agent states what a real version of the object has, and `done` waits for a critique made after looking at the latest build. Off by default. |
+| `AI_CAD_DESIGN_REVIEW` | — | `1` adds the `intent` and `critique` tools: the agent states what a real version of the object has and critiques the latest build (a research arm's `done` waits for the critique; over MCP `done` only reports). Off by default. |
 | `AI_CAD_DELEGATE` | — | `1` labels a ledger row `B2` (the `delegate` tool went with the model loop, `MCP_ONLY.md`). |
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the MCP server gives each design one, and designs past the cap share a kernel. |
 | `AI_CAD_REVIEWER` | — | The MCP server's `review`, which prepares a packet for a reader that did not build the design (`DESIGN_REVIEW.md`), is listed unless this is `0`. |
@@ -262,14 +263,14 @@ records (`providers.py`); `NVIDIA_*` settings likewise.
 | Env var | Default | Description |
 |---|---|---|
 | `AI_CAD_MAX_RUN_SECONDS` | `5400` | Wall-clock budget for one run (90 min). Recorded with the run; over MCP no model call is made, so nothing stops on it (`MCP_ONLY.md`). `0` removes it. |
-| `AI_CAD_MAX_RUN_TOKENS` | off | Token ceiling for one run. |
-| `AI_CAD_MAX_RUN_CALLS` | off | Model-call ceiling for one run. |
+| `AI_CAD_MAX_RUN_TOKENS` | off | Token ceiling for one run; recorded, and never reached over MCP. |
+| `AI_CAD_MAX_RUN_CALLS` | off | Model-call ceiling for one run; recorded, and never reached over MCP. |
 | `AI_CAD_FAST_EDIT` | `1` | The parametric fast path ("make it 20 mm taller" as one number changed). Its caller went with the app, so the server does not reach it (`MCP_ONLY.md`). |
-| `AI_CAD_FRESH_DOCUMENT` | `1` | Start a new design in a new, empty document when the open one is not empty. Nothing is deleted. |
-| `AI_CAD_RESEARCH` | `auto` | `off` / `auto` / `always`; whether research runs at all (`research.should_research`). |
+| `AI_CAD_FRESH_DOCUMENT` | `1` | Start a new design in a new, empty kernel document when the open one is not empty. Nothing is deleted. |
+| `AI_CAD_RESEARCH` | `auto` | `off` / `auto` / `always`, read by `research.should_research`, the trigger of the research pass that went with the app; nothing in the server calls it (`search`, `fetch` and `facts` run when called). |
 | `AI_CAD_SEARCH_URL` | DuckDuckGo lite, then its HTML endpoint, then Bing | The search endpoint, `{q}` the url-encoded query. Set it and only that one is tried. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
-| `AI_CAD_RESEARCH_IMAGES` | `1` | Fetch a page's product photo. Needs Pillow. |
+| `AI_CAD_RESEARCH_IMAGES` | `1` | Read into `research.IMAGES`, which nothing reads since the research pass went; `photo` does not consult it. |
 | `AI_CAD_LESSONS` | `1` | `lessons.py`, which counts failures that recurred across earlier runs' logs (the `--dev` `lessons` tool). `0` turns it off. |
 
 **Files, logs and the kernel**
@@ -278,20 +279,20 @@ records (`providers.py`); `NVIDIA_*` settings likewise.
 |---|---|---|
 | `AI_CAD_KERNEL` | *(searched for)* | The kernel: a FreeCAD 1.1 `freecadcmd` or `FreeCAD.app`. Unset, it is looked for under `~/Library/Application Support/Athena/kernel`, then `/Applications`. |
 | `AI_CAD_KERNEL_HOME` | Intuition CAD's support folder | Where the kernel keeps its FreeCAD settings; each server of a swarm gets its own. Read at import time. |
-| `AI_CAD_BACKEND` | — | Read only to answer it: `fusion` gets a notice that Fusion was removed on 2026-11-11 (`CAD_BACKEND.md` §11). |
+| `AI_CAD_BACKEND` | — | Nothing it says changes the CAD: the server sets it to `kernel` itself. Fusion was removed on 2026-11-11 (`CAD_BACKEND.md` §11). |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time. |
 | `AI_CAD_RUNTIME_DIR` | the checkout; `~/Library/Application Support/Athena/run` in an app bundle | Where renders, the part's mesh and run logs are written. Read at import time. |
 | `AI_CAD_LEDGER` | `1` | One row per run in `self_correction_logs/runs.jsonl`. |
 | `AI_CAD_EDIT_STREAM` | `1` | One row per edit event in `self_correction_logs/edits.jsonl`. Local only; `python edit_stream.py` summarises it, `--delete` removes it. |
-| `AI_CAD_CONDITION` | `B` | The benchmark condition a run is recorded as (`FRONTIER.md` §4.3). |
-| `AI_CAD_GIT` | (bundled, else system) | The git the Git page runs: this path, else `vendor/git/bin/git`, else the system's. |
+| `AI_CAD_CONDITION` | `B` | The benchmark condition a run is recorded as (`FRONTIER.md` §4.3); `benchmark_launch.py` sets `B-mcp`. |
+| `AI_CAD_GIT` | (bundled, else system) | The git `git_repo.py` runs: this path, else `vendor/git/bin/git`, else the system's. Only the one agent's `git` tool reads it, and the server leaves that tool out. |
 | `AI_CAD_FUSION_MCP_URL` | `http://127.0.0.1:27182/mcp` | Autodesk's local Fusion MCP, for the baseline runner `baseline_run.py` (condition A) only. |
 
 Other limits, in the code:
 
 | Setting | Default | Description |
 |---|---|---|
-| `RESULT_CHARS` | 1800 | Characters of a tool's answer kept when the tool sets no limit of its own (`one_agent.py`) |
+| `RESULT_CHARS` | 1800 | The limit a caller WITH one clips a tool's answer to (`one_agent.fit`; only the tests' scripted loop now). Over MCP a handler answers whole, and an answer over 20,000 characters goes to `build/` (`FULL_ANSWERS.md`) |
 | `RENDER_MAX_VIEWS` | 4 | Views one `render` call may draw (`athena_mcp.py`) |
 | `MCP_LIMIT` | 1900 | Characters of server instructions kept for Claude Code; the rest is in the tool descriptions (`athena_mcp.py`) |
 | `RESPONSE_TIMEOUT_SECONDS` | 90 | Longest wait for the kernel to answer one request (`llm.py`) |
@@ -338,7 +339,8 @@ marked `*` and never ranked, and the spread is shown beside the median.
 
 **The mark** is an isometric solid with its top face resolved and the rest still
 an open outline. It ships as `docs/brand/mark.svg` (white on ink, rounded
-square); the app's favicon and the terminal UI's accent, its other uses, went with them.
+square). Its other uses, the app's favicon and the terminal UI's accent, went with
+them on 2026-12-08.
 Anything new carrying the mark should be checked at **16 px** before adoption: a
 mark that reads well large can become an unrelated glyph at small size.
 
