@@ -321,7 +321,14 @@ class Loop:
         return got
 
     def _died(self):
-        code = self.proc.poll() if self.proc else None
+        code = None
+        if self.proc:
+            # the pipe closes a moment before the process is reaped (seen on
+            # macOS: poll() still None), so wait briefly for its exit code
+            try:
+                code = self.proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                code = None
         self.close()
         raise Stop(f"the controller's process ended with no answer (exit code {code}); "
                    f"the end of what it printed is in `printed`", {"exit_code": code})
