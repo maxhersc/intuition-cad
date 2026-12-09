@@ -38,6 +38,12 @@ THE DRIVES ARE A PLAIN INTERFACE a motor model can sit behind:
              +-max; target a value or [[t, v]]
     (none)   the joint is free
 
+A CONTROLLER (`run["controller"]`, CONTROLLER_SIM.md) puts the person's own code
+in charge of named actuators instead: it runs in a process of its own
+(`dyn_control.py`, `controller_host.py`), is called every `period` steps with
+the sensors' readings and its commands are held between calls. A joint an
+actuator drives has no `drive` of its own.
+
 The integrator is MuJoCo's semi-implicit Euler at `dt_s` (RK4 on request:
 it is wrong with soft constraints, see `INTEGRATOR`); contacts are MuJoCo's soft contacts with a
 time constant of `CONTACT_STEPS` steps.
@@ -83,6 +89,20 @@ SERIES_POINTS = 20000
 
 def _f(x, places=6):
     return round(float(x), places) + 0.0
+
+
+def _control_module():
+    """`dyn_control.py`, beside this file, loaded by path (the engine runs as a
+    script with `-I`, so nothing beside it is importable by name)."""
+    import importlib.util
+    name = "athena_dyn_control"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_control.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
 
 
 # ── collision shapes ────────────────────────────────────────────────────────
@@ -226,6 +246,11 @@ def build_xml(export, run, exclude=(), hulls=None):
     gz = -G if run.get("gravity", True) else 0.0
     gravity = f"{-acc[0]:.9g} {-acc[1]:.9g} {gz - acc[2]:.9g}"
     collide = run.get("collisions", True)
+    # a controlled motor's rotor, reflected through its transmission (N^2 J),
+    # is inertia the joint carries: MuJoCo's `armature`
+    armature = {a["joint"]: a["armature_kgm2"]
+                for a in ((run.get("controller") or {}).get("actuators") or {}).values()
+                if a.get("armature_kgm2")}
     assets, worldbody, actuators, equalities = [], [], [], []
     mesh_ids = {}
 
@@ -280,6 +305,8 @@ def build_xml(export, run, exclude=(), hulls=None):
             fr = friction.get(j["name"])
             if fr:
                 attrs.append(f'frictionloss="{fr:.9g}"')
+            if armature.get(j["name"]) and kind == "hinge":
+                attrs.append(f'armature="{armature[j["name"]]:.9g}"')
             dm = damping.get(j["name"])
             if dm and kind == "hinge":
                 attrs.append(f'damping="{dm * 180 / math.pi:.9g}"')
@@ -363,6 +390,12 @@ def build_xml(export, run, exclude=(), hulls=None):
                              f'gaintype="fixed" biastype="affine" '
                              f'gainprm="{kp:.9g}" biasprm="0 {-kp:.9g} {-kd:.9g}" '
                              f'ctrllimited="false" {lim}/>')
+    # a controller's actuators: a plain force on the joint, set every step from
+    # the actuator's model and the command it holds (`dyn_control.Actuator`)
+    for name, a in sorted(((run.get("controller") or {}).get("actuators") or {}).items()):
+        mj = dofs(joints[a["joint"]])[0][0]
+        actuators.append(f'<motor name="act:{name}" joint="{mj}" gear="1" '
+                         f'ctrllimited="false"/>')
     # SETTLING: before t = 0 the joints that are free, or driven by a stated
     # torque or a servo, are held where they start while the holds, the paths'
     # loops and the table take the weight; they are let go at t = 0
@@ -522,6 +555,17 @@ def simulate(export, run, hulls=None, hull_notes=None):
         else:
             act_of[name] = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"drive:{name}")
     site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "tip") if run.get("tip") else -1
+    # the person's controller (CONTROLLER_SIM.md): started before t = 0
+    loop, stop, act_ids = None, None, {}
+    if run.get("controller"):
+        ctl = _control_module()
+        loop = ctl.Loop(run["controller"], dt, jinfo, workdir=os.getcwd())
+        act_ids = {n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act:{n}")
+                   for n in loop.actuators}
+        try:
+            loop.start(run["controller"].get("python"))
+        except ctl.Stop as exc:
+            stop = exc
     free_bases = [b for b, mode in bases.items() if mode == "table"]
     base_ids = {b: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, b) for b in bases}
     # the support points of each free base: hull vertices on the table at start
@@ -558,6 +602,10 @@ def simulate(export, run, hulls=None, hull_notes=None):
     KE = np.zeros(nsteps + 1)
     PE = np.zeros(nsteps + 1)
     POWER = np.zeros(nsteps + 1)
+    na = len(loop.actuators) if loop else 0
+    TAU = np.zeros((nsteps + 1, na))           # each actuator's torque, joint SI
+    SAT = np.zeros((nsteps + 1, na), dtype=bool)
+    CUR = np.full((nsteps + 1, na), np.nan)    # winding current, A
     contacts = {}
     res6 = np.zeros(6)
     SNAP = [{} for _ in jinfo]
@@ -708,7 +756,25 @@ def simulate(export, run, hulls=None, hull_notes=None):
     mujoco.mj_forward(m, d)
     record(0)
     done, cut = 0, False
+
+    def actuate(k):
+        for c, (_, got) in enumerate(loop.apply(d, act_ids).items()):
+            TAU[k, c], SAT[k, c] = got[0], got[1]
+            CUR[k, c] = np.nan if got[2] is None else abs(got[2])
+
     for k in range(1, nsteps + 1):
+        if loop is not None:
+            if stop is None and (k - 1) % loop.period == 0:
+                try:
+                    # the time from the step count: d.time sums dt and drifts
+                    # (0.3 s read as 0.29999...)
+                    loop.control(round((k - 1) * dt, 12), d)
+                except ctl.Stop as exc:
+                    stop = exc
+            if stop is not None:
+                cut = f"{stop.why} (t = {(k - 1) * dt:.6g} s): nothing after it is known"
+                break
+            actuate(k - 1)
         apply_controls(d.time)
         mujoco.mj_step(m, d)
         apply_controls(d.time)
@@ -726,6 +792,13 @@ def simulate(export, run, hulls=None, hull_notes=None):
             cut = f"the run took longer than its {limit_s:g} s limit"
             break
     n = done + 1
+    if loop is not None:
+        loop.close()
+        if stop is None or done:
+            actuate(done)          # the torque at the last instant, on the held command
+        for c, a in enumerate(loop.actuators.values()):
+            cc = next(i for i, j in enumerate(jinfo) if j["joint"] == a.joint)
+            DRIVE[:n, cc] = TAU[:n, c]
     times, Q, QD, LOAD, DRIVE = times[:n], Q[:n], QD[:n], LOAD[:n], DRIVE[:n]
 
     # energy: dE = the work of every non-conservative force (trapezoid)
@@ -804,6 +877,14 @@ def simulate(export, run, hulls=None, hull_notes=None):
               "work_j": [_f(x, 9) for x in W[::step]]}
     if site >= 0:
         series["tip_speed_mm_s"] = [_f(x, 4) for x in TIP[:n:step]]
+    if loop is not None:
+        series["controller"] = loop.series(step)
+        series["actuators"] = {
+            name: {"torque": [_f(x, 9) for x in TAU[:n:step, c]],
+                   "saturated": [bool(x) for x in SAT[:n:step, c]],
+                   **({"current_a": [_f(x, 6) for x in CUR[:n:step, c]]}
+                      if a.motor is not None else {})}
+            for c, (name, a) in enumerate(loop.actuators.items())}
     samples = int(run.get("samples", 21))
     pick = np.unique(np.linspace(0, n - 1, max(2, samples)).round().astype(int))
     table = {"t_s": [_f(times[i], 5) for i in pick],
@@ -824,6 +905,16 @@ def simulate(export, run, hulls=None, hull_notes=None):
     if site >= 0:
         k = int(np.argmax(TIP[:n]))
         out["tip"] = {"speed_peak_mm_s": _f(TIP[k], 4), "t_s": _f(times[k], 5)}
+    if loop is not None:
+        out["controller"] = loop.report(times, TAU, SAT, CUR, n)
+        if stop is not None:
+            out["controller"]["stopped"] = {"why": stop.why, "t_s": _f(times[-1], 6),
+                                            **{k: v for k, v in stop.error.items()
+                                               if k != "traceback"}}
+            if stop.error.get("traceback"):
+                out["controller"]["stopped"]["traceback"] = stop.error["traceback"]
+        table["actuators"] = {name: [_f(TAU[i, c], 6) for i in pick]
+                              for c, name in enumerate(loop.actuators)}
     return out
 
 

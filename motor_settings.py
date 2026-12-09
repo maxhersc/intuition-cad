@@ -9,7 +9,8 @@ already keeps sourced ratings. The kernel never sees the project: this turns
     motors: {"elbow": {"component": "elbow_servo",
                        "transmission": {...}, "count": 2}}
 
-into that component's figures. A figure the call states wins and keeps the
+into that component's figures. A controller's actuators (`simulate("motion",
+controller=...)`) name theirs the same way, or as "electrical:<id>". A figure the call states wins and keeps the
 call's source; every other keeps the rating's own. Nothing is looked up from a
 table, nothing is written, and nothing refuses: what cannot be resolved travels
 to the answer as a sentence. No kernel, no model, no network.
@@ -32,6 +33,8 @@ GROUPS = (("stall_torque_nm", "stall_torque_kgf_cm"),
           ("no_load_speed_rad_s", "no_load_speed_rpm", "sec_per_60deg"))
 #: Component kinds that are motors.
 MOTOR_KINDS = ("servo", "motor")
+#: How a controller's actuator may name a component: "electrical:M1".
+PREFIX = "electrical:"
 
 
 def _motors():
@@ -138,6 +141,23 @@ def for_call(args, folder=None) -> dict:
             if cid:
                 used.add(cid)
         args["motors"] = resolved
+    ctl = args.get("controller")
+    if isinstance(ctl, dict) and isinstance(ctl.get("actuators"), dict):
+        # the motors of a controller's actuators (`simulate("motion")`,
+        # CONTROLLER_SIM.md): "electrical:M1", a component id, {component}, {body}
+        actuators = {}
+        for name, entry in ctl["actuators"].items():
+            if isinstance(entry, dict) and entry.get("motor") is not None:
+                entry = dict(entry)
+                motor = entry["motor"]
+                if isinstance(motor, str) and motor.startswith(PREFIX):
+                    motor = motor[len(PREFIX):]
+                entry["motor"], cid = _resolve(f"actuator {name}", motor, record, problem,
+                                               notes)
+                if cid:
+                    used.add(cid)
+            actuators[name] = entry
+        args["controller"] = dict(ctl, actuators=actuators)
     if problem:
         notes.append(problem)
     elif record is not None:
@@ -145,8 +165,10 @@ def for_call(args, folder=None) -> dict:
                  for cid, c in record.components.items()
                  if c.get("kind") in MOTOR_KINDS and cid not in used]
         if spare:
+            how = ("an actuator's `motor`" if isinstance(ctl, dict)
+                   else "`motors` {joint: component}")
             notes.append(f"{ORIGIN} also records {', '.join(spare)}, assigned to no joint in "
-                         f"this call (`motors` {{joint: component}})")
+                         f"this call ({how})")
     if notes:
         args["settings_notes"] = list(args.get("settings_notes") or []) + notes
     return args

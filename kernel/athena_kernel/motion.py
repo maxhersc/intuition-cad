@@ -45,6 +45,12 @@ session's): per joint, one of
 A hold and a path report the torque they took (`drive_*`): what a motor would
 have to give. Servo gains are published nowhere, so a servo's tracking rests on
 them and the answer names them when they are the caller's own estimate.
+
+A CONTROLLER (`controller`, CONTROLLER_SIM.md) puts the person's own
+`controllers/<name>.py` in charge of named actuators, reading named sensors, at
+its own rate, in a process of its own (`controller_inputs.py` reads the
+argument, `dyn_control.py` runs it in the engine). The harness finds the file in
+the project (`controller_settings.py`); the kernel never reads the project.
 """
 import hashlib
 import json
@@ -57,7 +63,7 @@ import time
 
 import FreeCAD as App
 
-from . import assembly, dyn_export, model, structural
+from . import assembly, controller_inputs, dyn_export, model, structural
 from .model import KernelError
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py")
@@ -333,13 +339,16 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
            friction=None, damping=None, table_friction=None, base="auto",
            masses=None, extra=None, tip=None, collisions=True,
            frame_acceleration=None, gravity=True, samples=21,
-           time_limit_s=TIME_LIMIT_S, load_case=None):
+           time_limit_s=TIME_LIMIT_S, load_case=None, controller=None,
+           settings_notes=None):
     """The design run forward in time (SIMULATION_DYNAMICS.md 3.4): gravity,
     the stated drives and payload; each joint's motion and load against time
     with its peak, each base's reaction and lift-off, collisions checked on
     the exact solids, the energy balance. `load_case` {joint, side, instant,
     faces, body, fixed} (or a list) also gives `simulate("stress")`'s
-    arguments for the worst instant at that joint (`dyn_loads.py`)."""
+    arguments for the worst instant at that joint (`dyn_loads.py`).
+    `controller` {file, rate_hz, seed, sensors, actuators} runs the person's
+    controller in the loop (`controller_inputs.py`)."""
     from . import dyn_loads
     from . import mechanics
     inputs = _Inputs()
@@ -360,6 +369,10 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
         raise ValueError("`base` is \"auto\" (free on the table when it stands on it), "
                          "\"fixed\" or \"table\"")
     drives, drive_words = _drives(drive, joints, inputs)
+    problems = []
+    ctl, ctl_words, sensor_words = controller_inputs.read(controller, joints, drives, inputs,
+                                                          problems)
+    drive_words.update(ctl_words)
     fr = _per_joint(friction, "friction", joints, inputs)
     dm = _per_joint(damping, "damping", joints, inputs)
     mu = None
@@ -403,6 +416,9 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     if not isinstance(extras, list):
         raise ValueError("`extra` is a list of {name, mass_g, source, body, at}")
 
+    if problems:
+        # a motor that cannot run: what to state, never a guess at it
+        return _not_measured(problems + [str(n) for n in (settings_notes or [])])
     python = engine_python()
     if not python:
         return _not_measured(["no Python for the dynamics engine is known to the "
@@ -421,6 +437,9 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
         run["frame_acceleration_mps2"] = list(acc)
     if tip_spec:
         run["tip"] = tip_spec
+    if ctl:
+        run["controller"] = ctl
+    inputs.notes += [str(n) for n in (settings_notes or [])]
     work = tempfile.mkdtemp(prefix="athena-dyn-")
     started = time.monotonic()
     try:
@@ -428,8 +447,11 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
         with open(req, "w", encoding="utf-8") as fh:
             json.dump({"export": export, "run": run}, fh)
         try:
+            # a controller may take up to its step limit per call before it is
+            # cut, beside the run's own limit
+            grace = 180 + (60 if ctl else 0)
             done = subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
-                                  text=True, timeout=limit + 180, stdin=subprocess.DEVNULL,
+                                  text=True, timeout=limit + grace, stdin=subprocess.DEVNULL,
                                   cwd=work)    # MuJoCo writes its log where it runs
         except subprocess.TimeoutExpired:
             return _not_measured([f"the engine did not finish within {limit + 180:g} s"])
@@ -461,15 +483,18 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
         json.dump(got.pop("series"), fh)
     contacts = _recheck(got.get("contacts", []), export, scene)
     out = _answer(got, export, run, inputs, drive_words, contacts, series_path,
-                  joints, time.monotonic() - started)
+                  joints, time.monotonic() - started, sensor_words)
     if cases:
         out["load_cases"] = [dyn_loads.load_case(out, **c) for c in cases]
         out["summary"] += "".join("\nload case: " + c["summary"] for c in out["load_cases"])
     return out
 
 
-def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints, took):
-    free = [j for j in joints if j not in run["drives"]
+def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints, took,
+            sensor_words=None):
+    ctl = run.get("controller")
+    controlled = {a["joint"]: n for n, a in (ctl or {}).get("actuators", {}).items()}
+    free = [j for j in joints if j not in run["drives"] and j not in controlled
             and joints[j]["motion"] not in ("rigid",)]
     rows, lines, warnings = [], [], []
     for name, dof_rows in got["joints"].items():
@@ -493,8 +518,9 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
                      f"{r['min']:g}..{r['max']:g}); peak load {abs(r['load_peak']):.4g} {lu} "
                      f"at t = {r['load_peak_t_s']:g} s")
             if "drive_peak" in r:
-                noun = {"hold": "hold", "path": "path", "torque": "stated torque",
-                        "servo": "servo"}[run["drives"][name]["kind"]]
+                noun = (f"actuator {controlled[name]}" if name in controlled else
+                        {"hold": "hold", "path": "path", "torque": "stated torque",
+                         "servo": "servo"}[run["drives"][name]["kind"]])
                 words += f"; the {noun} gave up to {abs(r['drive_peak']):.4g} {lu}"
             if "tracking_error_peak" in r:
                 words += f"; it lagged its path by up to {r['tracking_error_peak']:.3g} {unit}"
@@ -578,6 +604,17 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
     if export.get("loose"):
         assumptions.append("bodies in no part are held fixed with the table: "
                            + ", ".join(x["name"] for x in export["loose"]))
+    block = None
+    if ctl:
+        block = dict(got.get("controller") or {})
+        block["file"] = ctl["file"]
+        block["sensors"] = {n: {**s, "reads": (sensor_words or {}).get(n)}
+                            for n, s in ctl["sensors"].items()}
+        block["ideal"] = controller_inputs.ideal(ctl)
+        assumptions += controller_inputs.assumptions(ctl, block)
+        lines += controller_inputs.lines(ctl, block)
+        if block.get("printed"):
+            lines.append("the controller printed (the end is in controller.printed)")
     out = {"measured": True, "status": status, "ok": None if got.get("cut_short") else True,
            "complete": export["complete"], "missing": export["missing"],
            "guessed": guessed, "joints": rows, "bases": bases,
@@ -590,6 +627,9 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
            "engine_wall_s": got.get("wall_s"), "seconds": _r(took, 3),
            "engine": f"MuJoCo {got.get('mujoco')} in a process of its own",
            "warnings": warnings + inputs.notes, "assumptions": assumptions}
+    if block is not None:
+        out["controller"] = block
+        out["ideal"] = block["ideal"]
     if got.get("tip"):
         lines.append(f"the tip moves at up to {got['tip']['speed_peak_mm_s']:.4g} mm/s "
                      f"(t = {got['tip']['t_s']:g} s)")
