@@ -61,9 +61,10 @@ ASSETS = {
         "675d1a4295b2183e0e1d816a4b5557dcb63aeced4e60aaa28d6c3686f4c71dc9"),
 }
 
-#: Free space asked for beyond the download: the unpacked kernel is about
-#: twice the archive, and the archive stays until it is unpacked.
-SPACE_FACTOR = 3.5
+#: Free space asked for, as a multiple of the download: on macOS arm64 the
+#: 650 MB disk image unpacked to 2.6 GB (measured 2026-12-09), and the image
+#: stays until it is unpacked.
+SPACE_FACTOR = 5.0
 CHUNK = 1 << 20
 
 

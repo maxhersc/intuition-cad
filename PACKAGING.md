@@ -1,6 +1,6 @@
 # Packaging: `uvx intuition-cad install`
 
-Status: **design note, nothing built** (2026-12-09). Waiting for the owner.
+Status: **steps 1 to 4 built** (2026-12-09), on `claude/output-quality-research-b92973`. Nothing is published: steps 5 and 6 (the licence text, PyPI) wait for the owner's answers in section 9.
 
 ## 1. The decision this carries out
 
@@ -32,12 +32,14 @@ uvx intuition-cad install
 2. If there is no CAD kernel, it **downloads FreeCAD 1.1 from FreeCAD's own
    release page**, checks it, and unpacks it into Intuition CAD's support
    folder (section 5). It says the size before starting and shows progress.
-3. It runs `doctor` and prints the result.
-4. It registers the server with Claude Code as **`intuition-cad`**:
+3. It registers the server with Claude Code as **`intuition-cad`**:
    `claude mcp add -s user intuition-cad -- uvx intuition-cad@<this version> serve`.
-5. If an `athena` registration exists (an earlier install from a checkout),
+4. If an `athena` registration exists (an earlier install from a checkout),
    it says so and prints the command that removes it. It does not remove it
    itself: that registration may point at a checkout the person still uses.
+5. It says `uvx intuition-cad doctor` checks the machine. (As built, `install`
+   does not run `doctor` itself: `doctor` starts the kernel, which takes a
+   while, and a fresh install has just checked it exists.)
 
 Other commands: `uvx intuition-cad doctor`, `uvx intuition-cad serve` (what
 Claude Code starts), `uvx intuition-cad kernel` (fetch, or fetch again, the
@@ -151,6 +153,14 @@ already.
   MEASURED without them and names the distribution packages that supply them.
 - **A kernel already present** (`AI_CAD_KERNEL`, an existing support-folder
   kernel, a conda one on Linux) is used, and nothing is downloaded.
+
+**Measured on this Mac (macOS arm64, 2026-12-09)**, one real `fetch()` into a
+throwaway HOME: the 650 MB disk image downloaded and checked against its
+SHA-256 in 327 s wall time on this connection, unpacked to **2.6 GB**, and
+`doctor` then found the kernel, started it, and found `gmsh` and `ccx` beside
+it. (`SPACE_FACTOR` asks for 5 times the download free, from that.) The Linux
+AppImage route is tested only against a fake image: no real AppImage has been
+downloaded, so whether it carries `gmsh` and `ccx` is still **not checked**.
 
 ## 6. The licence
 
