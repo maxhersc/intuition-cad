@@ -232,7 +232,7 @@ check("a print answer is WHOLE from its handler: every body's line and every num
       "(FULL_ANSWERS.md §1; it was cut to PRINT_CHARS before the agent read it)",
       len(text) > one_agent.PRINT_CHARS and "body 59:" in text and '"B59"' in text
       and "(numbers cut)" not in text, len(text))
-app = one_agent.simulate_text(long, one_agent.app_shorter("simulate", {"query": "print"}))
+app = one_agent.simulate_text(long, one_agent.PRINT_CHARS)
 check("  ...and the app's loop, the caller, sizes it: room for a line per body, still "
       "inside the print limit",
       one_agent.SIMULATE_CHARS < len(app) <= one_agent.PRINT_CHARS + 60
@@ -243,6 +243,6 @@ other = {"summary": "s " * 3000}
 check("every other query is whole from its handler and keeps its old length in the app",
       len(one_agent.simulate_text(other)) > 6000
       and len(one_agent.simulate_text(
-          other, one_agent.app_shorter("simulate", {"query": "sweep"}))) <= one_agent.SIMULATE_CHARS + 60)
+          other, one_agent.SIMULATE_CHARS)) <= one_agent.SIMULATE_CHARS + 60)
 
 raise SystemExit(report(min_checks=35))

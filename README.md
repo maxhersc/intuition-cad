@@ -3,32 +3,36 @@
 Describe a part in plain English and get real CAD back: parametric solids in
 Intuition CAD's own kernel, not a mesh.
 
-One Claude agent writes the design as a program, builds it, reads back what it
-made (sizes, volumes, a picture, measurements, simulations), and keeps going
-until the numbers you asked for are met. The same tools are also an MCP
-server, so Claude Code, or any MCP client, can drive the CAD itself on your own
-Claude login with no API key.
+Intuition CAD is a local MCP server. Your own MCP client (Claude Code, Claude
+Desktop, any other) drives it on your own Claude login, with **no API key**:
+the client's model writes the design as a program, builds it in the kernel,
+reads back what it made (sizes, volumes, pictures, measurements,
+simulations), and keeps going until the numbers you asked for are met. The
+server calls no model itself.
+
+(The Mac app and the terminal UI were removed on 2026-12-08; `MCP_ONLY.md`
+says what went and what stayed.)
 
 ---
 
 ## How it works
 
 ```
-your request
+you, in Claude Code (your project folder)
      │
      ▼
-the no-model edits first        "make it 20 mm taller", a picked face, a typed number
+the client's model              plans, writes parts/<name>.py with its own file tools
      │
      ▼
-one_agent.turn                  one model, native tool calling, inside a metered run
-     ├── program / program_edit   one FreeCAD Part program that IS the design
+athena_mcp.py (stdio)           Intuition CAD's tools, each in a metered run, no model call
+     ├── build / program / program_edit   one FreeCAD Part program that IS the design
      ├── catalog                  gears, hinges, threads, shells, patterns... as ops.<id>() in the program
-     ├── state / look             what was built, and a picture of it
-     ├── measure / simulate       distances, walls, fits; mass, balance, joint loads, sweeps, beams
+     ├── state / render           what was built, and pictures of it
+     ├── measure / simulate       distances, walls, fits; mass, balance, joint loads, sweeps, beams, stress
      ├── accept / check / done    the numbers the design must meet, measured by the harness
      ├── part / search / fetch / facts / photo   real dimensions, each with a checked source
-     ├── recipe / undo / rewind   the program back, the previous one, a change with no model call
-     └── note / doc / git / component / ask_user   the project around the part
+     ├── project / interfaces / integrate / bom / electrical   the project around the part
+     └── recipe / undo / rewind   the program back, the previous one, a change with no model call
 ```
 
 What holds it together:
@@ -55,77 +59,23 @@ What holds it together:
    ```bash
    pip install -r requirements.txt
    ```
-2. **A model key.** Copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY`
-   (from https://console.anthropic.com). Over MCP no key is needed; see below.
-3. **The CAD kernel.** Unpack FreeCAD 1.1's `FreeCAD.app` under
+2. **The CAD kernel.** Unpack FreeCAD 1.1's `FreeCAD.app` under
    `~/Library/Application Support/Athena/kernel`, or set `AI_CAD_KERNEL` to its
-   `freecadcmd`. Intuition CAD starts and stops it itself; nothing is opened.
-4. **Check it works**, with no key and no CAD:
+   `freecadcmd` (on Linux, `tools/cloud_setup.sh`; `docs/LINUX.md`). Intuition
+   CAD starts and stops it itself; nothing is opened.
+3. **Check it and register it:**
    ```bash
-   python pipeline.py --demo
+   python3 athena_mcp.py doctor      # Python, packages, the CAD kernel, gmsh/ccx, the project folder
+   python3 athena_mcp.py install     # register it with Claude Code (--client claude-desktop | print)
+   # by hand, the same thing:
+   claude mcp add -s user athena -- python3 "$PWD/athena_mcp.py" serve   # from this checkout
    ```
+
+No API key is needed.
 
 ---
 
-## Three ways to use it
-
-### The Mac app
-
-A native macOS app (SwiftUI, **macOS 26 or later**) that runs the agent as a
-child process and draws the run as a conversation. The part is one live view
-beside the chat; **View > Part** puts it beside the chat, fills the window
-with it, or gives it a window of its own.
-
-```bash
-gui/build-app.sh              # build gui/build/Intuition CAD.app and open it
-gui/build-app.sh --no-open    # build only
-gui/make-dmg.sh               # gui/build/Intuition-CAD.dmg, a drag-to-Applications installer
-```
-
-These build an app for **this** Mac, running the agent from this checkout.
-`gui/make-release.sh` makes one that runs on another Mac, with its own Python
-and kernel inside (`gui/RELEASE.md` says what you supply and what has not been
-run on a Mac yet).
-
-- The first launch walks through what it does, a demo build, a model key and
-  the CAD. **Help > Welcome to Intuition CAD** shows it again.
-- **Settings > Models**: add providers and keys (Claude by default, or any
-  OpenAI-compatible host) and tick the models you want in the message box.
-- **Design > Run a Demo Design** runs the scripted demo with no key and no CAD.
-- **Window > Pipeline Log** shows everything the agent's process prints.
-- Every command's shortcut can be changed in **Settings > Keyboard Shortcuts**.
-- Designs are saved in `~/Library/Application Support/Athena/`.
-
-### The terminal
-
-```bash
-python pipeline.py            # the terminal UI
-python pipeline.py --demo     # a scripted run: no key or CAD needed
-python pipeline.py -v         # also the agent's thoughts, programs and errors
-```
-
-| Command | What it does |
-|---|---|
-| `/image` | Attach a reference photo: a file picker, or `/image <path>` (use this over SSH); `/image clear` detaches it. |
-| `/export` | Save the part as `/export step`, `/export stl` or `/export 3mf`. |
-| `/save`, `/open` | Save the design as a `.athena` file, or open one and rebuild it. |
-| `/cad` | Which CAD builds the part (always Intuition CAD's own). |
-| `/awake` | Keep the Mac awake until the run ends. |
-| `/pause` | Hold the run at its next checkpoint; `/pause` again resumes. |
-| `/stop` | Stop the run (ctrl-c does the same). |
-| `/clear`, `/exit` | Clear the screen, quit. |
-
-`prompt_toolkit` and `pillow` are optional: without them the input box is a
-plain one and pictures are a single view.
-
-### Claude Code, or any MCP client
-
-```bash
-python3 athena_mcp.py doctor      # Python, packages, the CAD kernel, gmsh/ccx, the project folder
-python3 athena_mcp.py install     # register it with Claude Code (--client claude-desktop | print)
-# by hand, the same thing:
-claude mcp add -s user athena -- python3 "$PWD/athena_mcp.py" serve   # from this checkout
-```
+## Using it from Claude Code, or any MCP client
 
 Open Claude Code in the folder of your project: **the folder the server is started in
 is the project** (its `ATHENA.md`, `parts/`, `assemblies/`, `interfaces.json`,
@@ -224,19 +174,18 @@ Claude Code session with subagents on a whole project.
 ## Designs and projects
 
 - **A project is a folder.** `ATHENA.md` in it holds your standing preferences
-  (printer, nozzle, material, walls, "no supports") in your own words, and the
-  agent reads it on every request. `ATHENA-answers.md` remembers your answers
+  (printer, nozzle, material, walls, "no supports") in your own words; `project`
+  and `review` show it to the client. `ATHENA-answers.md` remembers your answers
   to standing questions.
-- **A design is a `.athena` file**: plain JSON holding the request, the program
-  and its history. Opening one replays it into the kernel and names the step
-  that fails, if one does.
-- **Every accepted change is a git commit** when the project is a git
-  repository (marked `Athena-Auto: yes`, never pushed); a push or a pull
-  request asks you first.
+- **A design is a file**, `parts/<name>.py` (above). The `.athena` files the
+  app saved are still read by `design_store.py`, but nothing over MCP opens one
+  (`MCP_ONLY.md`, For the owner).
+- **Git is the client's**: commit `parts/` and `assemblies/` with your own git.
 - **Components** are parts a project reuses (a board, a device): published to
   `<project>/components/` with their exact solid, and placed by their mounting
   faces.
-- **Export** as STEP (to take a part into another CAD), STL or 3MF.
+- **Export**: the server has no export tool yet (the app's File > Export went
+  with it); a benchmark run folder gets `part.step` (`serve --run-dir`).
 
 ---
 
@@ -278,9 +227,9 @@ Claude Code session with subagents on a whole project.
 
 ## Configuration
 
-Configure it in `.env` (see `.env.example`); the model and its keys can also be
-set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
-`AI_CAD_PROVIDER=nvidia`, the old free endpoint; `.env.example` lists them.
+Configure it in `.env` (see `.env.example`). The server calls no model, so the
+**Models** settings below only name the configuration a run's ledger row
+records (`providers.py`); `NVIDIA_*` settings likewise.
 
 **Models**
 
@@ -288,10 +237,9 @@ set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
 |---|---|---|
 | `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high`: Haiku / Sonnet / Opus 5.5, from `providers.ANTHROPIC_MODELS`. Fixed for the run. |
 | `AI_CAD_MODEL` | — | Pins the model outright, over `AI_CAD_EFFORT`. |
-| `AI_CAD_PROVIDER` | `anthropic` | The host. `nvidia` uses NVIDIA's endpoint and the `NVIDIA_*` settings. Other providers are added in Settings > Models. |
+| `AI_CAD_PROVIDER` | `anthropic` | The host. `nvidia` names NVIDIA's endpoint and the `NVIDIA_*` settings. |
 | `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The model that judges a render. |
 | `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The model for research extraction (`providers.py`). |
-| `AI_CAD_WORKER_MODEL` | `claude-haiku-5-5` | The model `delegate` workers run on. |
 | `AI_CAD_MODEL_RETRIES` | `2` | The model client's own retries of a call. |
 | `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | Seconds the harness waits before each of its own retries of a call refused for a transient reason (429/5xx, no connection). `off` turns it off. |
 | `AI_CAD_MODEL_TIMEOUT` | `300` (NVIDIA), `600` (Anthropic) | Seconds one attempt may take. |
@@ -300,32 +248,25 @@ set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
 
 | Env var | Default | Description |
 |---|---|---|
-| `AI_CAD_AGENT` | `one` | The one agent, or `tree` for it as the root of a tree of agents (`VISION_AGENT_TREE.md`; not tried against a live model). `pipeline` answers that the ten-agent pipeline was removed (`PIPELINE_REMOVAL.md`). |
+| `AI_CAD_AGENT` | `one` | `tree` only labels a ledger row `T` now (the tree went with the model loop, `MCP_ONLY.md`). `pipeline` answers that the ten-agent pipeline was removed (`PIPELINE_REMOVAL.md`). |
 | `AI_CAD_AUTHORING` | `program` | `program`: one Part program is the design. `actions`: the typed catalog tools and a guarded `script` instead. |
 | `AI_CAD_HELD` | on (off in a research arm) | `0` stops `check` and `done` asking whether the design holds together and comes apart. |
 | `AI_CAD_FACTS` | on (off in a research arm) | `0` stops `check` saying what it measured unasked: bodies sharing volume as built and each made body's thinnest wall, with where. |
 | `AI_CAD_DESIGN_REVIEW` | — | `1`: the agent states what a real version of the object has, and `done` waits for a critique made after looking at the latest build. Off by default. |
-| `AI_CAD_DELEGATE` | — | `1`: a `delegate` tool hands bounded jobs to cheap workers on copies of the part (condition B2). |
-| `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the most workers that run at once; the MCP server gives each design one, and designs past the cap share a kernel. |
-| `AI_CAD_REVIEWER` | — | `1`: the one agent gets a `review` tool, a reader that did not build the design looking at a copy of it (`DESIGN_REVIEW.md`). The MCP server's `review`, which only prepares the packet, is listed unless this is `0`. |
-| `AI_CAD_REVIEW_MODEL` | the model in force | The model the app's reviewer runs on. |
-| `AI_CAD_TREE_DEPTH` | `3` | The tree's levels, the root counted as one. |
-| `AI_CAD_TREE_AGENTS` | `8` | The most agents the tree has live at once. |
-| `AI_CAD_TREE_TOKENS` | `2000000` | The tree's token budget when none is set; a child's is carved out of its parent's. |
-| `AI_CAD_TREE_SECONDS` | `5400` | The root's wall clock when none is set. |
-| `AI_CAD_TREE_ROOT_MODEL` | — | The root's model, over `AI_CAD_MODEL` / `AI_CAD_EFFORT`. |
-| `AI_CAD_TREE_LEAD_MODEL` | `claude-sonnet-5-5` | The section leads' model. |
+| `AI_CAD_DELEGATE` | — | `1` labels a ledger row `B2` (the `delegate` tool went with the model loop, `MCP_ONLY.md`). |
+| `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the MCP server gives each design one, and designs past the cap share a kernel. |
+| `AI_CAD_REVIEWER` | — | The MCP server's `review`, which prepares a packet for a reader that did not build the design (`DESIGN_REVIEW.md`), is listed unless this is `0`. |
 
 **Runs and edits**
 
 | Env var | Default | Description |
 |---|---|---|
-| `AI_CAD_MAX_RUN_SECONDS` | `5400` | Wall-clock budget for one run (90 min). A run that spends it stops before its next call and writes its summary; time waiting on your answer is not charged. `0` removes it. |
+| `AI_CAD_MAX_RUN_SECONDS` | `5400` | Wall-clock budget for one run (90 min). Recorded with the run; over MCP no model call is made, so nothing stops on it (`MCP_ONLY.md`). `0` removes it. |
 | `AI_CAD_MAX_RUN_TOKENS` | off | Token ceiling for one run. |
 | `AI_CAD_MAX_RUN_CALLS` | off | Model-call ceiling for one run. |
-| `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as a change to one number and a rebuild, with no model call. `0` sends every message to the agent. |
+| `AI_CAD_FAST_EDIT` | `1` | The parametric fast path ("make it 20 mm taller" as one number changed). Its caller went with the app, so the server does not reach it (`MCP_ONLY.md`). |
 | `AI_CAD_FRESH_DOCUMENT` | `1` | Start a new design in a new, empty document when the open one is not empty. Nothing is deleted. |
-| `AI_CAD_RESEARCH` | `auto` | `off` / `auto` / `always`; `off` stops the web fetches of `delegate`'s research worker. |
+| `AI_CAD_RESEARCH` | `auto` | `off` / `auto` / `always`; whether research runs at all (`research.should_research`). |
 | `AI_CAD_SEARCH_URL` | DuckDuckGo lite, then its HTML endpoint, then Bing | The search endpoint, `{q}` the url-encoded query. Set it and only that one is tried. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
 | `AI_CAD_RESEARCH_IMAGES` | `1` | Fetch a page's product photo. Needs Pillow. |
@@ -339,7 +280,7 @@ set in the app's **Settings > Models**. `NVIDIA_*` settings matter only with
 | `AI_CAD_KERNEL_HOME` | Intuition CAD's support folder | Where the kernel keeps its FreeCAD settings; each server of a swarm gets its own. Read at import time. |
 | `AI_CAD_BACKEND` | — | Read only to answer it: `fusion` gets a notice that Fusion was removed on 2026-11-11 (`CAD_BACKEND.md` §11). |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time. |
-| `AI_CAD_RUNTIME_DIR` | the checkout; `~/Library/Application Support/Athena/run` in the app | Where renders, the part's mesh and run logs are written. Read at import time. |
+| `AI_CAD_RUNTIME_DIR` | the checkout; `~/Library/Application Support/Athena/run` in an app bundle | Where renders, the part's mesh and run logs are written. Read at import time. |
 | `AI_CAD_LEDGER` | `1` | One row per run in `self_correction_logs/runs.jsonl`. |
 | `AI_CAD_EDIT_STREAM` | `1` | One row per edit event in `self_correction_logs/edits.jsonl`. Local only; `python edit_stream.py` summarises it, `--delete` removes it. |
 | `AI_CAD_CONDITION` | `B` | The benchmark condition a run is recorded as (`FRONTIER.md` §4.3). |
@@ -350,8 +291,8 @@ Other limits, in the code:
 
 | Setting | Default | Description |
 |---|---|---|
-| `MAX_AGENT_CALLS` | 80 | Model calls the one agent may make in one turn (`one_agent.py`) |
-| `HISTORY_TURNS` | 8 | Earlier turns of the conversation the agent is shown (`one_agent.py`) |
+| `RESULT_CHARS` | 1800 | Characters of a tool's answer kept when the tool sets no limit of its own (`one_agent.py`) |
+| `RENDER_MAX_VIEWS` | 4 | Views one `render` call may draw (`athena_mcp.py`) |
 | `MCP_LIMIT` | 1900 | Characters of server instructions kept for Claude Code; the rest is in the tool descriptions (`athena_mcp.py`) |
 | `RESPONSE_TIMEOUT_SECONDS` | 90 | Longest wait for the kernel to answer one request (`llm.py`) |
 
@@ -383,8 +324,6 @@ marked `*` and never ranked, and the spread is shown beside the median.
 - **"Timed out ... waiting for the CAD kernel"**: usually a boolean over
   hundreds of faces; build it in smaller pieces. A Mac that sleeps freezes the
   kernel, so keep the lid open during long runs.
-- **A model call hangs or returns 504**: retries are built in (the SDK's, then
-  the harness's longer waits). Give it a minute before calling it a bug.
 - **The part doesn't look right**: each step's render and the CAD's response
   are in `self_correction_logs/<run>/`.
 - **Fusion**: it was removed as a CAD on 2026-11-11. Export a STEP file and
@@ -399,7 +338,7 @@ marked `*` and never ranked, and the spread is shown beside the median.
 
 **The mark** is an isometric solid with its top face resolved and the rest still
 an open outline. It ships as `docs/brand/mark.svg` (white on ink, rounded
-square), as the favicon of the app, and as the ink the terminal UI accents with.
+square); the app's favicon and the terminal UI's accent, its other uses, went with them.
 Anything new carrying the mark should be checked at **16 px** before adoption: a
 mark that reads well large can become an unrelated glyph at small size.
 
@@ -425,12 +364,11 @@ identifier `com.athena.app`. `CLAUDE.md` lists them all.
 
 - **`CLAUDE.md`** has the module layout and the rules, next to the code they
   describe; `docs/notes/` holds the history behind them.
-- **Entry points**: `python pipeline.py` (the terminal), `python3 athena_mcp.py`
-  (the MCP server), `gui/build-app.sh` (the Mac app). All three run the same
-  agent.
+- **Entry point**: `python3 athena_mcp.py` (`serve`, `install`, `doctor`).
+  `python pipeline.py` only says so.
 - **Tests**: `python tests/run_tests.py` (or `run_tests.py <filter>`). Plain
-  scripts, no pytest; each case is a failure that actually happened. They
-  mock the model at its boundary; the kernel tests drive a real kernel and
+  scripts, no pytest; each case is a failure that actually happened. Where a
+  test needs a model's tool calls it scripts them; the kernel tests drive a real kernel and
   skip when none is installed. `test_contracts` checks that the prompts, the
   code and the docs agree, so a stale number in this README fails it: update
   the document, not the test.
@@ -457,6 +395,7 @@ separate process; `CAD_BACKEND.md` §2b says how the two are kept apart.
       (`ENGINEERING_MCP.md`)
 - [x] A stress analysis (FEA) query beside the beam formulas
       (`GENERATIVE.md` §5)
-- [ ] The Mac app seen through a live one-agent run
+- [ ] A live Claude Code session driving the server since the MCP-only change
+      (`MCP_ONLY.md`)
 - [ ] Finish verifying the kernel (`CAD_BACKEND.md` §10)
 - [ ] STEP import, so a part can come back from another CAD

@@ -26,16 +26,16 @@ ROOT = HERE.parent
 #: indistinguishable, at a glance, from 24 real regressions. That is this
 #: project's own D0 rule applied to its test runner: a check that COULD NOT
 #: RUN must be reported as such, never as a check that failed.
-REQUIRED_IMPORTS = {"anthropic": "anthropic", "openai": "openai",
-                    "dotenv": "python-dotenv", "rich": "rich"}
+REQUIRED_IMPORTS = {"dotenv": "python-dotenv", "rich": "rich"}
 
 #: The other half of requirements.txt, and it must NEVER join the set above.
-#: CLAUDE.md is explicit that both are enhancements the code degrades without
-#: — Pillow costs the contact sheet, prompt_toolkit the pinned input box — and
-#: `test_review_sheet` and `test_tui_shell` SKIP when they are absent, which is
-#: a result rather than a problem. A runner that refused to start over either
-#: would assert the opposite of what those two modules exist to prove.
-OPTIONAL_IMPORTS = {"PIL": "pillow", "prompt_toolkit": "prompt_toolkit",
+#: CLAUDE.md is explicit that Pillow is an enhancement the code degrades
+#: without (it costs the contact sheet), and `test_review_sheet` SKIPS when it
+#: is absent, which is a result rather than a problem. A runner that refused to
+#: start over it would assert the opposite of what that module exists to prove.
+#: (prompt_toolkit, the terminal UI's pinned input box, went with the terminal
+#: UI, MCP_ONLY.md.)
+OPTIONAL_IMPORTS = {"PIL": "pillow",
                     "certifi": "certifi",
                     # the dynamics engine's process (SIMULATION_DYNAMICS.md):
                     # without them simulate("motion") is NOT MEASURED and its

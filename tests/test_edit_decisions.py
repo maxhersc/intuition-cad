@@ -129,24 +129,14 @@ def plate():
 def go(sess, instruction, *changes):
     """`run_from` with the lead's changes, no model reachable anywhere."""
     MODEL_CALLS.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        return pipeline.run_from(sess, "rewind", instruction,
-                                 user_words="in the user's words",
-                                 changes=list(changes))
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    return pipeline.run_from(sess, "rewind", instruction,
+                             user_words="in the user's words",
+                             changes=list(changes))
 
 
 def decide(*args, **kw):
     MODEL_CALLS.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        return pipeline.decide_edit(SID, *args, **kw)
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    return pipeline.decide_edit(SID, *args, **kw)
 
 
 def shape(recipe):

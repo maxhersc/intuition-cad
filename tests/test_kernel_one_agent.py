@@ -29,7 +29,7 @@ os.environ["AI_CAD_AGENT"] = "one"
 import guarded_script  # noqa: E402
 import ledger  # noqa: E402
 import llm  # noqa: E402
-import one_agent  # noqa: E402
+import _tool_driver as driver  # noqa: E402
 import pipeline  # noqa: E402
 import providers  # noqa: E402
 from _scripted_model import FakeClient, reply  # noqa: E402
@@ -48,9 +48,8 @@ pipeline.review_image = lambda *a, **k: None
 def run(*replies, user="make a part", sess_id="k1"):
     llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "medium"}))
     client = FakeClient(*replies)
-    llm._client = client
     sess = pipeline.get_session(sess_id)
-    result = one_agent.turn(pipeline, user, [], sess)
+    result, _state = driver.turn(pipeline, user, [], sess, client)
     return result, client, sess
 
 

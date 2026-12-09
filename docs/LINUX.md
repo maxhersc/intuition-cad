@@ -6,8 +6,8 @@ CAD with the real kernel instead of a suite whose kernel tests all print SKIP.
 
 ## What runs on Linux
 
-Everything in Python: the harness (`pipeline.py`, `tui.py`, `--demo`), the
-one agent and its tools, the MCP server (`athena_mcp.py`, `doctor`,
+Everything in Python: the harness (`runtime.py`, `recipe_runs.py`), the
+one agent's tools, the MCP server (`athena_mcp.py`, `doctor`,
 `install`), the CAD kernel (headless FreeCAD 1.1), the finite-element tools
 (`gmsh`, CalculiX `ccx`), the print check (`shapely` in the kernel's Python),
 the dynamics engine (MuJoCo, in the harness Python), the benchmark scorer and
@@ -18,10 +18,7 @@ crashes):
 
 | macOS-only piece | On Linux |
 |---|---|
-| The Mac app (`gui/`, SwiftUI, Sparkle updates, the release bundle and `make-release.sh`) | Out of scope; not built. `gui_bridge.py` itself is plain Python. |
-| Keep-awake (`/awake`, `caffeinate`) | `keepawake.unavailable_reason()`: "no caffeinate on this machine — it is macOS only". `athena_research`'s `tests` job runs the suite without it. |
-| File picker (`/image`, `osascript`) | `zenity`, `kdialog` or tkinter when there is a display; with none (a container), "no file picker on this machine (no desktop session to open a window on)". Pass the path instead. |
-| Support folder `~/Library/Application Support/Athena` | `~/.local/share/Athena` (`paths.support_dir`, `provider_store`, `parts_library`, the kernel's settings). This was already so. |
+| Support folder `~/Library/Application Support/Athena` | `~/.local/share/Athena` (`paths.support_dir`, `parts_library`, the kernel's settings). This was already so. |
 | Benchmark folder `/Users/Shared/athena-bench` | `/var/tmp/athena-bench` (`benchmark/looks.BENCH_DEFAULT`): outside the home folder, as a judge's run folder must be. |
 | Claude Desktop's config (`install --client claude-desktop`) | Written to `~/.config/Claude/claude_desktop_config.json` with a sentence that this place is not verified; `--client print` gives the entry for any client. |
 | `git_repo`'s Xcode check (`xcode-select`) | Absent, so the system git is trusted, as it always was off macOS. |
@@ -105,8 +102,9 @@ micromamba. Nothing else is fetched.
 | `ATHENA_BD_PYTHON` | a Python with build123d to use instead of `~/athena-bench/_venvs/b123d` (then none is installed) |
 | `ATHENA_NO_PYTHON_WRAPPER=1` | leave `python3` as the image's (then run the suite with `~/.local/share/Athena/venv/bin/python`) |
 
-`ANTHROPIC_API_KEY` is only for a live run of the app's agent; the suite and
-the MCP server need none.
+No API key is needed: the suite and the MCP server call no model (the Mac
+app, the terminal UI, keep-awake, the file picker and the model client went on
+2026-12-08, `MCP_ONLY.md`; the rows this page had for them are gone).
 
 After the setup script, in the session:
 
@@ -191,7 +189,6 @@ nohup python3 tests/run_tests.py > suite.log 2>&1 &
 - Claude Desktop on Linux reading `~/.config/Claude/claude_desktop_config.json`.
 - A live agent run, a benchmark run (`benchmark.experiment`, `claude -p`) or
   a looks judge on Linux: none was made.
-- The Mac app on Linux: not built, by design.
 - A second full suite run after the fixes: each fixed module was run alone.
 - Whether the Lamé difference comes from ccx 2.24, gmsh 4.15.2 or FreeCAD
   1.1.3: only the versions differ, and none was swapped to find out.

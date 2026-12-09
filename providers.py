@@ -1,5 +1,12 @@
 """
-providers.py — where the models come from, as one object.
+providers.py — where the models came from, as one object.
+
+**Since MCP_ONLY.md nothing here calls a model**: the model client
+(`llm._get_client`, `anthropic_client.py`, `tool_backend.py`) went with the
+app's model loop, and the MCP server runs on the client's own model. What is
+left is the configuration `llm` holds and the ledger records with each run
+(`config_now`, the condition label). The text below describes the call path
+as it was.
 
 The default configuration is Claude through the native `anthropic` SDK
 (`anthropic_provider`); NVIDIA's hosted endpoint, which everything before
@@ -275,28 +282,6 @@ def tree_selected(raw: str | None = None, condition: str | None = None) -> bool:
         and named in ("", "T")
 
 
-def tree_models(env: Mapping[str, str] | None = None,
-                table: ModelTable = ANTHROPIC_MODELS) -> dict[str, str]:
-    """The model at each level of a tree: `root` (the provider's own agent
-    model, `AI_CAD_EFFORT`), `lead` (sub-leads: the table's `medium`, Sonnet,
-    unless `AI_CAD_TREE_LEAD_MODEL`) and `worker` (`worker_model`, Haiku).
-    Claude models only; recorded in the ledger row."""
-    if env is None:
-        env = {"AI_CAD_TREE_ROOT_MODEL": os.environ.get("AI_CAD_TREE_ROOT_MODEL") or "",
-               "AI_CAD_TREE_LEAD_MODEL": os.environ.get("AI_CAD_TREE_LEAD_MODEL") or "",
-               "AI_CAD_WORKER_MODEL": os.environ.get("AI_CAD_WORKER_MODEL") or "",
-               "AI_CAD_MODEL": os.environ.get("AI_CAD_MODEL") or "",
-               "AI_CAD_EFFORT": os.environ.get("AI_CAD_EFFORT") or ""}
-    effort = effort_selected(env.get("AI_CAD_EFFORT"))
-    root = ((env.get("AI_CAD_TREE_ROOT_MODEL") or "").strip()
-            or (env.get("AI_CAD_MODEL") or "").strip() or table.agent(effort))
-    return {"root": root,
-            "lead": (env.get("AI_CAD_TREE_LEAD_MODEL") or "").strip() or table.medium,
-            "worker": worker_model(env, table)}
-
-
-
-
 def delegate_selected(raw: str | None = None, condition: str | None = None) -> bool:
     """True for condition B2: the one agent with the `delegate` tool.
 
@@ -313,14 +298,6 @@ def delegate_selected(raw: str | None = None, condition: str | None = None) -> b
         or named == "B2"
     return (wanted and agent_selected() == "one" and named in ("", "B2")
             and not tree_selected())
-
-
-def worker_model(env: Mapping[str, str] | None = None,
-                 table: ModelTable = ANTHROPIC_MODELS) -> str:
-    """The model `delegate` workers run on: the table's `low` (Haiku) unless
-    `AI_CAD_WORKER_MODEL` names another, recorded in the ledger either way."""
-    env = {"AI_CAD_WORKER_MODEL": os.environ.get("AI_CAD_WORKER_MODEL") or ""} if env is None else env
-    return (env.get("AI_CAD_WORKER_MODEL") or "").strip() or table.agent("low")
 
 
 def effort_selected(raw: str | None = None) -> str:
@@ -350,8 +327,7 @@ def provider_selected(raw: str | None = None) -> str:
 
 def anthropic_wanted() -> bool:
     """True unless the environment names the NVIDIA endpoint outright. Which
-    runtime a run uses no longer decides the host: the one agent runs on any
-    provider through `tool_backend.py`."""
+    runtime a run uses no longer decides the host."""
     return provider_selected() == ANTHROPIC
 
 

@@ -28,7 +28,6 @@ import acceptance  # noqa: E402 — _harness puts the repo on sys.path
 import one_agent
 import pipeline
 import project_rules as pr
-from session import DesignSession
 
 
 def write(folder: Path, name: str, text: str) -> None:
@@ -163,10 +162,12 @@ with tempfile.TemporaryDirectory() as tmp:
           all(len(a) <= pr.MAX_ANSWER_CHARS for _, a in pr.load_answers(answers)))
 
     # ──────────────────────────────────────────────────────────────────────
-    section("the real prompt carries it, and only with a project")
+    section("the block carries it, and only with a project")
+    # It was the one agent's context (`one_agent._context_text`), which went
+    # with the app's model loop (MCP_ONLY.md); the block it put there is
+    # `runtime._rules_block`, and over MCP `project` and `review` read the file.
 
-    sess = DesignSession(id="rules")
-    one_context = lambda: one_agent._context_text(pipeline, "make a bracket", [], sess)  # noqa: E731
+    one_context = pipeline._rules_block
     pipeline.use_project(None)
     check("no project: no block", "PREFERENCES" not in one_context()
           and "ATHENA" not in one_context())
@@ -177,7 +178,7 @@ with tempfile.TemporaryDirectory() as tmp:
     pipeline.set_event_sink(events.append)
     pipeline.use_project(str(project))
     one = one_context()
-    check("the one agent is given the block", "Bambu A1" in one and "make a bracket" in one
+    check("the one agent is given the block", "Bambu A1" in one
           and pr.HEADER in one)
     check("the remembered answers are in it", "What material?: PLA" in one)
     check("the line the pipeline would have dropped is in it", "Walls: 0.3 mm" in one)

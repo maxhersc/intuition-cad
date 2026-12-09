@@ -112,18 +112,13 @@ def build_plate(sid):
 def rewind(sess, change):
     """Change the design by rewind, with no model reachable. (ok, why, ctx);
     the result is folded back into the session."""
-    pipeline._direct_kernel_at(sess)         # what handle_input does first
+    pipeline._direct_kernel_at(sess)         # what a turn does first
     ctx = pipeline._context_from_session(sess)
     ctx.refresh_state()
     rewound = rewind_edit.apply(copy(sess.recipe), copy(sess.plan), [change])
     assert not isinstance(rewound, str), rewound
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
-    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    try:
-        ok, why = pipeline.build_rewind(ctx, copy(sess.plan), copy(sess.recipe),
-                                        rewound)
-    finally:
-        pipeline.call_vision_model, pipeline.get_agent_decision = real
+    ok, why = pipeline.build_rewind(ctx, copy(sess.plan), copy(sess.recipe),
+                                    rewound)
     if ok:
         pipeline._absorb(sess, ctx, "completed")
     return ok, why, ctx

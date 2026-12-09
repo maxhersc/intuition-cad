@@ -52,7 +52,7 @@ def doctor(project: str | None = None) -> int:
 
     line(sys.version_info >= (3, 10), f"Python {sys.version.split()[0]}",
          "Python 3.10 or newer")
-    for module in ("anthropic", "openai", "dotenv", "rich"):
+    for module in ("dotenv", "rich"):
         try:
             __import__(module)
             line(True, f"package {module}")

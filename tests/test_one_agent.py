@@ -28,7 +28,9 @@ import guarded_script
 import ledger
 import llm
 import acceptance
+import agent_tools
 import one_agent
+import _tool_driver as driver
 import pipeline
 import providers
 import runtime
@@ -93,13 +95,14 @@ pipeline.sync_session = lambda sess: None
 
 
 def run(*replies, user="make a box", sess_id="oa", history=None):
+    """A scripted run of the tools (`_tool_driver`, the shape of an MCP client):
+    the one agent's own model loop went with the Mac app (MCP_ONLY.md)."""
     llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "medium"}))
     client = FakeClient(*replies)
-    llm._client = client
     SCRIPTS.clear()
     LIVE["state"] = STATE0
     sess = pipeline.get_session(sess_id)
-    result = one_agent.turn(pipeline, user, history or [], sess)
+    result, _state = driver.turn(pipeline, user, history or [], sess, client)
     return result, client, sess
 
 
@@ -154,23 +157,10 @@ try:
           and sess.plan["steps"] == ["[extrude_rectangle] the block"], str(sess.plan))
     check("the session ended completed, so rewind and the app can use it",
           sess.ended == "completed", sess.ended)
-    sent = client.requests
-    check("three model calls, on the active model, with the tools and system prompt",
-          len(sent) == 3 and all(r["model"] == llm.MODEL for r in sent)
-          and sent[0]["system"][0]["text"] == one_agent.SYSTEM
-          and len(sent[0]["tools"]) == len(tl))
-    second = sent[1]["messages"]
-    check("the assistant turn is replayed after the first call, tool results answer it",
-          second[1]["role"] == "assistant" and second[2]["role"] == "user"
-          and [b["type"] for b in second[2]["content"]] == ["tool_result"] * 3
-          and second[2]["content"][0]["tool_use_id"] == "id0_state")
-    check("a thinking block is in the replayed assistant content, first",
-          second[1]["content"][0]["type"] == "thinking")
-    check("the message list only grows between calls",
-          len(sent[0]["messages"]) == 1 and len(sent[1]["messages"]) == 3
-          and len(sent[2]["messages"]) == 5)
-    check("the first user turn carries the words",
-          "make a box" in sent[0]["messages"][0]["content"][-1]["text"])
+    # Five checks of the model loop itself (the model and system prompt each
+    # call was sent, the assistant turn replayed, the thinking block, the
+    # message list growing, the words in the first turn) went with the loop
+    # (MCP_ONLY.md): over MCP the client keeps its own conversation.
     rows = ledger.read(llm.LOG_DIR)
     last = rows[-1] if rows else None
     check("the ledger row records condition B and the model",
@@ -219,7 +209,7 @@ try:
     whole = one_agent._failed("FAILED, and the part is unchanged: ", long_error)
     check("a failed operation's handler text holds the WHOLE error, start and end",
           whole == "FAILED, and the part is unchanged: " + long_error, len(whole))
-    app = one_agent.fit(whole, one_agent.app_limit("extrude_rectangle"))
+    app = one_agent.fit(whole, one_agent.RESULT_CHARS)
     check("  ...and the app sizes it to its limit, keeping the error's END as before",
           len(app) <= one_agent.RESULT_CHARS and app.endswith("ValueError: the end")
           and "START-OF-TRACEBACK" not in app, len(app))
@@ -289,54 +279,13 @@ try:
           not SCRIPTS and res.get("is_error") is True and "SyntaxError" in res["content"],
           str(res))
 
-    result, client, sess = run(reply(BOX, stop="max_tokens"),
-                               reply(("done", {"summary": "x"})), sess_id="oa-cut")
-    res = client.requests[-1]["messages"][-1]["content"][0]
-    check("a tool call cut off at max_tokens is not run",
-          not SCRIPTS and res.get("is_error") is True and "cut off" in res["content"],
-          str(res))
+    # A call cut off at max_tokens and the budget checked before every model
+    # call were the model loop's (MCP_ONLY.md): 2 checks.
 
-    asked = []
-    real_budget = pipeline._check_budget
-    pipeline._check_budget = lambda name: asked.append(name)
-    try:
-        run(reply(("state", {})), reply(("done", {"summary": "x"})), sess_id="oa-budget")
-    finally:
-        pipeline._check_budget = real_budget
-    check("the budget is checked before EVERY model call",
-          asked == [one_agent.AGENT, one_agent.AGENT], str(asked))
+    # `handle_input` (the app's turn) went with the app (MCP_ONLY.md): 1 check.
 
-    pipeline.try_parametric_edit = lambda *a, **k: None
-    taken = []
-    real_turn = one_agent.turn
-    one_agent.turn = lambda *a, **k: (taken.append("one"),
-                                      pipeline.LeadResult("chat", "one"))[1]
-    try:
-        pipeline.handle_input("hi", [], session="oa-sel")
-        os.environ.pop("AI_CAD_AGENT")
-        pipeline.handle_input("hi", [], session="oa-sel")
-        os.environ["AI_CAD_AGENT"] = "pipeline"
-        said = pipeline.handle_input("hi", [], session="oa-sel")
-        os.environ["AI_CAD_AGENT"] = "one"
-    finally:
-        one_agent.turn = real_turn
-    check("handle_input gives every turn to the one agent; AI_CAD_AGENT=pipeline is told it was removed",
-          taken == ["one", "one"] and said == providers.PIPELINE_REMOVED
-          and "removed" in said, str((taken, said)))
-
-    # The Mac app's context gauge was fed by the lead (`context`); the one agent
-    # feeds it now, from the API's own count for each call.
-    seen_events = []
-    real_emit = pipeline.emit
-    pipeline.emit = lambda kind, **kw: seen_events.append({"kind": kind, **kw})
-    try:
-        run(reply(("state", {})), reply(("done", {"summary": "x"})), sess_id="oa-context")
-    finally:
-        pipeline.emit = real_emit
-    gauges = [e for e in seen_events if e["kind"] == "context"]
-    check("each model call tells the app how full the context is: the API's count, not a guess",
-          len(gauges) == 2 and all(g["used"] > 0 and g["window"] == llm.CONTEXT_WINDOW_TOKENS
-                                   and g["estimated"] is False for g in gauges), gauges)
+    # The Mac app's context gauge (`context` events from each model call) went
+    # with the model loop (MCP_ONLY.md): 1 check.
 
     # ═══════════════════════════════════════════════════════════════════════
     section("rewind goes through the existing replay")
@@ -420,10 +369,9 @@ try:
         reply(("done", {"summary": "again", "give_up": [
             {"id": "tall", "why": "still only 25 mm, as before"}]})),
         sess_id="oa-fails", history=[])
-    check("the next turn is shown the list it inherits",
-          "THE ACCEPTANCE LIST SO FAR" in client.requests[0]["messages"][0]["content"][-1]["text"]
-          and "tall" in client.requests[0]["messages"][0]["content"][-1]["text"])
-    check("  ...and its done is refused until that item passes or is given up",
+    # "the next turn is shown the list it inherits" read the model loop's first
+    # message (MCP_ONLY.md): over MCP the client asks `check`. 1 check.
+    check("the next turn's done is refused until that item passes or is given up",
           "REFUSED" in tool_results(client)[0]["content"]
           and sess2.ended.startswith("not done"), sess2.ended)
 
@@ -463,13 +411,13 @@ try:
           "nothing will be checked" in res[0]["content"], res[0]["content"])
 
     # A run that builds and never says done is not "completed".
-    saved = one_agent.MAX_AGENT_CALLS
-    one_agent.MAX_AGENT_CALLS = 2
+    saved = driver.MAX_CALLS
+    driver.MAX_CALLS = 2
     try:
         result, client, sess = run(reply(TALL, BOX), reply(("check", {})),
                                    reply(("done", {"summary": "x"})), sess_id="oa-nodone")
     finally:
-        one_agent.MAX_AGENT_CALLS = saved
+        driver.MAX_CALLS = saved
     check("building without ever calling done ends not done, with the numbers",
           sess.ended == "not done (stopped without `done`)"
           and "without `done`" in result.text and "FAIL tall" in result.text,
@@ -877,8 +825,8 @@ try:
           text.startswith("COLLISION: A meets B") and '"B399"' in text
           and "(numbers cut)" not in text, len(text))
     sized = one_agent.fit(one_agent.Sized(text, lambda n: one_agent.simulate_text(huge, n)),
-                          one_agent.app_limit("simulate"), one_agent.app_shorter("simulate", {"query": "sweep"}))
-    check("  ...and the app's loop sizes it inside its limit, from its NUMBERS, never the summary",
+                          agent_tools.RESULT_CHARS["simulate"], one_agent.SIMULATE_CHARS)
+    check("  ...and a caller with a limit sizes it inside its limit, from its NUMBERS, never the summary",
           len(sized) <= one_agent.SIMULATE_CHARS + 60 and sized.startswith("COLLISION: A meets B")
           and "(numbers cut)" in sized, len(sized))
     whole, _ = (llm.__setattr__("measure", lambda q, **a: huge),
@@ -957,44 +905,15 @@ try:
           and "PASS swing" not in result.text, f"{sess.ended}: {result.text}")
 
     # ═══════════════════════════════════════════════════════════════════════
-    section("ask_user, the call ceiling and the key")
+    section("ask_user")
     # ═══════════════════════════════════════════════════════════════════════
     result, client, sess = run(reply(("ask_user", {"question": "how wide?"})),
                                reply(("done", {"summary": "ok"})), sess_id="oa-ask")
     got = client.requests[1]["messages"][-1]["content"][0]
     check("the person's answer is the tool result", got["content"] == "make it 20 mm",
           str(got))
-    saved = one_agent.MAX_AGENT_CALLS
-    one_agent.MAX_AGENT_CALLS = 2
-    try:
-        result, client, sess = run(reply(("state", {})), reply(("state", {})),
-                                   reply(("state", {})), sess_id="oa-cap")
-    finally:
-        one_agent.MAX_AGENT_CALLS = saved
-    check("a run that never calls done stops at the ceiling and says so",
-          len(client.requests) == 2 and "without `done`" in result.text,
-          result.text)
-    llm.use_provider(providers.anthropic_provider())
-    llm._client = None
-    os.environ.pop("ANTHROPIC_API_KEY")
-    try:
-        one_agent.ensure_provider()
-        said = ""
-    except pipeline.PipelineError as exc:
-        said = str(exc)
-    check("selecting the agent with no key is a message naming the variable",
-          "ANTHROPIC_API_KEY" in said, said)
-    llm.use_provider(CLOUD)
-    llm._client = None
-    os.environ.pop("NVIDIA_API_KEY", None)
-    os.environ.pop("NVIDIA_API_TOKEN", None)
-    try:
-        one_agent.ensure_provider()
-        said = ""
-    except pipeline.PipelineError as exc:
-        said = str(exc)
-    check("the agent runs on whichever provider is in force: another host's missing key is named, not Claude's",
-          "NVIDIA" in said and "ANTHROPIC" not in said and llm.ACTIVE is CLOUD, said)
+    # The model-call ceiling and the API key checks were the model loop's
+    # (MCP_ONLY.md): 3 checks.
 
     # ═══════════════════════════════════════════════════════════════════════
     section("the runtime is the one agent, and AI_CAD_AGENT names only the tree")
@@ -1009,7 +928,6 @@ try:
     os.environ.pop("AI_CAD_CONDITION")
 finally:
     llm.use_provider(CLOUD)
-    llm._client = None
     os.environ.pop("AI_CAD_AGENT", None)
 
 section("the held gate's switch")
@@ -1026,4 +944,4 @@ check("  ...unless AI_CAD_HELD=1 asks for it", one_agent.held_gate() is True)
 os.environ.pop("ATHENA_ARM", None)
 os.environ["AI_CAD_HELD"] = "0"
 
-raise SystemExit(report(min_checks=106))
+raise SystemExit(report(min_checks=94))

@@ -88,7 +88,7 @@ code, out, _ = cli("doctor", env=env)
 check("no kernel: a FAIL line with the fix, and a non-zero exit",
       code == 1 and "FAIL  CAD kernel" in out and "AI_CAD_KERNEL" in out, out)
 check("  ...and the packages and Python are reported ok",
-      "ok    package anthropic" in out and "ok    Python" in out, out)
+      "ok    package rich" in out and "ok    Python" in out, out)
 
 section("doctor also says what the project folder has, and whether stress can run (information only)")
 proj = TMP / "proj"

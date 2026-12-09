@@ -110,7 +110,7 @@ fi
 deps_ok() {
   "$VENV/bin/python" - <<'PY' 2>/dev/null
 import importlib.util as u
-need = ("anthropic", "openai", "dotenv", "rich", "prompt_toolkit", "PIL", "certifi",
+need = ("dotenv", "rich", "PIL", "certifi",
         "mujoco", "coacd", "ruff")
 raise SystemExit(0 if all(u.find_spec(m) for m in need) else 1)
 PY
@@ -163,7 +163,7 @@ say "  its Python $("$KERNEL/bin/freecadcmd" -c 'import sys, numpy, scipy, shape
 say "gmsh         $("$KERNEL/bin/gmsh" --version 2>&1 | tail -1)  $KERNEL/bin/gmsh"
 say "ccx          $("$KERNEL/bin/ccx" -v 2>&1 | tr -d '\000' | grep -o 'Version [0-9.]*' | head -1)  $KERNEL/bin/ccx"
 say "python       $("$VENV/bin/python" -c 'import sys; print(sys.version.split()[0])')  $VENV/bin/python"
-say "  packages   $("$VENV/bin/python" -c 'import mujoco, coacd, anthropic; print("mujoco", mujoco.__version__, "anthropic", anthropic.__version__)' 2>/dev/null)"
+say "  packages   $("$VENV/bin/python" -c 'import mujoco, coacd; print("mujoco", mujoco.__version__)' 2>/dev/null)"
 if [ -z "${ATHENA_BD_PYTHON:-}" ]; then
   say "build123d    $("$BD/bin/python" -c 'import build123d, sys; print(build123d.__version__, "on Python", sys.version.split()[0])' 2>/dev/null)  $BD/bin/python"
 fi

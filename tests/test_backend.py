@@ -508,9 +508,7 @@ check("a body with none says nothing about material: Fusion's state is unchanged
       "material" not in text, text)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("Choosing the CAD: one switch, asked by the app and by the terminal")
-
-import tui  # noqa: E402
+section("Choosing the CAD: one switch")
 
 os.environ.pop("AI_CAD_BACKEND", None)
 REAL_FIND = kernel_client.find_kernel
@@ -557,54 +555,7 @@ check("with a kernel its one row is available, under its menu title",
                 "available": True}], rows)
 
 
-def said(renderable) -> str:
-    return renderable.plain
-
-
-check("/cad is offered in the terminal", "/cad" in tui.COMMANDS, list(tui.COMMANDS))
-asked = said(tui.run_cad("", running=False))
-check("bare /cad says which CAD is in use",
-      "Intuition CAD's own CAD" in asked.splitlines()[0], asked)
-held = said(tui.run_cad("fusion", running=False))
-check("/cad fusion is refused with the reason",
-      "not switched" in held and "Fusion was removed" in held, held)
-check("/cad with a word it does not know is refused the same way",
-      "not switched" in said(tui.run_cad("plasticine", running=False)))
-check("/cad athena says it is already in use",
-      "already building in Intuition CAD's own CAD" in said(tui.run_cad("athena", running=False)))
-
-# The call sites. Every check above passes with `/cad` wired to nothing, so
-# both front ends are driven: the plain loop here, the bridge in
-# test_gui_bridge, and the full-screen shell's dispatch by source below.
-import io  # noqa: E402
-
-from rich.console import Console  # noqa: E402
-
-
-class _Idle:
-    running = False
-
-
-_real_console = tui.console
-tui.console = Console(file=io.StringIO(), width=80, force_terminal=False, no_color=True)
-try:
-    keep_going = tui.run_command("/cad athena", _Idle())
-    printed = tui.console.file.getvalue()
-finally:
-    tui.console = _real_console
-check("typed at the plain prompt, /cad athena answers",
-      keep_going is not False and "Intuition CAD's own CAD" in printed, printed)
-import inspect  # noqa: E402
-
-check("the full-screen shell dispatches /cad to the same function",
-      'name == "/cad"' in inspect.getsource(tui.Shell._command)
-      and "run_cad(" in inspect.getsource(tui.Shell._command))
-
-banner = tui._banner_renderable(80).plain
-check("the banner says which CAD builds the part",
-      "builds in Intuition CAD's own CAD" in banner, banner[-200:])
-check("  and dropped where it does not fit, like the line above it",
-      "builds in" not in tui._banner_renderable(24).plain)
+# `/cad` in the terminal and the banner went with the terminal UI (MCP_ONLY.md): 9 checks.
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Measurements: asked of the kernel (MAX-43)")
@@ -686,4 +637,4 @@ if SAVED is not None:
 
 # 12 checks of the removed agents' kernel sheets were deleted with them
 # (PIPELINE_REMOVAL.md).
-raise SystemExit(report(min_checks=117))
+raise SystemExit(report(min_checks=108))

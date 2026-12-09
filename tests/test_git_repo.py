@@ -1,4 +1,4 @@
-"""git_repo.py, git_bridge.auto_commit and the lead's git tool, against real
+"""git_repo.py and the one agent's git tool, against real
 git in a temporary folder (GITHUB.md). GitHub is never called.
 
 What is load-bearing:
@@ -21,8 +21,22 @@ from pathlib import Path
 from _harness import check, report, section
 
 import git_repo as g  # noqa: E402
-import git_bridge  # noqa: E402
 import design_file  # noqa: E402
+
+
+def auto_commit(sess, file, project, request=""):
+    """What the Mac app's bridge did after a turn (`git_bridge.auto_commit`,
+    removed with the app, MCP_ONLY.md): one marked commit of the design's file,
+    through `git_repo.commit_design`, the function that stays."""
+    if not file or not project or not g.is_repo(project):
+        return None
+    name = g.design_name(Path(file).name)
+    words = " ".join((request or "").split())
+    edits = getattr(sess, "edits", None) or []
+    body = str(((edits[-1].get("diff") or {}).get("summary")) or "") if edits else ""
+    words = words or (" ".join(str(edits[-1].get("request") or "").split()) if edits else "")
+    return g.commit_design(project, file, f"{name}: {words}" if words else f"Update {name}", body)
+
 
 if g.git_binary() is None:
     print("SKIP  no git on this machine")
@@ -50,7 +64,7 @@ design(proj, 90)
 check("an untracked folder is not a repository", not g.is_repo(proj))
 check("its status says so and nothing more", g.status(proj)["repo"] is False)
 check("no commit is made in an untracked project",
-      git_bridge.auto_commit(None, str(proj / "Mug.athena"), str(proj)) is None)
+      auto_commit(None, str(proj / "Mug.athena"), str(proj)) is None)
 g.init(proj)
 check("start tracking makes a repository", g.is_repo(proj))
 ignore = (proj / ".gitignore").read_text()
@@ -61,7 +75,7 @@ inner = proj / "sub"
 inner.mkdir()
 check("a folder INSIDE a repository is not a repository of its own", not g.is_repo(inner))
 check("and so it is never committed into",
-      git_bridge.auto_commit(None, str(design(inner, 1)), str(inner)) is None)
+      auto_commit(None, str(design(inner, 1)), str(inner)) is None)
 shutil.rmtree(inner)
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -83,16 +97,16 @@ class Sess:
     edits = [{"request": "add a 6 mm hole", "diff": {"summary": "1 added"}}]
 
 
-sha = git_bridge.auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "add a 6 mm hole")
+sha = auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "add a 6 mm hole")
 check("a changed design is committed by itself", bool(sha))
 top = g.log(proj)[0]
 check("the commit says the design and what was asked",
       top["subject"] == "Mug: add a 6 mm hole", top["subject"])
 check("and is marked automatic", top["auto"])
 check("nothing changed is no commit",
-      git_bridge.auto_commit(Sess(), str(proj / "Mug.athena"), str(proj)) is None)
+      auto_commit(Sess(), str(proj / "Mug.athena"), str(proj)) is None)
 design(proj, 100, hole=True)
-git_bridge.auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "taller")
+auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "taller")
 check("two automatic saves are waiting to be named", g.status(proj)["unnamed"] == 2)
 draft = g.draft_message(proj)
 check("the drafted message names the design and the change",
@@ -109,11 +123,11 @@ remote = TMP / "remote.git"
 subprocess.run(["git", "init", "--bare", "-b", "main", str(remote)], capture_output=True, check=True)
 g.set_remote(proj, str(remote))
 design(proj, 110, hole=True)
-git_bridge.auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "110")
+auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "110")
 g.push(proj)
 pushed = g.head(proj)
 design(proj, 120, hole=True)
-git_bridge.auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "120")
+auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "120")
 check("only the unpushed automatic save waits to be named", g.status(proj)["unnamed"] == 1)
 g.commit_named(proj, "Even taller")
 check("the pushed commit is still there, unchanged",
@@ -142,7 +156,7 @@ section("Branches, and a merge that conflicts")
 g.create_branch(proj, "wide lid")
 check("a name with a space becomes a branch name", g.branch(proj) == "wide-lid")
 design(proj, 130)
-git_bridge.auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "130")
+auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "130")
 changed = g.switch(proj, "main")
 check("switching says which design files changed, to reopen them",
       changed == [str(proj.resolve() / "Mug.athena")], changed)
@@ -156,7 +170,7 @@ check("a switch with uncommitted changes is refused, naming the file", refused)
 g.discard(proj, "Mug.athena")
 check("discard puts the file back", g.status(proj)["changes"] == [])
 design(proj, 80)
-git_bridge.auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "80")
+auto_commit(Sess(), str(proj / "Mug.athena"), str(proj), "80")
 preview = g.merge_preview(proj, "wide-lid")
 check("a merge preview says what the branch changed",
       "h" in preview["designs"][0]["summary"], preview)
@@ -191,7 +205,7 @@ a = design_file.contents({"id": "a", "recipe": []}, name="X")
 check("a design file has no time in it", "saved" not in a)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The agent's git tool, as the app runs it")
+section("The agent's git tool")
 # The lead's `git` tool went with the lead; the one agent's is
 # `agent_tools.git_action`, asked through the app's `ask_user` (PIPELINE_REMOVAL.md).
 
@@ -218,20 +232,6 @@ pipeline.set_ask_handler(None)
 pipeline.use_project(None)
 check("with no project there is no history",
       _git({"action": "status"}).startswith("REFUSED"))
-
-section("the pull request a design shows in the sidebar")
-prs = [{"number": 9, "state": "closed", "title": "Dropped", "url": "u9"},
-       {"number": 8, "state": "merged", "title": "Taller", "url": "u8"},
-       {"number": 7, "state": "open", "title": "Wide lid", "url": "u7", "draft": True},
-       {"number": 3, "state": "merged", "title": "Old", "url": "u3"}]
-shown = git_bridge.designs_in_pulls(prs, {9: ["Mug.athena"], 8: ["Mug.athena", "Lid.athena", "README.md"],
-                                          7: ["Mug.athena"], 3: ["Lid.athena", "Cup.athena"]})
-check("an open pull request wins over a newer merged one", shown["Mug.athena"]["number"] == 7)
-check("a draft is said to be one", shown["Mug.athena"]["draft"] is True)
-check("with none open, the newest merged one", shown["Lid.athena"]["number"] == 8)
-check("an older merged one still marks a design nothing newer touches", shown["Cup.athena"]["number"] == 3)
-check("a closed, unmerged one is nobody's badge", all(v["number"] != 9 for v in shown.values()))
-check("only designs get a badge", "README.md" not in shown)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A pull request's words are drafted from what changed")

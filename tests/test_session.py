@@ -293,7 +293,7 @@ section("the real one-agent turn saves its session on every exit")
 # (PIPELINE_REMOVAL.md); the one agent's turn opens the same `_metered_run`.
 import os  # noqa: E402
 import types  # noqa: E402
-import one_agent  # noqa: E402
+import _tool_driver as driver  # noqa: E402
 import providers  # noqa: E402
 from _scripted_model import FakeClient, reply  # noqa: E402
 
@@ -326,8 +326,8 @@ BOX = ("extrude_rectangle", {"body_name": "MugBody", "length_mm": 84, "width_mm"
 
 def turn(sess, *replies, client=None):
     llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "low"}))
-    llm._client = client or FakeClient(*replies)
-    return one_agent.turn(pipeline, "a mug", [], sess)
+    client = client or FakeClient(*replies)
+    return driver.turn(pipeline, "a mug", [], sess, client)[0]
 
 
 sess = pipeline.get_session("gui-1")
@@ -350,10 +350,8 @@ check("  it holds the recipe and the plan the agent's actions made",
 check("  and the snapshot of the document the run ended in",
       saved["snapshot"]["bodies"] == ["MugBody"])
 check("  ended says how", saved["ended"] == "completed")
-first_text = json.dumps(client.requests[0]["messages"])
-check("the note made before the run reached the agent",
-      "keep it light" in first_text)
-check("  under its own heading", "DECISIONS MADE WITH THE PERSON" in first_text)
+# "the note made before the run reached the agent", under its heading, read
+# the model loop's first message (MCP_ONLY.md): 2 checks.
 
 pipeline._sessions.clear()
 restored = pipeline.get_session("gui-1")

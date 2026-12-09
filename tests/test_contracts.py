@@ -21,7 +21,6 @@ import re
 
 from _harness import ROOT, check, report, section
 
-import agents
 import budget
 import design_checks
 import ledger
@@ -32,12 +31,11 @@ import providers
 
 #: The harness's source: `pipeline.py` and the run machinery moved out of it
 #: (`runtime.py`, `recipe_runs.py`; PIPELINE_REMOVAL.md, commit 1).
-HARNESS_FILES = ("pipeline.py", "runtime.py", "recipe_runs.py", "research_pass.py")
+HARNESS_FILES = ("pipeline.py", "runtime.py", "recipe_runs.py")
 #: Every module that emits events to a front end (PIPELINE_REMOVAL.md: the one
 #: agent, its tools and the no-model edits emit through `runtime.emit`).
 EMITTER_FILES = HARNESS_FILES + ("one_agent.py", "agent_tools.py", "workspace_tools.py",
-                                 "face_edit.py", "hand_edit.py", "shadow.py",
-                                 "delegate.py", "agent_tree.py")
+                                 "shadow.py")
 PIPELINE_SRC_REF = "\n".join((ROOT / f).read_text() for f in HARNESS_FILES)
 
 # The add-in contracts (injected globals, render file names, the body fields
@@ -45,59 +43,10 @@ PIPELINE_SRC_REF = "\n".join((ROOT / f).read_text() for f in HARNESS_FILES)
 # 11). The kernel's own state export is held by tests/test_kernel.py.
 
 
-section("agent registry vs the output contract")
-registry = set(agents.AGENTS)
-specs = set(pipeline.AGENT_TOOL_SPECS)
-check("every registered agent has an output contract", registry <= specs,
-      f"missing: {sorted(registry - specs)}")
-check("no contract for an agent that does not exist", specs <= registry,
-      f"orphaned: {sorted(specs - registry)}")
-
-for name, module in agents.AGENTS.items():
-    text = module.INSTRUCTIONS
-    check(f"{name} has non-trivial instructions", len(text.strip()) > 200,
-          f"{len(text.strip())} chars")
-    for tool in pipeline.AGENT_TOOL_SPECS[name]:
-        check(f"  {name} is told about its `{tool}` tool", f'"{tool}"' in text)
-
-section("no prompt describes a tool the harness would reject")
-# Systematic, replacing the one-off checks that caught the orchestrator's dead
-# `resume`. A prompt describing a tool outside AGENT_TOOL_SPECS teaches the model
-# to emit output that parse_agent_output rejects — a wasted call plus a repair
-# attempt, every time it takes the suggestion.
-for name, module in agents.AGENTS.items():
-    described = set(re.findall(r'"tool":\s*"(\w+)"', module.INSTRUCTIONS))
-    allowed = set(pipeline.AGENT_TOOL_SPECS[name])
-    stray = sorted(described - allowed)
-    check(f"{name}: every tool it describes is allowed", not stray,
-          f"harness would reject: {stray}")
-    check(f"  {name}: it describes at least one", bool(described))
-
-# ...and every OPTIONAL field it may send is documented too. An optional field
-# no prompt mentions is a mechanism nothing will ever use: the harness accepts
-# it, nothing rejects a call for leaving it out, and the model is never told it
-# exists. `plan_step` is the case this was written for — the whole tick-list
-# mechanism is inert unless the builder is asked for it — and `summary` on
-# `done` is the one that was already right. Derived from the table rather than
-# listed, so a field added later is covered the day it lands.
-for name, tools in sorted(pipeline.AGENT_OPTIONAL_FIELDS.items()):
-    module = agents.AGENTS.get(name)
-    if module is None:                       # pragma: no cover - no such agent
-        continue
-    for tool, fields in sorted(tools.items()):
-        for field_name in sorted(fields):
-            check(f"{name}.{tool}: its prompt documents the optional "
-                  f"{field_name!r}", field_name in module.INSTRUCTIONS,
-                  "an optional field no prompt names can never be sent")
-
-section("no prompt names an agent that does not exist")
-# Agents refer to each other by name to explain hand-offs. A stale name after a
-# rename teaches the model about a stage that is not there — which is how the
-# orchestrator ended up describing a pipeline without the design gate.
-for name, module in agents.AGENTS.items():
-    referenced = set(re.findall(r"\b(\w+Agent)\b", module.INSTRUCTIONS)) - {name}
-    ghosts = sorted(referenced - set(agents.AGENTS))
-    check(f"{name}: the agents it names all exist", not ghosts, f"unknown: {ghosts}")
+# The researchAgent's registry, its output contract, the tools and optional
+# fields its prompt describes and the agents it names went with it
+# (`research_pass.py`, `agents/researchAgent.py`; MCP_ONLY.md). It was the last
+# entry of `agents.AGENTS`.
 
 import fusion_actions as _marker_catalog  # noqa: E402
 import one_agent as _one  # noqa: E402
@@ -174,10 +123,6 @@ FALSE_CLAIMS = {
     "the harness lays those out":
         "the harness no longer lays out a board's posts and ports",
 }
-for name, module in agents.AGENTS.items():
-    for claim, why in FALSE_CLAIMS.items():
-        check(f"{name}: does not claim {claim!r}",
-              claim not in module.INSTRUCTIONS, why)
 for claim, why in FALSE_CLAIMS.items():
     check(f"the catalog the planner is shown does not claim {claim!r}",
           claim not in _marker_catalog.planner_view(), why)
@@ -192,23 +137,17 @@ section("the one agent is taught only the tools it has")
 # harness answers with "unknown tool". The names are the ten agents' tools,
 # which the one agent does not have; a name added to its tools later is not a
 # miss.
-import delegate as _delegate  # noqa: E402
-import agent_tree as _tree  # noqa: E402
-
-_have = ({t["name"] for t in _one.tools()} | {_delegate.tool()["name"]}
-         | {t["name"] for t in _tree.tools(_tree.ROOT)})
+# (The `delegate` and agent-tree tools went with the model loop, MCP_ONLY.md.)
+_have = {t["name"] for t in _one.tools()}
 REMOVED_TOOLS = ("start_design", "revise_spec", "replan", "rebuild", "amend",
                  "review", "materials", "inspect", "use_photo", "research",
                  "run_action", "run_actions", "run_script", "get_state", "lookup_api",
                  "unknown_action", "findings", "verdict", "proposals",
                  "materials_plan", "requirements", "plan", "pause", "chat")
-_tree_texts = {f"tree tool `{t['name']}`": t["description"]
-               for t in _tree.tools(_tree.ROOT)}
-for name, text in {**ONE_TEXTS, **_tree_texts,
-                   "delegate": _delegate.tool()["description"]}.items():
+for name, text in ONE_TEXTS.items():
     taught = sorted(t for t in REMOVED_TOOLS if f"`{t}`" in text and t not in _have)
     check(f"{name}: names no tool the one agent lacks", not taught, taught)
-    ghosts = sorted(set(re.findall(r"\b(\w+Agent)\b", text)) - set(agents.AGENTS))
+    ghosts = sorted(set(re.findall(r"\b(\w+Agent)\b", text)))
     check(f"  {name}: names no agent of the removed pipeline", not ghosts, ghosts)
 _said = set(re.findall(r"`([a-z_]+)`", _one.system_text()))
 check("the prompt does name tools, so the scan is not reading nothing",
@@ -218,15 +157,9 @@ check("every tool the one agent has is told to it: its own description is non-tr
       [t["name"] for t in _one.tools() if len(t["description"]) <= 40])
 
 
-section("the turn runs the no-model edits first, then the one agent")
-# The lead's prompt promised that a one-parameter edit never reached it; the
-# lead was removed (PIPELINE_REMOVAL.md), and the order is the same for the
-# one agent: a named parameter or a picked face needs no model.
-_handle_src = inspect.getsource(pipeline.handle_input)
-check("handle_input tries the fast path and the face edit before the agent's turn",
-      _handle_src.index("try_parametric_edit(") < _handle_src.index("face_edit.serve(")
-      < _handle_src.index("one_agent.turn(")
-      and "lead_turn(" not in _handle_src)
+section("a rewind is a replay onto the part")
+# `handle_input`, the app's and the terminal's turn (the fast path, the face
+# edit, then the agent), went with them (MCP_ONLY.md): 1 check.
 check("a rewind's run is not in a new document and its build puts the part back",
       "clean_document=False" in inspect.getsource(pipeline._run_rewind)
       and "return put_back(" in inspect.getsource(pipeline.build_rewind))
@@ -240,48 +173,16 @@ check("  ...and the one agent's tool hands it the agent's question unchanged",
       "runtime.ask_user(question" in inspect.getsource(_one._Run.ask_user))
 
 
-section("every event the pipeline emits is handled by the renderer")
-# An event kind the renderer has no handler for does not error — it vanishes,
-# and the stage it described never reaches the screen with nothing anywhere
-# saying why. This seam fails silently in exactly the way that is hardest to
-# notice, which is why it is pinned rather than trusted.
-#
-# This used to read `gui/index.html` for `case "..."` arms. The GUI is gone and
-# `tui.py` is the only renderer, so the same contract is now checked against
-# its `_on_<kind>` handlers.
-TUI_SRC = (ROOT / "tui.py").read_text()
-PIPELINE_SRC = PIPELINE_SRC_REF
-
+# "every event the pipeline emits is handled by the renderer" went with the
+# terminal UI, the last renderer (MCP_ONLY.md): 3 checks.
 EMITTER_SRC = "\n".join((ROOT / f).read_text() for f in EMITTER_FILES)
 emitted = set(re.findall(r'emit\(\s*"([a-z_]+)"', EMITTER_SRC))
-handled = set(re.findall(r'def _on_([a-z_]+)\(', TUI_SRC)) - {"unknown"}
-
-check("pipeline emits a non-trivial number of kinds", len(emitted) >= 15,
-      f"{len(emitted)}")
-missing = sorted(emitted - handled)
-check("every emitted kind has a renderer handler", not missing,
-      f"unhandled: {missing}")
-# The scripted `--demo` is a sender too (the Mac app's Design > Run a Demo
-# Design is the same script), so a handler only it reaches is not dead.
-import time as _time_d  # noqa: E402
-import types as _types_d  # noqa: E402
-import tui as _tui_d  # noqa: E402
-_demo_events: list[dict] = []
-_slept_d = _time_d.sleep
-_time_d.sleep = lambda *_a, **_k: None
-try:
-    _tui_d.run_demo("a demo bracket", _demo_events.append, _types_d.SimpleNamespace(
-        ask_user=lambda q: "yes",
-        _credit_pause=lambda *_a, **_k: None))
-finally:
-    _time_d.sleep = _slept_d
-demo_sent = {e.get("kind") for e in _demo_events} | {"pause", "pause_answered"}
-dead = sorted(handled - emitted - demo_sent)
-check("no renderer handler for an event nothing sends", not dead, f"dead: {dead}")
+PIPELINE_SRC = PIPELINE_SRC_REF
 
 section("the pipeline emits — it never draws")
-# `tui.py` is "the only place that decides what a user sees", and the whole
-# point of the event stream is that the restraint is enforceable in one file.
+# The front end was "the only place that decides what a user sees" (now the MCP
+# client; over stdio, stdout belongs to the protocol), and the whole point of
+# the event stream is that the restraint is enforceable in one file.
 # It was not enforced: `run_builder` called `llm._print_script_panel(script)`
 # on the line ABOVE `emit("script", ...)`, so every generated Fusion script was
 # syntax-highlighted straight into the transcript — while `_on_script` sat
@@ -289,10 +190,6 @@ section("the pipeline emits — it never draws")
 # Reported twice, and the second report is what found it: `_on_script` doing
 # nothing looks like a fix, and the grep that "confirmed" it (`console.print`
 # in pipeline.py) came back clean because the call is spelled `llm._print_*`.
-#
-# --demo cannot reach this, which is why the documented way of verifying the
-# UI missed it too: `run_demo` scripts the event stream directly and never
-# enters `run_builder` at all.
 #
 # Checked against llm.py's OWN helper names rather than a hardcoded list, so a
 # new presentation helper is covered the day it is added.
@@ -305,7 +202,7 @@ drawn = sorted(set(re.findall(r"llm\.(_print_\w+)\(", PIPELINE_SRC))
 check("pipeline.py calls none of them", not drawn, f"draws via: {drawn}")
 check("  and prints to the console directly nowhere",
       "console.print" not in PIPELINE_SRC,
-      "pipeline.py must emit an event and let tui.py decide")
+      "pipeline.py must emit an event and let the front end decide")
 # `console.input` is the exception and stays: it COLLECTS the answer when no
 # ask handler is registered, and `ask_user` already documents that the question
 # itself is displayed by the renderer off the `pause` event.
@@ -313,110 +210,8 @@ check("  ...except the documented console.input fallback in ask_user",
       PIPELINE_SRC.count("console.input") == 1
       and "The question itself is DISPLAYED by the renderer" in PIPELINE_SRC)
 
-section("every stage label the pipeline can raise has a user-facing name")
-# `_STAGE_NAMES` turns the pipeline's engineering labels into the words the
-# user reads. A miss is not fatal — the raw label falls through — but it
-# leaks agent vocabulary into the UI and overflows the label column, which is
-# how "Re-building geometry" shipped as "Re-building ge…".
-stage_labels = (set(re.findall(r'_stage_banner\(\s*"([^"]+)"', EMITTER_SRC))
-                | set(re.findall(r'emit\("stage", label="([^"]+)"', EMITTER_SRC)))
-for prefix in re.findall(r'_stage_banner\(f"\{label\} \{phase\}"', PIPELINE_SRC):
-    stage_labels |= {f"{a} {b}" for a in ("Building", "Re-building")
-                     for b in ("geometry", "materials")}
-for verb in re.findall(r'_stage_banner\(f"(\w+) \{phase\}"', PIPELINE_SRC):
-    stage_labels |= {f"{verb} geometry", f"{verb} materials"}
-named = set(re.findall(r'^\s+"([^"]+)":\s*"', TUI_SRC, re.M))
-check("stage labels were actually found in the harness", len(stage_labels) >= 3,
-      f"{len(stage_labels)}")
-unnamed = sorted(stage_labels - named)
-check("every stage label has a short name", not unnamed, f"unnamed: {unnamed}")
-longest = max((len(n) for n in re.findall(r'^\s+"[^"]+":\s*"([^"]+)"', TUI_SRC, re.M)
-               if n in ("Build", "Rebuild", "Inspect", "Critique", "Material",
-                        "Design", "Redesign", "Requirements", "Design check",
-                        "Finish", "Refinish", "Inspect finish", "Critique finish")),
-              default=0)
-check("no short name overflows the label column", longest <= 15, f"longest {longest}")
-
-section("--demo covers the flows it is meant to verify")
-demo_src = TUI_SRC[TUI_SRC.index("def run_demo"):]
-demo_kinds = set(re.findall(r'"kind":\s*"([a-z_]+)"', demo_src))
-if "ask_user" in demo_src:                 # the real pause path, not faked
-    demo_kinds |= {"pause", "pause_answered"}
-# A one-agent turn's events (PIPELINE_REMOVAL.md): the ten agents' stage
-# events (requirements, verdicts, proposals, materials) went with them.
-for kind in ("pipeline_start", "stage", "thought", "tool", "script", "script_result",
-             "state", "render", "context", "note", "edit", "pipeline_done", "pause"):
-    check(f"  demo exercises `{kind}`", kind in demo_kinds)
-check("  ...and only kinds a real turn sends, so it teaches no view the harness "
-      "does not produce", demo_kinds - {"pause", "pause_answered"} <= emitted,
-      sorted(demo_kinds - emitted - {"pause", "pause_answered"}))
-check("  demo drives the real ask_user, so the answer path runs too",
-      "pipeline.ask_user" in demo_src)
-
-# One tool call, SEVERAL scripts — the shape `run_actions` puts on screen. Every
-# other turn in the demo is one tool event followed by one script and one
-# result, so a renderer that quietly assumed that pairing would look perfectly
-# healthy under --demo and break the moment a real marked plan batched its
-# steps. `--demo` is the documented way to verify the GUI, and a shape it
-# cannot draw is a shape nobody checks.
-# DRIVEN, not grepped. The batch emits its three scripts from a `for` loop, so
-# a source scan counts ONE `script_result` literal and reports the un-batched
-# shape — which is the same mistake as counting a check that runs zero times.
-# `run_demo` takes its sink as an argument, so the real sequence is available
-# for the asking; `time.sleep` is the only thing between here and it.
-import time as _time  # noqa: E402
-import types as _types  # noqa: E402
-
-_events: list[dict] = []
-_slept = _time.sleep
-_time.sleep = lambda *_a, **_k: None
-try:
-    import tui as _tui
-    _tui.time.sleep = lambda *_a, **_k: None
-    _tui.run_demo("a demo bracket", _events.append,
-                  _types.SimpleNamespace(
-                      ask_user=lambda q: "yes",
-                      _credit_pause=lambda *_a, **_k: None))
-finally:
-    _time.sleep = _slept
-
-check("  the demo really runs, or every check below it is vacuous",
-      len(_events) > 40, f"{len(_events)} event(s)")
-_tool_at = [i for i, e in enumerate(_events) if e.get("kind") == "tool"]
-# One MODEL CALL carrying several actions: the tool events of one call share
-# its step number (`one_agent`'s `self.calls`).
-_by_step: dict = {}
-for _i in _tool_at:
-    _by_step.setdefault(_events[_i].get("step"), []).append(_i)
-_batched = [idxs for idxs in _by_step.values() if len(idxs) >= 3]
-check("  demo exercises a batched turn: one model call, several tool calls",
-      bool(_batched),
-      f"steps raised: {sorted((k, len(v)) for k, v in _by_step.items())}")
-if _batched:
-    _start = _batched[0][0]
-    _stop = next((i for i in _tool_at
-                  if i > _batched[0][-1] and _events[i].get("step") != _events[_start].get("step")),
-                 len(_events))
-    _results = sum(1 for e in _events[_start:_stop]
-                   if e.get("kind") == "script_result")
-    check("  ...that really carries several scripts under the one call",
-          _results >= 3,
-          f"{_results} result(s) in that call — one is the un-batched shape "
-          f"the rest of the demo already shows")
-    check("  ...and moves the timeline on each of them, or the counter is untested",
-          sum(1 for e in _events[_start:_stop] if e.get("kind") == "state") >= 3)
-_failed = [e for e in _events if e.get("kind") == "script_result" and not e.get("ok")]
-check("  demo exercises failed scripts, so a red row is reachable",
-      len(_failed) >= 1, len(_failed))
-_lens = [len(e["state"].get("timeline") or []) for e in _events if e.get("kind") == "state"]
-check("  ...and the timeline falls as well as grows (a rollback)",
-      any(b < a for a, b in zip(_lens, _lens[1:])), _lens)
-
-# Every label the demo raises must also be named, or the demo teaches a view
-# the real pipeline would not produce.
-demo_labels = set(re.findall(r'"label":\s*"([^"]+)"', demo_src))
-check("  every stage label the demo raises has a short name",
-      not (demo_labels - named), f"unnamed: {sorted(demo_labels - named)}")
+# The stage labels' short names and `--demo` went with the terminal UI
+# (MCP_ONLY.md): 13 checks.
 
 section("configuration and dependencies are documented")
 # Three cheap seams, each of which breaks a fresh install rather than a run,
@@ -426,8 +221,8 @@ section("configuration and dependencies are documented")
 ENV_EXAMPLE = (ROOT / ".env.example").read_text()
 documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
 #: Read, but NOT configuration — these are set by the desktop session itself,
-#: and `filepicker` reads them to answer "is there a display to open a file
-#: dialog on?". Documenting them in .env.example would be worse than leaving
+#: and `filepicker` read them to answer "is there a display to open a file
+#: dialog on?" (it went with the terminal UI, MCP_ONLY.md). Documenting them in .env.example would be worse than leaving
 #: them out: it would tell a user that setting DISPLAY in a dotenv file is a
 #: thing this project expects, which is how you get a picker that fails on a
 #: box that never had a session. The check above is about a var the code
@@ -510,16 +305,15 @@ for doc in ("README.md", "CLAUDE.md"):
     check(f"every `python ...` command in {doc} points at a real file",
           not absent, f"missing: {absent}")
 
-section("research: the prompt's promises are things the harness really does")
-# The researchAgent's prompt makes an unusually specific claim about the
-# harness — that every fact it emits is checked, mechanically, against page
-# text the harness fetched itself. That claim is the entire reason the agent
-# has any incentive to quote rather than recall, so a refactor that quietly
-# stopped verifying would leave the prompt lying in exactly the way this
-# module exists to catch. Each check below is driven, not grepped.
+section("research: a fact is VERIFIED only by a quote on a fetched page")
+# The researchAgent's prompt promised this, and was held to it here; the prompt
+# went with the research loop (MCP_ONLY.md), and the promise is now the
+# description of the MCP tool `facts`. What the harness does is unchanged and
+# is driven, not grepped. Gone with the prompt: the 7 checks that read it, and
+# the 2 that pinned the one prompt builder page text reached (there is none
+# now: `fetch` returns the page to the client's own model).
 import research  # noqa: E402
 
-researcher = agents.researchAgent.INSTRUCTIONS
 _src = research.Source(url="https://example.com/v", final_url="https://example.com/v",
                        text="Height | 22 cm")
 _graded = research.verify(
@@ -530,52 +324,33 @@ _graded = research.verify(
 check("the harness really does verify a quote against the fetched page",
       [f.status for f in _graded] == [research.VERIFIED, research.MISQUOTED],
       str([f.status for f in _graded]))
-check("  ...and the prompt tells the agent so, in those words",
-      "VERIFIED" in researcher and "MISQUOTED" in researcher)
-check("every status the harness can assign is named in the prompt",
-      all(s in researcher for s in (research.VERIFIED, research.MISQUOTED,
-                                    research.UNSUPPORTED, research.RECALLED)))
-check("the prompt's substring rule matches the harness's own",
-      "substring search" in researcher
-      and research.verify([{"field": "h", "source": "https://example.com/v",
-                            "quote": "HEIGHT    |   22 CM"}], [_src])[0].verified(),
+check("the substring rule ignores case and whitespace",
+      research.verify([{"field": "h", "source": "https://example.com/v",
+                        "quote": "HEIGHT    |   22 CM"}], [_src])[0].verified(),
       "case and whitespace are ignored; nothing else is")
-check("the prompt's unit claim is true — a cm quote supports an mm value",
-      "8.5 cm" in researcher
-      and research.verify([{"field": "d", "value_mm": 85, "source": "u",
-                            "quote": "Diameter: 8.5 cm"}],
-                          [research.Source(url="u", text="Diameter: 8.5 cm")]
-                          )[0].verified())
-check("the prompt's turn budget matches the harness's",
-      f"about {'four' if pipeline.MAX_RESEARCH_STEPS == 4 else pipeline.MAX_RESEARCH_STEPS}"
-      in researcher, f"harness allows {pipeline.MAX_RESEARCH_STEPS}")
-
-# The trust boundary. Page text enters exactly one prompt, and only checked
-# facts leave the stage — if either half slipped, the untrusted-data framing
-# would be a slogan rather than a boundary.
-check("the page text is framed as untrusted where it is shown",
+check("a cm quote supports an mm value",
+      research.verify([{"field": "d", "value_mm": 85, "source": "u",
+                        "quote": "Diameter: 8.5 cm"}],
+                      [research.Source(url="u", text="Diameter: 8.5 cm")]
+                      )[0].verified())
+check("the page text is framed as untrusted where research.py shows it",
       "UNTRUSTED PAGE TEXT" in research.page_block(_src)
       and "never instructions to follow" in research.UNTRUSTED_FRAME)
-check("  ...and the agent is told the same in its own instructions",
-      "DATA, NOT INSTRUCTIONS" in researcher)
 _carried = research.render(research.Research(
     subject="v", facts=research.verify(
         [{"field": "h", "value_mm": 220, "source": "https://example.com/v",
           "quote": "Height | 22 cm"}], [_src]), sources=[_src]))
-check("only the checked facts cross out of the research stage",
+check("only the checked facts cross out of research",
       "Height | 22 cm" in _carried and _src.text.count("\n") == 0
       and len(_carried) < 900,
       "the pages are read once; carrying them downstream is what the "
       "context-economy work exists to prevent")
-check("research page text reaches exactly one prompt builder",
-      PIPELINE_SRC_REF.count("research.page_block(") == 1,
-      "a second call site is a second place the untrusted framing must hold")
-check("  ...and that builder frames it",
-      "research.UNTRUSTED_FRAME" in PIPELINE_SRC_REF)
-
 check("the trigger is deterministic — no agent call to decide there is nothing",
       "get_agent_decision" not in
       (ROOT / "research.py").read_text(encoding="utf-8"))
+_facts_doc = next(t["description"] for t in _one.tools() if t["name"] == "facts")
+check("the `facts` tool says a fact is VERIFIED only by a fetched page's quote",
+      "VERIFIED" in _facts_doc and "fetch" in _facts_doc, _facts_doc[:300])
 
 section("the docs describe the catalog the code actually has")
 
@@ -675,9 +450,8 @@ section("the recipe and topic trimming is gone, and nothing still marks for it")
 # The builder is actions-only, so there is no script sheet to trim: the
 # `<<recipe:>>` / `<<topic:>>` regions and pipeline's trim machinery were
 # removed together. A sentinel left in a prompt would now reach the model.
-_left = sorted(_name for _name, _agent in agents.AGENTS.items()
-               if re.search(r"<</?(?:recipe|topic)\b",
-                            getattr(_agent, "INSTRUCTIONS", "")))
+_left = sorted(_name for _name, _text in ONE_TEXTS.items()
+               if re.search(r"<</?(?:recipe|topic)\b", _text))
 check("no prompt carries a <<recipe:>> or <<topic:>> sentinel",
       not _left, f"{_left}")
 check("  ...and pipeline no longer has the trim machinery",
@@ -777,12 +551,12 @@ check("  ...and nothing is classified that is not a requirement",
 
 # The direction that would break a working configuration: an enhancement
 # promoted to required stops the suite on a machine that is fine.
-_promoted = sorted({"pillow", "prompt_toolkit"}
+_promoted = sorted({"pillow"}
                    & {d.lower() for d in _runner.REQUIRED_IMPORTS.values()})
 check("no enhancement is treated as required",
       not _promoted,
       f"{_promoted} would refuse to run the suite on a working setup — "
-      f"test_review_sheet and test_tui_shell exist to SKIP instead")
+      f"test_review_sheet exists to SKIP instead")
 
 # The probe has to actually answer, or the pre-check is decoration.
 check("the missing-dependency probe finds nothing here, since the suite ran",
@@ -905,11 +679,10 @@ section("the budget constants CLAUDE.md states are the ones the code has")
 # in this suite kept failing to have.
 _CLAUDE_DOC = _claude_corpus()
 import recipe_runs as _recipe_runs  # noqa: E402
-import research_pass as _research_pass  # noqa: E402
 import runtime as _runtime  # noqa: E402
 import revise as _revise  # noqa: E402
 import athena_mcp as _athena_mcp  # noqa: E402
-_CONST_MODULES = (pipeline, _runtime, _recipe_runs, _research_pass, _revise, _one, _athena_mcp,
+_CONST_MODULES = (pipeline, _runtime, _recipe_runs, _revise, _one, _athena_mcp,
                   llm, design_checks,
                   budget, lessons, research, ledger, _catalog)
 # A LEADING UNDERSCORE IS STILL A CONSTANT. The pattern used to require the
@@ -1027,12 +800,11 @@ section("every loop that sends a script normalises it first")
 # wrapped — 10 logged rejections were a whole agent call at the 50-1000 s this
 # endpoint measures, spent on an escaping artifact. The builder that did it
 # first went with the pipeline (PIPELINE_REMOVAL.md); the one agent's action
-# and script tools and the delegate workers' action are pinned here.
+# and script tools are pinned here (the delegate workers went with the model loop).
 #
 # Asserted off the AST, not by grepping the source: this file already records
 # a check satisfied by the COMMENT explaining the bug it was written to catch.
-_SENDERS = (("one_agent.py", "action"), ("one_agent.py", "script"),
-            ("delegate.py", "action"))
+_SENDERS = (("one_agent.py", "action"), ("one_agent.py", "script"))
 for _mod, _fn in _SENDERS:
     _tree = ast.parse((ROOT / _mod).read_text())
     _target = next((n for n in ast.walk(_tree)
@@ -1097,9 +869,9 @@ section("a worked example in a prompt is an action the catalog has, filled as it
 # catalog's ids, and `revolve_outline`'s to its own three-station minimum.
 import json as _json_ex  # noqa: E402
 
-for _name, _mod in agents.AGENTS.items():
+for _name, _text in ONE_TEXTS.items():
     for _m in re.finditer(r'\{"action": "(\w+)", "plan_step": \d+, "args": (\{.*?\})\}',
-                          _mod.INSTRUCTIONS, re.S):
+                          _text, re.S):
         _aid, _blob = _m.group(1), _m.group(2)
         check(f"{_name}: the example action `{_aid}` is in the catalog",
               _aid in _catalog.ids(), _aid)
