@@ -221,5 +221,72 @@ note cannot make from imports alone:
 
 ## 7. Result
 
-(Filled in after the full suite: modules and assertions before and after, the
-suite's time, the lines removed, and what is not verified.)
+Measured on 2026-12-09 in a Linux cloud container (4 cores, 16 GB, the kernel
+from `tools/cloud_setup.sh`: FreeCAD 1.1, gmsh, ccx, MuJoCo), the whole suite
+before (a083443, the branch this started from) and after (361a182), one module
+at a time exactly as `tests/run_tests.py` runs it (`-B`, the same environment,
+its verdict rule). The container restarted the worker several times during the
+runs, so each suite was run by a driver that records each module's verdict as
+it finishes and resumes at the next one; a module cut by a restart was run
+again from its start. The times are the sum of the modules' own times.
+
+| | before | after |
+|---|---|---|
+| test modules | 217 | 182 |
+| assertions | 14,167 | 12,077 |
+| modules failed | 2 | 1 |
+| time (sum of modules) | 165 min | 140 min |
+
+- **The one failure after** is `test_kernel_stress`'s two Lamé checks (99 of
+  101 pass), the Linux figure `docs/LINUX.md` already records and leaves for
+  the owner; it failed the same way before. No FEM code was touched.
+- **Before, `test_kernel_shadow` also failed** one timing check (a face edit on
+  a 12-entry recipe took 1.506 s more with the shadow on, against 1.5 s) on a
+  loaded machine. The face edit went with `face_edit`; after the removal the
+  module passed (32 assertions both times).
+- **35 modules went** (1,824 assertions), each the test of a removed module:
+  `test_agent_tree`, `test_anthropic`, `test_appcast`, `test_board`,
+  `test_bridge_exit`, `test_bundle`, `test_delegate`,
+  `test_design_file_bridge`, `test_edit_bridge`, `test_face_edit`,
+  `test_faces`, `test_git_bridge_queues`, `test_gui_bridge`, `test_hand_edit`,
+  `test_image_attach`, `test_keepawake`, `test_kernel_agent_tree`,
+  `test_kernel_delegate`, `test_kernel_face_edit`, `test_kernel_hand_edit`,
+  `test_kernel_library`, `test_kernel_one_agent_openai`,
+  `test_kernel_reviewer`, `test_library_page`, `test_mentions`,
+  `test_one_agent_openai`, `test_provider_bridge`, `test_provider_http`,
+  `test_provider_store`, `test_release_script`, `test_reviewer`,
+  `test_tool_backend`, `test_transient_retry`, `test_tui_layout`,
+  `test_tui_shell`. No module was added.
+- **15 kept modules run fewer assertions**, each because a section's subject
+  was deleted (the commit that cut it says which): `test_contracts` 571 to 486,
+  `test_research` 407 to 369, `test_pause` 48 to 12, `test_revise` 145 to 128,
+  `test_one_agent` 116 to 103, `test_providers` 27 to 11, `test_export` 72 to
+  58, `test_image_kind` 27 to 15, `test_backend` 117 to 108, `test_projects`
+  37 to 29, `test_budget` 56 to 50, `test_git_repo` 64 to 58, `test_agent_tools`
+  23 to 21, `test_components` 68 to 66, `test_session` 119 to 117. Every other
+  kept module ran the same number of assertions as before.
+- `ruff check . --select F,E9`: clean after every commit.
+
+**Lines removed** (a083443 to 361a182): 239 files, 876 lines added and 66,090
+removed. Of those, Python 102 files, +464 / -26,501 (tests 70 files, +355 /
+-12,504); `gui/` 127 files, -39,250.
+
+### Not verified
+
+- **No live Claude Code session has driven the server since the removal.**
+  The tests start the real server over stdio (`test_kernel_athena_mcp`,
+  `test_kernel_project_files`, `test_kernel_mcp_concurrent`, ...) and script
+  the calls; no model has called a tool through it.
+- `python3 athena_mcp.py install` was not run against a real Claude Code or
+  Claude Desktop configuration here; `doctor` was, and says Ready.
+- The suite ran on Linux only; the Mac's run of it after the removal has not
+  been made (`docs/LINUX.md` lists what differs between the two).
+- The release bundle (`paths.py`'s bundle branch) cannot be built any more and
+  was not exercised.
+- Nothing measured whether any person or benchmark run relied on the app, the
+  terminal or a provider key; the ledger's old `B`, `B2` and `T` rows were not
+  re-read after the change beyond `test_ledger`.
+- Page text from `fetch` reaches the client's model with no untrusted frame
+  (section 6, item 9); this was so before and was not changed.
+- There is no export tool over MCP (section 5); `exports.py` is tested only
+  through its own module (`test_export`).
