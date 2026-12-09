@@ -226,9 +226,11 @@ grep): in `llm.py` `STYLE_DIM`, `STYLE_SUCCESS`, `STYLE_FAILURE`,
 `CONTEXT_WINDOW_TOKENS` (and so `NVIDIA_CONTEXT_TOKENS`, which only it read:
 the Mac app's context ring), `last_call_tokens`; in `providers.py`
 `EFFORT_ENV`, `RUNTIMES`, `PROVIDER_ENV`, `use_one_agent_by_default`,
-`anthropic_key_set`, `openai_compatible_provider`; in `runtime.py`
-`use_chat_kind`. **Removed**, each confirmed by grep and by the touched
-modules' tests. Names the moved-verbatim notes in `docs/notes/` still quote
+`anthropic_key_set`, `openai_compatible_provider`; `design_store._needs_kernel`
+(always `None`) and `components.card` (found while editing). **Removed**, each confirmed by grep and by the touched
+modules' tests. `runtime.use_chat_kind` (the app set the chat's kind) is
+**left**: `pipeline.py` re-exports it by name and its state is in
+`_RUNTIME_STATE`. Names the moved-verbatim notes in `docs/notes/` still quote
 (`NO_THINK_TURN`, `tokens_used`, `runtime._hr`) are **left**, since
 `test_contracts` holds those notes to the code. Code that only tests reach
 (`backend.choose`, the parametric fast path, the budget check, the review
