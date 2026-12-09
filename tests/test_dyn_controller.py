@@ -433,4 +433,70 @@ check("  ...and exactly Euler's recursion of that model (1e-6 rad/s)", gdisc < 1
 check("  ...and gives N eta Ts = 0.08 N*m at the joint from rest",
       abs(geared["controller"]["actuators"]["m"]["torque_peak"] - 0.08) < 1e-12)
 
-raise SystemExit(report(min_checks=55))
+section("step 3: a hobby servo through a controller that only sets the target")
+# The level pendulum again (m g L = 0.0980665 N*m), and a servo whose stall
+# torque is 0.05 N*m (test inputs: 0.1 s per 60 deg, 1 A stall, 0.1 A no-load at
+# 5 V). It cannot hold level: it settles where m g L cos q = 0.05, q = 59.346
+# deg, as the existing servo drive's limited case. Its gains are not stated, so
+# they are motors.py's guess (full stall at GUESS_ERROR_DEG of error), and the
+# answer names them. The servo's loop sets its motor's duty, so the motor's own
+# torque-speed slope (Ts / w0) damps it; falling, the motor is driven backwards
+# and its line gives MORE than stall (motors.py: linear past both ends).
+SERVO = {"stall_torque_nm": 0.05, "sec_per_60deg": 0.1, "voltage_v": 5.0,
+         "stall_current_a": 1.0, "no_load_current_a": 0.1, "source": "brief: test inputs"}
+TARGET = write("target", "RATE_HZ = 50\n\ndef step(t, sensors, state):\n"
+               "    return {'arm': {'target_deg': 0.0}}\n")
+
+
+def servo_run(motor, duration=4.0):
+    return E.simulate(PENDULUM, {"dt_s": DT, "duration_s": duration, "collisions": False,
+                                 "controller": {"path": TARGET, "seed": 0, "sensors": {},
+                                                "actuators": {"arm": {
+                                                    "kind": "servo", "joint": "Pivot",
+                                                    "motor": motor, "reduction": 1.0,
+                                                    "efficiency": 1.0}}}})
+
+
+sg = servo_run(SERVO, 6.0)
+q_lim = math.degrees(math.acos(0.05 / MGL))
+sr = sg["joints"]["Pivot"][0]
+sa = sg["controller"]["actuators"]["arm"]
+print(f"   stall 0.05 N*m: settles at {sr['end']:.4f} deg (m g L cos q = 0.05: {q_lim:.4f}); "
+      f"torque at the end {sa['torque_end']}; saturated {sa['saturated_fraction']:.4f} of the run "
+      f"from {sa['saturated_first_t_s']}")
+check(f"it sags to where m g L cos q = its stall torque, q = {q_lim:.3f} deg (to 1e-3 deg)",
+      abs(sr["end"] - q_lim) < 1e-3, f"{sr['end']} vs {q_lim}")
+check("  ...at rest there giving its stall torque (to 1e-5 N*m)",
+      abs(abs(sa["torque_end"]) - 0.05) < 1e-5, str(sa["torque_end"]))
+check("  ...and more while the pendulum drives it backwards, on its line Ts + (Ts / w0) |w|",
+      abs(sa["torque_peak"]) > 0.05, str(sa["torque_peak"]))
+# saturated once it has fallen GUESS_ERROR_DEG (5 deg) from level: from rest
+# under its stall torque's shortfall (m g L - 0.05) / I, that is near 0.05 s
+check("  ...saturated from when it has fallen 5 deg (the guess's band, near 0.05 s) to the end",
+      0.03 < sa["saturated_first_t_s"] < 0.08 and sa["saturated_fraction"] > 0.95, str(sa))
+check("  ...its gains are the guess, named: kp = stall / 5 deg",
+      sa["gains"]["guessed"] == ["kp_nm_per_rad", "kd_nm_s_per_rad"]
+      and abs(sa["gains"]["kp_nm_per_rad"] - 0.05 / math.radians(5)) < 1e-9
+      and "guess" in sa["gains"]["sources"]["kp_nm_per_rad"], str(sa["gains"]))
+check("  ...and at stall it draws its stall current (to 1e-4 A)",
+      abs(sg["series"]["actuators"]["arm"]["current_a"][-1] - 1.0) < 1e-4,
+      str(sg["series"]["actuators"]["arm"]["current_a"][-1]))
+check("  ...the controller only sets the target: 300 calls, the command 0 deg throughout",
+      sg["controller"]["steps"] == 300
+      and set(sg["series"]["controller"]["commands"]["arm"]) == {0.0})
+
+# Stated gains and a servo strong enough to hold: kp 0.1 N*m/deg (as the servo
+# drive's test) on a 1 N*m servo sags to kp e = m g L cos e, e = 0.98052 deg.
+strong = servo_run(dict(SERVO, stall_torque_nm=1.0,
+                        kp_nm_per_rad={"value": 0.1 * 180 / math.pi, "source": "measured: bench"},
+                        kd_nm_s_per_rad={"value": 0.0, "source": "measured: bench"}), 3.0)
+st = strong["joints"]["Pivot"][0]
+print(f"   stated kp 0.1 N*m/deg: sags to {st['end']:.5f} deg (solved {e:.5f}); gains "
+      f"guessed: {strong['controller']['actuators']['arm']['gains']['guessed']}")
+check("with stated gains it holds, sagging to kp e = m g L cos e (to 1e-3 deg)",
+      abs(st["end"] - e) < 1e-3, f"{st['end']} vs {e}")
+check("  ...never saturated, and nothing about its gains is a guess",
+      strong["controller"]["actuators"]["arm"]["saturated_fraction"] == 0
+      and strong["controller"]["actuators"]["arm"]["gains"]["guessed"] == [])
+
+raise SystemExit(report(min_checks=64))

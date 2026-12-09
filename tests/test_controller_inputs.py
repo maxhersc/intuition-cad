@@ -130,7 +130,7 @@ check("noise (step 4) is not built yet: refused, not silently dropped",
 r = refusal(ctl(sensors={"s": {"kind": "encoder", "joint": "Lift", "counts_per_rev": 10}}))
 check("a slider's encoder takes counts_per_mm, and says so", "counts_per_mm" in r, r)
 r = refusal(ctl(actuators={"a": {"kind": "rocket", "joint": "Shoulder"}}))
-check("an unknown actuator kind names the kinds", "is one of torque, dc" in r, r)
+check("an unknown actuator kind names the kinds", "is one of torque, dc, servo" in r, r)
 r = refusal(ctl(actuators={"a": {"kind": "torque", "joint": "Shoulder"}}),
             drives={"Shoulder": {"kind": "hold"}})
 check("a joint with a drive cannot also have an actuator", "also has a `drive`" in r, r)
@@ -252,4 +252,32 @@ r = refusal(ctl(actuators={"m": dc(max=3)}))
 check("a field a dc actuator does not take is refused, naming its fields",
       "no field 'max'" in r and "motor, transmission" in r, r)
 
-raise SystemExit(report(min_checks=48))
+section("step 3: a servo actuator")
+inputs = Inputs()
+problems = []
+SERVO = {"stall_torque_kgf_cm": 1.8, "sec_per_60deg": 0.1, "source": "datasheet: SG90 p.1"}
+spec, words, _ = C.read(ctl(actuators={"s": {"kind": "servo", "joint": "Shoulder",
+                                            "motor": SERVO}}), JOINTS, {}, inputs, problems)
+check("a servo needs no voltage or current: its stall torque and speed are enough to run",
+      not problems and spec["actuators"]["s"]["kind"] == "servo", str(problems))
+check("  ...its unstated gains are USED and named as a guess, saying what the guess is",
+      any("kp_nm_per_rad" in g and "5 degrees" in g for g in inputs.guessed)
+      and any("kd_nm_s_per_rad" in g for g in inputs.guessed), str(inputs.guessed))
+check("  ...and in words, marked GUESSED", "GUESSED" in words["Shoulder"], words["Shoulder"])
+inputs = Inputs()
+C.read(ctl(actuators={"s": {"kind": "servo", "joint": "Shoulder", "motor": dict(
+    SERVO, kp_nm_per_rad={"value": 2.0, "source": "measured: bench"},
+    kd_nm_s_per_rad={"value": 0.01, "source": "measured: bench"})}}), JOINTS, {}, inputs, [])
+check("stated gains with a source are not a guess", not inputs.guessed, str(inputs.guessed))
+check("the assumptions say the servo's gains carry any tracking figure, not whether it holds",
+      any("rests on its gains" in x and "stall" in x for x in C.assumptions(spec, {})))
+r = refusal(ctl(actuators={"s": {"kind": "servo", "joint": "Lift", "motor": SERVO}}))
+check("a servo on a slider is refused in this build", "revolute joint in this build" in r, r)
+problems = []
+C.read(ctl(actuators={"s": {"kind": "servo", "joint": "Shoulder",
+                            "motor": {"stall_torque_nm": 0.1, "source": "brief"}}}),
+       JOINTS, {}, Inputs(), problems)
+check("a servo with no speed is NOT MEASURED, saying to state sec_per_60deg",
+      problems and "sec_per_60deg" in problems[0], str(problems))
+
+raise SystemExit(report(min_checks=55))

@@ -11,6 +11,12 @@ the controller written into `controllers/` of a temporary project:
              lifting the Shoulder at full duty: its figures travel with their
              sources, its current is reported, a typo is NOT MEASURED
 
+    step 3   a servo (an electrical.json component of kind servo, its gains not
+             stated: the guess, named) holding the Elbow through a controller
+             that only sets the target: it sags to where the forearm's gravity
+             load m g d cos q (62.8 g, d = 40 mm: 0.024634 N*m level) equals its
+             0.02 N*m stall torque, q = acos(0.02 / 0.024634) = 35.72 deg
+
     step 1   a PD controller on the Shoulder at 1 / dt, the Elbow held: the
              same run as the existing `servo` drive with the same gains, because
              at that rate the controller reads the state the servo's actuator
@@ -194,4 +200,34 @@ check("a component the record lacks is NOT MEASURED, naming the components there
       nm and nm["status"] == "NOT MEASURED" and "M2" in nm["summary"] and "M1" in nm["summary"],
       str(nm and nm["summary"]))
 
-raise SystemExit(report(min_checks=21))
+section("step 3: a servo from electrical.json holds the forearm, through a target only")
+rec = json.loads((PROJECT / "electrical.json").read_text())
+rec["components"]["S1"] = {"kind": "servo", "body": "Link2", "ratings": {
+    "stall_torque_nm": {"value": 0.02, "source": "brief", "ref": "test input"},
+    "sec_per_60deg": {"value": 0.1, "source": "brief", "ref": "test input"},
+    "stall_current_a": {"value": 0.7, "source": "brief"}}}
+(PROJECT / "electrical.json").write_text(json.dumps(rec))
+(PROJECT / "controllers" / "level.py").write_text(
+    "RATE_HZ = 50\n\ndef step(t, sensors, state):\n    return {'elbow': {'target_deg': 0}}\n")
+held, err = ask("motion", drive={"Shoulder": "hold"}, duration_s=2.0, base="fixed",
+                collisions=False,
+                controller={"file": "controllers/level.py", "actuators": {
+                    "elbow": {"kind": "servo", "joint": "Elbow", "motor": {"body": "Link2"}}}})
+import math  # noqa: E402
+q_lim = math.degrees(math.acos(0.02 / (9.80665 * 0.0628 * 0.040)))
+ea = ((held or {}).get("controller") or {}).get("actuators", {}).get("elbow", {})
+print(f"   the Elbow settles at {row(held, 'Elbow') and row(held, 'Elbow')['end']} deg "
+      f"(acos(0.02 / 0.024634) = {q_lim:.3f}); torque at the end {ea.get('torque_end')}")
+check(f"it sags to where m g d cos q = its stall torque, q = {q_lim:.2f} deg (to 0.05 deg)",
+      held and abs(row(held, "Elbow")["end"] - q_lim) < 0.05, err or str(row(held, "Elbow")))
+check("  ...giving its stall torque there (to 1e-4 N*m) and its stall current (to 1e-3 A)",
+      abs(abs(ea["torque_end"]) - 0.02) < 1e-4
+      and abs(ea["current_end_a"] - 0.7) < 1e-3, str(ea))
+check("  ...the component found by the body it is, and its unstated gains named as a guess",
+      "electrical.json S1" in ea["motor"]["sources"]["stall_torque_nm"]
+      and any("kp_nm_per_rad" in g for g in held["guessed"]), str(held["guessed"]))
+check("  ...SATURATED in the summary, and the servo's assumption in the answer",
+      "SATURATED" in held["summary"] and any("rests on its gains" in x for x in held["assumptions"]),
+      held["summary"])
+
+raise SystemExit(report(min_checks=25))

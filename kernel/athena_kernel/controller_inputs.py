@@ -14,10 +14,15 @@ own source reader, and `tests/test_controller_inputs.py` with plain dicts.
                   "actuators": {name: {kind, joint, ...}}}
 
     actuators:  {"kind": "torque", "joint", "max", "source"}
-                {"kind": "dc", "joint", "motor": {figures with sources} | a
-                 component of electrical.json (resolved by the harness,
-                 `motor_settings.for_call`), "transmission": {reduction,
-                 efficiency, source}}
+                {"kind": "dc" | "servo", "joint", "motor": {figures with
+                 sources} | a component of electrical.json (resolved by the
+                 harness, `motor_settings.for_call`), "transmission":
+                 {reduction, efficiency, source}}
+
+A servo's position gains are published nowhere: unless the motor states
+`kp_nm_per_rad` (and `kd_nm_s_per_rad`) they are `motors.py`'s guess (full stall
+torque at `motors.GUESS_ERROR_DEG` of error, no velocity gain beyond the motor's
+own), USED and named as a guess in the answer.
 
 A motor whose figures cannot drive the joint (no stall torque or no-load speed,
 a component that could not be resolved) is not a refusal: the run is NOT
@@ -49,9 +54,9 @@ SENSOR_KINDS = ("encoder", "tachometer")
 LATER_SENSORS = ("imu", "switch", "distance", "force", "current")
 #: Sensor fields of the design note that are not built yet (its step 4).
 LATER_SENSOR_FIELDS = ("noise", "latency_s", "bias", "rate_hz", "pin")
-ACTUATOR_KINDS = ("torque", "dc")
+ACTUATOR_KINDS = ("torque", "dc", "servo")
 #: Actuators with a motor model (`motors.py`).
-MOTOR_KINDS = ("dc",)
+MOTOR_KINDS = ("dc", "servo")
 #: Wall seconds one call of step() may take, by default and at most
 #: (`dyn_control.STEP_LIMIT_S`, `MAX_STEP_LIMIT_S`).
 STEP_LIMIT_S = 1.0
@@ -222,9 +227,19 @@ def _motor(name, a, what, inputs, notes, problems):
         return None, ""
     for field in m.guessed(*m.stated):
         inputs.guessed.append(f"the {field} of actuator {name}'s motor")
+    gains = ""
+    if a["kind"] == "servo":
+        g = m.gains()
+        for field in g["guessed"]:
+            if field not in m.stated:
+                inputs.guessed.append(f"the servo gain {field} of actuator {name} "
+                                      f"({g['sources'][field]})")
+        gains = (f"; position loop kp {g['kp_nm_per_rad']:.4g} N*m/rad, kd "
+                 f"{g['kd_nm_s_per_rad']:.4g} N*m*s/rad"
+                 + (" (" + ", ".join(g["guessed"]) + " GUESSED)" if g["guessed"] else ""))
     words = (f"stall {m.stall_torque:.4g} N*m, no-load {m.no_load_speed:.4g} rad/s"
              + (f" at {m.voltage:g} V" if m.voltage else "")
-             + (f", from {component}" if component else ""))
+             + (f", from {component}" if component else "") + gains)
     return {"motor": dict(spec), "component": component}, words
 
 
@@ -376,6 +391,14 @@ def assumptions(spec, block):
                 "current; what a PWM driver draws from its supply can be less",
                 "a rotor's inertia counts only when stated (`rotor_inertia_kgm2`, at the "
                 "motor's shaft, reflected as N^2 J)"]
+    if "servo" in kinds:
+        out.append("a servo's own loop runs at every physics step and sets its motor's "
+                   "duty to (kp e - kd w) / stall torque within -1..1, so at rest it gives "
+                   "kp e and its motor's own torque-speed slope always damps it; any "
+                   "tracking, overshoot or settling figure rests on its gains, which are "
+                   "a guess unless stated; whether it can hold rests only on its stall "
+                   "torque. No dead band, no current limit and no travel limit of the "
+                   "servo itself are modelled")
     return out
 
 

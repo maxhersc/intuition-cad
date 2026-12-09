@@ -1,5 +1,5 @@
 """The person's controller in the loop of a dynamics run (CONTROLLER_SIM.md
-steps 1 and 2): its process, its sensors and its actuators, on the engine's side.
+steps 1 to 3): its process, its sensors and its actuators, on the engine's side.
 
 RUNS INSIDE THE ENGINE'S PROCESS (`dyn_engine.py`, which loads it by path),
 never in the kernel: no FreeCAD. The controller itself runs in a process of
@@ -11,8 +11,8 @@ THE LOOP. Every `period` physics steps (the control rate, `rate_hz`, as a whole
 number of steps) the sensors are read at the state as it is, sent, and the
 commands that come back are HELD until the next control step (zero-order hold,
 as on a microcontroller). Between control steps the actuator's own model runs
-at the physics step: a DC motor's torque falls with its speed, a stated torque
-is constant.
+at the physics step: a DC motor's torque falls with its speed, a servo's loop
+closes on its own, a stated torque is constant.
 
     torque  {"torque": v}            N*m (N on a slider), clipped to a stated max
     dc      {"duty": -1..1} or       motors.py's DC motor at the joint's speed:
@@ -20,6 +20,14 @@ is constant.
                                      through the transmission (reduction N,
                                      efficiency eta): N eta torque at the joint;
                                      its winding current |torque| / Kt + i0
+    servo   {"target_deg": x}        motors.py's hobby servo: its loop sets the
+                                     motor's duty to (kp (target - q) - kd q') /
+                                     Ts within -1..1, so it gives kp e at rest,
+                                     stays on its torque-speed line and is damped
+                                     by the motor's own slope; gains stated, else
+                                     the guess (full stall at
+                                     motors.GUESS_ERROR_DEG of error), named;
+                                     current as dc's when a stall current is stated
 
 Sensors (this build): `encoder` (the joint's angle, deg, or travel, mm) and
 `tachometer` (its speed per second), exact, or quantised by a stated
@@ -54,7 +62,7 @@ PRINTED_CHARS = 2000
 LOG_POINTS = 20000
 
 #: command field per actuator kind
-COMMANDS = {"torque": ("torque",), "dc": ("duty", "volts")}
+COMMANDS = {"torque": ("torque",), "dc": ("duty", "volts"), "servo": ("target_deg",)}
 
 
 def _motors():
@@ -126,6 +134,7 @@ class Actuator:
         if self.kind in ("dc", "servo"):
             self.motor = _motors().motor(dict(spec["motor"], type=self.kind),
                                          f"the motor of {name}")
+            self.gains = self.motor.gains() if self.kind == "servo" else None
 
     # the command
 
@@ -188,9 +197,22 @@ class Actuator:
             return tau, self.max is not None and abs(tau) >= self.max * (1 - 1e-12), None
         m, n = self.motor, self.reduction
         speed = n * qd                   # the motor's, rad/s
-        duty = self.commanded()
+        if self.kind == "dc":
+            duty = self.commanded()
+            tm = m.torque_at_speed(speed, duty)
+            return n * self.eta * tm, abs(duty) >= 1 - 1e-12, m.current_for_torque(tm)
+        # the servo's own loop, on the motor's angle (N times the joint's), sets
+        # its motor's VOLTAGE: duty = (kp e - kd w) / Ts within -1..1, so the
+        # torque is duty Ts - (Ts / w0) w and the motor's own slope always damps
+        # it ("no velocity gain beyond the motor's own torque-speed slope",
+        # motors.Motor.gains). At rest it is kp e, as `motors.servo_torque`.
+        target = self.held["target_deg"] * self.scale
+        g = self.gains
+        want = (g["kp_nm_per_rad"] * n * (target - q) - g["kd_nm_s_per_rad"] * speed) \
+            / m.stall_torque
+        duty = max(-1.0, min(1.0, want))
         tm = m.torque_at_speed(speed, duty)
-        return n * self.eta * tm, abs(duty) >= 1 - 1e-12, m.current_for_torque(tm)
+        return n * self.eta * tm, abs(want) > 1, m.current_for_torque(tm)
 
 
 # ── the controller ──────────────────────────────────────────────────────────
@@ -259,8 +281,7 @@ class Loop:
         io = {"sensors": {n: {"kind": s["kind"], "joint": s["joint"],
                               "unit": self._unit(s)} for n, s in sorted(self.sensors.items())},
               "actuators": {n: {"kind": a.kind, "joint": a.joint,
-                                "command": list(COMMANDS[a.kind])
-                                if a.kind != "servo" else ["target_mm" if a.slider else "target_deg"]}
+                                "command": list(COMMANDS[a.kind])}
                             for n, a in self.actuators.items()},
               "rate_hz": self.rate, "dt_s": self.dt, "seed": self.spec.get("seed", 0)}
         self._send({"setup": io})
@@ -407,8 +428,7 @@ class Loop:
             s = sat[:n, c]
             first = np.nonzero(s)[0]
             row = {"kind": a.kind, "joint": a.joint,
-                   "command": (["target_mm"] if a.slider else ["target_deg"])
-                   if a.kind == "servo" else list(COMMANDS[a.kind]),
+                   "command": list(COMMANDS[a.kind]),
                    "torque_unit": "N" if a.slider else "N*m",
                    "torque_peak": _f(tq[k], 9) if n else None,
                    "torque_peak_t_s": _f(times[k], 6) if n else None,
@@ -418,8 +438,9 @@ class Loop:
                    "saturated_first_t_s": _f(times[first[0]], 6) if len(first) else None,
                    "saturated_means": {"torque": "the command at its stated max",
                                        "dc": "the duty at -1 or 1",
-                                       "servo": "the servo's loop asking for more torque "
-                                                "than its torque-speed line gives"}[a.kind]}
+                                       "servo": "the servo's loop asking for more than "
+                                                "full duty (more torque than its torque-"
+                                                "speed line gives)"}[a.kind]}
             if a.kind == "torque":
                 row["max"] = a.max
                 if a.max is None:
@@ -429,7 +450,7 @@ class Loop:
                 if np.all(np.isfinite(ci)) and n:
                     kc = int(np.argmax(ci))
                     row.update(current_peak_a=_f(ci[kc], 6), current_peak_t_s=_f(times[kc], 6),
-                               current_mean_a=_f(np.mean(ci), 6))
+                               current_mean_a=_f(np.mean(ci), 6), current_end_a=_f(ci[n - 1], 6))
                 else:
                     row.update(current_peak_a=None, current_mean_a=None,
                                current_why="NOT MEASURED: the motor states no stall current "
