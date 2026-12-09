@@ -145,4 +145,4 @@ purpose once and seen to fail.
 - `test_kernel_stress` fails two Lame thick-tube checks (radial stress on the
   2 mm and 1.5 mm meshes) under ccx 2.24 on Linux, as `docs/LINUX.md` records;
   not loosened, and unrelated to this change (they fail before it too).
-- The full suite: running at the time of this commit; its counts follow in the next commit.
+- The full suite (Linux, 2026-12-09, after the seven commits): 216 of 217 modules passed, 14,174 assertions. The one failure is `test_kernel_stress` (101 assertions, 2 failed): the thick-tube Lamé checks on the 2 mm mesh (radial -8.97 MPa against -10, outside 10 %) and the 1.5 mm mesh (hoop -1.1 %, radial -9.64 against -10, outside 2 %), the ccx 2.24 difference `docs/LINUX.md` records; not loosened. No kernel module skipped.
