@@ -233,6 +233,16 @@ check("the tools that stand in front of a project say what they read or write an
       and "build/check.md" in by_tool["check"]["description"] and "build/bom.md" in by_tool["bom"]["description"],
       [n for n in ("integrate", "check", "simulate", "bom", "power") if "NOT MEASURED" not in by_tool[n]["description"]
        and "INCOMPLETE" not in by_tool[n]["description"]])
+check("the descriptions say a stated figure is used and its source listed, never that a guess "
+      "makes a result INCOMPLETE or NOT MEASURED (SOURCES_INFORM.md)",
+      "used and listed in the answer" in by_tool["simulate"]["description"]
+      and "your own estimate" in by_tool["electrical"]["description"]
+      and "Every number given is used" in by_tool["power"]["description"]
+      and "a guess makes" not in by_tool["electrical"]["description"]
+      and "a rail with a guess" not in by_tool["power"]["description"].lower()
+      and "guessed mass" not in by_tool["check"]["description"]
+      and "a `guess` source" not in by_tool["simulate"]["description"],
+      {n: by_tool[n]["description"][:120] for n in ("electrical", "power")})
 check("rewind, undo and recipe stay, and say how they relate to a design that is a file",
       all(n in by_tool for n in ("rewind", "undo", "recipe"))
       and "file" in by_tool["rewind"]["description"] and "`build`" in by_tool["rewind"]["description"]

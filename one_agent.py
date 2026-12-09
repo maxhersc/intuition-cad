@@ -121,16 +121,19 @@ HOW YOU WORK
   say whether its centre of mass is over its base; `statics` gives the torque
   each joint must hold at a pose, with a payload; `beam` and `buckle` check a
   thin member in closed form. Each answer is a number with its assumptions: read
-  them. A mass, a rating, a modulus or a yield you did not read from `part`, a
-  datasheet or the person is a GUESS: give it `source: "guess"` and say so, and
-  never present it as a fact. A body with no material has no mass until you state
-  one (`masses`); a joint's rating is never looked up, you supply it.
+  them. Give the figures you believe are right (a mass, a rating, a modulus, a
+  yield) and say where each came from: `part`, a datasheet, the person, a
+  measurement, a calculation, or your own estimate (`source: "guess"`); they are
+  used and listed in the answer, and a figure you are unsure of can be a range. A
+  body with no material has no mass until you state one (`masses`); a joint's
+  rating is never looked up, you supply it.
 - For any design with joints, declare `motion` items; with a payload, a
   `joint_torque` item per joint that matters; with a weight limit or a base,
   `mass` or `balance`; with a slender member, `structure`. These are measured by
-  the harness, so `done` is refused while one fails. An item whose masses,
-  rating or material you cannot source reads NOT MEASURED: say so in your
-  summary, do not hide it.
+  the harness, so `done` is refused while one fails. An item is judged on the
+  figures you gave; its verdict names the ones that are your own estimate: say
+  so in your summary, do not hide it. An item with a figure missing reads NOT
+  MEASURED.
 - A screw, nut, washer or hole size is read with `part`, which gives sourced
   numbers; never write such a dimension from memory. If `part` finds nothing,
   ask the person for the figure or say that yours is an assumption.
@@ -380,9 +383,9 @@ SIMULATE_DETAIL = {
         "shaft carries, the drive's torque; each base's reaction and whether it "
         "lifts off; contacts re-judged on the exact solids; the energy balance; "
         "the full series as a file. status is measured only with a complete "
-        "mass, no guess, not cut short and energy closing within 1 %; else "
-        "INCOMPLETE, GUESSED, CUT SHORT or COARSE STEP. Gear links are couplings, "
-        "not teeth in contact."),
+        "mass, not cut short and energy closing within 1 %; else INCOMPLETE, CUT "
+        "SHORT or COARSE STEP. A figure that is your own estimate is used and "
+        "named. Gear links are couplings, not teeth in contact."),
     "drive": (
         "drive: whether each joint's motor holds and lifts its load, static (no "
         "time). motors {joint: {type: servo | dc, stall_torque_nm | "
@@ -395,14 +398,16 @@ SIMULATE_DETAIL = {
         "Answers each joint's demanded torque against the motor's stall torque "
         "through its transmission, the worst pose and its margin, the current "
         "to hold, and the force the tip can push with. Tracking needs the loop "
-        "gains, which nobody publishes: a guess is named."),
+        "gains, which nobody publishes: built-in gains are named as a guess; your "
+        "own figures are used and listed with their sources."),
     "modal": (
         "modal: natural frequencies and mode shapes, finite elements (*FREQUENCY). "
         "body, fixed and/or supports [{faces, directions}], bodies (bonded where "
         "they touch), materials {body: ...}, print_frame, modes (6, at most 30), "
         "E_gpa, poisson, density_g_cm3 (each sourced, or one source), mesh_mm, "
         "converge. Each mode's Hz and where it moves most; rigid-body modes of a "
-        "free body listed apart. A guessed density is NOT MEASURED."),
+        "free body listed apart. Each figure is used as stated; its source is "
+        "listed."),
     "buckling": (
         "buckling: linear buckling load factors (*BUCKLE): body, fixed, loads (as "
         "stress), supports, bodies, materials, print_frame, modes (4), E_gpa, "
@@ -429,8 +434,10 @@ SIMULATE_HELP = (
     "changes nothing (a pose is computed, never applied). Every answer is a "
     "number with its assumptions in words. A pose is {joint: degrees or mm}; "
     "joints not named are at 0 (as built); a pose past a joint's limits is "
-    "refused. A stated number carries `source`: datasheet | brief | measured | "
-    "calculated | guess (then text). Queries and their args:\n"
+    "refused. Give the figures you believe are right and say where each came "
+    "from in `source`: brief | datasheet | measured | calculated | guess (your "
+    "own estimate), then text; they are used and listed in the answer. A figure "
+    "you are unsure of can be a range. Queries and their args:\n"
     "- sweep: joints (names or {joint, from, to}; default range the joint's "
     "limits), steps (default 24), mode (each | together), at, ignore "
     "([[part, part, reason]] for what is meant to touch), min_gap_mm, reach "
@@ -474,8 +481,8 @@ SIMULATE_HELP = (
     "safety factor, the reaction against the load, mesh size and count. A peak at a "
     "fixed or loaded face's edge depends on the mesh and is NOT a yield "
     "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact. "
-    "A force at a POINT, a moment, a `guess` source, a missing source or a solver "
-    "that is not here is answered NOT MEASURED with the reason, never a number\n"
+    "A force at a POINT, a moment, a missing value or a solver that is not here "
+    "is answered NOT MEASURED with the reason\n"
     "- print: a layer-by-layer slice of each made body (or `body`) at the stated "
     "printer: layer_mm, line_width_mm, perimeters, overhang_deg (from vertical), "
     "bridge_mm, nozzle_mm, each with `layer_source`, `line_width_source`, ... or one "
@@ -484,10 +491,10 @@ SIMULATE_HELP = (
     "side by side), time_limit_s (45, at most 100) - with places: what is narrower "
     "than a line, short of the perimeters, overhang, bridges and their span, "
     "islands, bed contact, volume. Geometry only: no infill, supports or time. "
-    "Acceptance kinds print_unprinted, print_overhang, print_islands: a guess or a "
-    "cut slice can fail one, never pass it\n"
-    "No modulus, yield, mass or torque rating is stored anywhere: you supply "
-    "them, with their source. Any number may be {\"range\": [low, high]}: the "
+    "Acceptance kinds print_unprinted, print_overhang, print_islands: a cut slice "
+    "can fail one, never pass it\n"
+    "No modulus, yield, mass or torque rating is stored anywhere: give yours. "
+    "Any number may be {\"range\": [low, high]}: the "
     "query runs at the ends (every combination, at most 4 ranges) and answers "
     "each end's numbers and, for statics ratings, sweep and balance, whether "
     "that holds at every end or depends on the value.\n"
@@ -600,7 +607,8 @@ def core_tools() -> list[dict]:
                         "Items are never removed: an item that cannot be met is "
                         "given up at `done`. A number may be {\"range\": [low, "
                         "high]} (its source where that number's source goes): the "
-                        "item passes only if it passes at every end. Kinds:\n"
+                        "item passes only if it passes at every end. A `guess` is used and "
+                        "named. Kinds:\n"
                         + "\n".join(
                             f"- {k}: {v}" for k, v in acceptance.KINDS.items()),
          "input_schema": {"type": "object", "properties": {

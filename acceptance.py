@@ -161,8 +161,8 @@ KINDS: dict[str, str] = {
             "measured. Fields: body (optional), pose, masses ({body: "
             "{mass_g, source}} for what has no material), extra ([{name, "
             "mass_g, source, body, at}]), then min_g and/or max_g. A source "
-            "is datasheet | brief | measured | calculated | guess; a guess "
-            "reads NOT MEASURED.",
+            "is datasheet | brief | measured | calculated | guess (your own "
+            "estimate, used and named).",
     "balance": "the centre of mass over the support, measured. Fields: pose, "
                "masses, extra, footprint (optional polygon), min_margin_mm "
                "(default 0: inside the support).",
@@ -178,8 +178,7 @@ KINDS: dict[str, str] = {
                  "max_deflection_mm, max_stress_mpa and/or min_safety_factor; "
                  "for a column (no case) section, length_mm, end, E_gpa, "
                  "yield_mpa, source, load_n, then min_buckling_factor. E and "
-                 "yield are YOURS, from a datasheet or the person: none is "
-                 "looked up.",
+                 "yield are YOURS: none is looked up.",
     "fem_stress": "the von Mises stress of one body under stated loads, from a real "
                   "finite-element solve (`simulate stress`), measured. Fields: body, "
                   "fixed (face selectors), loads ([{faces, force_n} | {faces, "
@@ -190,8 +189,7 @@ KINDS: dict[str, str] = {
                   "min_safety_factor (needs yield_mpa), and region (away, the default: "
                   "the peak one depth of the body away from every fixed or loaded face; "
                   "or peak). A peak at a constraint edge is mesh-dependent and reads NOT "
-                  "MEASURED; so does a guess, a missing source, a point load or a solver "
-                  "that is not here.",
+                  "MEASURED; so does a missing value, a point load or no solver.",
     "fem_displacement": "the largest displacement of one body under stated loads, from "
                         "the same finite-element solve. Fields: as `fem_stress`, then "
                         "max_displacement_mm with limit_source. NOT MEASURED as for "
