@@ -182,7 +182,8 @@ its subagents, its own file tools and git) decides the order.
   each with a source. It answers the peak von Mises stress and where, the displacement,
   the safety factor and whether the reaction equals the load, and says that a peak at a
   support's edge is the mesh, not a prediction (judge the stress away from it). A force at
-  a point, a guessed number or a missing solver reads NOT MEASURED with the reason.
+  a point, a missing number or a missing solver reads NOT MEASURED with the reason; a number
+  that is your own estimate is solved and named in the answer.
 - **The electrical record** is a file too, `electrical.json` (a record to check: no
   schematic, no PCB, no circuit simulation). Components (kind, library part, ratings,
   pins, the body each is seated on), nets, power rails (voltage, supply, loads) and a
@@ -190,8 +191,8 @@ its subagents, its own file tools and git) decides the order.
   `measured`, `calculated`, `guess`), and the parts library holds no electrical rating, so
   they are yours. `electrical` edits it (safe with several agents writing), `electrical_show`
   reads it; `power` sums each rail's loads against its supply (peak and average, margin,
-  watts, a battery's run time) and says INCOMPLETE, never a pass, for a guess, a missing
-  current or an unsourced number; `harness` gives each wire's straight-line length (a lower
+  watts, a battery's run time) and says INCOMPLETE, never a pass, for a missing current or
+  rating, and uses a guessed or unsourced number, naming it as your own estimate; `harness` gives each wire's straight-line length (a lower
   bound on the real wire), flags a stated route that is impossibly short, compares gauge to
   current only if you gave an ampacity, and lists connector mates; `integrate` checks each
   component sits on its body, and `bom` lists the electrical components beside the bodies.

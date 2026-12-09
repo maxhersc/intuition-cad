@@ -222,7 +222,7 @@ The rules of `stress.py` stay:
   | `thrust_to_weight` | at least a stated ratio | sourced table |
   | `fem_stress` | extended to a `load_case` from a motion | |
 
-  A guessed number, a cut-short run or an incomplete mass reads NOT MEASURED. One that is only a bound can fail and not pass.
+  A guessed number, a cut-short run or an incomplete mass reads NOT MEASURED. One that is only a bound can fail and not pass. (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone.)
 - **`study`** gets each query for free, so "find the lightest arm whose motors keep a 30 % margin over this motion" is a loop the model runs, not a recipe written here.
 - The descriptions say what is measured and what is assumed, and name no way to build anything.
 

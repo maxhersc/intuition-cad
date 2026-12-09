@@ -275,7 +275,7 @@ material it does not have a source for it states as `guess` and says so.
   and none written here. The structural tools take `E_gpa`, `yield_mpa` and
   a mandatory `source` from the caller; a result built on `source: "guess"`
   says GUESS in its first line and its acceptance item reads `NOT MEASURED`,
-  never PASS. **Proposal:** a sourced table `parts/materials/<id>.json` in the
+  never PASS. (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone.) **Proposal:** a sourced table `parts/materials/<id>.json` in the
   parts library's own format (each value cites a source id; `verified` needs
   two source kinds from two publishers; a source with no redistribution
   statement cannot be cited), so a `material: "aluminium 6061-T6"` can fill them. I
@@ -339,7 +339,7 @@ arm in the real kernel before commit, and a "not verified" list in the message.
   read the numbers; the tools are decoration.
 - The agent states `guess` ratings and materials to get green items: the gate
   then rewards a sentence. Mitigation: a `guess` source is `NOT MEASURED`
-  and printed in the summary, but nothing stops an agent writing a false
+  and printed in the summary (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone: the risk is accepted, the estimate named in every verdict.), but nothing stops an agent writing a false
   `datasheet`. Only a sourced library fixes that, which is why §7 comes first.
 - Sweeps at 5° steps miss real collisions or cost too much on an assembly of
   forty parts: the pair prefilter is the guard, and the time limit says when it
@@ -371,7 +371,7 @@ arm in the real kernel before commit, and a "not verified" list in the message.
   incomplete.
 - **A stated mass or load carries a tagged source** (`datasheet`, `brief`,
   `measured`, `calculated`, `guess`: `structural.parse_source`), not free text,
-  and a `guess` reads `NOT MEASURED` in acceptance.
+  and a `guess` reads `NOT MEASURED` in acceptance. (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone.)
 - **`pose` means every joint at the value given, the rest at 0 (as built)**,
   never the pose a previous call left, so an acceptance item gives the same
   answer whatever else was posed. A pose outside a joint's limits is refused.

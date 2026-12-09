@@ -128,6 +128,7 @@ item that leans on it can fail but never pass, as elsewhere.
   most a stated figure), `print_overhang` (unsupported overhang area at most),
   `print_islands` (none, or at most), each with its own `limit_source`. A
   result built on a guessed setting, or cut short, is NOT MEASURED for a pass.
+  (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, so a guessed setting or limit is judged both ways and named; a cut slice still cannot pass.)
 - **The unasked facts** (`check`'s "MEASURED WITHOUT BEING ASKED", on the
   branch `overnight-quality-2026-12-04`): when `project.toml` has a `[print]`
   table, add one line per made body, "would not print: N mm3 at ...". No

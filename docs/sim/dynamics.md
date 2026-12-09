@@ -59,11 +59,13 @@ actuator whose force is limited by speed).
 
 **Sources.** Every physical number may be `v` or `{value, source}`. No source, or one not
 starting with a tag (`datasheet | brief | measured | calculated | guess`), is KEPT as a
-`guess` and named in `guessed` and `warnings`, and the status reads `GUESSED`.
+`guess` and named in `guessed` and `warnings`, and in the summary as the caller's own
+estimate; it no longer changes the status (until 2026-12-08 the status read `GUESSED`;
+`SOURCES_INFORM.md`).
 
 **The answer** (summary and warnings first):
 
-- `status`: `measured` only when the mass is complete, nothing is a guess, the run is not cut short and the energy closes within 1 %; otherwise `INCOMPLETE`, `GUESSED`, `CUT SHORT` or `COARSE STEP`. No engine or a crash: `{"measured": false, "status": "NOT MEASURED", reasons}`.
+- `status`: `measured` only when the mass is complete, the run is not cut short and the energy closes within 1 %; otherwise `INCOMPLETE`, `CUT SHORT` or `COARSE STEP`. A guessed figure is used and named, never a status. No engine or a crash: `{"measured": false, "status": "NOT MEASURED", reasons}`.
 - `joints[]` per degree of freedom: `start`, `end`, `min`, `max`, `speed_peak` (deg or mm, per second); `load_start`, `load_end`, `load_peak` and `load_peak_t_s` in **statics' sign** (the torque or force the joint must hold against everything outboard of it, gravity and inertia together, read about the joint's origin); `carried_peak` and `carried_end` (force along and across the axis, moment across it: what the shaft or bearing carries); `drive_*`; `worst` (the two worst instants, whole, for a load case).
 - `bases`: per base, `mode` (table or fixed), the reaction (start, end, peak, vertical min and max). A base on the table also gets `lifts_off` and its time, `rise_peak_mm` and `tilt_peak_deg`. It lifts off when a support point rises more than 0.1 mm off the table.
 - `contacts`: every contact the engine saw between two parts, re-judged on the exact solids at that pose (`collision`, `touch`, `hull only`, or NOT MEASURED when the pose cannot be made). Table contacts are judged on the exact lowest point. `collisions` is the subset that is real. `excluded` lists the pairs not tested: those joined by a joint or a link, and those whose shapes touch at the start.

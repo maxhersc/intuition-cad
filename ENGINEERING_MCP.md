@@ -194,7 +194,7 @@ About 25, grouped. Every one takes `project` implicitly (the root) and
   printed part is not isotropic). `gmsh` and `ccx` from the kernel's FreeCAD,
   run as separate processes on a copy of the shape, so it reads and never
   writes. A point load, a failed solve or a `guess` source reads NOT MEASURED
-  with the reason. Designed and validated in `GENERATIVE.md` §5 (stage a);
+  with the reason. (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone.) Designed and validated in `GENERATIVE.md` §5 (stage a);
   its optimizer loop (stage b) is not built, because Claude Code runs that
   loop itself by editing `P` and calling `stress`.
 
@@ -330,7 +330,7 @@ real kernel.
    so, measures the requirements and each design's own `accept` items, writes ONE
    table to `build/check.md` and answers with the counts and every non-pass; nothing
    refuses; a kernel refusal, an incomplete or guessed mass, a cut-short sweep and a
-   design that did not build are NOT MEASURED. `check` is not read-only (it may
+   design that did not build are NOT MEASURED. (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone.) `check` is not read-only (it may
    build); `bom {assembly}` is (it writes `build/bom.md` and `build/bom.csv`): identical
    bodies grouped, a library part's source, a body with no material MISSING and the
    total INCOMPLETE; step 7 adds the electrical section. Not verified: a
@@ -360,7 +360,7 @@ real kernel.
    `harness` (all read-only, no kernel), and by `integrate` (the SEATED check) and `bom` (an
    electrical section whose mass is not added to the mechanical total). Every number carries
    a source; a guess, a bare number or a missing one is INCOMPLETE, never a pass; OVER only
-   on sourced numbers alone. The parts library holds no electrical rating, so every rating is
+   on sourced numbers alone. (Superseded 2026-12-08 by `SOURCES_INFORM.md`: a figure that is the caller's own estimate is used, judged and named, never NOT MEASURED or INCOMPLETE for that alone.) The parts library holds no electrical rating, so every rating is
    the caller's. Positions are in the assembly's frame. `harness` lengths are straight-line
    LOWER BOUNDS; no ampacity table exists, so gauge is compared only when the person gave
    an `ampacity_a`. Not built: a schematic, a PCB, circuit simulation, derating, a routed

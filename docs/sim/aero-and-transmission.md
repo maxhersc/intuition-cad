@@ -3,7 +3,8 @@
 Built 2026-12-04 from `SIMULATION_DYNAMICS.md` sections 4.2 and 5 (tiers A and B).
 There is no CFD and no flow solver. Every physical number is the caller's, with a
 source tagged `datasheet | brief | measured | calculated | guess`; one with no
-source, or no tag, is kept as a guess. All of it is read-only.
+source, or no tag, is kept as a guess: the caller's own estimate, used as given and
+named in the answer (`SOURCES_INFORM.md`, 2026-12-08). All of it is read-only.
 
 **The agents cannot reach `thrust` or `drag` yet.** `one_agent.SIMULATE_QUERIES`
 lists the queries `simulate` accepts and does not name them (that file was not
@@ -127,7 +128,8 @@ answers.
   three. No acceptance kind (`thrust_to_weight`) exists.
 - `acceptance.py` does not read `efficiency_not_stated` or `opposed_load_abs`: a
   `joint_torque` item on a train with no stated efficiency can PASS on the lossless
-  figure, which is a lower bound. A guessed efficiency reads NOT MEASURED.
+  figure, which is a lower bound. A guessed efficiency is used and named in the
+  verdict (it read NOT MEASURED until 2026-12-08, `SOURCES_INFORM.md`).
 - Back-driving is not computed: the efficiency is applied in the driving direction.
 - Tooth, belt and screw-thread forces are not in a joint's `carried`, and the
   stress of a gear under them is not a case anything builds.
