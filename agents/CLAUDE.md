@@ -1,25 +1,21 @@
 # agents/ — what is left of the ten-agent pipeline's prompts
 
-The ten-agent pipeline was removed on 2026-11-29 (`PIPELINE_REMOVAL.md`). The
-one agent's prompt and tools are in `one_agent.py` and `agent_tools.py`, not
-here. Two files stay, because live code reads them:
+The ten-agent pipeline was removed on 2026-11-29 (`PIPELINE_REMOVAL.md`), and
+the research pass's prompt (`researchAgent.py`), which the Mac app's `/part`
+and Library page ran, went with the app on 2026-12-08 (`MCP_ONLY.md`). The one
+agent's prompt and tools are in `one_agent.py` and `agent_tools.py`, not here.
+One file stays, because live code reads it:
 
-- **`researchAgent.py`** — the prompt of the research pass (`research_pass.py`),
-  which `library_add.py` runs for `/part` and the Library page's +. Every fact
-  it reports is checked against the page text the harness fetched
-  (`research.verify`), and `test_contracts` holds the prompt's claims about
-  that check to the harness. Its tools are typed in
-  `research_pass.AGENT_TOOL_SPECS`; a tool added to the prompt needs an entry
-  there or its output is rejected.
 - **`design_knowledge.py`** — the published board and connector tables
-  (`BOARDS`, `CONNECTORS`, `board_named`, `board_answer`) and the known-object
-  list (`KNOWN_OBJECTS`, `describes`), read by `research.py` and
-  `agent_tools.board_or_connector`; `PROPORTION_LIBRARY` is composed into the
-  research prompt. Most of the rest of its prose (families, finishing, the
-  D1–D9 rubric) was the removed planner's and reviewers' and is read by
-  nothing now; trimming it is a separate change. Adding a word to
-  `KNOWN_OBJECTS` is still a decision to STOP researching that object.
+  (`BOARDS`, `CONNECTORS`, `board_named`, `board_answer`), read by
+  `agent_tools.board_or_connector` (the `part` tool's answer for a board or a
+  connector the parts library has no entry for) and `research.py`. The
+  known-object list (`KNOWN_OBJECTS`, `describes`) decided which briefs the
+  research pass skipped; its only reader now is `research.targets`, behind
+  `research.should_research`, which nothing in the server calls. Most of the
+  rest of its prose (families, finishing, the D1–D9 rubric,
+  `PROPORTION_LIBRARY`) was the removed planner's, reviewers' and research
+  prompt's and is read by nothing now; trimming it is a separate change.
 
-`__init__.py` exposes the `AGENTS` registry (name → module), which now holds
-the research agent only. The history of the other nine prompts is in
-`docs/notes/` and in git.
+`__init__.py` holds only the package docstring. The history of the ten
+prompts is in `docs/notes/` and in git.
