@@ -13,6 +13,17 @@ own source reader, and `tests/test_controller_inputs.py` with plain dicts.
                   "sensors":   {name: {kind, joint, counts_per_rev | counts_per_mm, source}},
                   "actuators": {name: {kind, joint, ...}}}
 
+    actuators:  {"kind": "torque", "joint", "max", "source"}
+                {"kind": "dc", "joint", "motor": {figures with sources} | a
+                 component of electrical.json (resolved by the harness,
+                 `motor_settings.for_call`), "transmission": {reduction,
+                 efficiency, source}}
+
+A motor whose figures cannot drive the joint (no stall torque or no-load speed,
+a component that could not be resolved) is not a refusal: the run is NOT
+MEASURED, naming what to state (`read`'s `problems`), as `simulate("drive")`
+says it.
+
 THE HARNESS INFORMS: a figure with no source is kept as a `guess`, used and
 named. Only a name that is not there (a file, a joint), a kind or field this
 build does not have, or a wrong shape is refused, in a sentence naming what
@@ -20,12 +31,27 @@ there is.
 """
 import os
 
+try:
+    from . import motors
+except ImportError:                       # loaded by path (tests)
+    import importlib.util
+    import sys
+    from pathlib import Path
+    if "athena_kernel_motors" not in sys.modules:
+        _spec = importlib.util.spec_from_file_location(
+            "athena_kernel_motors", Path(__file__).with_name("motors.py"))
+        sys.modules["athena_kernel_motors"] = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(sys.modules["athena_kernel_motors"])
+    motors = sys.modules["athena_kernel_motors"]
+
 SENSOR_KINDS = ("encoder", "tachometer")
 #: Sensor kinds of the design note that are not built yet (its step 4).
 LATER_SENSORS = ("imu", "switch", "distance", "force", "current")
 #: Sensor fields of the design note that are not built yet (its step 4).
 LATER_SENSOR_FIELDS = ("noise", "latency_s", "bias", "rate_hz", "pin")
-ACTUATOR_KINDS = ("torque",)
+ACTUATOR_KINDS = ("torque", "dc")
+#: Actuators with a motor model (`motors.py`).
+MOTOR_KINDS = ("dc",)
 #: Wall seconds one call of step() may take, by default and at most
 #: (`dyn_control.STEP_LIMIT_S`, `MAX_STEP_LIMIT_S`).
 STEP_LIMIT_S = 1.0
@@ -125,7 +151,84 @@ def _sensors(raw, joints, inputs):
     return out, words
 
 
-def _actuators(raw, joints, drives, inputs):
+def _transmission(raw, what, inputs, notes):
+    """(reduction, efficiency, words) of a stated transmission."""
+    if raw is None:
+        return 1.0, 1.0, ""
+    if not isinstance(raw, dict):
+        raise ValueError(f"`{what}.transmission` is {{reduction, efficiency, source}}")
+    stray = sorted(set(raw) - {"reduction", "efficiency", "source", "reduction_source",
+                               "efficiency_source"})
+    if stray:
+        raise ValueError(f"`{what}.transmission` has no field {stray[0]!r} (it takes "
+                         f"reduction, efficiency, source)")
+    got, said = {}, []
+    for key in ("reduction", "efficiency"):
+        if raw.get(key) is None:
+            continue
+        value = raw[key]
+        if not isinstance(value, dict):
+            value = {"value": value,
+                     "source": raw.get(f"{key}_source") or raw.get("source")}
+        got[key], source = inputs.sourced(value, f"the {key} of {what}", positive=True)
+        said.append(f"{key} {got[key]:g} ({source})")
+    eta = got.get("efficiency", 1.0)
+    if eta > 1:
+        raise ValueError(f"`{what}.transmission.efficiency` is a fraction of 1 or less")
+    if "efficiency" not in got:
+        notes.append(f"{what}: the transmission states no efficiency, so it is taken "
+                     f"as 1 (lossless)")
+        said.append("efficiency not stated, taken as 1")
+    return got.get("reduction", 1.0), eta, ", ".join(said)
+
+
+def _motor(name, a, what, inputs, notes, problems):
+    """The engine's motor fields and words for a dc actuator."""
+    spec = a.get("motor")
+    if spec is None:
+        raise ValueError(f"`{what}` needs `motor`: its figures with sources (stall_torque_nm, "
+                         f"no_load_speed_rpm, voltage_v, stall_current_a, ...) or a "
+                         f"component of electrical.json")
+    if isinstance(spec, str):
+        problems.append(f"{what}: the motor {spec!r} names a component, and no "
+                        f"electrical.json was read for this call: state its figures")
+        return None, ""
+    if not isinstance(spec, dict):
+        raise ValueError(f"`{what}.motor` is an object of its figures, or a component id")
+    spec = dict(spec)
+    component = spec.pop("component", None)
+    spec.pop("body", None)
+    unresolved = spec.pop("unresolved", None)
+    if unresolved:
+        problems.append(f"{what}: {unresolved}")
+        return None, ""
+    stated_type = spec.pop("type", None)
+    if stated_type and stated_type != a["kind"]:
+        notes.append(f"{what}: its motor says type {stated_type!r}; a {a['kind']} actuator "
+                     f"runs it as {a['kind']}")
+    m = motors.motor(dict(spec, type=a["kind"]), f"the motor of actuator {name}")
+    notes += m.notes
+    need = []
+    if m.stall_torque is None:
+        need.append("a stall torque (stall_torque_nm or stall_torque_kgf_cm)")
+    if m.no_load_speed is None:
+        need.append("a no-load speed (no_load_speed_rpm, no_load_speed_rad_s or "
+                    "sec_per_60deg)")
+    if a["kind"] == "dc" and m.voltage is None:
+        need.append("the voltage its figures are stated at (voltage_v)")
+    if need:
+        problems.append(f"{what}: its motor needs {' and '.join(need)}, each with its "
+                        f"source")
+        return None, ""
+    for field in m.guessed(*m.stated):
+        inputs.guessed.append(f"the {field} of actuator {name}'s motor")
+    words = (f"stall {m.stall_torque:.4g} N*m, no-load {m.no_load_speed:.4g} rad/s"
+             + (f" at {m.voltage:g} V" if m.voltage else "")
+             + (f", from {component}" if component else ""))
+    return {"motor": dict(spec), "component": component}, words
+
+
+def _actuators(raw, joints, drives, inputs, notes, problems):
     out, words, taken = {}, {}, {}
     for name, a in sorted(_named(raw, "actuators").items()):
         what = f"controller.actuators.{name}"
@@ -142,6 +245,29 @@ def _actuators(raw, joints, drives, inputs):
         taken[joint] = name
         unit = "N" if motion == "slider" else "N*m"
         entry = {"kind": kind, "joint": joint}
+        if kind in MOTOR_KINDS:
+            if motion != "revolute":
+                raise ValueError(f"`{what}`: a {kind} actuator turns a revolute joint in "
+                                 f"this build; {joint!r} is a {motion} joint (a torque "
+                                 f"actuator drives any)")
+            stray = sorted(set(a) - {"kind", "joint", "motor", "transmission"})
+            if stray:
+                raise ValueError(f"`{what}` has no field {stray[0]!r} (a {kind} actuator "
+                                 f"takes kind, joint, motor, transmission)")
+            got, motor_words = _motor(name, a, what, inputs, notes, problems)
+            n, eta, tw = _transmission(a.get("transmission"), what, inputs, notes)
+            entry.update(reduction=n, efficiency=eta)
+            said = f"actuator {name}: a {kind} motor ({motor_words})"
+            if tw:
+                said += f" through a transmission ({tw})"
+            if got:
+                entry.update(got)
+                rotor = motors.motor(dict(got["motor"], type=kind)).rotor_inertia
+                if rotor:
+                    entry["armature_kgm2"] = n * n * rotor
+                    said += f"; its rotor adds {n * n * rotor:.4g} kg*m2 at the joint"
+            out[name], words[joint] = entry, said
+            continue
         stray = sorted(set(a) - {"kind", "joint", "max", "source"})
         if stray:
             raise ValueError(f"`{what}` has no field {stray[0]!r} (a torque actuator takes "
@@ -161,12 +287,17 @@ def _actuators(raw, joints, drives, inputs):
     return out, words
 
 
-def read(raw, joints, drives, inputs):
+def read(raw, joints, drives, inputs, problems=None):
     """(the engine's controller spec, {joint: words}, {sensor: words}) or
     (None, {}, {}) when there is no controller. Raises ValueError with a
-    sentence for a name that is not there or a wrong shape."""
+    sentence for a name that is not there or a wrong shape. A motor that cannot
+    run is appended to *problems* (the run is then NOT MEASURED); notes on the
+    figures go to `inputs.notes` when it has one."""
     if raw in (None, {}):
         return None, {}, {}
+    problems = [] if problems is None else problems
+    notes = getattr(inputs, "notes", None)
+    notes = [] if notes is None else notes
     if not isinstance(raw, dict):
         raise ValueError("`controller` is {file, rate_hz, seed, sensors, actuators}")
     stray = sorted(set(raw) - {"file", "path", "rate_hz", "seed", "step_limit_s",
@@ -199,7 +330,8 @@ def read(raw, joints, drives, inputs):
     if raw.get("python"):
         spec["python"] = str(raw["python"])
     spec["sensors"], sensor_words = _sensors(raw.get("sensors"), joints, inputs)
-    spec["actuators"], words = _actuators(raw.get("actuators"), joints, drives, inputs)
+    spec["actuators"], words = _actuators(raw.get("actuators"), joints, drives, inputs,
+                                          notes, problems)
     return spec, words, sensor_words
 
 
@@ -233,6 +365,17 @@ def assumptions(spec, block):
            "its last command",
            f"random is seeded with {spec['seed']} (numpy's global generator too, when "
            f"numpy is there), so a run repeats"]
+    kinds = {a["kind"] for a in spec["actuators"].values()}
+    if kinds & set(MOTOR_KINDS):
+        out += [motors.NO_INDUCTANCE,
+                "a motor's torque is computed at the joint's speed at every physics step "
+                "(its torque-speed line through the transmission: N eta times the motor's "
+                "torque, its speed N times the joint's); the efficiency is applied the same "
+                "way whether the motor lifts the load or is driven by it",
+                "a motor's current is its winding current, |torque| / Kt plus the no-load "
+                "current; what a PWM driver draws from its supply can be less",
+                "a rotor's inertia counts only when stated (`rotor_inertia_kgm2`, at the "
+                "motor's shaft, reflected as N^2 J)"]
     return out
 
 

@@ -246,6 +246,11 @@ def build_xml(export, run, exclude=(), hulls=None):
     gz = -G if run.get("gravity", True) else 0.0
     gravity = f"{-acc[0]:.9g} {-acc[1]:.9g} {gz - acc[2]:.9g}"
     collide = run.get("collisions", True)
+    # a controlled motor's rotor, reflected through its transmission (N^2 J),
+    # is inertia the joint carries: MuJoCo's `armature`
+    armature = {a["joint"]: a["armature_kgm2"]
+                for a in ((run.get("controller") or {}).get("actuators") or {}).values()
+                if a.get("armature_kgm2")}
     assets, worldbody, actuators, equalities = [], [], [], []
     mesh_ids = {}
 
@@ -300,6 +305,8 @@ def build_xml(export, run, exclude=(), hulls=None):
             fr = friction.get(j["name"])
             if fr:
                 attrs.append(f'frictionloss="{fr:.9g}"')
+            if armature.get(j["name"]) and kind == "hinge":
+                attrs.append(f'armature="{armature[j["name"]]:.9g}"')
             dm = damping.get(j["name"])
             if dm and kind == "hinge":
                 attrs.append(f'damping="{dm * 180 / math.pi:.9g}"')

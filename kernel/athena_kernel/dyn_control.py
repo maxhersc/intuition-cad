@@ -1,5 +1,5 @@
 """The person's controller in the loop of a dynamics run (CONTROLLER_SIM.md
-step 1): its process, its sensors and its actuators, on the engine's side.
+steps 1 and 2): its process, its sensors and its actuators, on the engine's side.
 
 RUNS INSIDE THE ENGINE'S PROCESS (`dyn_engine.py`, which loads it by path),
 never in the kernel: no FreeCAD. The controller itself runs in a process of
@@ -11,9 +11,15 @@ THE LOOP. Every `period` physics steps (the control rate, `rate_hz`, as a whole
 number of steps) the sensors are read at the state as it is, sent, and the
 commands that come back are HELD until the next control step (zero-order hold,
 as on a microcontroller). Between control steps the actuator's own model runs
-at the physics step (a stated torque is constant).
+at the physics step: a DC motor's torque falls with its speed, a stated torque
+is constant.
 
     torque  {"torque": v}            N*m (N on a slider), clipped to a stated max
+    dc      {"duty": -1..1} or       motors.py's DC motor at the joint's speed:
+            {"volts": V}             torque = duty Ts - (Ts / w0) w at the motor,
+                                     through the transmission (reduction N,
+                                     efficiency eta): N eta torque at the joint;
+                                     its winding current |torque| / Kt + i0
 
 Sensors (this build): `encoder` (the joint's angle, deg, or travel, mm) and
 `tachometer` (its speed per second), exact, or quantised by a stated
@@ -48,7 +54,7 @@ PRINTED_CHARS = 2000
 LOG_POINTS = 20000
 
 #: command field per actuator kind
-COMMANDS = {"torque": ("torque",)}
+COMMANDS = {"torque": ("torque",), "dc": ("duty", "volts")}
 
 
 def _motors():
@@ -114,7 +120,12 @@ class Actuator:
         self.slider = j["kind"] == "slide"
         self.max = spec.get("max")
         self.motor = None
+        self.reduction = float(spec.get("reduction") or 1.0)
+        self.eta = float(spec.get("efficiency") or 1.0)
         self.held = {}                 # the last command taken, field -> value
+        if self.kind in ("dc", "servo"):
+            self.motor = _motors().motor(dict(spec["motor"], type=self.kind),
+                                         f"the motor of {name}")
 
     # the command
 
@@ -140,17 +151,29 @@ class Actuator:
             said("ignored", self.name, f"{field} {value!r} is not a finite number", t)
             return
         value = float(value)
-        if field == "torque" and self.max is not None and abs(value) > self.max:
+        if field == "duty" and abs(value) > 1:
+            said("clipped", self.name, f"duty {value:g} is past -1..1: clipped to "
+                 f"{math.copysign(1, value):g}", t)
+            value = math.copysign(1.0, value)
+        elif field == "volts" and abs(value) > self.motor.voltage:
+            said("clipped", self.name, f"{value:g} V is past the supply's "
+                 f"{self.motor.voltage:g} V: clipped", t)
+            value = math.copysign(self.motor.voltage, value)
+        elif field == "torque" and self.max is not None and abs(value) > self.max:
             said("clipped", self.name, f"torque {value:g} is past its max {self.max:g}: "
                  f"clipped", t)
             value = math.copysign(self.max, value)
         self.held = {field: value}
 
     def commanded(self):
-        """The held command as one number, or None."""
+        """The held command as one number (a torque, or a duty: volts are
+        given as their fraction of the supply), or None."""
         if not self.held:
             return None
-        return next(iter(self.held.values()))
+        field, value = next(iter(self.held.items()))
+        if field == "volts":
+            return value / self.motor.voltage
+        return value
 
     # the physics
 
@@ -158,9 +181,16 @@ class Actuator:
         """(joint torque in SI, saturated, winding current A or None) at the
         joint's value *q* and speed *qd* (SI: rad, rad/s, or m, m/s)."""
         if not self.held:
-            return 0.0, False, None          # never commanded: nothing
-        tau = self.held["torque"]
-        return tau, self.max is not None and abs(tau) >= self.max * (1 - 1e-12), None
+            # never commanded: a driver with no signal gives nothing and draws nothing
+            return 0.0, False, (0.0 if self.motor is not None and self.motor.kt else None)
+        if self.kind == "torque":
+            tau = self.held["torque"]
+            return tau, self.max is not None and abs(tau) >= self.max * (1 - 1e-12), None
+        m, n = self.motor, self.reduction
+        speed = n * qd                   # the motor's, rad/s
+        duty = self.commanded()
+        tm = m.torque_at_speed(speed, duty)
+        return n * self.eta * tm, abs(duty) >= 1 - 1e-12, m.current_for_torque(tm)
 
 
 # ── the controller ──────────────────────────────────────────────────────────

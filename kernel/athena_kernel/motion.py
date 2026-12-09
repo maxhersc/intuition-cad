@@ -369,7 +369,9 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
         raise ValueError("`base` is \"auto\" (free on the table when it stands on it), "
                          "\"fixed\" or \"table\"")
     drives, drive_words = _drives(drive, joints, inputs)
-    ctl, ctl_words, sensor_words = controller_inputs.read(controller, joints, drives, inputs)
+    problems = []
+    ctl, ctl_words, sensor_words = controller_inputs.read(controller, joints, drives, inputs,
+                                                          problems)
     drive_words.update(ctl_words)
     fr = _per_joint(friction, "friction", joints, inputs)
     dm = _per_joint(damping, "damping", joints, inputs)
@@ -414,6 +416,9 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     if not isinstance(extras, list):
         raise ValueError("`extra` is a list of {name, mass_g, source, body, at}")
 
+    if problems:
+        # a motor that cannot run: what to state, never a guess at it
+        return _not_measured(problems + [str(n) for n in (settings_notes or [])])
     python = engine_python()
     if not python:
         return _not_measured(["no Python for the dynamics engine is known to the "

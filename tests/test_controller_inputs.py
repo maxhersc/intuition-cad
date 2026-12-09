@@ -30,7 +30,7 @@ class Inputs:
     """`motion._Inputs`' contract: (value, source text), an untagged source a guess."""
 
     def __init__(self):
-        self.guessed = []
+        self.guessed, self.notes = [], []
 
     def sourced(self, raw, what, positive=False, **_):
         source, value = raw.get("source"), raw.get("value")
@@ -130,7 +130,7 @@ check("noise (step 4) is not built yet: refused, not silently dropped",
 r = refusal(ctl(sensors={"s": {"kind": "encoder", "joint": "Lift", "counts_per_rev": 10}}))
 check("a slider's encoder takes counts_per_mm, and says so", "counts_per_mm" in r, r)
 r = refusal(ctl(actuators={"a": {"kind": "rocket", "joint": "Shoulder"}}))
-check("an unknown actuator kind names the kinds", "is one of torque" in r, r)
+check("an unknown actuator kind names the kinds", "is one of torque, dc" in r, r)
 r = refusal(ctl(actuators={"a": {"kind": "torque", "joint": "Shoulder"}}),
             drives={"Shoulder": {"kind": "hold"}})
 check("a joint with a drive cannot also have an actuator", "also has a `drive`" in r, r)
@@ -191,4 +191,65 @@ check("  ...and each clipped command with its first time and count",
 check("the assumptions say the controller is unfenced and its commands held",
       any("unfenced" in x and "zero-order hold" in x for x in C.assumptions(spec, block)))
 
-raise SystemExit(report(min_checks=34))
+section("step 2: a dc actuator and its motor")
+MOTOR = {"stall_torque_nm": 0.01, "stall_current_a": 1.0, "no_load_speed_rad_s": 100.0,
+         "no_load_current_a": 0.05, "voltage_v": 6.0, "source": "brief: test inputs"}
+
+
+def dc(**more):
+    a = {"kind": "dc", "joint": "Shoulder", "motor": MOTOR}
+    a.update(more)
+    return a
+
+
+inputs = Inputs()
+problems = []
+spec, words, _ = C.read(ctl(actuators={"m": dc(
+    motor=dict(MOTOR, rotor_inertia_kgm2=4e-7, component="M1"),
+    transmission={"reduction": 10, "source": "datasheet: gearbox p.2"})}),
+    JOINTS, {}, inputs, problems)
+m = spec["actuators"]["m"]
+check("a dc actuator carries its motor's figures with their sources to the engine",
+      m["motor"]["stall_torque_nm"] == 0.01 and m["motor"]["source"] == "brief: test inputs"
+      and m["component"] == "M1" and not problems, str(m))
+check("  ...its transmission's reduction, and an efficiency not stated taken as 1 and SAID",
+      m["reduction"] == 10 and m["efficiency"] == 1
+      and any("no efficiency" in n for n in inputs.notes), str(inputs.notes))
+check("  ...and its rotor reflected through the reduction: N^2 Jr = 4e-5 kg*m2 at the joint",
+      abs(m["armature_kgm2"] - 4e-5) < 1e-15 and "4e-05 kg*m2" in words["Shoulder"], words["Shoulder"])
+check("  ...in words: the motor's stall torque and no-load speed and where it came from",
+      "stall 0.01 N*m, no-load 100 rad/s at 6 V, from M1" in words["Shoulder"], words["Shoulder"])
+inputs = Inputs()
+spec, _, _ = C.read(ctl(actuators={"m": dc(motor=dict(MOTOR, source="",
+                                                      stall_torque_nm={"value": 0.01,
+                                                                       "source": "datasheet: p.3"}))}),
+                    JOINTS, {}, inputs, [])
+check("a motor figure with no source is USED and named as a guess; a sourced one is not",
+      "the no_load_speed_rad_s of actuator m's motor" in inputs.guessed
+      and "the stall_torque_nm of actuator m's motor" not in inputs.guessed, str(inputs.guessed))
+for label, motor, want in (
+        ("no stall torque", {k: v for k, v in MOTOR.items() if k != "stall_torque_nm"},
+         "a stall torque"),
+        ("no no-load speed", {k: v for k, v in MOTOR.items() if k != "no_load_speed_rad_s"},
+         "a no-load speed"),
+        ("no voltage", {k: v for k, v in MOTOR.items() if k != "voltage_v"}, "voltage_v"),
+        ("an unresolved component", {"component": "M9", "unresolved": "electrical.json has no M9"},
+         "electrical.json has no M9"),
+        ("a bare component id with no record read", "M1", "no electrical.json was read")):
+    problems = []
+    C.read(ctl(actuators={"m": dc(motor=motor)}), JOINTS, {}, Inputs(), problems)
+    check(f"a motor with {label} is NOT a refusal: the run reads NOT MEASURED, saying what to state",
+          len(problems) == 1 and want in problems[0], str(problems))
+r = refusal(ctl(actuators={"m": {"kind": "dc", "joint": "Shoulder"}}))
+check("a dc actuator with no motor at all is the wrong shape, and says what it takes",
+      "needs `motor`" in r, r)
+r = refusal(ctl(actuators={"m": dc(joint="Lift")}))
+check("a dc actuator on a slider is refused in this build, saying a torque actuator drives one",
+      "revolute joint in this build" in r and "torque actuator" in r, r)
+r = refusal(ctl(actuators={"m": dc(transmission={"reduction": 2, "efficiency": 1.2})}))
+check("an efficiency over 1 is refused", "fraction of 1" in r, r)
+r = refusal(ctl(actuators={"m": dc(max=3)}))
+check("a field a dc actuator does not take is refused, naming its fields",
+      "no field 'max'" in r and "motor, transmission" in r, r)
+
+raise SystemExit(report(min_checks=48))

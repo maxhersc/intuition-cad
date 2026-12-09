@@ -1,5 +1,5 @@
 """A person's controller in the loop of the dynamics engine (CONTROLLER_SIM.md
-step 1: `kernel/athena_kernel/dyn_control.py`, `controller_host.py` and the
+steps 1 to 3: `kernel/athena_kernel/dyn_control.py`, `controller_host.py` and the
 loop in `dyn_engine.py`).
 
 No kernel: each model is an export written here by hand, as in
@@ -318,4 +318,119 @@ check("the same seed gives the same run, sample for sample", v1 == v2)
 check("  ...another seed another run", v1 != v3)
 check("  ...and the seed is in the answer", n1["controller"]["seed"] == 7)
 
-raise SystemExit(report(min_checks=34))
+section("step 2: a dc motor on a free wheel, and held stalled")
+# A wheel about a vertical axis (gravity does no work on it): J = 1000 g*mm^2
+# = 1e-6 kg*m^2. The motor (test inputs, not a datasheet): stall 0.01 N*m and
+# 1 A, no-load 100 rad/s and 0.05 A, at 6 V. Then R = 6 ohm, Kt = 0.01/0.95,
+# Ke = (6 - 6 x 0.05)/100, and Kt Ke / R = Ts / w0 = 1e-4 N*m*s/rad, so the
+# time constant J R / (Kt Ke) = J w0 / Ts = 0.01 s (50 steps of 0.2 ms).
+# At full duty from rest w(t) = w0 (1 - exp(-t / tau)) in continuous time;
+# MuJoCo's semi-implicit Euler with the torque taken at the step's start speed
+# gives w_n = w0 (1 - (1 - dt / tau)^n) exactly, 0.37 % of w0 under the
+# continuous curve at t = tau.
+JW = 1000.0
+MOTOR = {"stall_torque_nm": 0.01, "stall_current_a": 1.0, "no_load_speed_rad_s": 100.0,
+         "no_load_current_a": 0.05, "voltage_v": 6.0, "source": "brief: test inputs"}
+
+
+def wheel(lo=None, hi=None):
+    return {"folder": str(TMP), "bodies": {}, "loose": [], "links": [],
+            "parts": [part("Frame", base=True),
+                      part("Wheel", 50.0, [0, 0, 0], [[JW / 2, 0, 0], [0, JW / 2, 0], [0, 0, JW]])],
+            "joints": [{"name": "Axle", "motion": "revolute", "moving": "Wheel",
+                        "fixed": "Frame", "axis": "z", "origin_mm": [0, 0, 0],
+                        "min": lo, "max": hi}]}
+
+
+FULL = write("full", "RATE_HZ = 1000\n\ndef step(t, s, state):\n    return {'m': {'duty': 1.0}}\n")
+HALF = write("half_volts", "RATE_HZ = 1000\n\ndef step(t, s, state):\n"
+             "    return {'m': {'volts': 3.0 if t < 0.15 else 9.0}}\n")
+
+
+def spin(path, export=None, duration=0.1, **actuator):
+    a = {"kind": "dc", "joint": "Axle", "motor": MOTOR, "reduction": 1.0, "efficiency": 1.0}
+    a.update(actuator)
+    return E.simulate(export or wheel(), {"dt_s": DT, "duration_s": duration, "collisions": False,
+                                          "controller": {"path": path, "seed": 0, "sensors": {},
+                                                         "actuators": {"m": a}}})
+
+
+TAU, W0 = JW * 1e-9 * 100.0 / 0.01, 100.0
+fw = spin(FULL)
+t = fw["series"]["t_s"]
+w = [x * math.pi / 180 for x in fw["series"]["joints"]["Axle"]["speed"]]
+cont = max(abs(w[k] - W0 * (1 - math.exp(-t[k] / TAU))) for k in range(len(t)))
+disc = max(abs(w[k] - W0 * (1 - (1 - DT / TAU) ** k)) for k in range(len(t)))
+k63 = next(k for k in range(len(t)) if w[k] >= W0 * (1 - math.exp(-1)))
+print(f"   free wheel: tau {TAU} s; reaches 63.2 % at {t[k63]:.4f} s; worst against the "
+      f"continuous curve {cont:.4f} rad/s, against Euler's own recursion {disc:.2e}")
+check("at full duty the wheel follows w0 (1 - exp(-t/tau)), tau = J R / (Kt Ke) = 0.01 s, "
+      "to 0.5 % of w0 (Euler's step)", cont < 0.005 * W0, str(cont))
+check("  ...and is exactly Euler's recursion w0 (1 - (1 - dt/tau)^n) of that model (1e-6 rad/s)",
+      disc < 1e-6, str(disc))
+check("  ...it reaches 63.2 % of w0 at tau, within 2 steps", abs(t[k63] - TAU) <= 2 * DT, str(t[k63]))
+check("  ...and ends at the no-load speed (10 tau: to 1e-4 of w0)",
+      abs(w[-1] - W0) < 1e-4 * W0 + W0 * math.exp(-10), str(w[-1]))
+fa = fw["controller"]["actuators"]["m"]
+print(f"   current: peak {fa['current_peak_a']} A at {fa['current_peak_t_s']} s, "
+      f"end {fw['series']['actuators']['m']['current_a'][-1]} A, mean {fa['current_mean_a']} A")
+check("its current starts at the stall current (1 A) and falls to the no-load current (0.05 A)",
+      abs(fa["current_peak_a"] - 1.0) < 1e-9 and fa["current_peak_t_s"] == 0
+      and abs(fw["series"]["actuators"]["m"]["current_a"][-1] - 0.05) < 1e-4, str(fa))
+check("  ...and the mean current is the curve's: i0 + (Is - i0) tau (1 - e^-10) / T "
+      "(to 1 % of it)",
+      abs(fa["current_mean_a"] - (0.05 + 0.95 * TAU * (1 - math.exp(-10)) / 0.1))
+      < 0.01 * fa["current_mean_a"], str(fa["current_mean_a"]))
+check("a duty held at 1 the whole run is saturated the whole run, from t = 0",
+      fa["saturated_fraction"] == 1 and fa["saturated_first_t_s"] == 0, str(fa))
+check("  ...and the answer gives the motor's constants and their sources",
+      abs(fa["motor"]["kt_nm_per_a"] - 0.01 / 0.95) < 1e-6
+      and "brief: test inputs" in fa["motor"]["sources"]["stall_torque_nm"], str(fa["motor"]))
+
+stall = spin(FULL, export=wheel(0, 1e-3), duration=0.2)
+sa = stall["controller"]["actuators"]["m"]
+print(f"   held stalled at its limit: torque {sa['torque_end']} N*m, current "
+      f"{stall['series']['actuators']['m']['current_a'][-1]} A")
+check("held stalled against a joint limit it gives the stall torque (to 1e-6 N*m)",
+      abs(sa["torque_end"] - 0.01) < 1e-6, str(sa["torque_end"]))
+check("  ...and draws the stall current (to 1e-4 A)",
+      abs(stall["series"]["actuators"]["m"]["current_a"][-1] - 1.0) < 1e-4)
+
+hv = spin(HALF, duration=0.3)
+hw = [x * math.pi / 180 for x in hv["series"]["joints"]["Axle"]["speed"]]
+ev = hv["controller"]["clipped"]
+print(f"   3 V: {hw[750]:.4f} rad/s at 0.15 s; 9 V clipped: {hw[-1]:.4f}; {ev}")
+check("{volts: 3} on a 6 V motor is half duty: it settles at w0 / 2 (to 1e-4 of w0)",
+      abs(hw[750] - W0 / 2) < 1e-4 * W0, str(hw[750]))
+check("  ...9 V is past the 6 V supply: clipped to 6 V, said first at 0.15 s, and the wheel "
+      "goes on to w0", len(ev) == 1 and ev[0]["first_t_s"] == 0.15 and "6 V" in ev[0]["what"]
+      and abs(hw[-1] - W0) < 1e-3 * W0, str(ev))
+check("  ...the commands are given as duty: 0.5, then 1",
+      hv["series"]["controller"]["commands"]["m"][0] == 0.5
+      and hv["series"]["controller"]["commands"]["m"][-1] == 1.0)
+
+# Through a 10:1 reduction at 80 %, with a rotor of 4e-7 kg*m^2 at the motor's
+# shaft (test inputs): the joint turns at w0 / 10 at most; the reflected inertia
+# N^2 Jr = 4e-5 adds to the wheel's 1e-6, and the motor's damping reaches the
+# joint as N^2 eta Ts / w0 = 8e-3 N*m*s/rad, so tau = (J + N^2 Jr) / 8e-3 =
+# 5.125e-3 s (without the rotor it would be 1.25e-4 s), and Euler's recursion
+# is w_n = (w0 / N)(1 - (1 - dt / tau)^n).
+geared = spin(FULL, duration=0.06, motor=dict(MOTOR, rotor_inertia_kgm2=4e-7),
+              reduction=10.0, efficiency=0.8, armature_kgm2=100 * 4e-7)
+gw = [x * math.pi / 180 for x in geared["series"]["joints"]["Axle"]["speed"]]
+gt = geared["series"]["t_s"]
+tau_g = (1e-6 + 100 * 4e-7) / (100 * 0.8 * 0.01 / 100.0)
+gdisc = max(abs(gw[k] - (W0 / 10) * (1 - (1 - DT / tau_g) ** k)) for k in range(len(gt)))
+k63 = next(k for k in range(len(gt)) if gw[k] >= (W0 / 10) * (1 - math.exp(-1)))
+print(f"   geared 10:1 at 80 %: ends {gw[-1]:.4f} rad/s (w0/10 = 10); 63.2 % at {gt[k63]:.5f} s "
+      f"(tau {tau_g:.6f} s); against the recursion {gdisc:.2e}; torque at the joint from rest "
+      f"{geared['controller']['actuators']['m']['torque_peak']}")
+check("through 10:1 the joint ends at w0 / 10 (to 1e-4 of it)", abs(gw[-1] - W0 / 10) < 1e-3,
+      str(gw[-1]))
+check("  ...with tau = (J + N^2 Jr) / (N^2 eta Ts / w0): the rotor's reflected inertia counts "
+      "(63.2 % within one step of tau)", abs(gt[k63] - tau_g) <= DT, f"{gt[k63]} vs {tau_g}")
+check("  ...and exactly Euler's recursion of that model (1e-6 rad/s)", gdisc < 1e-6, str(gdisc))
+check("  ...and gives N eta Ts = 0.08 N*m at the joint from rest",
+      abs(geared["controller"]["actuators"]["m"]["torque_peak"] - 0.08) < 1e-12)
+
+raise SystemExit(report(min_checks=55))

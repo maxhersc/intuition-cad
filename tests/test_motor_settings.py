@@ -114,4 +114,40 @@ check("its own time limit sets the wait", sent["timeout"] >= 110, sent["timeout"
 llm.measure("statics", pose={})
 check("another query is left alone", "settings_notes" not in sent["args"], sent["args"])
 
-raise SystemExit(report(min_checks=18))
+section("a controller's actuators name their motors the same way (simulate motion)")
+(FOLDER / "controllers").mkdir(exist_ok=True)
+(FOLDER / "controllers" / "c.py").write_text("RATE_HZ = 100\ndef step(t, s, st):\n    return {}\n")
+got = S.for_call({"controller": {"file": "controllers/c.py", "actuators": {
+    "lift": {"kind": "dc", "joint": "Elbow", "motor": "electrical:drive_motor"},
+    "grip": {"kind": "torque", "joint": "Jaw"},
+    "elbow": {"kind": "servo", "joint": "Elbow", "motor": {"body": "Servo3"}}}}}, folder=FOLDER)
+acts = got["controller"]["actuators"]
+check("\"electrical:<id>\" is a component: its ratings with their sources",
+      acts["lift"]["motor"]["stall_torque_nm"]["value"] == 0.05
+      and acts["lift"]["motor"]["component"] == "drive_motor"
+      and "electrical.json drive_motor" in acts["lift"]["motor"]["stall_torque_nm"]["source"], acts["lift"])
+check("  ...so is {body}, and an actuator with no motor is left as it is",
+      acts["elbow"]["motor"]["component"] == "elbow_servo" and acts["grip"] == {"kind": "torque", "joint": "Jaw"})
+check("  ...no motor component is left over, so none is named as unassigned",
+      not any("assigned to no joint" in n for n in got.get("settings_notes", [])), got.get("settings_notes"))
+miss = S.for_call({"controller": {"actuators": {"m": {"kind": "dc", "motor": "electrical:M9"}}}},
+                  folder=FOLDER)["controller"]["actuators"]["m"]["motor"]
+check("  ...one that is not in the record is unresolved, naming the components",
+      "M9" in miss["unresolved"] and "elbow_servo" in miss["unresolved"], miss)
+llm.measure("motion", controller={"file": "controllers/c.py", "actuators": {
+    "lift": {"kind": "dc", "joint": "Elbow", "motor": "electrical:drive_motor"}}})
+check("llm.measure hands the kernel the file's absolute path and the motor's figures",
+      sent["args"]["controller"]["path"] == str((FOLDER / "controllers" / "c.py").resolve())
+      and sent["args"]["controller"]["actuators"]["lift"]["motor"]["no_load_speed_rpm"]["value"] == 12000,
+      sent["args"])
+check("  ...and waits for the run's own limit and the controller's", sent["timeout"] >= 110,
+      sent["timeout"])
+try:
+    llm.measure("motion", controller={"file": "controllers/none.py"})
+    why = ""
+except llm.PipelineError as exc:
+    why = str(exc)
+check("a controller file the project lacks is refused before the kernel, naming those there",
+      "controllers/c.py" in why, why)
+
+raise SystemExit(report(min_checks=28))

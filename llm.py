@@ -653,6 +653,13 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             args = controller_settings.for_call(args)
         except ValueError as exc:
             raise PipelineError(str(exc)) from None
+        # an actuator's motor named by its component takes its sourced ratings
+        # from `electrical.json`, as `drive`'s do (`motor_settings.py`)
+        acts = (args.get("controller") or {}).get("actuators")
+        if isinstance(acts, dict) and any(isinstance(a, dict) and a.get("motor") is not None
+                                          for a in acts.values()):
+            import motor_settings
+            args = motor_settings.for_call(args)
     if which == "motion":
         # a run keeps its own time limit (`time_limit_s`, 30, at most 120) and a
         # controller may add up to its step limit: the wait is that, and a margin

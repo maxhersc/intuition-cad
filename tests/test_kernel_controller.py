@@ -6,6 +6,11 @@
 The two-link steel arm of `_arm_fixture.py` (Shoulder and Elbow about +y), with
 the controller written into `controllers/` of a temporary project:
 
+    step 2   a dc motor named by its component in the project's
+             `electrical.json` ("electrical:M1", through `motor_settings`),
+             lifting the Shoulder at full duty: its figures travel with their
+             sources, its current is reported, a typo is NOT MEASURED
+
     step 1   a PD controller on the Shoulder at 1 / dt, the Elbow held: the
              same run as the existing `servo` drive with the same gains, because
              at that rate the controller reads the state the servo's actuator
@@ -42,6 +47,7 @@ from _arm_fixture import ARM  # noqa: E402
 from _kernel_harness import K, fresh, ok, run  # noqa: E402
 
 import controller_settings  # noqa: E402
+import motor_settings  # noqa: E402
 
 PROJECT = Path(tempfile.mkdtemp(prefix="athena-controller-project-"))
 (PROJECT / "controllers").mkdir()
@@ -55,7 +61,11 @@ def step(t, sensors, state):
 
 
 def ask(query, **args):
+    """What `llm.measure` does on the harness's side, then the kernel."""
     args = controller_settings.for_call(args, folder=PROJECT)
+    if any(isinstance(a, dict) and a.get("motor") is not None
+           for a in ((args.get("controller") or {}).get("actuators") or {}).values()):
+        args = motor_settings.for_call(args, folder=PROJECT)
     reply = K.request("measure", query=query, args=args, timeout=600)
     if reply["status"] != "success":
         return None, (reply["error"] or "?").strip().splitlines()[-1]
@@ -144,4 +154,44 @@ except ValueError as exc:
 check("a controller file not in the project is refused by the harness, naming those there",
       "controllers/shoulder_pd.py" in why, why)
 
-raise SystemExit(report(min_checks=15))
+section("step 2: a dc motor from electrical.json lifts the arm")
+(PROJECT / "electrical.json").write_text(json.dumps({"components": {"M1": {
+    "kind": "motor", "ratings": {
+        "stall_torque_nm": {"value": 0.02, "source": "datasheet", "ref": "p.2"},
+        "no_load_speed_rpm": {"value": 300, "source": "datasheet", "ref": "p.2"},
+        "voltage_v": {"value": 6, "source": "datasheet"},
+        "stall_current_a": {"value": 1.5, "source": "datasheet"},
+        "no_load_current_a": 0.1}}}}))
+(PROJECT / "controllers" / "lift.py").write_text(
+    "RATE_HZ = 100\n\ndef step(t, sensors, state):\n    return {'m': {'duty': -1.0}}\n")
+LIFT = {"file": "controllers/lift.py",
+        "actuators": {"m": {"kind": "dc", "joint": "Shoulder", "motor": "electrical:M1",
+                            "transmission": {"reduction": 20, "efficiency": 0.7,
+                                             "source": "datasheet: gearbox"}}}}
+lift, err = ask("motion", drive={"Elbow": "hold"}, controller=LIFT, duration_s=0.5,
+                base="fixed", collisions=False)
+print("  ", (lift or {}).get("summary", err).splitlines()[:6])
+la = ((lift or {}).get("controller") or {}).get("actuators", {}).get("m", {})
+check("the run answers, the motor's figures read from the component with their sources",
+      lift is not None and "electrical.json M1" in la["motor"]["sources"]["stall_torque_nm"]
+      and la["motor"]["stall_torque_nm"] == 0.02, str(la.get("motor")))
+check("  ...a rating with no source is used and named as the caller's own estimate",
+      "the no_load_current_a of actuator m's motor" in lift["guessed"], str(lift["guessed"]))
+check("  ...its stall torque through 20:1 at 70 % lifts the arm (0.28 N*m > the 0.125 it holds): "
+      "the Shoulder ends raised (negative pitches it up)",
+      row(lift, "Shoulder")["end"] < -5 and abs(abs(la["torque_peak"]) - 0.02 * 20 * 0.7) < 1e-9,
+      str((row(lift, "Shoulder")["end"], la.get("torque_peak"))))
+check("  ...saturated the whole run (duty held at -1), and its current reported",
+      la["saturated_fraction"] == 1 and 0.1 < la["current_mean_a"] <= la["current_peak_a"] <= 1.5 + 1e-9,
+      str(la))
+check("  ...in the summary: the current, and SATURATED with its first time",
+      "current up to" in lift["summary"] and "SATURATED 100 % of the run, first at t = 0 s"
+      in lift["summary"], lift["summary"])
+nm, _ = ask("motion", controller=dict(LIFT, actuators={"m": dict(LIFT["actuators"]["m"],
+                                                                 motor="electrical:M2")}),
+            duration_s=0.1, base="fixed")
+check("a component the record lacks is NOT MEASURED, naming the components there",
+      nm and nm["status"] == "NOT MEASURED" and "M2" in nm["summary"] and "M1" in nm["summary"],
+      str(nm and nm["summary"]))
+
+raise SystemExit(report(min_checks=21))
