@@ -260,4 +260,46 @@ those to the owner, and removing it means removing tests.
 
 ## Result
 
-(Filled in after the full suite.)
+**Lint:** `python3 -m ruff check . --select F,E9`: all checks passed.
+
+**Full suite** (Linux cloud container, Python 3.14.6, the kernel from
+`tools/cloud_setup.sh`: FreeCAD 1.1 from conda-forge, CalculiX 2.24, gmsh beside
+it): all 182 modules of `tests/` were run, one at a time with `-B` from `tests/`
+as `run_tests.py` runs them. It took 3.0 h in two sittings, because a background
+command stops at 2 h; the second sitting picked up at the module where the first
+stopped and ran nothing twice. **181 passed and 1 failed, with 12,312 assertions.**
+
+- `test_kernel_stress`: **2 FAILED of 101**. Both are the known Lamé thick-tube
+  checks on CalculiX 2.24 (`docs/LINUX.md`):
+  - mesh 2 mm: hoop stress -3.1 % (inside its 5 %), radial stress -8.97 MPa against
+    -10, which is outside its 10 %;
+  - mesh 1.5 mm: hoop stress -1.1 % (inside 2 %), radial stress -9.64 against -10,
+    which is outside 2 %.
+
+  They are reported here and not loosened. In the kernel this branch changes
+  only docstrings and comments (`mesh.py`, `render.py`, `sandbox.py`, `server.py`,
+  `state.py`). It does not touch `fem.py` or `stress.py`.
+
+Every other kernel module ran against the real kernel; none skipped. Each touched
+module, and `contracts`, also passed after the commit that touched it.
+
+## Not verified
+
+- **macOS.** The suite was run on Linux only. The owner's Mac (ccx 2.23) is where
+  the Lamé tolerances were measured.
+- **A live Claude Code session** driving the server after these text changes.
+  The tool descriptions and instructions are pinned by `test_athena_mcp` and
+  `test_contracts`, but no model has read them.
+- **`athena_mcp.py install`** against a real Claude Code or Claude Desktop, and
+  `doctor` on a Mac.
+- **The `.codex/hooks/session-start.sh` copy** has not been run under Codex.
+  `.codex/hooks.json` still names an absolute path on the owner's Mac (left for
+  the owner, above).
+- **`AGENTS.md`** is a copy of `CLAUDE.md` as of this branch. Nothing keeps the two
+  in step.
+- **Dead code:** each removal was shown unreferenced by grep over the repository
+  (`tests/`, `benchmark/` and `research/` included) and by the suite. A caller
+  outside this checkout (a script on the owner's machine) would not be seen.
+- **The design notes** got a dated line at the top, and their bodies were left as
+  history. A sentence deep inside a long note that still reads as current may have
+  been missed. The notes read are listed above.
