@@ -6,10 +6,10 @@ source tagged `datasheet | brief | measured | calculated | guess`; one with no
 source, or no tag, is kept as a guess: the caller's own estimate, used as given and
 named in the answer (`SOURCES_INFORM.md`, 2026-12-08). All of it is read-only.
 
-**The agents cannot reach `thrust` or `drag` yet.** `one_agent.SIMULATE_QUERIES`
-lists the queries `simulate` accepts and does not name them (that file was not
-this change's to edit). `llm.measure("thrust", ...)` and `llm.measure("drag", ...)`
-work. Efficiency needs no such step: it is in `statics` already.
+**The agents reach `thrust` and `drag` through `simulate`** (`one_agent.SIMULATE_QUERIES`
+names both, and `SIMULATE_DETAIL` gives their arguments; when this note was first
+written they were reachable only as `llm.measure("thrust", ...)` and
+`llm.measure("drag", ...)`). Efficiency needs no such step: it is in `statics` already.
 
 ## Efficiency on gear links
 
@@ -123,9 +123,8 @@ answers.
 
 ## Not verified
 
-- No live agent run, and no model has seen any of these answers. `simulate` does
-  not accept `thrust` or `drag`, and no description or prompt mentions any of the
-  three. No acceptance kind (`thrust_to_weight`) exists.
+- No live agent run, and no model has seen any of these answers. No acceptance
+  kind (`thrust_to_weight`) exists.
 - `acceptance.py` does not read `efficiency_not_stated` or `opposed_load_abs`: a
   `joint_torque` item on a train with no stated efficiency can PASS on the lossless
   figure, which is a lower bound. A guessed efficiency is used and named in the
