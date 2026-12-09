@@ -254,8 +254,12 @@ REQS = {line.split(">=")[0].split("==")[0].strip().lower()
         for line in (ROOT / "requirements.txt").read_text().splitlines()
         if line.strip() and not line.startswith("#")}
 DIST_ALIAS = {"pil": "pillow", "dotenv": "python-dotenv", "webview": "pywebview"}
-LOCAL = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "tests", "benchmark"}
+LOCAL = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "tests", "benchmark", "intuition_cad"}
          | {p.stem for p in (ROOT / "tests").glob("_*.py")})
+#: Imported only by `hatch_build.py`, the wheel's build hook, which `uv build`
+#: runs in a build environment of its own (pyproject.toml's `build-system`):
+#: no requirement of the product's (PACKAGING.md).
+BUILD_ONLY = {"hatchling"}
 import sys as _sys  # noqa: E402
 
 #: Modules FreeCAD's own Python provides. Only scripts that run INSIDE a
@@ -271,11 +275,22 @@ for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):
         for name in names:
             top = name.split(".")[0]
             if (top and top not in _sys.stdlib_module_names and top not in LOCAL
-                    and top not in FREECAD_SIDE
+                    and top not in FREECAD_SIDE and top not in BUILD_ONLY
                     and DIST_ALIAS.get(top.lower(), top.lower()) not in REQS):
                 unlisted.add(f"{top} ({py.name})")
 check("every third-party import is in requirements.txt", not unlisted,
       f"missing: {sorted(unlisted)}")
+
+# The installed package (PACKAGING.md) lists the same packages as
+# requirements.txt: the wheel's dependencies and the checkout's must not drift.
+import tomllib  # noqa: E402
+_project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+_dist = lambda spec: re.split(r"[ ;<>=\[]", spec.strip(), maxsplit=1)[0].lower()  # noqa: E731
+WHEEL_DEPS = {_dist(d) for d in _project["dependencies"]} | {
+    _dist(d) for extra in _project.get("optional-dependencies", {}).values() for d in extra}
+check("pyproject.toml's dependencies (with its extras) are exactly requirements.txt's",
+      WHEEL_DEPS == REQS, f"only in pyproject: {sorted(WHEEL_DEPS - REQS)}; "
+      f"only in requirements.txt: {sorted(REQS - WHEEL_DEPS)}")
 
 # The root CLAUDE.md is an index now; the incident write-ups (and most of the
 # `python ...` commands in them) live in docs/notes/. Read them as one document.

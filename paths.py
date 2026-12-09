@@ -1,10 +1,13 @@
 """paths.py — where Intuition CAD's files are, whether run from a checkout or from the app.
 
-Two ways to run the same Python:
+Three ways to run the same Python:
 
   * A CHECKOUT (a developer, the terminal, the test suite). The source folder
     is writable and is where renders, the mesh and the run logs have always
     gone. Nothing here changes that.
+  * AN INSTALLED WHEEL (`uvx intuition-cad`, PACKAGING.md), marked by an
+    `INSTALLED` file beside this one. It lives in `uv`'s cache, so its
+    files go to the support folder's `run/`, as the app's did.
   * THE APP (`Intuition CAD.app/Contents/Resources/athena/`, built by
     `gui/make-release.sh`). The bundle is signed and may sit in a folder the
     person cannot write to, so nothing may be written beside the source. Those
@@ -56,6 +59,14 @@ def is_bundled(root: Path | None = None) -> bool:
     return bundle_resources(root) is not None
 
 
+def is_installed(root: Path | None = None) -> bool:
+    """True when this code runs from an installed wheel (`uvx intuition-cad`,
+    PACKAGING.md): the wheel's build writes `INSTALLED` beside this file. Such
+    a tree sits inside `uv`'s cache, which `uv cache clean` deletes, so nothing
+    may be written beside it."""
+    return ((root or ROOT).resolve() / "INSTALLED").is_file()
+
+
 def runtime_dir(root: Path | None = None) -> Path:
     """The folder the pipeline writes its own files to (renders, the mesh, the
     reference photo, run logs). Created on first use, never when merely asked
@@ -63,7 +74,7 @@ def runtime_dir(root: Path | None = None) -> Path:
     named = (os.environ.get("AI_CAD_RUNTIME_DIR") or "").strip()
     if named:
         path = Path(named).expanduser()
-    elif is_bundled(root):
+    elif is_bundled(root) or is_installed(root):
         path = support_dir() / "run"
     else:
         return (root or ROOT).resolve()

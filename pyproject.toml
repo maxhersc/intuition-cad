@@ -1,0 +1,41 @@
+# The installed package (PACKAGING.md). A checkout needs none of this: the
+# tests and `python3 athena_mcp.py` run the modules where they are.
+# Build the wheel with `uv build --wheel`; `hatch_build.py` carries the tree.
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "intuition-cad"
+dynamic = ["version"]
+description = "A CAD kernel, measurements and simulation for Claude Code, as a local MCP server."
+requires-python = ">=3.14"
+dependencies = [
+    "python-dotenv",
+    "rich",
+    "pillow>=10.1",
+    "certifi",
+    # no Python 3.14 wheel for macOS x86_64 (PACKAGING.md, step 1)
+    "mujoco; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+]
+
+[project.optional-dependencies]
+all = ["coacd; sys_platform != 'darwin' or platform_machine != 'x86_64'"]
+
+[project.scripts]
+intuition-cad = "intuition_cad.cli:main"
+
+[tool.hatch.version]
+path = "intuition_cad/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["intuition_cad"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["/*.py", "/kernel", "/parts", "/agents", "/intuition_cad",
+           "/pyproject.toml"]
+exclude = ["__pycache__", "*.pyc"]
