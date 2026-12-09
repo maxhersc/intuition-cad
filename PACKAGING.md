@@ -1,0 +1,206 @@
+# Packaging: `uvx intuition-cad install`
+
+Status: **design note, nothing built** (2026-12-09). Waiting for the owner.
+
+## 1. The decision this carries out
+
+The owner decided on 2026-12-09 how the public gets Intuition CAD:
+
+- **Readable Python under a proprietary, all-rights-reserved licence.** Not
+  open source, and not a compiled binary. The code can be read, but it is not
+  licensed for reuse. (README's "Licence" section already says there is no
+  open-source licence; this adds a licence file that says so.)
+- **One command:** `uvx intuition-cad install`. `uv` supplies Python 3.14, so
+  the person needs only `uv`, Claude Code and macOS or Linux.
+
+The website (`maxhersc/ai_cad-website` PR #56) keeps its "how to get it"
+placeholder until this note's last step is done and the package is published.
+
+Today a person needs a checkout of this repository, a Python 3.14, `pip
+install -r requirements.txt`, a FreeCAD 1.1 that something else put in place
+(the Mac app used to bundle one; `tools/cloud_setup.sh` installs one on Linux
+only), then `python3 athena_mcp.py doctor` and `install`, which registers the
+server as `athena`.
+
+## 2. What the person does
+
+```
+uvx intuition-cad install
+```
+
+1. It checks the machine: platform, `claude` on PATH, disk space.
+2. If there is no CAD kernel, it **downloads FreeCAD 1.1 from FreeCAD's own
+   release page**, checks it, and unpacks it into Intuition CAD's support
+   folder (section 5). It says the size before starting and shows progress.
+3. It runs `doctor` and prints the result.
+4. It registers the server with Claude Code as **`intuition-cad`**:
+   `claude mcp add -s user intuition-cad -- uvx intuition-cad@<this version> serve`.
+5. If an `athena` registration exists (an earlier install from a checkout),
+   it says so and prints the command that removes it. It does not remove it
+   itself: that registration may point at a checkout the person still uses.
+
+Other commands: `uvx intuition-cad doctor`, `uvx intuition-cad serve` (what
+Claude Code starts), `uvx intuition-cad kernel` (fetch, or fetch again, the
+kernel alone) and `uvx intuition-cad uninstall` (removes the registration;
+asks before deleting the kernel folder, and never touches designs or project
+folders).
+
+**Updating:** `uvx intuition-cad@latest install` registers the new version.
+The registration is pinned to a version on purpose, so the server never
+changes under a running project without the person asking. (`uvx` keeps the
+pinned environment cached, so starting it is quick and works offline.)
+
+## 3. The package
+
+**Name:** `intuition-cad` on PyPI. `intuition-cad`, `intuitioncad` and
+`intuition_cad` were all unregistered on 2026-12-09. Registering the name
+early (an empty first release) is the owner's call.
+
+**The flat modules problem.** The code is 64 top-level modules with generic
+names (`llm`, `session`, `paths`, `budget`, `research`, `ledger`, ...). A
+wheel that installs them as top-level modules would put `import session` into
+whatever environment it lands in. Moving them into a real package means
+rewriting the imports in every module and test: a large change with no
+benefit to the product.
+
+**Proposed:** a thin package `intuition_cad/` whose wheel carries the source
+tree as package data (`intuition_cad/app/`: the modules, `kernel/`, `parts/`,
+`agents/`). The entry point `intuition_cad.cli:main` puts `app/` at the front
+of `sys.path` and hands over to `athena_mcp_cli.main` / `athena_mcp.serve`.
+No module changes its imports. Inside `uvx`'s environment (isolated from the
+person's own) nothing collides. The checkout keeps working exactly as now.
+
+**Left out of the wheel:** `tests/`, `benchmark/`, `research/`, `docs/`,
+`gui/`, `tools/`, `step9_arm/`, the design notes, and the research tools
+(`athena_research.py`, `--dev`). `athena_mcp.py` imports `athena_research`
+at the top (line 177), so that import becomes lazy, and in an installed copy
+`--dev` says the research tools need a checkout.
+
+**Dependencies:**
+
+- **Required:** `python-dotenv`, `rich`, `pillow`, `certifi`, `mujoco`.
+  `mujoco` is optional in a checkout, but `simulate("motion")` and the
+  controller need it, and a person installing with one command should get
+  them.
+- **An extra** `intuition-cad[all]` adds `coacd`. Without it a concave body
+  collides as its convex hull, and the answer says so.
+
+Step 1 checks that each of these has a wheel for Python 3.14 on macOS arm64,
+macOS x86_64 and Linux x86_64. A dependency with no 3.14 wheel would need a
+compiler on the person's machine, which a one-command install cannot assume.
+
+**`requires-python = ">=3.14"`**: `uvx` fetches a 3.14 when the machine has
+none. The kernel runs on FreeCAD's own Python, as now.
+
+## 4. Where an installed copy writes
+
+`paths.py` knows two modes. A checkout writes renders, logs and the mesh
+beside the source. The app bundle wrote them to the support folder: that
+branch has been dead since 2026-12-08.
+
+An installed copy must not write inside the `uvx` environment: `uv cache
+clean` deletes it. So **the bundle branch becomes the installed branch**. It
+is chosen when a marker file `intuition_cad/app/INSTALLED` is present (the
+wheel build writes it), and everything goes to
+`<support>/run/` as the app's did. `AI_CAD_RUNTIME_DIR` still overrides it.
+
+The support folder keeps its name, `~/Library/Application Support/Athena/` (or
+`~/.local/share/Athena/` on Linux). CLAUDE.md lists it as a name kept so that
+installs and data are not lost. The kernel and its settings live there
+already.
+
+## 5. The kernel download
+
+- **Source:** FreeCAD's official 1.1.x release assets on GitHub
+  (`FreeCAD/FreeCAD` releases):
+  - macOS: the `.dmg` for the machine's architecture, mounted with `hdiutil`
+    and `FreeCAD.app` copied out;
+  - Linux: the AppImage, unpacked with `--appimage-extract`, so no FUSE is
+    needed.
+
+  The exact version and file names are pinned in the package (`KERNEL_RELEASE`),
+  with each file's SHA-256. A download that does not match is deleted, and
+  nothing is installed.
+- **Where it goes:** `<support>/kernel/FreeCAD-<version>/`. That is where
+  `kernel_client.find_kernel` already looks on macOS. On Linux,
+  `linux_kernel_dir()` gains the unpacked AppImage's `freecadcmd`.
+- **Why download instead of shipping it:** it keeps the wheel small (FreeCAD is
+  several hundred MB). And Intuition CAD then redistributes neither FreeCAD
+  (LGPL) nor the GPL `gmsh` and `ccx` inside it. The person gets them from
+  FreeCAD's own release. That settles, for this route, the release question
+  `GENERATIVE.md` §2.1 left open for the app.
+- **gmsh and ccx:** on macOS they are in FreeCAD's bundle `bin/`, where
+  `fem.py` finds them today. In the Linux AppImage: **not checked**. Step 3
+  checks it. If they are not there, `doctor` says `simulate stress` reads NOT
+  MEASURED without them and names the distribution packages that supply them.
+- **A kernel already present** (`AI_CAD_KERNEL`, an existing support-folder
+  kernel, a conda one on Linux) is used, and nothing is downloaded.
+
+## 6. The licence
+
+- **`LICENSE`:** all rights reserved, copyright the owner. The wording is the
+  owner's to approve. This note does not draft legal text beyond a
+  placeholder that says exactly that.
+- **`THIRD_PARTY.md`:** what is installed alongside it and under what licence:
+  - `mujoco` Apache-2.0, `coacd` MIT, `rich` MIT, `python-dotenv` BSD-3,
+    `pillow` MIT-CMU, `certifi` MPL-2.0 (dependencies, installed by `uv`, not
+    copied in);
+  - FreeCAD LGPL-2.1+, gmsh GPL, CalculiX GPL (downloaded from upstream by
+    `install`, run as separate programs).
+- **The PyPI classifier:** `License :: Other/Proprietary License`.
+- **Note:** the parts library's sources carry their own redistribution notes
+  (`parts/sources.json`). The library already refuses a source whose terms say
+  nothing about redistribution. Shipping it publicly is what those notes were
+  for, but they get re-read once before the first release.
+
+## 7. Steps (each its own commit, with tests)
+
+1. **Check the wheels.** Confirm that every dependency has a 3.14 wheel on the
+   three platforms. Write the result here. No code.
+2. **The package.** Add `pyproject.toml`, `intuition_cad/cli.py` (the path
+   shim) and the wheel build that copies the source tree and writes
+   `INSTALLED`. Make the `athena_research` import lazy.
+   - Test: build the wheel, install it into a fresh `uv` environment, and run
+     `intuition-cad doctor` there.
+   - Test: `paths` picks the installed branch and writes nothing inside the
+     environment.
+   - Test: the checkout's suite is unchanged.
+3. **The kernel download** (`kernel_fetch.py`): pinned release, SHA-256,
+   unpack, `find_kernel` finds it.
+   - Test: against a local fake release (a small archive with a fake
+     `freecadcmd`).
+   - One real download on this Mac, and one on Linux in a cloud session, each
+     with the timing and size written here.
+   - Check whether the AppImage has gmsh and ccx.
+4. **`install` / `uninstall` under the new name**: the `intuition-cad`
+   registration, the version pin, the `athena` notice.
+   - Test: with a fake `claude`, as `test_athena_mcp_cli` does now.
+5. **Licence files and metadata:** `LICENSE` (the owner's text),
+   `THIRD_PARTY.md`, classifiers, README's install section.
+6. **Publish.** A TestPyPI upload first, then `uvx --index <testpypi>
+   intuition-cad install` on a clean macOS user account and a clean Linux
+   container. Then PyPI, which only the owner does, with their own PyPI
+   account. Then the website's `GET_IT` is filled in.
+
+Steps 1 to 4 can be built and tested without publishing anything.
+
+## 8. Not verified, and not decided by this note
+
+- That `uvx` starting the pinned server for every Claude Code session is fast
+  enough. It is expected to be under a second from cache, but it has not been
+  timed.
+- The macOS `.dmg` route on Intel Macs. This Mac is arm64.
+- Windows: not attempted, and not claimed.
+- Whether FreeCAD's release assets keep stable names across 1.1.x patch
+  releases. The pin and checksum make a change a clear failure, not a
+  silent one.
+
+## 9. For the owner
+
+1. Register `intuition-cad` on PyPI now (an empty 0.0.1), so the name is held?
+2. The licence text for `LICENSE`. All rights reserved, under your name or a
+   company's?
+3. Version numbering: the app shipped 0.2. Should the first MCP release be
+   0.3, or 1.0?
+4. Is `mujoco` in the required dependencies acceptable? It adds about 10 MB
+   and is needed for `motion` and the controller.
