@@ -177,6 +177,7 @@ from mcp_stdio import StdioServer, text_block  # noqa: E402
 import athena_research  # noqa: E402
 import research_arms  # noqa: E402
 import acceptance  # noqa: E402
+import updates  # noqa: E402
 import assembly_files  # noqa: E402
 import bom as bom_lines  # noqa: E402
 import components  # noqa: E402
@@ -1019,6 +1020,9 @@ class AthenaServer(StdioServer):
         if (getattr(pl, "_project_folder", None) is None and hasattr(pl, "use_project")
                 and here != Path(__file__).resolve().parent):
             runtime.use_project(str(here))
+        # An installed copy asks, at most once a day and in the background,
+        # whether a newer release exists (`updates.py`); `project` says so.
+        updates.warm()
 
     # The one session most callers have, as the attributes the server used to
     # have; the tests and `_open` read them. Per thread: calls run at once.
@@ -1616,6 +1620,9 @@ class AthenaServer(StdioServer):
                                                                        errors="replace"), re.M)
             name = found.group(1) if found else name
         lines = [f"Project {name} at {root}"]
+        update = updates.notice()
+        if update:
+            lines.append(update)
         rules = project_rules.load_rules(str(root))
         lines.append(f"Rules: ATHENA.md present ({len(rules.text.splitlines())} lines; the "
                      f"person's, read on every request)." if rules.text else

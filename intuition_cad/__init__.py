@@ -36,3 +36,10 @@ def source_root() -> Path:
     if (APP / "athena_mcp.py").is_file():
         return APP
     return Path(__file__).resolve().parent.parent
+
+
+def command(sub: str, version: str = __version__) -> str:
+    """The shell command that runs `intuition-cad <sub>` from this version's
+    release wheel. With no PyPI package, a bare `uvx intuition-cad` finds
+    nothing, so every command a person is told carries `--from <url>`."""
+    return f"uvx --from {wheel_url(version)} intuition-cad {sub}"

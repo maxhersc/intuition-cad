@@ -122,8 +122,12 @@ EXE = venv / "bin" / "intuition-cad"
 SITE_APP = Path(subprocess.run(
     [str(PY), "-c", "import intuition_cad; print(intuition_cad.APP)"],
     capture_output=True, text=True, cwd=str(TMP)).stdout.strip())
+# GitHub's answer for the update check is a file this test writes: no network.
+RELEASE_JSON = TMP / "latest-release.json"
+RELEASE_JSON.write_text(json.dumps({"tag_name": f"v{intuition_cad.__version__}", "assets": [],
+                                    "body": "", "html_url": ""}))
 ENV = {**os.environ, "HOME": str(HOME), "PATH": f"{BIN}{os.pathsep}{os.environ['PATH']}",
-       "AI_CAD_KERNEL": str(FAKE_KERNEL)}
+       "AI_CAD_KERNEL": str(FAKE_KERNEL), "AI_CAD_RELEASES_API": RELEASE_JSON.as_uri()}
 for var in ("AI_CAD_RUNTIME_DIR", "AI_CAD_LOG_DIR", "AI_CAD_KERNEL_HOME"):
     ENV.pop(var, None)
 
@@ -200,13 +204,51 @@ check("with Claude Code it removes any old entry and adds intuition-cad",
 check("  ...and says a checkout's athena registration is still there, without removing it",
       "claude mcp remove athena -s user" in out
       and not any(c.startswith("mcp remove athena") for c in calls), out[-500:])
-check("  ...and how to check the machine", "uvx intuition-cad doctor" in out, out[-300:])
+check("  ...and how to check the machine, from the release wheel (there is no PyPI package)",
+      intuition_cad.command("doctor") in out, out[-300:])
 CALLS.write_text("")
 code, out, _ = run("uninstall")
 calls = CALLS.read_text().splitlines()
 check("uninstall removes the intuition-cad registration",
       code == 0 and "mcp remove intuition-cad -s user" in calls, calls)
 check("  ...and leaves the kernel, saying how to remove it", "--kernel" in out, out)
+
+section("updates")
+NEWER = "99.0.0"
+newer_wheel = intuition_cad.wheel_name(NEWER)
+RELEASE_JSON.write_text(json.dumps({
+    "tag_name": f"v{NEWER}", "body": "A newer release for the test.\n", "html_url": "",
+    "assets": [{"name": "appcast.xml", "browser_download_url": "https://x/appcast.xml"},
+               {"name": newer_wheel, "browser_download_url": str(WHEEL)}]}))
+code, out, _ = run("doctor")
+check("doctor asks for the latest release and names the newer one with its command",
+      f"{NEWER} is released" in out and f"uvx --from {WHEEL} intuition-cad install" in out,
+      out[-600:])
+cached = HOME / ("Library/Application Support/Athena/run" if sys.platform == "darwin"
+                 else ".local/share/Athena/run") / "update-check.json"
+check("  ...and keeps the answer in the support folder", cached.is_file(), cached)
+probe = subprocess.run(
+    [str(PY), "-c", "import sys, intuition_cad; sys.path.insert(0, str(intuition_cad.source_root()));"
+     " import updates; print(updates.notice())"],
+    capture_output=True, text=True, env=ENV, cwd=str(TMP))
+check("the notice `project` shows names the newer version and the command",
+      NEWER in probe.stdout and "nothing updates by itself" in probe.stdout,
+      probe.stdout + probe.stderr)
+if uvx_on_path:
+    CALLS.write_text("")
+    code, out, _ = run("update")
+    calls = CALLS.read_text().splitlines()
+    check("`update` runs the newer release's own install through uvx (here: the wheel)",
+          code == 0 and f"Installing Intuition CAD {NEWER}" in out
+          and any(c.startswith("mcp add -s user intuition-cad -- ") for c in calls),
+          (code, out[-600:], calls))
+RELEASE_JSON.write_text(json.dumps({"tag_name": f"v{intuition_cad.__version__}", "assets": [
+    {"name": WHEEL.name, "browser_download_url": str(WHEEL)}], "body": "", "html_url": ""}))
+code, out, _ = run("update")
+check("with this version the latest, `update` says so and installs nothing",
+      code == 0 and "is the latest release" in out, out)
+code, out, _ = run("doctor", env={**ENV, "AI_CAD_UPDATE_CHECK": "0"})
+check("AI_CAD_UPDATE_CHECK=0: doctor says the check is off", "update check off" in out, out[-400:])
 
 section("nothing was written into the environment")
 after = files_in(SITE_APP)

@@ -1,6 +1,6 @@
 """The command line of `athena_mcp.py`: `doctor`, `install` and `swarm`, and of
-the installed `intuition-cad` command (PACKAGING.md), which adds `kernel` and
-`uninstall` and registers itself as `intuition-cad` rather than `athena`.
+the installed `intuition-cad` command (PACKAGING.md), which adds `kernel`,
+`update` and `uninstall` and registers itself as `intuition-cad` rather than `athena`.
 
 The server's start folder IS the project (Claude Code starts it in the folder it
 was opened in), and it needs NO API KEY: the client's own model is the
@@ -27,7 +27,7 @@ import workspace
 from mcp_stdio import main_stdio
 
 ROOT = Path(__file__).resolve().parent
-#: Run from an installed wheel (`uvx intuition-cad`), not from a checkout.
+#: Run from an installed wheel (`uvx --from <wheel> intuition-cad`), not from a checkout.
 INSTALLED = paths.is_installed(ROOT)
 #: The name each registers under: a checkout keeps the name existing setups use.
 NAME = "intuition-cad" if INSTALLED else "athena"
@@ -110,13 +110,28 @@ def doctor(project: str | None = None) -> int:
             print(f"ok    {folder.name}/{what} present")
     print("note  no API key is needed: the client's own model is the intelligence and no tool "
           "calls a model")
+    if INSTALLED:
+        import intuition_cad
+        import updates
+        info = updates.latest(force=True) if updates.enabled() else None
+        if info is None:
+            print(f"note  Intuition CAD {intuition_cad.__version__} (update check off: "
+                  "AI_CAD_UPDATE_CHECK=0)")
+        elif info.get("error") and not info.get("version"):
+            print(f"note  Intuition CAD {intuition_cad.__version__}; could not check for a "
+                  f"newer release ({info['error']})")
+        elif updates.newer(info, intuition_cad.__version__):
+            print(f"note  Intuition CAD {intuition_cad.__version__}; {info['version']} is "
+                  f"released: {updates.install_command(info)}")
+        else:
+            print(f"ok    Intuition CAD {intuition_cad.__version__}, the latest release")
     claude = shutil.which("claude")
     print(("ok    " if claude else "note  ")
           + (f"Claude Code at {claude}" if claude else
              "Claude Code (`claude`) not on PATH: `install --client print` "
              "gives the config for any other client"))
     if not bad and INSTALLED:
-        print("\nRegister it with Claude Code: uvx intuition-cad install\n"
+        print(f"\nRegister it with Claude Code: {_command('install')}\n"
               "Open Claude Code in the PROJECT folder: the server's start folder is the project.")
     elif not bad:
         print("\nRegister it:\n"
@@ -213,7 +228,7 @@ def install(client: str, workspace_dir: str | None, dev: bool,
                   f"claude mcp add -s user {name} -- {entry['command']} "
                   + " ".join(entry["args"]))
             if INSTALLED:
-                print("Check this machine any time: uvx intuition-cad doctor")
+                print(f"Check this machine any time: {_command('doctor')}")
         return done.returncode
     if client == "claude-desktop":
         target = desktop_config()
@@ -260,9 +275,41 @@ def uninstall(remove_kernel: bool) -> int:
             print(f"No kernel this command installed was found in {kernel_fetch.kernel_home()}.")
     else:
         print(f"The CAD kernel was left in {kernel_fetch.kernel_home()}; "
-              "`uvx intuition-cad uninstall --kernel` removes it. Designs and project "
+              f"`{_command('uninstall --kernel')}` removes it. Designs and project "
               "folders are never touched.")
     return code
+
+
+def _command(sub: str) -> str:
+    import intuition_cad
+    return intuition_cad.command(sub)
+
+
+def update() -> int:
+    """Ask for the latest release now and, when it is newer, run ITS install
+    through uvx, so the new version registers itself and does whatever else
+    its install needs. Says when this is already the latest."""
+    if not INSTALLED:
+        print("This is a checkout: update it with git.")
+        return 2
+    import intuition_cad
+    import updates
+    info = updates.latest(force=True)
+    if info is None or (info.get("error") and not info.get("version")):
+        print(f"Could not ask GitHub for the latest release: "
+              f"{(info or {}).get('error', 'the check is off (AI_CAD_UPDATE_CHECK=0)')}")
+        return 1
+    if not updates.newer(info, intuition_cad.__version__):
+        print(f"Intuition CAD {intuition_cad.__version__} is the latest release.")
+        return 0
+    uvx = shutil.which("uvx")
+    if not uvx:
+        print(f"Intuition CAD {info['version']} is released. uvx is not on PATH; run:\n  "
+              + updates.install_command(info))
+        return 1
+    print(f"Installing Intuition CAD {info['version']} (this is {intuition_cad.__version__})"
+          + (f": {info['notes'][0]}" if info.get("notes") else ""))
+    return subprocess.run([uvx, "--from", info["url"], "intuition-cad", "install"]).returncode
 
 
 def kernel(replace: bool) -> int:
@@ -335,6 +382,7 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     ker = sub.add_parser("kernel", help="download FreeCAD, Intuition CAD's CAD kernel")
     ker.add_argument("--replace", action="store_true",
                      help="download it again even if it is installed")
+    sub.add_parser("update", help="install the latest release, if it is newer")
     un = sub.add_parser("uninstall", help="remove the registration from Claude Code")
     un.add_argument("--kernel", action="store_true", help="also delete the downloaded kernel")
     sw = sub.add_parser("swarm", help="one config per worker, each its own workspace")
@@ -359,5 +407,7 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
         return kernel(args.replace)
     if args.command == "uninstall":
         return uninstall(args.kernel)
+    if args.command == "update":
+        return update()
     return swarm(args.root, args.count, args.out, not args.no_dev)
 

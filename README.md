@@ -256,6 +256,8 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_DESIGN_REVIEW` | — | `1` adds the `intent` and `critique` tools: the agent states what a real version of the object has and critiques the latest build (a research arm's `done` waits for the critique; over MCP `done` only reports). Off by default. |
 | `AI_CAD_DELEGATE` | — | `1` labels a ledger row `B2` (the `delegate` tool went with the model loop, `MCP_ONLY.md`). |
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the MCP server gives each design one, and designs past the cap share a kernel. |
+| `AI_CAD_UPDATE_CHECK` | on (installed copy only) | `0` stops the installed server asking GitHub, at most once a day, whether a newer release exists (`updates.py`). |
+| `AI_CAD_RELEASES_API` | GitHub's `releases/latest` | Another URL to ask for the latest release (the tests use a local file). |
 | `AI_CAD_REVIEWER` | — | The MCP server's `review`, which prepares a packet for a reader that did not build the design (`DESIGN_REVIEW.md`), is listed unless this is `0`. |
 
 **Runs and edits**
