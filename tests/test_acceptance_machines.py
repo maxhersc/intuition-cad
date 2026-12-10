@@ -428,6 +428,19 @@ ok = A.evaluate([], {"bodies": []}, measure=held_measure({"ok": True, "summary":
                 held=True)
 check("a design that holds is one PASS with the summary",
       [(x.id, x.status, x.measured) for x in ok] == [("held", A.PASS, "held: 2 bodies")])
+idle = A.evaluate([], {"bodies": []}, measure=held_measure(
+    {"ok": True, "summary": "fewer than two bodies filed in parts: nothing claims to be "
+     "held together", "untested": ["Bracket", "Wall"]}), held=True)
+check("bodies that could have been tested but are in no part are NOT MEASURED, never a pass "
+      "(live run 2026-12-09: a bracket and its wall in no part read PASS held)",
+      [(x.id, x.status) for x in idle] == [("held", A.UNMEASURED)]
+      and "Bracket, Wall are in no part" in idle[0].measured
+      and "make_part" in idle[0].measured, [x.as_dict() for x in idle])
+lone = A.evaluate([], {"bodies": []}, measure=held_measure(
+    {"ok": True, "summary": "fewer than two bodies filed in parts: nothing claims to be "
+     "held together", "untested": []}), held=True)
+check("  ...while one body alone (nothing that could come loose) still passes",
+      [(x.id, x.status) for x in lone] == [("held", A.PASS)])
 check("without `held=True` (the cheap pass, or the gate off) nothing is asked",
       A.evaluate([], {"bodies": []}, measure=held_measure(LOOSE)) == [])
 cheap = A.evaluate([], {"bodies": []}, measure=None, held=True)

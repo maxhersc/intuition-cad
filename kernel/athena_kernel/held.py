@@ -558,7 +558,13 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
     apart_loose = [{"id": "apart", "what": "apart", "text": apart["text"]}] \
         if apart["ok"] is False else []
     if len(others) < 2 and not broken and not apart_loose:
+        # `untested`: the bodies (fasteners aside) that could have been slid
+        # against each other had they been filed in parts. Two or more means
+        # the slide test had something to test and tested none of it, which
+        # acceptance reads as NOT MEASURED, never a pass (live run,
+        # 2026-12-09: a bracket and its wall in no part read PASS held).
         return {**base, "ok": True, "pieces": [], "joints": [], "loose": [],
+                "untested": loose_bodies if len(loose_bodies) > 1 else [],
                 "summary": "fewer than two bodies filed in parts: nothing claims "
                            "to be held together"
                            + (f" ({', '.join(unfiled)} in no part, each an object "
