@@ -10,7 +10,21 @@ the tree.
 """
 from pathlib import Path
 
-__version__ = "0.3.0.dev0"
+__version__ = "0.3.0"
+
+#: Where a version's wheel is published: an asset of a GitHub release of the
+#: public `maxhersc/intuition-cad` repository (no PyPI yet, the owner's choice
+#: of 2026-12-09). `uvx --from <url>` installs from it.
+RELEASES = "https://github.com/maxhersc/intuition-cad/releases/download"
+
+
+def wheel_name(version: str = __version__) -> str:
+    return f"intuition_cad-{version}-py3-none-any.whl"
+
+
+def wheel_url(version: str = __version__) -> str:
+    """The wheel of `version` as a release asset (tag `v<version>`)."""
+    return f"{RELEASES}/v{version}/{wheel_name(version)}"
 
 #: The tree inside an installed wheel.
 APP = Path(__file__).resolve().parent / "app"

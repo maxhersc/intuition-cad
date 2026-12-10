@@ -76,8 +76,11 @@ if not check("uv builds one wheel", built.returncode == 0 and len(wheels) == 1,
 WHEEL = wheels[0]
 names = zipfile.ZipFile(WHEEL).namelist()
 app = {n[len("intuition_cad/app/"):] for n in names if n.startswith("intuition_cad/app/")}
-check(f"it is named for this version ({intuition_cad.__version__})",
-      f"-{intuition_cad.__version__}-" in WHEEL.name, WHEEL.name)
+check(f"it is named for this version ({intuition_cad.__version__}), as the release URL expects",
+      WHEEL.name == intuition_cad.wheel_name(), WHEEL.name)
+check("the release URL is the public repository's tag for this version",
+      intuition_cad.wheel_url() == "https://github.com/maxhersc/intuition-cad/releases/download/"
+      f"v{intuition_cad.__version__}/{WHEEL.name}", intuition_cad.wheel_url())
 for must in ("athena_mcp.py", "athena_mcp_cli.py", "kernel_fetch.py", "INSTALLED",
              "kernel/main.py", "kernel/athena_kernel/ops.py",
              "kernel/athena_kernel/dyn_engine.py", "parts/sources.json",
@@ -177,9 +180,9 @@ entry = json.loads(out)["mcpServers"].get("intuition-cad") if code == 0 else Non
 check("it registers as intuition-cad, not athena", entry is not None, out[-400:])
 uvx_on_path = shutil.which("uvx", path=ENV["PATH"])
 if uvx_on_path:
-    check("  ...run by uvx, pinned to this version",
+    check("  ...run by uvx, pinned to this version's wheel on its GitHub release",
           entry and entry["command"] == "uvx" and entry["args"][:4]
-          == ["--from", f"intuition-cad=={intuition_cad.__version__}", "intuition-cad", "serve"],
+          == ["--from", intuition_cad.wheel_url(), "intuition-cad", "serve"],
           entry)
 else:
     check("  ...run by this environment's Python when uvx is not on PATH",

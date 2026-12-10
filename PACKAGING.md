@@ -47,7 +47,15 @@ kernel alone) and `uvx intuition-cad uninstall` (removes the registration;
 asks before deleting the kernel folder, and never touches designs or project
 folders).
 
-**Updating:** `uvx intuition-cad@latest install` registers the new version.
+**2026-12-09, later: GitHub downloads, not PyPI (the owner's choice for now).** The wheel is an asset of a GitHub release of the public `maxhersc/intuition-cad` repository (tag `v<version>`; `intuition_cad.wheel_url()`), so the command is
+
+```
+uvx --from https://github.com/maxhersc/intuition-cad/releases/download/v0.3.0/intuition_cad-0.3.0-py3-none-any.whl intuition-cad install
+```
+
+and `install` registers that same URL. Moving to PyPI later changes only the default `--spec` and the website's command. That repository's latest release also serves the old app's update feed (`releases/latest/download/appcast.xml`), so every new release carries an unchanged copy of `appcast.xml`, or installed apps would find no feed.
+
+**Updating:** running the newer version's install command registers it.
 The registration is pinned to a version on purpose, so the server never
 changes under a running project without the person asking. (`uvx` keeps the
 pinned environment cached, so starting it is quick and works offline.)

@@ -68,7 +68,7 @@ def doctor(project: str | None = None) -> int:
             line(True, f"package {module}")
         except ImportError:
             line(False, f"package {module}",
-                 "reinstall: uvx intuition-cad@latest install" if INSTALLED else
+                 "reinstall: run the install command from the website again" if INSTALLED else
                  f"{sys.executable} -m pip install -r {ROOT / 'requirements.txt'}")
     import kernel_client
     exe = kernel_client.find_kernel()
@@ -132,14 +132,15 @@ def doctor(project: str | None = None) -> int:
 def _entry(workspace_dir: str | None, dev: bool, spec: str | None = None) -> dict:
     """The command a client runs. A checkout: this Python on this checkout's
     `athena_mcp.py`. An installed copy: `uvx --from <spec> intuition-cad serve`,
-    pinned to this version unless `spec` says otherwise (a wheel's path, for a
-    test), so the server never changes under a project unasked; without `uvx`
+    pinned to this version's wheel on its GitHub release unless `spec` says
+    otherwise (a wheel's path, for a test), so the server never changes under a
+    project unasked; without `uvx`
     on PATH, this environment's Python with `-m intuition_cad`."""
     if INSTALLED:
         import intuition_cad
         uvx = shutil.which("uvx")
         if uvx:
-            args = ["--from", spec or f"intuition-cad=={intuition_cad.__version__}",
+            args = ["--from", spec or intuition_cad.wheel_url(),
                     "intuition-cad", "serve"]
             command = "uvx"
         else:
@@ -328,7 +329,7 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     inst.add_argument("--dev", action="store_true")
     if INSTALLED:
         inst.add_argument("--spec", help="what `uvx --from` installs the server from "
-                                         "(default: this version from PyPI)")
+                                         "(default: this version's wheel on its GitHub release)")
         inst.add_argument("--no-kernel", action="store_true",
                           help="do not download the CAD kernel")
     ker = sub.add_parser("kernel", help="download FreeCAD, Intuition CAD's CAD kernel")
