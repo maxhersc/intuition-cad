@@ -1,4 +1,6 @@
-"""The command line of `athena_mcp.py`: `doctor`, `install` and `swarm`.
+"""The command line of `athena_mcp.py`: `doctor`, `install` and `swarm`, and of
+the installed `intuition-cad` command (PACKAGING.md), which adds `kernel`,
+`update` and `uninstall` and registers itself as `intuition-cad` rather than `athena`.
 
 The server's start folder IS the project (Claude Code starts it in the folder it
 was opened in), and it needs NO API KEY: the client's own model is the
@@ -20,10 +22,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+import paths
 import workspace
 from mcp_stdio import main_stdio
 
 ROOT = Path(__file__).resolve().parent
+#: Run from an installed wheel (`uvx --from <wheel> intuition-cad`), not from a checkout.
+INSTALLED = paths.is_installed(ROOT)
+#: The name each registers under: a checkout keeps the name existing setups use.
+NAME = "intuition-cad" if INSTALLED else "athena"
+DEV_NEEDS_CHECKOUT = ("--dev (the research tools) needs a checkout of the repository: "
+                      "they read its benchmark and tests, which the installed package "
+                      "does not carry.")
 
 
 def _solver(name: str, exe) -> str | None:
@@ -58,6 +68,7 @@ def doctor(project: str | None = None) -> int:
             line(True, f"package {module}")
         except ImportError:
             line(False, f"package {module}",
+                 "reinstall: run the install command from the website again" if INSTALLED else
                  f"{sys.executable} -m pip install -r {ROOT / 'requirements.txt'}")
     import kernel_client
     exe = kernel_client.find_kernel()
@@ -79,6 +90,14 @@ def doctor(project: str | None = None) -> int:
               + (f"{tool} at {found} (`simulate stress`)" if found else
                  f"{tool} not found beside the kernel or on PATH: `simulate stress` will answer "
                  f"NOT MEASURED; everything else works"))
+    try:
+        import mujoco  # noqa: F401
+        print("ok    package mujoco (`simulate motion` and the controller)")
+    except ImportError:
+        print("note  package mujoco not installed: `simulate motion` and the controller "
+              "answer NOT MEASURED; everything else works"
+              + (" (it has no wheel for this Python on an Intel Mac)"
+                 if sys.platform == "darwin" and os.uname().machine == "x86_64" else ""))
     folder = Path(project or os.getcwd()).expanduser().resolve()
     has_parts = (folder / "parts").is_dir()
     print(("ok    " if has_parts else "note  ")
@@ -91,12 +110,30 @@ def doctor(project: str | None = None) -> int:
             print(f"ok    {folder.name}/{what} present")
     print("note  no API key is needed: the client's own model is the intelligence and no tool "
           "calls a model")
+    if INSTALLED:
+        import intuition_cad
+        import updates
+        info = updates.latest(force=True) if updates.enabled() else None
+        if info is None:
+            print(f"note  Intuition CAD {intuition_cad.__version__} (update check off: "
+                  "AI_CAD_UPDATE_CHECK=0)")
+        elif info.get("error") and not info.get("version"):
+            print(f"note  Intuition CAD {intuition_cad.__version__}; could not check for a "
+                  f"newer release ({info['error']})")
+        elif updates.newer(info, intuition_cad.__version__):
+            print(f"note  Intuition CAD {intuition_cad.__version__}; {info['version']} is "
+                  f"released: {updates.install_command(info)}")
+        else:
+            print(f"ok    Intuition CAD {intuition_cad.__version__}, the latest release")
     claude = shutil.which("claude")
     print(("ok    " if claude else "note  ")
           + (f"Claude Code at {claude}" if claude else
              "Claude Code (`claude`) not on PATH: `install --client print` "
              "gives the config for any other client"))
-    if not bad:
+    if not bad and INSTALLED:
+        print(f"\nRegister it with Claude Code: {_command('install')}\n"
+              "Open Claude Code in the PROJECT folder: the server's start folder is the project.")
+    elif not bad:
         print("\nRegister it:\n"
               "  Claude Code     claude mcp add -s user athena -- "
               f"{sys.executable} {ROOT / 'athena_mcp.py'} serve   (or: python3 athena_mcp.py install)\n"
@@ -107,7 +144,26 @@ def doctor(project: str | None = None) -> int:
     return 1 if bad else 0
 
 
-def _entry(workspace_dir: str | None, dev: bool) -> dict:
+def _entry(workspace_dir: str | None, dev: bool, spec: str | None = None) -> dict:
+    """The command a client runs. A checkout: this Python on this checkout's
+    `athena_mcp.py`. An installed copy: `uvx --from <spec> intuition-cad serve`,
+    pinned to this version's wheel on its GitHub release unless `spec` says
+    otherwise (a wheel's path, for a test), so the server never changes under a
+    project unasked; without `uvx`
+    on PATH, this environment's Python with `-m intuition_cad`."""
+    if INSTALLED:
+        import intuition_cad
+        uvx = shutil.which("uvx")
+        if uvx:
+            args = ["--from", spec or intuition_cad.wheel_url(),
+                    "intuition-cad", "serve"]
+            command = "uvx"
+        else:
+            args = ["-m", "intuition_cad", "serve"]
+            command = sys.executable
+        if workspace_dir:
+            args += ["--workspace", str(Path(workspace_dir).expanduser().resolve())]
+        return {"command": command, "args": args}
     args = [str(ROOT / "athena_mcp.py"), "serve"]
     if workspace_dir:
         args += ["--workspace", str(Path(workspace_dir).expanduser().resolve())]
@@ -116,9 +172,38 @@ def _entry(workspace_dir: str | None, dev: bool) -> dict:
     return {"command": sys.executable, "args": args}
 
 
+def _kernel_first(no_kernel: bool) -> int:
+    """An installed copy fetches the kernel when this machine has none."""
+    import kernel_client
+    if kernel_client.find_kernel() is not None or no_kernel:
+        return 0
+    import kernel_fetch
+    try:
+        kernel_fetch.fetch()
+    except kernel_fetch.FetchError as exc:
+        print(f"The CAD kernel could not be installed: {exc}")
+        return 1
+    return 0
+
+
+def _athena_notice(claude: str) -> None:
+    """Say, never act, when a checkout's `athena` registration is still there."""
+    got = subprocess.run([claude, "mcp", "get", "athena"], capture_output=True, text=True)
+    if got.returncode == 0:
+        print("Note: Claude Code also has a server named `athena` (an install from a "
+              "checkout). Both would be offered in every project. To remove it:\n"
+              "  claude mcp remove athena -s user")
+
+
 def install(client: str, workspace_dir: str | None, dev: bool,
-            name: str = "athena") -> int:
-    entry = _entry(workspace_dir, dev)
+            name: str = NAME, spec: str | None = None, no_kernel: bool = False) -> int:
+    if INSTALLED:
+        if dev:
+            print(DEV_NEEDS_CHECKOUT)
+            return 2
+        if client != "print" and _kernel_first(no_kernel):
+            return 1
+    entry = _entry(workspace_dir, dev, spec)
     config = {"mcpServers": {name: entry}}
     if client == "print":
         print(json.dumps(config, indent=2))
@@ -133,13 +218,17 @@ def install(client: str, workspace_dir: str | None, dev: bool,
                        capture_output=True)
         done = subprocess.run([claude, "mcp", "add", "-s", "user", name, "--",
                                entry["command"], *entry["args"]])
+        if done.returncode == 0 and INSTALLED:
+            _athena_notice(claude)
         if done.returncode == 0:
             print(f"Added `{name}` to Claude Code (user scope). Open Claude Code in your "
                   "PROJECT folder (the server's start folder is the project; no API key "
-                  "is needed), restart it, then try: \"use athena: init this project, then "
+                  f"is needed), restart it, then try: \"use {name}: init this project, then "
                   "write parts/cube.py, a 40 mm cube, and build it\". By hand: "
                   f"claude mcp add -s user {name} -- {entry['command']} "
                   + " ".join(entry["args"]))
+            if INSTALLED:
+                print(f"Check this machine any time: {_command('doctor')}")
         return done.returncode
     if client == "claude-desktop":
         target = desktop_config()
@@ -165,6 +254,72 @@ def install(client: str, workspace_dir: str | None, dev: bool,
         return 0
     print(f"Unknown client {client!r}.")
     return 2
+
+
+def uninstall(remove_kernel: bool) -> int:
+    """Take the registration out of Claude Code, and the kernel only when asked.
+    Designs and project folders are never touched."""
+    claude = shutil.which("claude")
+    code = 0
+    if claude:
+        done = subprocess.run([claude, "mcp", "remove", NAME, "-s", "user"],
+                              capture_output=True, text=True)
+        print(f"Removed `{NAME}` from Claude Code." if done.returncode == 0 else
+              f"Claude Code has no server named `{NAME}` (user scope).")
+    else:
+        print("Claude Code (`claude`) is not on PATH; nothing was unregistered.")
+        code = 1
+    import kernel_fetch
+    if remove_kernel:
+        if not kernel_fetch.remove():
+            print(f"No kernel this command installed was found in {kernel_fetch.kernel_home()}.")
+    else:
+        print(f"The CAD kernel was left in {kernel_fetch.kernel_home()}; "
+              f"`{_command('uninstall --kernel')}` removes it. Designs and project "
+              "folders are never touched.")
+    return code
+
+
+def _command(sub: str) -> str:
+    import intuition_cad
+    return intuition_cad.command(sub)
+
+
+def update() -> int:
+    """Ask for the latest release now and, when it is newer, run ITS install
+    through uvx, so the new version registers itself and does whatever else
+    its install needs. Says when this is already the latest."""
+    if not INSTALLED:
+        print("This is a checkout: update it with git.")
+        return 2
+    import intuition_cad
+    import updates
+    info = updates.latest(force=True)
+    if info is None or (info.get("error") and not info.get("version")):
+        print(f"Could not ask GitHub for the latest release: "
+              f"{(info or {}).get('error', 'the check is off (AI_CAD_UPDATE_CHECK=0)')}")
+        return 1
+    if not updates.newer(info, intuition_cad.__version__):
+        print(f"Intuition CAD {intuition_cad.__version__} is the latest release.")
+        return 0
+    uvx = shutil.which("uvx")
+    if not uvx:
+        print(f"Intuition CAD {info['version']} is released. uvx is not on PATH; run:\n  "
+              + updates.install_command(info))
+        return 1
+    print(f"Installing Intuition CAD {info['version']} (this is {intuition_cad.__version__})"
+          + (f": {info['notes'][0]}" if info.get("notes") else ""))
+    return subprocess.run([uvx, "--from", info["url"], "intuition-cad", "install"]).returncode
+
+
+def kernel(replace: bool) -> int:
+    import kernel_fetch
+    try:
+        kernel_fetch.fetch(replace=replace)
+    except kernel_fetch.FetchError as exc:
+        print(exc)
+        return 1
+    return 0
 
 
 def desktop_config() -> Path:
@@ -197,12 +352,15 @@ def swarm(root: str, count: int, out: str | None, dev: bool) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
+         version: str | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     # A client launching `python3 athena_mcp.py` with no words means `serve`.
-    if not argv or argv[0].startswith("-"):
+    if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version")):
         argv = ["serve"] + argv
-    parser = argparse.ArgumentParser(prog="athena_mcp.py", description="Intuition CAD as an MCP server.")
+    parser = argparse.ArgumentParser(prog=prog, description="Intuition CAD as an MCP server.")
+    if version:
+        parser.add_argument("--version", action="version", version=f"{prog} {version}")
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve", help="speak MCP on stdin/stdout")
     serve.add_argument("--workspace", help="this worker's own folder")
@@ -216,6 +374,17 @@ def main(argv: list[str] | None = None) -> int:
                       choices=["claude-code", "claude-desktop", "print"])
     inst.add_argument("--workspace")
     inst.add_argument("--dev", action="store_true")
+    if INSTALLED:
+        inst.add_argument("--spec", help="what `uvx --from` installs the server from "
+                                         "(default: this version's wheel on its GitHub release)")
+        inst.add_argument("--no-kernel", action="store_true",
+                          help="do not download the CAD kernel")
+    ker = sub.add_parser("kernel", help="download FreeCAD, Intuition CAD's CAD kernel")
+    ker.add_argument("--replace", action="store_true",
+                     help="download it again even if it is installed")
+    sub.add_parser("update", help="install the latest release, if it is newer")
+    un = sub.add_parser("uninstall", help="remove the registration from Claude Code")
+    un.add_argument("--kernel", action="store_true", help="also delete the downloaded kernel")
     sw = sub.add_parser("swarm", help="one config per worker, each its own workspace")
     sw.add_argument("--root", required=True)
     sw.add_argument("--count", type=int, required=True)
@@ -223,11 +392,22 @@ def main(argv: list[str] | None = None) -> int:
     sw.add_argument("--no-dev", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "serve":
+        if INSTALLED and args.dev:
+            print(DEV_NEEDS_CHECKOUT, file=sys.stderr)
+            return 2
         import athena_mcp
         return main_stdio(athena_mcp.AthenaServer(dev=args.dev))
     if args.command == "doctor":
         return doctor(args.project)
     if args.command == "install":
-        return install(args.client, args.workspace, args.dev)
+        return install(args.client, args.workspace, args.dev,
+                       spec=getattr(args, "spec", None),
+                       no_kernel=getattr(args, "no_kernel", False))
+    if args.command == "kernel":
+        return kernel(args.replace)
+    if args.command == "uninstall":
+        return uninstall(args.kernel)
+    if args.command == "update":
+        return update()
     return swarm(args.root, args.count, args.out, not args.no_dev)
 

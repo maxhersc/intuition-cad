@@ -131,7 +131,8 @@ try:
           f"{sess.ended}: {result.text}")
     row = ledger.read(llm.LOG_DIR)[-1]
     # 4 items: the three declared and `held` (base and lid are in no part, so
-    # nothing claims to be held together and it passes). No `check` item: the
+    # nothing was tested for holding together: NOT MEASURED since 2026-12-09,
+    # a pass before). No `check` item: the
     # pipeline's design rules are not the one agent's gate (2026-11-28).
     check("the ledger row says not done with 1 item given up",
           row.ended == sess.ended and row.items_given_up == 1 and row.items == 4,

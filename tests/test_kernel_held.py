@@ -310,12 +310,16 @@ build('add_body("Only", Part.makeBox(10, 10, 10))\n')
 got, err = held()
 check("has nothing to hold together", got and got["ok"] and "nothing claims" in got["summary"],
       got or err)
+check("  ...and nothing left untested (one body cannot come loose)",
+      got and got.get("untested") == [], got or err)
 build('add_body("Box", Part.makeBox(40, 40, 20))\n'
       'add_body("Lid", Part.makeBox(40, 40, 4, V(0, 0, 21)))\n')
 got, err = held()
 check("two bodies in no part are objects of their own (a box and its lid), not tested",
       got and got["ok"] and got["not_in_a_part"] == ["Box", "Lid"] and got["pieces"] == [],
       got or err)
+check("  ...and named as untested, so acceptance reads NOT MEASURED, not PASS",
+      got and got.get("untested") == ["Box", "Lid"], got or err)
 r = build('add_body("Good", Part.makeBox(10, 10, 10))\n'
           'add_body("Inside_out", Part.makeBox(10, 10, 10, V(20, 0, 0)).reversed())\n'
           'make_part("P", ["Good", "Inside_out"], grounded=True)\n')

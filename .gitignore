@@ -38,3 +38,4 @@ gui/.build/
 gui/build/
 latest_mesh.json
 latest_mesh.writing.json
+dist/

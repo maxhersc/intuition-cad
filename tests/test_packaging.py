@@ -1,0 +1,259 @@
+"""The installed package (PACKAGING.md, step 2 and step 4): `uvx intuition-cad`.
+
+Builds the real wheel with `uv build`, installs it into a fresh environment
+and runs its `intuition-cad` command there, with a throwaway HOME and a fake
+`claude`, so no setting of the person's is touched and nothing is downloaded
+(the kernel is named by AI_CAD_KERNEL; `test_kernel_fetch` tests the
+download). SKIPS when `uv` is not installed.
+
+What it pins:
+  * the wheel carries the product's tree (every module `athena_mcp` imports,
+    the kernel's code, the parts library) and none of the repository's tests,
+    benchmark, research or Finder copies;
+  * the installed copy knows it is installed, and writes its runtime files to
+    the support folder, never into the environment (`uv cache clean` deletes
+    that);
+  * `serve` answers the protocol from the installed tree;
+  * `install` registers `intuition-cad`, pinned to its own version through
+    `uvx`, says when a checkout's `athena` registration is still there, and
+    refuses `--dev`; `uninstall` removes the registration and leaves the
+    kernel unless asked;
+  * a checkout is unchanged: not installed, writes beside itself, registers
+    `athena`.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+from _harness import ROOT, check, report, section
+
+UV = shutil.which("uv")
+if not UV:
+    print("SKIP  uv is not installed (https://docs.astral.sh/uv/)")
+    raise SystemExit(0)
+
+sys.path.insert(0, str(ROOT))
+import intuition_cad  # noqa: E402
+import paths  # noqa: E402
+
+TMP = Path(tempfile.mkdtemp(prefix="intuition-cad-pkg-"))
+HOME = TMP / "home"
+HOME.mkdir()
+BIN = TMP / "bin"
+BIN.mkdir()
+CALLS = TMP / "claude-calls.txt"
+# A fake `claude`: records its arguments; `mcp get athena` says it exists.
+(BIN / "claude").write_text(
+    "#!/bin/sh\n"
+    f"echo \"$@\" >> '{CALLS}'\n"
+    "if [ \"$1 $2 $3\" = 'mcp get athena' ]; then echo 'athena: ...'; exit 0; fi\n"
+    "exit 0\n")
+(BIN / "claude").chmod(0o755)
+FAKE_KERNEL = TMP / "freecadcmd"
+FAKE_KERNEL.write_text("#!/bin/sh\nexit 1\n")
+FAKE_KERNEL.chmod(0o755)
+
+section("the checkout is unchanged")
+check("a checkout is not installed", not paths.is_installed())
+check("  ...and writes its runtime files beside itself, as always",
+      paths.runtime_dir() == ROOT.resolve(), paths.runtime_dir())
+check("the package finds the checkout as its tree", intuition_cad.source_root() == ROOT,
+      intuition_cad.source_root())
+
+section("the wheel")
+dist = TMP / "dist"
+built = subprocess.run([UV, "build", "--wheel", "-o", str(dist)], cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=600)
+wheels = sorted(dist.glob("*.whl"))
+if not check("uv builds one wheel", built.returncode == 0 and len(wheels) == 1,
+             (built.stderr or built.stdout)[-800:]):
+    raise SystemExit(report())
+WHEEL = wheels[0]
+names = zipfile.ZipFile(WHEEL).namelist()
+app = {n[len("intuition_cad/app/"):] for n in names if n.startswith("intuition_cad/app/")}
+check(f"it is named for this version ({intuition_cad.__version__}), as the release URL expects",
+      WHEEL.name == intuition_cad.wheel_name(), WHEEL.name)
+check("the release URL is the public repository's tag for this version",
+      intuition_cad.wheel_url() == "https://github.com/maxhersc/intuition-cad/releases/download/"
+      f"v{intuition_cad.__version__}/{WHEEL.name}", intuition_cad.wheel_url())
+for must in ("athena_mcp.py", "athena_mcp_cli.py", "kernel_fetch.py", "INSTALLED",
+             "kernel/main.py", "kernel/athena_kernel/ops.py",
+             "kernel/athena_kernel/dyn_engine.py", "parts/sources.json",
+             "agents/design_knowledge.py"):
+    check(f"it carries {must}", must in app)
+check("it carries the whole parts library",
+      sum(1 for n in app if n.startswith("parts/") and n.endswith(".json"))
+      == sum(1 for p in (ROOT / "parts").rglob("*.json")))
+stray = sorted(n for n in app if n.split("/")[0] in ("tests", "benchmark", "research",
+                                                     "docs", "tools", "gui")
+               or " " in n or n.endswith(".pyc") or "__pycache__" in n
+               or n in ("hatch_build.py",))
+check("it carries no tests, benchmark, research, bytecode or Finder copy", not stray, stray[:5])
+# every module of this checkout that the server imports is in the wheel
+imported = subprocess.run(
+    [sys.executable, "-c",
+     "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import athena_mcp, athena_mcp_cli,"
+     " kernel_fetch; root = pathlib.Path(sys.argv[1]).resolve();"
+     " print('\\n'.join(sorted({pathlib.Path(m.__file__).resolve().relative_to(root).as_posix()"
+     " for m in list(sys.modules.values()) if getattr(m, '__file__', None)"
+     " and pathlib.Path(m.__file__).resolve().is_relative_to(root)})))", str(ROOT)],
+    capture_output=True, text=True, env={**os.environ, "HOME": str(HOME)}, timeout=120)
+needed = [n for n in imported.stdout.split() if n.endswith(".py")]
+missing = [n for n in needed if n not in app]
+check(f"every one of the {len(needed)} checkout modules the server imports is in it",
+      len(needed) > 40 and not missing, missing[:5] or imported.stderr[-400:])
+
+section("installed into a fresh environment")
+venv = TMP / "venv"
+made = subprocess.run([UV, "venv", "-q", "--python", "3.14", str(venv)],
+                      capture_output=True, text=True, timeout=300)
+put = subprocess.run([UV, "pip", "install", "-q", "--python", str(venv / "bin" / "python"),
+                      str(WHEEL)], capture_output=True, text=True, timeout=900)
+if not check("the wheel installs with its dependencies", made.returncode == 0
+             and put.returncode == 0, (made.stderr + put.stderr)[-800:]):
+    raise SystemExit(report())
+PY = venv / "bin" / "python"
+EXE = venv / "bin" / "intuition-cad"
+SITE_APP = Path(subprocess.run(
+    [str(PY), "-c", "import intuition_cad; print(intuition_cad.APP)"],
+    capture_output=True, text=True, cwd=str(TMP)).stdout.strip())
+# GitHub's answer for the update check is a file this test writes: no network.
+RELEASE_JSON = TMP / "latest-release.json"
+RELEASE_JSON.write_text(json.dumps({"tag_name": f"v{intuition_cad.__version__}", "assets": [],
+                                    "body": "", "html_url": ""}))
+ENV = {**os.environ, "HOME": str(HOME), "PATH": f"{BIN}{os.pathsep}{os.environ['PATH']}",
+       "AI_CAD_KERNEL": str(FAKE_KERNEL), "AI_CAD_RELEASES_API": RELEASE_JSON.as_uri()}
+for var in ("AI_CAD_RUNTIME_DIR", "AI_CAD_LOG_DIR", "AI_CAD_KERNEL_HOME"):
+    ENV.pop(var, None)
+
+
+def files_in(folder: Path) -> set:
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts}
+
+
+before = files_in(SITE_APP)
+
+
+def run(*args, env=None, stdin=""):
+    done = subprocess.run([str(EXE), *args], capture_output=True, text=True,
+                          env=env or ENV, input=stdin, cwd=str(TMP), timeout=300)
+    return done.returncode, done.stdout, done.stderr
+
+
+code, out, err = run("--version")
+check("`intuition-cad --version` names the version",
+      code == 0 and intuition_cad.__version__ in out + err, out + err)
+probe = subprocess.run(
+    [str(PY), "-c", "import sys, intuition_cad; sys.path.insert(0, str(intuition_cad.source_root()));"
+     " import paths; print(paths.is_installed()); print(paths.runtime_dir())"],
+    capture_output=True, text=True, env=ENV, cwd=str(TMP))
+lines = probe.stdout.splitlines()
+check("the installed tree knows it is installed", lines[:1] == ["True"], probe.stdout + probe.stderr)
+expected = HOME / ("Library/Application Support/Athena/run" if sys.platform == "darwin"
+                   else ".local/share/Athena/run")
+check("  ...and writes its runtime files to the support folder",
+      len(lines) > 1 and Path(lines[1]) == expected, lines)
+
+requests = "\n".join(json.dumps(m) for m in (
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+     "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "test", "version": "0"}}},
+    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})) + "\n"
+code, out, err = run("serve", stdin=requests)
+replies = [json.loads(line) for line in out.splitlines() if line.strip()]
+tools = next((r["result"]["tools"] for r in replies if r.get("id") == 2), [])
+check("`serve` answers initialize and lists the product's tools from the installed tree",
+      code == 0 and len(tools) > 25 and any(t["name"] == "simulate" for t in tools),
+      (len(tools), err[-400:]))
+check("  ...with no research tool (those need a checkout)",
+      not any(t["name"] in ("briefs", "score", "swarm") for t in tools))
+code, out, err = run("serve", "--dev")
+check("`serve --dev` is refused, saying it needs a checkout",
+      code == 2 and "checkout" in err, (code, err))
+
+section("install and uninstall")
+code, out, _ = run("install", "--client", "print")
+entry = json.loads(out)["mcpServers"].get("intuition-cad") if code == 0 else None
+check("it registers as intuition-cad, not athena", entry is not None, out[-400:])
+uvx_on_path = shutil.which("uvx", path=ENV["PATH"])
+if uvx_on_path:
+    check("  ...run by uvx, pinned to this version's wheel on its GitHub release",
+          entry and entry["command"] == "uvx" and entry["args"][:4]
+          == ["--from", intuition_cad.wheel_url(), "intuition-cad", "serve"],
+          entry)
+else:
+    check("  ...run by this environment's Python when uvx is not on PATH",
+          entry and entry["args"][:3] == ["-m", "intuition_cad", "serve"], entry)
+code, out, _ = run("install", "--client", "print", "--spec", str(WHEEL))
+check("`--spec` names what uvx installs it from (a wheel, for a test)",
+      code == 0 and str(WHEEL) in out, out[-300:])
+code, out, _ = run("install", "--dev")
+check("`install --dev` is refused, saying it needs a checkout", code == 2 and "checkout" in out, out)
+CALLS.write_text("")
+code, out, _ = run("install", "--no-kernel")
+calls = CALLS.read_text().splitlines()
+check("with Claude Code it removes any old entry and adds intuition-cad",
+      code == 0 and any(c.startswith("mcp add -s user intuition-cad -- ") for c in calls), calls)
+check("  ...and says a checkout's athena registration is still there, without removing it",
+      "claude mcp remove athena -s user" in out
+      and not any(c.startswith("mcp remove athena") for c in calls), out[-500:])
+check("  ...and how to check the machine, from the release wheel (there is no PyPI package)",
+      intuition_cad.command("doctor") in out, out[-300:])
+CALLS.write_text("")
+code, out, _ = run("uninstall")
+calls = CALLS.read_text().splitlines()
+check("uninstall removes the intuition-cad registration",
+      code == 0 and "mcp remove intuition-cad -s user" in calls, calls)
+check("  ...and leaves the kernel, saying how to remove it", "--kernel" in out, out)
+
+section("updates")
+NEWER = "99.0.0"
+newer_wheel = intuition_cad.wheel_name(NEWER)
+RELEASE_JSON.write_text(json.dumps({
+    "tag_name": f"v{NEWER}", "body": "A newer release for the test.\n", "html_url": "",
+    "assets": [{"name": "appcast.xml", "browser_download_url": "https://x/appcast.xml"},
+               {"name": newer_wheel, "browser_download_url": str(WHEEL)}]}))
+code, out, _ = run("doctor")
+check("doctor asks for the latest release and names the newer one with its command",
+      f"{NEWER} is released" in out and f"uvx --from {WHEEL} intuition-cad install" in out,
+      out[-600:])
+cached = HOME / ("Library/Application Support/Athena/run" if sys.platform == "darwin"
+                 else ".local/share/Athena/run") / "update-check.json"
+check("  ...and keeps the answer in the support folder", cached.is_file(), cached)
+probe = subprocess.run(
+    [str(PY), "-c", "import sys, intuition_cad; sys.path.insert(0, str(intuition_cad.source_root()));"
+     " import updates; print(updates.notice())"],
+    capture_output=True, text=True, env=ENV, cwd=str(TMP))
+check("the notice `project` shows names the newer version and the command",
+      NEWER in probe.stdout and "nothing updates by itself" in probe.stdout,
+      probe.stdout + probe.stderr)
+if uvx_on_path:
+    CALLS.write_text("")
+    code, out, _ = run("update")
+    calls = CALLS.read_text().splitlines()
+    check("`update` runs the newer release's own install through uvx (here: the wheel)",
+          code == 0 and f"Installing Intuition CAD {NEWER}" in out
+          and any(c.startswith("mcp add -s user intuition-cad -- ") for c in calls),
+          (code, out[-600:], calls))
+RELEASE_JSON.write_text(json.dumps({"tag_name": f"v{intuition_cad.__version__}", "assets": [
+    {"name": WHEEL.name, "browser_download_url": str(WHEEL)}], "body": "", "html_url": ""}))
+code, out, _ = run("update")
+check("with this version the latest, `update` says so and installs nothing",
+      code == 0 and "is the latest release" in out, out)
+code, out, _ = run("doctor", env={**ENV, "AI_CAD_UPDATE_CHECK": "0"})
+check("AI_CAD_UPDATE_CHECK=0: doctor says the check is off", "update check off" in out, out[-400:])
+
+section("nothing was written into the environment")
+after = files_in(SITE_APP)
+check("the installed tree has exactly the files it was installed with",
+      after == before, sorted(after ^ before)[:5])
+
+shutil.rmtree(TMP, ignore_errors=True)
+raise SystemExit(report(min_checks=30))

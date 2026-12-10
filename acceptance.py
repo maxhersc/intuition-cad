@@ -1207,6 +1207,15 @@ def _held_results(item, measure) -> list[Result]:
                          "out, so it can be put together", "held", UNMEASURED,
                          str(apart.get("text") or "not finished"))] \
         if apart.get("ok", True) is None else []
+    untested = [str(n) for n in got.get("untested") or []]
+    if got.get("ok") and untested:
+        # Several bodies, none filed in a part: the slide test had nothing it
+        # was asked to hold together, so it says nothing either way.
+        return one(UNMEASURED, f"{', '.join(untested)} are in no part, so none was "
+                               f"tested for holding together: {got.get('summary', '')}. "
+                               f"File the bodies that must stay together in one part "
+                               f"(`make_part`) and they are slid against each other") \
+            + unfinished
     if got.get("ok"):
         return one(PASS, str(got.get("summary", ""))) + unfinished
     out = []
