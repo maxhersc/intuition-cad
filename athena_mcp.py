@@ -178,6 +178,7 @@ import athena_research  # noqa: E402
 import research_arms  # noqa: E402
 import acceptance  # noqa: E402
 import updates  # noqa: E402
+import exports  # noqa: E402
 import assembly_files  # noqa: E402
 import bom as bom_lines  # noqa: E402
 import components  # noqa: E402
@@ -426,6 +427,31 @@ BOM = {
     "inputSchema": {"type": "object", "properties": {
         "assembly": {"type": "string",
                      "description": "The assembly: `assemblies/arm.py` or `arm`."}}},
+}
+
+
+EXPORT = {
+    "name": "export",
+    "description": (
+        "Write the design as it stands to a file another program opens: STEP (the exact "
+        "solids, for any other CAD program or a machinist), STL or 3MF (triangles, in "
+        "millimetres, for a slicer). It changes nothing in the design; it writes the file "
+        "under the project's `build/export/` folder (named after the design, e.g. "
+        "`build/export/parts-bracket.step`; one call per format, or `format: \"all\"` for "
+        "the three) and answers each path, its size in bytes and the bodies in it with "
+        "their kind and size. `bodies` names the ones to write (e.g. only the made parts, "
+        "for printing); with none, every body is written except a library part placed as a "
+        "`reference`, and the answer names each body that is not `made` (a stand-in for a "
+        "bought part, a wall to mount on) so you can leave it out. A file that has changed "
+        "since its last `build` is exported as last built, and the answer says so. An STL "
+        "or 3MF is a tessellation of the exact solid (FreeCAD's default, about 0.1 mm "
+        "deviation): STEP is the one to send when the exact geometry matters."),
+    "inputSchema": {"type": "object", "properties": {
+        "format": {"type": "string", "enum": ["step", "stl", "3mf", "all"],
+                   "description": "step (default), stl, 3mf, or all three."},
+        "bodies": {"type": "array", "items": {"type": "string"},
+                   "description": "Only these bodies, by name. Default: every body "
+                                  "but a placed reference."}}},
 }
 
 
@@ -805,6 +831,9 @@ ANNOTATIONS = {
     "review": {"readOnlyHint": True},
     "check": {"readOnlyHint": False, "destructiveHint": False},
     "bom": {"readOnlyHint": True},
+    # writes a file under build/export/ and changes nothing in the design, as
+    # `render` writes its picture
+    "export": {"readOnlyHint": True},
     "part": {"readOnlyHint": True},
     "catalog": {"readOnlyHint": True},
     "recipe": {"readOnlyHint": True},
@@ -893,6 +922,8 @@ def mcp_tools(dev: bool = False) -> list[dict]:
         tools.append({"name": tool["name"], "description": tool["description"],
                       "inputSchema": schema})
     tools.append(RENDER)
+    if not arm:
+        tools.append(EXPORT)
     if review_listed():
         tools.append(REVIEW)
     if arm:
@@ -1175,7 +1206,13 @@ class AthenaServer(StdioServer):
     # ── tools ───────────────────────────────────────────────────────────────
 
     def tool_list(self) -> list[dict]:
-        return mcp_tools(self.dev)
+        tools = mcp_tools(self.dev)
+        if self.run_dir is not None:
+            # a benchmark run (`--run-dir`) is measured as it was, with no
+            # tool that writes a part file: the run folder's own `part.step`
+            # is written when the run ends, through no tool
+            tools = [t for t in tools if t["name"] != "export"]
+        return tools
 
     def lane_key(self, name: str, arguments: dict):
         """Calls on one design queue; different designs, and the tools that
@@ -1309,6 +1346,8 @@ class AthenaServer(StdioServer):
             return self._harness(slot, arguments)
         if name == "bom":
             return self._bom(slot)
+        if name == "export" and self.run_dir is None:
+            return self._export(slot, arguments or {})
         if name == "review" and review_listed():
             return self._review(slot, arguments)
         if name == "begin":
@@ -2032,6 +2071,71 @@ class AthenaServer(StdioServer):
                 self._write_check_record(slot, "check",
                                          [project_check.to_result(r) for r in rows])
                 return rows, built, bool(state.items)
+
+    def _export(self, slot: _Slot, arguments: dict):
+        """`export`: the design as STEP, STL or 3MF under `build/export/`.
+        Changes nothing in the design."""
+        fmt = str(arguments.get("format") or "step").strip().lower()
+        formats = ["step", "stl", "3mf"] if fmt == "all" else [exports.resolve(fmt)]
+        if None in formats:
+            return [text_block(f"no file: {fmt!r} is not a format this writes; use step, "
+                               f"stl, 3mf or all.")], True
+        bodies = [str(b) for b in arguments.get("bodies") or []] or None
+        if slot.state is None:
+            self._open("(no request given; opened by a tool call)")
+        state = (llm.get_fusion_state().get("state") or {})
+        listed = {b.get("name"): b for b in state.get("bodies") or []}
+        if not listed:
+            return [text_block("no file: the design has no bodies yet (`build` it first).")], True
+        unknown = [b for b in bodies or [] if b not in listed]
+        if unknown:
+            return [text_block(f"no file: no body named {', '.join(unknown)}. The design has: "
+                               f"{', '.join(sorted(listed))}.")], True
+        root = project_files.project_root(self._project_folder())
+        if slot.file is not None and root is not None:
+            folder = project_files.build_dir(root) / "export"
+            stem = slot.file.ref.rel.removesuffix(".py").replace("/", "-")
+        else:
+            folder, stem = slot.tmp / "export", slot.label
+        folder.mkdir(parents=True, exist_ok=True)
+        lines, bad = [], False
+        if slot.file is not None:
+            note = self._staleness(slot.file)
+            if note:
+                lines.append(note)
+        for one in formats:
+            path = folder / exports.filename(stem, one)
+            try:
+                reply = llm.export_part(path, bodies)
+            except llm.PipelineError as exc:
+                lines.append(f"{one.upper()}: not written: {exc}")
+                bad = True
+                continue
+            shown = path.relative_to(root) if root is not None and path.is_relative_to(root) \
+                else path
+            lines.append(f"{one.upper()}: {shown} ({reply['bytes']:,} bytes)")
+        # as the kernel's export: a library part placed as a `reference` is left
+        # out unless named
+        written = [n for n in listed if (n in bodies if bodies else
+                                         (listed[n].get("placed") or {}).get("role")
+                                         != "reference")]
+        lines.append("Bodies in it:")
+        for name in written:
+            body = listed[name]
+            kind = body.get("kind") or "made"
+            box = body.get("bounding_box_mm") or {}
+            lo, hi = box.get("min"), box.get("max")
+            dims = (" x ".join(f"{float(b) - float(a):g}" for a, b in zip(lo, hi)) + " mm") \
+                if lo and hi and len(lo) == len(hi) == 3 else ""
+            lines.append(f"  {name}  {kind}" + (f"  {dims}" if dims else ""))
+        others = [n for n in written if (listed[n].get("kind") or "made") != "made"]
+        if others and not bodies:
+            lines.append(f"Not made here, and written anyway: {', '.join(others)}. Pass "
+                         f"`bodies` to leave them out (a slicer would print them).")
+        if root is None:
+            lines.append("(No project folder, so the files are in this server's scratch "
+                         "folder above.)")
+        return [text_block("\n".join(lines))], bad
 
     def _bom(self, slot: _Slot):
         """`bom`: the bill of materials of a built assembly. Reads; writes only

@@ -44,10 +44,10 @@ check("every one-agent tool is offered but ask_user, look (it is `render`), the 
       set(agent) - set(offered) == GONE, set(agent) - set(offered))
 check("the only additions are the project tools `project`, `init`, `build`, the contract's "
       "`contract`, `interfaces`, `envelope`, `integrate`, `bom`, the electrical record's `electrical_show`, "
-      "`electrical`, `power`, `harness`, `render` and `review`; `begin` (the run ceremony) is gone",
+      "`electrical`, `power`, `harness`, `render`, `export` and `review`; `begin` (the run ceremony) is gone",
       set(offered) - set(agent) == {"project", "init", "build", "contract", "interfaces", "envelope",
                                     "integrate", "bom", "electrical_show", "electrical", "power",
-                                    "harness", "render", "review"}
+                                    "harness", "render", "export", "review"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -136,11 +136,11 @@ check("build takes no required argument: `design` names the file",
       "required" not in offered["build"]["inputSchema"] or not offered["build"]["inputSchema"]["required"])
 listed = rpc("tools/list")["result"]["tools"]
 check("tools/list serves the project tools first, then the one agent's tools in its order, then "
-      "render and review",
+      "render, export and review",
       [t["name"] for t in listed] == ["project", "init", "build", "contract", "interfaces", "envelope",
                                       "integrate", "bom", "electrical_show", "electrical", "power",
                                       "harness"] + [n for n in agent if n not in GONE]
-      + ["render", "review"], [t["name"] for t in listed][:12])
+      + ["render", "export", "review"], [t["name"] for t in listed][:12])
 
 section("Every tool says whether it only reads (annotations)")
 everything = athena_mcp.mcp_tools(dev=True)
