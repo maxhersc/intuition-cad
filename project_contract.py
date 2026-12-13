@@ -21,7 +21,7 @@ under in an assembly); its envelope is a box in mm in the ASSEMBLY's frame that
 `integrate` holds it to.
 
 WRITES ARE SAFE ACROSS PROCESSES. Every change is one `transact`: take an
-exclusive lock on `build/interfaces.lock` (`fcntl.flock`, released by the system
+exclusive lock on `build/interfaces.lock` (`fcntl.flock`, `msvcrt.locking` on Windows, released by the system
 if the holder dies), READ the file as it is NOW, apply the change to it, write it
 back atomically (a temporary file, then a rename), release. So two agents in two
 server processes that change the contract at once are applied one after the
@@ -48,13 +48,9 @@ import json
 import time
 from pathlib import Path
 
+import portable
 import project_files
 from contract import ROOT, Contract
-
-try:                                   # POSIX; the lock file is the same everywhere
-    import fcntl
-except ImportError:                    # pragma: no cover — Windows has no flock
-    fcntl = None
 
 FILE = "interfaces.json"
 LOCK = "interfaces.lock"
@@ -84,24 +80,23 @@ def locked(project: Path, seconds: float = LOCK_SECONDS, lock: str = LOCK,
     folder = project_files.build_dir(Path(project))
     folder.mkdir(parents=True, exist_ok=True)
     handle = open(folder / lock, "a+")
+    taken = False
     try:
-        if fcntl is not None:
-            deadline = time.monotonic() + seconds
-            while True:
-                try:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise ContractFileError(
-                            f"{file} is being written by another process and stayed locked for "
-                            f"{seconds:g} s; try again") from None
-                    time.sleep(0.02)
+        # `fcntl.flock` on POSIX, `msvcrt.locking` on Windows (portable.try_lock):
+        # either is released by the system if the holder dies.
+        deadline = time.monotonic() + seconds
+        while not portable.try_lock(handle):
+            if time.monotonic() >= deadline:
+                raise ContractFileError(
+                    f"{file} is being written by another process and stayed locked for "
+                    f"{seconds:g} s; try again")
+            time.sleep(0.02)
+        taken = True
         yield
     finally:
         try:
-            if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            if taken:
+                portable.unlock(handle)
         finally:
             handle.close()
 

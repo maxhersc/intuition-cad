@@ -69,7 +69,7 @@ def _where(exc, path):
 
 def main(argv):
     path = os.path.abspath(argv[1])
-    out = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
+    out = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1, newline="\n")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     inp = sys.stdin

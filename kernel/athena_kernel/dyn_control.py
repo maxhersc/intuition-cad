@@ -90,8 +90,45 @@ class Stop(Exception):
 # ── the pipe ────────────────────────────────────────────────────────────────
 
 class _Pipe:
-    def __init__(self, proc):
+    """One JSON line each way with the controller's process. Waiting for a line
+    with a limit is `select` on POSIX; Windows' `select` takes sockets only, so
+    there a thread reads the pipe into a queue and the wait is on the queue
+    (`threaded`, docs/WINDOWS.md; the repository's `portable.py` holds the rest
+    of what differs on Windows)."""
+
+    def __init__(self, proc, threaded: bool | None = None):
         self.proc, self.fd, self.buf = proc, proc.stdout.fileno(), b""
+        self.threaded = (os.name == "nt") if threaded is None else threaded
+        self.chunks = None
+        if self.threaded:
+            import queue
+            import threading
+            self.chunks = queue.Queue()
+
+            def pump(fd=self.fd, chunks=self.chunks):
+                try:
+                    while True:
+                        chunk = os.read(fd, 1 << 16)
+                        chunks.put(chunk)
+                        if not chunk:
+                            return
+                except OSError:
+                    chunks.put(b"")
+
+            threading.Thread(target=pump, daemon=True).start()
+
+    def _read(self, left):
+        """The next bytes the controller wrote (b"" at its end), or TimeoutError."""
+        if self.threaded:
+            import queue
+            try:
+                return self.chunks.get(timeout=left)
+            except queue.Empty:
+                raise TimeoutError from None
+        ready, _, _ = select.select([self.fd], [], [], left)
+        if not ready:
+            raise TimeoutError
+        return os.read(self.fd, 1 << 16)
 
     def send(self, obj):
         try:
@@ -106,10 +143,7 @@ class _Pipe:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise TimeoutError
-            ready, _, _ = select.select([self.fd], [], [], left)
-            if not ready:
-                raise TimeoutError
-            chunk = os.read(self.fd, 1 << 16)
+            chunk = self._read(left)
             if not chunk:
                 raise EOFError
             self.buf += chunk
@@ -262,7 +296,9 @@ class Loop:
         try:
             self.proc = subprocess.Popen(
                 [python or sys.executable, "-I", HOST, path], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=err, cwd=os.path.dirname(path) or None)
+                stdout=subprocess.PIPE, stderr=err, cwd=os.path.dirname(path) or None,
+                # no console window on Windows (portable.py)
+                **({"creationflags": 0x08000000} if os.name == "nt" else {}))
         except OSError as exc:
             raise Stop(f"the controller's Python could not be started ({exc})") from None
         finally:

@@ -33,14 +33,16 @@ import os
 import sys
 from pathlib import Path
 
+import portable
+
 ROOT = Path(__file__).resolve().parent
 
 
 def support_dir() -> Path:
-    """Intuition CAD's per-user folder (providers, keys, designs, kernel settings)."""
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Athena"
-    return Path.home() / ".local" / "share" / "Athena"
+    """Intuition CAD's per-user folder (providers, keys, designs, kernel settings):
+    `~/Library/Application Support/Athena` on macOS, `%LOCALAPPDATA%\\Athena` on
+    Windows, `~/.local/share/Athena` elsewhere (`portable.support_dir`)."""
+    return portable.support_dir()
 
 
 def bundle_resources(root: Path | None = None) -> Path | None:

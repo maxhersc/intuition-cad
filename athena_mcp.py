@@ -167,6 +167,7 @@ os.environ.setdefault("AI_CAD_CONDITION", "B")
 
 import agent_tools  # noqa: E402
 import kernel_client  # noqa: E402
+import portable  # noqa: E402
 import kernel_pool  # noqa: E402
 import llm  # noqa: E402
 import mcp_stdio  # noqa: E402
@@ -995,14 +996,10 @@ def _clean_stale_pools(parent: Path) -> None:
     if not parent.is_dir():
         return
     for old in parent.iterdir():
-        try:
-            os.kill(int(old.name), 0)
-        except ValueError:
-            continue
-        except ProcessLookupError:
+        # Never `os.kill(pid, 0)`: on Windows that TERMINATES the process
+        # (portable.pid_alive). Only a process known to be gone is cleaned up.
+        if old.name.isdigit() and portable.pid_alive(int(old.name)) is False:
             shutil.rmtree(old, ignore_errors=True)
-        except OSError:
-            continue                         # alive, or not ours to ask
 
 
 class _KernelOf:

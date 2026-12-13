@@ -234,7 +234,12 @@ documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
 #: `CONDA_PREFIX` likewise: conda's own activation sets it to the active
 #: environment, and `kernel_client.find_kernel` reads it off macOS to find a
 #: FreeCAD installed there (docs/LINUX.md); nobody sets it for Intuition CAD.
-SESSION_VARS = {"DISPLAY", "WAYLAND_DISPLAY", "APPDATA", "CONDA_PREFIX"}
+#: `LOCALAPPDATA` and `SYSTEMROOT` too (docs/WINDOWS.md): Windows sets both for
+#: every process; `portable.support_dir` puts Intuition CAD's folder under the
+#: first and `kernel_fetch` finds Windows' own `System32\\tar.exe` under the second.
+#: (`APPDATA` is also where `athena_mcp_cli` finds Claude Desktop's config.)
+SESSION_VARS = {"DISPLAY", "WAYLAND_DISPLAY", "APPDATA", "CONDA_PREFIX",
+                "LOCALAPPDATA", "SYSTEMROOT"}
 read_vars = set()
 for py in ROOT.glob("*.py"):
     read_vars |= set(re.findall(r"os\.environ\.get\(\s*[\"']([A-Z_]+)",

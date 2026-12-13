@@ -13,6 +13,12 @@ CalculiX inside it (GPL): the person's machine downloads them from FreeCAD.
             <support>/kernel/FreeCAD-<release>/  (where find_kernel looks)
     Linux   the AppImage, unpacked with `--appimage-extract` (no FUSE needed)
             into ~/.local/share/Athena/kernel/FreeCAD-<release>/squashfs-root/
+    Windows the PORTABLE .7z (not the installer: nothing is installed system-
+            wide and no administrator is asked), unpacked with the `tar.exe`
+            Windows 10 and 11 carry in System32 (libarchive, which reads 7z),
+            else a `7z` on PATH, into
+            %LOCALAPPDATA%\\Athena\\kernel\\FreeCAD-<release>\\bin\\freecadcmd.exe
+            (the archive's one top folder is dropped: docs/WINDOWS.md)
 
 Prints progress through the `say` callback only (the MCP server's stdout is
 the protocol; this runs from the command line). No model, no project.
@@ -20,17 +26,17 @@ the protocol; this runs from the command line). No model, no project.
 from __future__ import annotations
 
 import hashlib
+import os
 import platform
 import shutil
 import subprocess
-import sys
 import tempfile
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 import kernel_client
-import paths
+import portable
 
 RELEASE = "1.1.4"
 BASE_URL = f"https://github.com/FreeCAD/FreeCAD/releases/download/{RELEASE}/"
@@ -59,13 +65,32 @@ ASSETS = {
     ("linux", "aarch64"): Asset(
         "FreeCAD_1.1.4-Linux-aarch64-py311.AppImage", 755591688,
         "675d1a4295b2183e0e1d816a4b5557dcb63aeced4e60aaa28d6c3686f4c71dc9"),
+    # Windows x86_64, the portable archive (docs/WINDOWS.md). NOT read from the
+    # GitHub API like the four above: this session could not reach it (403).
+    # The size is the `Content-Length` GitHub's release download served and the
+    # SHA-256 was computed here over the whole file downloaded from BASE_URL
+    # (2026-12-13); its listing (38,796 entries, one top folder
+    # `FreeCAD_1.1.4-Windows-x86_64-py311/`, with `bin/freecadcmd.exe`,
+    # `bin/gmsh.exe` and `bin/ccx.exe`) was read from that file, and libarchive
+    # 3.7.2 unpacked all of it (LZMA2 + BCJ2). To confirm against GitHub's own
+    # digest: `gh api repos/FreeCAD/FreeCAD/releases/tags/1.1.4 --jq '.assets[] |
+    # select(.name | test("Windows-x86_64-py311.7z$")) | [.size, .digest]'`.
+    ("win32", "x86_64"): Asset(
+        "FreeCAD_1.1.4-Windows-x86_64-py311.7z", 418088341,
+        "4828741fc91ee37fafcdb97a1abacb18b04ba451ac4372d9ff7a7349b36f4d6d"),
 }
 
 #: Free space asked for, as a multiple of the download: on macOS arm64 the
 #: 650 MB disk image unpacked to 2.6 GB (measured 2026-12-09), and the image
 #: stays until it is unpacked.
 SPACE_FACTOR = 5.0
+#: Per platform where it differs: Windows' 418 MB archive unpacks to 2.3 GB
+#: (measured 2026-12-13), and the archive stays until it is unpacked.
+SPACE_FACTORS = {"win32": 7.0}
 CHUNK = 1 << 20
+#: How the Windows archive is unpacked, when a test or a person says so:
+#: ("tar" | "7z", path to the program). None: `seven_zip_tool()` looks.
+SEVEN_ZIP_TOOL: tuple[str, str] | None = None
 
 
 class FetchError(RuntimeError):
@@ -73,8 +98,7 @@ class FetchError(RuntimeError):
 
 
 def machine() -> tuple[str, str]:
-    plat = "darwin" if sys.platform == "darwin" else (
-        "linux" if sys.platform.startswith("linux") else sys.platform)
+    plat = portable.system()
     arch = platform.machine().lower()
     arch = {"amd64": "x86_64", "arm64": "arm64" if plat == "darwin" else "aarch64",
             "aarch64": "aarch64" if plat == "linux" else "arm64"}.get(arch, arch)
@@ -86,16 +110,20 @@ def asset_for(key: tuple[str, str] | None = None) -> Asset:
     if key not in ASSETS:
         raise FetchError(
             f"FreeCAD {RELEASE} has no build Intuition CAD can use on {key[0]} {key[1]}. "
-            f"It runs on macOS (arm64, x86_64) and Linux (x86_64, aarch64). "
+            f"It runs on macOS (arm64, x86_64), Linux (x86_64, aarch64) and Windows "
+            f"(x86_64). "
             f"Set AI_CAD_KERNEL to a FreeCAD 1.1 `freecadcmd` if you have one.")
     return ASSETS[key]
 
 
 def kernel_home() -> Path:
     """The folder kernels are unpacked into, where `find_kernel` looks."""
-    if sys.platform == "darwin":
-        return paths.support_dir() / "kernel"
-    return kernel_client.linux_kernel_dir()
+    return kernel_client.kernel_dir()
+
+
+def space_factor(key: tuple[str, str] | None = None) -> float:
+    plat = (key or machine())[0]
+    return max(SPACE_FACTOR, SPACE_FACTORS.get(plat, SPACE_FACTOR))
 
 
 def target_dir() -> Path:
@@ -177,6 +205,58 @@ def _unpack_appimage(image: Path, into: Path) -> None:
                          f"{(done.stderr or done.stdout).strip()[-300:]}")
 
 
+def seven_zip_tool() -> tuple[str, str] | None:
+    """What unpacks the Windows archive: `SEVEN_ZIP_TOOL` when set; else
+    Windows' own `%SYSTEMROOT%\\System32\\tar.exe` (bsdtar, which reads 7z;
+    a `tar` found on PATH first may be Git's GNU tar, which does not, so the
+    system one is named by its path); else `7z` / `7za` on PATH; else `bsdtar`.
+    None when there is none."""
+    if SEVEN_ZIP_TOOL:
+        return SEVEN_ZIP_TOOL
+    root = os.environ.get("SYSTEMROOT", "").strip()
+    if root:
+        tar = Path(root) / "System32" / "tar.exe"
+        if tar.is_file():
+            return ("tar", str(tar))
+    for name in ("7z", "7za"):
+        found = shutil.which(name)
+        if found:
+            return ("7z", found)
+    found = shutil.which("bsdtar")
+    return ("tar", found) if found else None
+
+
+def _unpack_7z(archive: Path, into: Path) -> None:
+    """Unpack FreeCAD's Windows archive so that `into/bin/freecadcmd.exe` is the
+    program: the archive's single top folder is dropped (kept short: Windows'
+    260-character path limit, and the archive's longest entry is 183)."""
+    tool = seven_zip_tool()
+    if tool is None:
+        raise FetchError(
+            "nothing here can unpack a .7z archive: Windows 10 (1803) and 11 carry "
+            "tar.exe in System32, which does; on an older system install 7-Zip "
+            "(7z on PATH) and run this again, or unpack the archive by hand and "
+            "set AI_CAD_KERNEL to its bin\\freecadcmd.exe.")
+    kind, program = tool
+    scratch = into.parent / ".x"
+    shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir(parents=True)
+    argv = ([program, "-xf", str(archive), "-C", str(scratch)] if kind == "tar"
+            else [program, "x", "-y", f"-o{scratch}", str(archive)])
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, **portable.popen_flags())
+        if done.returncode != 0:
+            raise FetchError(f"the archive could not be unpacked by {program}: "
+                             f"{(done.stderr or done.stdout).strip()[-300:]}")
+        top = [p for p in scratch.iterdir()]
+        if len(top) == 1 and top[0].is_dir():
+            top[0].rename(into)
+        else:
+            scratch.rename(into)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def command_in(folder: Path) -> Path | None:
     """The `freecadcmd` inside a folder this module unpacked, or None."""
     if not folder.is_dir():
@@ -206,9 +286,10 @@ def fetch(say=print, base_url: str | None = None, key: tuple[str, str] | None = 
         return have
     home.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(home).free
-    if free < asset.size * SPACE_FACTOR:
+    factor = space_factor(key)
+    if free < asset.size * factor:
         raise FetchError(f"{_human(free)} free in {home}; the kernel needs about "
-                         f"{_human(int(asset.size * SPACE_FACTOR))} while it is unpacked.")
+                         f"{_human(int(asset.size * factor))} while it is unpacked.")
     url = (base_url or BASE_URL) + asset.name
     say(f"Downloading FreeCAD {RELEASE} ({_human(asset.size)}) from {url}")
     part = home / (asset.name + ".part")
@@ -219,6 +300,8 @@ def fetch(say=print, base_url: str | None = None, key: tuple[str, str] | None = 
     try:
         if key[0] == "darwin":
             _unpack_dmg(part, staging)
+        elif key[0] == "win32":
+            _unpack_7z(part, staging)
         else:
             _unpack_appimage(part, staging)
         if command_in(staging) is None:

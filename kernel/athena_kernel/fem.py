@@ -33,6 +33,11 @@ from dataclasses import dataclass, field
 #: FreeCAD bundle keeps `gmsh` and `ccx` in the same `bin/`), else on PATH.
 #: `AI_CAD_GMSH` / `AI_CAD_CCX` name one explicitly.
 TOOLS = {"gmsh": "AI_CAD_GMSH", "ccx": "AI_CAD_CCX"}
+#: Windows (docs/WINDOWS.md; the repository's `portable.py`, which this kernel
+#: code does not import): FreeCAD's archive keeps `bin\\gmsh.exe` and
+#: `bin\\ccx.exe` beside `freecadcmd.exe`, and a console program started from a
+#: process with no console opens a window unless told not to (CREATE_NO_WINDOW).
+NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
 
 
 class Unavailable(Exception):
@@ -40,13 +45,21 @@ class Unavailable(Exception):
     ran out of time). The answer is NOT MEASURED, with this sentence."""
 
 
-def find_tool(name: str) -> str | None:
+def tool_names(name: str, nt: bool | None = None) -> tuple:
+    """The file names *name* may have here: `gmsh.exe` first on Windows."""
+    nt = (os.name == "nt") if nt is None else nt
+    return (name + ".exe", name) if nt else (name,)
+
+
+def find_tool(name: str, nt: bool | None = None) -> str | None:
     named = os.environ.get(TOOLS[name], "").strip()
     if named:
         return named if os.path.isfile(named) and os.access(named, os.X_OK) else None
-    beside = os.path.join(os.path.dirname(os.path.realpath(sys.executable)), name)
-    if os.path.isfile(beside) and os.access(beside, os.X_OK):
-        return beside
+    folder = os.path.dirname(os.path.realpath(sys.executable))
+    for candidate in tool_names(name, nt):
+        beside = os.path.join(folder, candidate)
+        if os.path.isfile(beside) and os.access(beside, os.X_OK):
+            return beside
     return shutil.which(name)
 
 
@@ -509,7 +522,7 @@ def _run(argv, cwd, limit_s, what):
     env.setdefault("OMP_NUM_THREADS", "4")
     try:
         done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=max(1.0, limit_s),
-                              stdin=subprocess.DEVNULL, env=env)
+                              stdin=subprocess.DEVNULL, env=env, **NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise Unavailable(f"{what} did not finish inside its time limit ({limit_s:.0f} s)") from None
     except OSError as exc:

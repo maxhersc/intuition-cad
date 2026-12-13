@@ -14,6 +14,14 @@ installed; an installed kernel is kept (and nothing downloaded) unless
 `replace`, and a replace that fails leaves the old kernel in place; too little
 disk, an unknown platform and an image with no FreeCAD in it each say so;
 `remove` deletes only what this module unpacked.
+
+Windows (docs/WINDOWS.md), with `sys.platform` faked: the portable archive is
+pinned; it is unpacked by Windows' own System32 `tar.exe`, else `7z`, else
+`bsdtar` (each a fake program here that lays out the archive's real top folder
+and `bin/freecadcmd.exe`), its one top folder dropped so the kernel is
+`FreeCAD-<release>/bin/freecadcmd.exe` under %LOCALAPPDATA%\\Athena\\kernel; with no
+unpacker it says what to install; and when this host has libarchive's `bsdtar`,
+a REAL small .7z made by it is fetched and unpacked the same way.
 """
 import hashlib
 import os
@@ -71,9 +79,14 @@ def raised(fn, *args, **kw):
 
 
 section("the pinned release")
-check("four platforms are pinned: macOS arm64 and x86_64, Linux x86_64 and aarch64",
+check("five platforms are pinned: macOS arm64 and x86_64, Linux x86_64 and aarch64, "
+      "Windows x86_64",
       set(REAL_ASSETS) == {("darwin", "arm64"), ("darwin", "x86_64"),
-                           ("linux", "x86_64"), ("linux", "aarch64")}, sorted(REAL_ASSETS))
+                           ("linux", "x86_64"), ("linux", "aarch64"),
+                           ("win32", "x86_64")}, sorted(REAL_ASSETS))
+win = REAL_ASSETS[("win32", "x86_64")]
+check("Windows is the portable .7z, not the installer",
+      win.name == f"FreeCAD_{kf.RELEASE}-Windows-x86_64-py311.7z", win)
 for key, a in REAL_ASSETS.items():
     check(f"{key[0]} {key[1]}: a file of release {kf.RELEASE}, a size and a SHA-256",
           a.name.startswith(f"FreeCAD_{kf.RELEASE}-") and a.size > 100_000_000
@@ -84,9 +97,10 @@ check("the URL is FreeCAD's own release page",
 check("the kernel goes where find_kernel looks, under the throwaway HOME",
       str(kf.target_dir()).startswith(str(HOME)) and kf.target_dir().name == f"FreeCAD-{kf.RELEASE}",
       kf.target_dir())
-msg = raised(kf.asset_for, ("win32", "x86_64"))
+msg = raised(kf.asset_for, ("win32", "aarch64"))
 check("an unknown platform is said, naming the ones it runs on and AI_CAD_KERNEL",
-      msg and "macOS" in msg and "Linux" in msg and "AI_CAD_KERNEL" in msg, msg)
+      msg and "macOS" in msg and "Linux" in msg and "Windows" in msg
+      and "AI_CAD_KERNEL" in msg, msg)
 
 section("a fetch (Linux route, a fake AppImage)")
 use(LINUX, fake_appimage("fake-one.AppImage", "one"))
@@ -193,7 +207,168 @@ else:
             check("  ...and kernel_client.find_kernel finds it",
                   kernel_client.find_kernel() == got, kernel_client.find_kernel())
 
+section("Windows: which machine")
+import platform as _platform  # noqa: E402
+REAL_PLATFORM, real_machine = sys.platform, _platform.machine
+try:
+    sys.platform = "win32"
+    _platform.machine = lambda: "AMD64"
+    check("Windows on AMD64 is ('win32', 'x86_64'), the pinned archive",
+          kf.machine() == ("win32", "x86_64") and kf.asset_for() == win, kf.machine())
+    _platform.machine = lambda: "ARM64"
+    msg = raised(kf.asset_for)
+    check("Windows on ARM is said (FreeCAD publishes no build), naming AI_CAD_KERNEL",
+          kf.machine() == ("win32", "aarch64") and msg and "AI_CAD_KERNEL" in msg, msg)
+finally:
+    sys.platform, _platform.machine = REAL_PLATFORM, real_machine
+check("Windows asks for more room: its archive unpacks to 5.5 times its size",
+      kf.space_factor(("win32", "x86_64")) >= 6.5 and kf.space_factor(LINUX) == kf.SPACE_FACTOR)
+
+section("Windows: the archive unpacked")
+WIN = ("win32", "x86_64")
+TOP = f"FreeCAD_{kf.RELEASE}-Windows-x86_64-py311"
+LOCAL = TMP / "LocalAppData"
+TOOLS = TMP / "tools"
+TOOLS.mkdir()
+
+
+def fake_unpacker(kind: str, marker: str) -> str:
+    """A program that answers as Windows' tar.exe (`-xf A -C D`) or 7-Zip
+    (`x -y -oD A`) would, laying out the archive's top folder."""
+    if kind == "tar":
+        dest = 'while [ $# -gt 0 ]; do [ "$1" = -C ] && D="$2"; shift; done'
+    else:
+        dest = 'for a in "$@"; do case "$a" in -o*) D="${a#-o}";; esac; done'
+    path = TOOLS / f"fake-{kind}"
+    path.write_text("#!/bin/sh\nPATH=/usr/bin:/bin\n" + dest + "\n"
+                    f'mkdir -p "$D/{TOP}/bin" "$D/{TOP}/Mod"\n'
+                    f'printf "{marker}" > "$D/{TOP}/bin/freecadcmd.exe"\n'
+                    f'printf gmsh > "$D/{TOP}/bin/gmsh.exe"\n')
+    path.chmod(0o755)
+    return str(path)
+
+
+archive = b"7z\xbc\xaf\x27\x1c not a real archive: the fake unpacker ignores it"
+(SERVE / "fake-win.7z").write_bytes(archive)
+fake_win = kf.Asset("fake-win.7z", len(archive), hashlib.sha256(archive).hexdigest())
+saved_env = {k: os.environ.get(k) for k in ("LOCALAPPDATA", "SYSTEMROOT", "PATH")}
+REAL_WHICH = shutil.which
+
+
+def host_which(cmd, *args, **kw):
+    """`shutil.which` with sys.platform win32 reaches for Windows' own API; the
+    PATH search is what is tested, so it runs as this host."""
+    faked, sys.platform = sys.platform, REAL_PLATFORM
+    try:
+        return REAL_WHICH(cmd, *args, **kw)
+    finally:
+        sys.platform = faked
+
+
+try:
+    sys.platform = "win32"
+    shutil.which = host_which
+    os.environ["LOCALAPPDATA"] = str(LOCAL)
+    os.environ.pop("SYSTEMROOT", None)
+    os.environ["PATH"] = str(TOOLS)
+    use(WIN, fake_win)
+    check("the kernel goes under %LOCALAPPDATA%\\Athena\\kernel",
+          kf.target_dir() == LOCAL / "Athena" / "kernel" / f"FreeCAD-{kf.RELEASE}", kf.target_dir())
+
+    kf.SEVEN_ZIP_TOOL = ("tar", fake_unpacker("tar", "tar"))
+    got = kf.fetch(say=quiet, base_url=BASE, key=WIN)
+    check("with tar: the archive's top folder is dropped, so bin\\freecadcmd.exe is "
+          "directly in FreeCAD-<release>",
+          got == kf.target_dir() / "bin" / "freecadcmd.exe" and got.read_text() == "tar", got)
+    check("  ...gmsh.exe is beside it, where the kernel looks",
+          (kf.target_dir() / "bin" / "gmsh.exe").is_file())
+    check("  ...nothing is left behind (download, staging, scratch)",
+          sorted(p.name for p in kf.kernel_home().iterdir()) == [f"FreeCAD-{kf.RELEASE}"],
+          sorted(p.name for p in kf.kernel_home().iterdir()))
+    import kernel_client  # noqa: E402
+    saved_search = kernel_client._SEARCH
+    kernel_client._SEARCH = ()
+    try:
+        check("  ...and kernel_client.find_kernel finds it", kernel_client.find_kernel() == got,
+              kernel_client.find_kernel())
+    finally:
+        kernel_client._SEARCH = saved_search
+
+    kf.SEVEN_ZIP_TOOL = ("7z", fake_unpacker("7z", "seven"))
+    got = kf.fetch(say=quiet, base_url=BASE, key=WIN, replace=True)
+    check("with 7-Zip (`x -y -o<dir>`): the same layout, replacing the old one",
+          got == kf.target_dir() / "bin" / "freecadcmd.exe" and got.read_text() == "seven", got)
+
+    kf.SEVEN_ZIP_TOOL = None
+    sysroot = TMP / "Windows"
+    (sysroot / "System32").mkdir(parents=True)
+    (sysroot / "System32" / "tar.exe").write_text("")
+    os.environ["SYSTEMROOT"] = str(sysroot)
+    (TOOLS / "7z").write_text("#!/bin/sh\n")
+    (TOOLS / "7z").chmod(0o755)
+    check("Windows' own System32\\tar.exe is chosen first (by path: a tar on PATH may be "
+          "Git's GNU tar, which cannot read 7z)",
+          kf.seven_zip_tool() == ("tar", str(sysroot / "System32" / "tar.exe")),
+          kf.seven_zip_tool())
+    os.environ.pop("SYSTEMROOT")
+    check("  ...then 7z on PATH", kf.seven_zip_tool() == ("7z", str(TOOLS / "7z")),
+          kf.seven_zip_tool())
+    (TOOLS / "7z").unlink()
+    os.environ["PATH"] = str(TMP / "nothing")
+    check("  ...None when there is nothing", kf.seven_zip_tool() is None, kf.seven_zip_tool())
+    msg = raised(kf.fetch, say=quiet, base_url=BASE, key=WIN, replace=True)
+    check("with no unpacker it says what to install and how to do it by hand",
+          msg and "7-Zip" in msg and "tar.exe" in msg and "AI_CAD_KERNEL" in msg, msg)
+    check("  ...and the kernel that was there is untouched",
+          (kf.target_dir() / "bin" / "freecadcmd.exe").read_text() == "seven")
+
+    failing = TOOLS / "fails"
+    failing.write_text("#!/bin/sh\necho 'Unrecognized archive format' >&2\nexit 1\n")
+    failing.chmod(0o755)
+    kf.SEVEN_ZIP_TOOL = ("tar", str(failing))
+    msg = raised(kf.fetch, say=quiet, base_url=BASE, key=WIN, replace=True)
+    check("an unpacker that fails is said with its own words",
+          msg and "could not be unpacked" in msg and "Unrecognized archive format" in msg, msg)
+    check("  ...and the installed kernel is still there",
+          (kf.target_dir() / "bin" / "freecadcmd.exe").read_text() == "seven")
+
+    bsdtar = None
+    for k, v in saved_env.items():
+        if k == "PATH" and v is not None:
+            os.environ["PATH"] = v
+    bsdtar = host_which("bsdtar")
+    if not bsdtar:
+        print("SKIP  a real .7z: this host has no bsdtar (libarchive), which makes one")
+    else:
+        src = TMP / "src7z"
+        (src / TOP / "bin").mkdir(parents=True)
+        (src / TOP / "bin" / "freecadcmd.exe").write_text("real")
+        (src / TOP / "bin" / "ccx.exe").write_text("ccx")
+        real7z = SERVE / "real.7z"
+        made = subprocess.run([bsdtar, "--format", "7zip", "-cf", str(real7z), "-C", str(src), TOP],
+                              capture_output=True, text=True)
+        if check("a real .7z is made by libarchive", made.returncode == 0, made.stderr):
+            data = real7z.read_bytes()
+            use(WIN, kf.Asset("real.7z", len(data), hashlib.sha256(data).hexdigest()))
+            kf.SEVEN_ZIP_TOOL = ("tar", bsdtar)
+            got = kf.fetch(say=quiet, base_url=BASE, key=WIN, replace=True)
+            check("  ...is unpacked by libarchive (what Windows' tar.exe is) to "
+                  "FreeCAD-<release>/bin/freecadcmd.exe",
+                  got == kf.target_dir() / "bin" / "freecadcmd.exe" and got.read_text() == "real"
+                  and (kf.target_dir() / "bin" / "ccx.exe").is_file(), got)
+    check("remove deletes the Windows kernel too", kf.remove(say=quiet)
+          and not kf.target_dir().exists())
+finally:
+    sys.platform = REAL_PLATFORM
+    shutil.which = REAL_WHICH
+    kf.SEVEN_ZIP_TOOL = None
+    for k, v in saved_env.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
 kf.ASSETS.clear()
 kf.ASSETS.update(REAL_ASSETS)
 shutil.rmtree(TMP, ignore_errors=True)
-raise SystemExit(report(min_checks=25))
+raise SystemExit(report(min_checks=40))

@@ -18,7 +18,8 @@ import sys
 import time
 import traceback
 
-_OUT = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+# newline="\n": on Windows a text stream would write "\r\n" (docs/WINDOWS.md).
+_OUT = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8", newline="\n")
 os.dup2(2, 1)
 
 import FreeCAD as App  # noqa: E402

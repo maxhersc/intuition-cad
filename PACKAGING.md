@@ -131,7 +131,7 @@ wheel build writes it), and everything goes to
 `<support>/run/` as the app's did. `AI_CAD_RUNTIME_DIR` still overrides it.
 
 The support folder keeps its name, `~/Library/Application Support/Athena/` (or
-`~/.local/share/Athena/` on Linux). CLAUDE.md lists it as a name kept so that
+`~/.local/share/Athena/` on Linux, `%LOCALAPPDATA%\Athena\` on Windows). CLAUDE.md lists it as a name kept so that
 installs and data are not lost. The kernel and its settings live there
 already.
 
@@ -142,7 +142,13 @@ already.
   - macOS: the `.dmg` for the machine's architecture, mounted with `hdiutil`
     and `FreeCAD.app` copied out;
   - Linux: the AppImage, unpacked with `--appimage-extract`, so no FUSE is
-    needed.
+    needed;
+  - Windows x86_64 (2026-12-13, `docs/WINDOWS.md`): the portable `.7z`, not
+    the installer, unpacked with Windows' own `System32\tar.exe` (libarchive)
+    or 7-Zip into `%LOCALAPPDATA%\Athena\kernel\FreeCAD-<version>\bin\`
+    (`gmsh.exe` and `ccx.exe` are beside `freecadcmd.exe` in it). Its size and
+    SHA-256 were measured over the downloaded file, not read from GitHub's
+    API, and no Windows machine has run any of it.
 
   The exact version and file names are pinned in the package (`KERNEL_RELEASE`),
   with each file's SHA-256. A download that does not match is deleted, and
@@ -224,7 +230,10 @@ Steps 1 to 4 can be built and tested without publishing anything.
   enough. It is expected to be under a second from cache, but it has not been
   timed.
 - The macOS `.dmg` route on Intel Macs. This Mac is arm64.
-- Windows: not attempted, and not claimed.
+- Windows: the code and its tests exist (`docs/WINDOWS.md`, 2026-12-13), with
+  the platform faked on Linux; **no Windows machine has run it**, and the
+  archive's SHA-256 has not been compared with GitHub's own digest. That note
+  lists what is not verified and how to verify it.
 - Whether FreeCAD's release assets keep stable names across 1.1.x patch
   releases. The pin and checksum make a change a clear failure, not a
   silent one.

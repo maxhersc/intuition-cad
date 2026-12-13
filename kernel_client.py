@@ -37,6 +37,7 @@ import uuid
 from pathlib import Path
 
 import paths
+import portable
 
 ROOT = Path(__file__).resolve().parent
 KERNEL_MAIN = ROOT / "kernel" / "main.py"
@@ -56,6 +57,12 @@ _COMMANDS = ("freecadcmd", "FreeCADCmd")
 _LINUX_RELATIVE = tuple(f"{folder}/{name}" for folder in
                         ("bin", "squashfs-root/usr/bin", "usr/bin")
                         for name in _COMMANDS)
+#: On Windows (docs/WINDOWS.md): FreeCAD's portable archive and its installer
+#: both keep the command-line program in `bin/`, beside `gmsh.exe` and `ccx.exe`
+#: (read from the 1.1.4 archive's own listing, 2026-12-13); a conda environment
+#: on Windows keeps its programs in `Library/bin/`.
+_WINDOWS_RELATIVE = tuple(f"{folder}/{name}.exe" for folder in ("bin", "Library/bin")
+                          for name in _COMMANDS)
 #: Where conda-style installers keep their environments, each `envs/<name>/`
 #: (plus the base prefix itself), relative to the home folder.
 _CONDA_ROOTS = (".local/share/mamba", ".local/share/micromamba", "micromamba",
@@ -82,11 +89,7 @@ def private_home() -> Path:
         # A worker of a swarm (workspace.py) has a settings folder of its own:
         # two kernels writing one FreeCAD configuration corrupt each other's.
         return Path(named).expanduser()
-    if sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support" / "Athena"
-    else:
-        base = Path.home() / ".local" / "share" / "Athena"
-    return base / "kernel-home"
+    return paths.support_dir() / "kernel-home"
 
 
 class KernelError(RuntimeError):
@@ -112,7 +115,7 @@ def find_kernel() -> Path | None:
                 if (path / rel).exists():
                     return path / rel
             if sys.platform != "darwin":
-                for rel in _LINUX_RELATIVE:
+                for rel in _relative():
                     if (path / rel).exists():
                         return path / rel
         return path if path.exists() else None
@@ -126,9 +129,23 @@ def find_kernel() -> Path | None:
             for rel in _RELATIVE:
                 if (app / rel).exists():
                     return app / rel
+    if portable.windows():
+        return _find_windows()
     if sys.platform != "darwin":
         return _find_off_macos()
     return None
+
+
+def kernel_dir() -> Path:
+    """Intuition CAD's own kernel folder on this platform, where `kernel_fetch`
+    unpacks FreeCAD and `find_kernel` looks first: `<support folder>/kernel`
+    (`~/Library/Application Support/Athena/kernel`, `%LOCALAPPDATA%\\Athena\\kernel`,
+    `~/.local/share/Athena/kernel`)."""
+    if portable.windows():
+        return paths.support_dir() / "kernel"
+    if sys.platform == "darwin":
+        return _SEARCH[0] if _SEARCH else paths.support_dir() / "kernel"
+    return linux_kernel_dir()
 
 
 def linux_kernel_dir() -> Path:
@@ -138,13 +155,69 @@ def linux_kernel_dir() -> Path:
 
 
 def _runnable(path: Path) -> bool:
-    return path.is_file() and os.access(path, os.X_OK)
+    return portable.runnable(path)
+
+
+def _relative() -> tuple:
+    """Where the command sits inside a folder, for this platform (not macOS)."""
+    return _WINDOWS_RELATIVE if portable.windows() else _LINUX_RELATIVE
 
 
 def _in_folder(folder: Path) -> Path | None:
-    for rel in _LINUX_RELATIVE:
+    for rel in _relative():
         if _runnable(folder / rel):
             return folder / rel
+    return None
+
+
+def _newest_in(home: Path) -> Path | None:
+    """A folder as a kernel itself, else each folder in it, newest name first."""
+    if not home.is_dir():
+        return None
+    found = _in_folder(home)
+    if found:
+        return found
+    for sub in sorted((p for p in home.iterdir() if p.is_dir()), reverse=True):
+        found = _in_folder(sub)
+        if found:
+            return found
+    return None
+
+
+def _find_windows() -> Path | None:
+    """Windows (docs/WINDOWS.md), after AI_CAD_KERNEL and an app bundle's kernel:
+
+    1. Intuition CAD's kernel folder (`kernel_dir`, `%LOCALAPPDATA%\\Athena\\kernel`,
+       where `kernel_fetch` unpacks FreeCAD's portable archive): the folder
+       itself, then each folder in it, newest name first;
+    2. `freecadcmd` on PATH (`shutil.which` tries PATHEXT, so `.exe`);
+    3. FreeCAD's own installer: `%PROGRAMFILES%\\FreeCAD*` (all users) and
+       `%LOCALAPPDATA%\\Programs\\FreeCAD*` (one user), newest name first;
+    4. a conda environment (`CONDA_PREFIX`, its programs in `Library\\bin`).
+    NOT VERIFIED on a Windows machine: built from the archive's file listing.
+    """
+    found = _newest_in(kernel_dir())
+    if found:
+        return found
+    for name in _COMMANDS:
+        on_path = shutil.which(name)
+        if on_path:
+            return Path(on_path)
+    bases = []
+    for var, sub in (("PROGRAMFILES", ""), ("LOCALAPPDATA", "Programs")):
+        root = os.environ.get(var, "").strip()
+        if root:
+            bases.append(Path(root) / sub if sub else Path(root))
+    for base in bases:
+        if not base.is_dir():
+            continue
+        for app in sorted(base.glob("FreeCAD*"), reverse=True):
+            found = _in_folder(app)
+            if found:
+                return found
+    active = os.environ.get("CONDA_PREFIX", "").strip()
+    if active:
+        return _in_folder(Path(active))
     return None
 
 
@@ -159,15 +232,9 @@ def _find_off_macos() -> Path | None:
        environment under `MAMBA_ROOT_PREFIX`, `CONDA_ROOT` or a usual
        installer folder in the home folder, and `/opt/conda`.
     """
-    home = linux_kernel_dir()
-    if home.is_dir():
-        found = _in_folder(home)
-        if found:
-            return found
-        for sub in sorted((p for p in home.iterdir() if p.is_dir()), reverse=True):
-            found = _in_folder(sub)
-            if found:
-                return found
+    found = _newest_in(linux_kernel_dir())
+    if found:
+        return found
     for name in _COMMANDS:
         on_path = shutil.which(name)
         if on_path:
@@ -192,6 +259,11 @@ def _find_off_macos() -> Path | None:
 
 
 def install_hint() -> str:
+    if portable.windows():
+        return ("Intuition CAD's CAD kernel was not found. Run `intuition-cad kernel` "
+                f"(FreeCAD 1.1.4's portable archive, unpacked into {kernel_dir()}), "
+                "install FreeCAD 1.1 from freecad.org, or set AI_CAD_KERNEL to its "
+                "`bin\\freecadcmd.exe` (docs/WINDOWS.md).")
     if sys.platform != "darwin":
         return ("Intuition CAD's CAD kernel was not found. Run "
                 "`tools/cloud_setup.sh` (FreeCAD 1.1 from conda-forge into "
@@ -290,7 +362,7 @@ class Kernel:
         self.proc = subprocess.Popen(
             [str(exe), str(KERNEL_MAIN)], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=self._log, env=env,
-            cwd=str(KERNEL_MAIN.parent))
+            cwd=str(KERNEL_MAIN.parent), **portable.popen_flags())
         threading.Thread(target=self._pump, args=(self.proc, self._lines),
                          daemon=True).start()
         deadline = time.monotonic() + START_TIMEOUT_SECONDS
@@ -473,14 +545,10 @@ def _design_store() -> Path:
     root = private_home().parent / "open-designs"
     root.mkdir(parents=True, exist_ok=True)
     for old in root.iterdir():
-        try:
-            os.kill(int(old.name), 0)
-        except ValueError:
-            continue
-        except ProcessLookupError:
+        # Never `os.kill(pid, 0)`: on Windows that TERMINATES the process
+        # (portable.pid_alive). Only a process known to be gone is cleaned up.
+        if old.name.isdigit() and portable.pid_alive(int(old.name)) is False:
             shutil.rmtree(old, ignore_errors=True)
-        except OSError:
-            continue                         # alive, or not ours to ask
     return root / str(os.getpid())
 
 

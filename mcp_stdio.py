@@ -338,10 +338,25 @@ class StdioServer:
             self.close()
 
 
+def utf8_stdin(stream=None):
+    """The process's stdin decoded as UTF-8. Python on Windows reads a pipe in
+    the ANSI code page (cp1252, say) unless UTF-8 mode is on, which would turn
+    a client's `\u00b0` or `\u00d8` into mojibake; MCP is UTF-8."""
+    stream = stream or sys.stdin
+    try:
+        if (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8":
+            stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError, OSError):
+        pass
+    return stream
+
+
 def main_stdio(server: StdioServer) -> int:
     # Nothing but protocol may reach stdout: point fd 1 at stderr for
     # anything a library prints, and keep a private copy for the replies.
-    out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+    # newline="\n": a text stream on Windows would end every reply "\r\n".
+    # stdin is read as UTF-8 whatever the console's code page (docs/WINDOWS.md).
+    out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8", newline="\n")
     os.dup2(2, 1)
-    server.serve(sys.stdin, out)
+    server.serve(utf8_stdin(), out)
     return 0

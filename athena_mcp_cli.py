@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 import paths
+import portable
 import workspace
 from mcp_stdio import main_stdio
 
@@ -44,8 +45,8 @@ def _solver(name: str, exe) -> str | None:
     if named:
         return named if os.path.isfile(named) and os.access(named, os.X_OK) else None
     if exe:
-        beside = Path(os.path.realpath(str(exe))).parent / name
-        if beside.is_file() and os.access(beside, os.X_OK):
+        beside = Path(os.path.realpath(str(exe))).parent / portable.exe(name)
+        if portable.runnable(beside):
             return str(beside)
     return shutil.which(name)
 
@@ -134,11 +135,13 @@ def doctor(project: str | None = None) -> int:
         print(f"\nRegister it with Claude Code: {_command('install')}\n"
               "Open Claude Code in the PROJECT folder: the server's start folder is the project.")
     elif not bad:
+        # Windows' Python is `python` (or `py`); there is no `python3` there.
+        py = "python" if portable.windows() else "python3"
         print("\nRegister it:\n"
               "  Claude Code     claude mcp add -s user athena -- "
-              f"{sys.executable} {ROOT / 'athena_mcp.py'} serve   (or: python3 athena_mcp.py install)\n"
-              "  Claude Desktop  python3 athena_mcp.py install --client claude-desktop\n"
-              "  any other       python3 athena_mcp.py install --client print\n"
+              f"{sys.executable} {ROOT / 'athena_mcp.py'} serve   (or: {py} athena_mcp.py install)\n"
+              f"  Claude Desktop  {py} athena_mcp.py install --client claude-desktop\n"
+              f"  any other       {py} athena_mcp.py install --client print\n"
               "Open the client in the PROJECT folder: the server's start folder is the project.")
     print("\n" + ("Ready." if not bad else f"{bad} problem(s) above."))
     return 1 if bad else 0
@@ -246,7 +249,7 @@ def install(client: str, workspace_dir: str | None, dev: bool,
               "Desktop. Whichever folder Claude Desktop starts the server in becomes the "
               "project (not verified here which that is); Claude Code starts it in the "
               "folder you opened, which is the better fit.")
-        if sys.platform != "darwin":
+        if portable.system() == "linux":
             print("Off macOS this is ~/.config/Claude, where an Electron app named Claude "
                   "keeps its settings (not verified: no Claude Desktop on this system has been seen to "
                   "read it, docs/LINUX.md). If yours reads another file, use "
@@ -323,11 +326,19 @@ def kernel(replace: bool) -> int:
 
 
 def desktop_config() -> Path:
-    """Claude Desktop's config file: macOS's own place, else `~/.config/Claude`
-    (Electron's settings folder off macOS; not verified, docs/LINUX.md)."""
-    if sys.platform == "darwin":
+    """Claude Desktop's config file: macOS's own place; on Windows
+    `%APPDATA%\\Claude\\claude_desktop_config.json` (the place MCP's own
+    documentation names; not verified on a Windows machine, docs/WINDOWS.md);
+    else `~/.config/Claude` (Electron's settings folder; not verified,
+    docs/LINUX.md)."""
+    plat = portable.system()
+    if plat == "darwin":
         return (Path.home() / "Library" / "Application Support" / "Claude"
                 / "claude_desktop_config.json")
+    if plat == "win32":
+        roaming = os.environ.get("APPDATA", "").strip()
+        base = Path(roaming) if roaming else Path.home() / "AppData" / "Roaming"
+        return base / "Claude" / "claude_desktop_config.json"
     return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
 
 

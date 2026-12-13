@@ -452,7 +452,9 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
             grace = 180 + (60 if ctl else 0)
             done = subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
                                   text=True, timeout=limit + grace, stdin=subprocess.DEVNULL,
-                                  cwd=work)    # MuJoCo writes its log where it runs
+                                  cwd=work,    # MuJoCo writes its log where it runs
+                                  # no console window on Windows (portable.py)
+                                  **({"creationflags": 0x08000000} if os.name == "nt" else {}))
         except subprocess.TimeoutExpired:
             return _not_measured([f"the engine did not finish within {limit + 180:g} s"])
         except OSError as exc:
