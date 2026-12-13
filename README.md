@@ -187,6 +187,13 @@ Claude Code session with subagents on a whole project.
 - **Export**: the `export` tool writes the design as STEP, STL or 3MF under
   `build/export/` (since 0.3.1); a benchmark run folder also gets `part.step`
   (`serve --run-dir`).
+- **View in 3D**: the `view` tool writes `build/view/<design>.html`, one
+  self-contained page (three.js inside it, no network) to turn, zoom and pan
+  the design, hide or select bodies (each with its kind, material, part and
+  size), cut it with a section plane along X, Y or Z, measure between two
+  points in mm, and see the edges and joint axes. `open: true` opens it in
+  your browser. It shows the design as last built: `build`, then `view` again,
+  to refresh it.
 
 ---
 
