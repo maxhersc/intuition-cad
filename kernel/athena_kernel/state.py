@@ -199,6 +199,10 @@ def body_info(obj):
            if placed else {}),
         **({"library": library} if (library := model.stamp_of(obj, "library"))
            else {}),
+        # a body read from another CAD's file (`import_step`, `imports.py`): the
+        # file, its hash and the solid; `mesh` when it is a faceted mesh body
+        **({"imported": imported} if (imported := model.stamp_of(obj, "imported"))
+           else {}),
         **kind_fields(obj, shape),
     }
 

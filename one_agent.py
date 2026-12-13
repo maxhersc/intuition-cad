@@ -714,7 +714,11 @@ PROGRAM_HELP = (
     "(involute gears that mesh, gear trains, hinges, threads, shells, patterns, "
     "text; `catalog` lists them and their slots) are `ops.<id>(slot=value, ...)` "
     "on bodies by name, and `ops.set_material(material, [bodies])` gives bodies "
-    "a material. No imports beyond math; no files.")
+    "a material. `import_step(\"imports/motor.step\", name=, kind=, at=, rotate=, "
+    "part=)` brings in a STEP (or an STL / 3MF mesh) another CAD wrote, from the "
+    "project's folder, as bodies (one per solid, named after the file's parts) and "
+    "returns their names; the harness reads the file, the program never does. No "
+    "imports beyond math; no other files.")
 
 
 def program_tool() -> dict:

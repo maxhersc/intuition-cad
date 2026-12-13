@@ -24,8 +24,8 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import (PROTOCOL, assembly, dyn_export, geom, guard, helpers, measure, mesh,  # noqa: E402
-               model, ops, parts, pick, plus, program, render, sandbox, state)
+from . import (PROTOCOL, assembly, dyn_export, geom, guard, helpers, imports,  # noqa: E402
+               measure, mesh, model, ops, parts, pick, plus, program, render, sandbox, state)
 
 PROGRAM_NAME = "<design program>"      # what program.py compiles a design program as
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
@@ -436,6 +436,25 @@ def handle_export_bodies(request):
             "mounts": program.exported_mounts()}
 
 
+def handle_import_file(request):
+    """Read another CAD's file (`path`: a STEP, or an STL, 3MF or OBJ mesh) and
+    write one exact BREP per body into `dir` (`imports.read`). This is the
+    HARNESS reading a file for a design's `import_step(...)`, outside any
+    program and its fence; it opens a scratch document and closes it, and the
+    design the kernel holds is not touched. A file that cannot be read at all
+    is a failure in words; what inside it is not a body is `not_read`."""
+    path, folder = str(request.get("path") or ""), str(request.get("dir") or "")
+    if not path or not folder:
+        raise model.KernelError("import_file needs `path` (the file) and `dir` "
+                                "(where to write the bodies)")
+    try:
+        read = imports.read(path, folder)
+    except imports.ImportError_ as exc:
+        raise model.KernelError(str(exc)) from None
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, **read}
+
+
 def handle_mesh(request):
     payload = mesh.scene(request.get("deflection_mm"))
     path = request.get("path")
@@ -589,6 +608,7 @@ HANDLERS = {
     "designs": handle_designs,
     "export": handle_export,
     "export_bodies": handle_export_bodies,
+    "import_file": handle_import_file,
     "mesh": handle_mesh,
     "part_mesh": handle_part_mesh,
     "measure": handle_measure,

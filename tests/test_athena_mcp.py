@@ -42,10 +42,10 @@ GONE = {"ask_user", "look", "start_chat", "git", "doc", "note"}
 check("every one-agent tool is offered but ask_user, look (it is `render`), the app's "
       "start_chat and Claude Code's own git, doc and note",
       set(agent) - set(offered) == GONE, set(agent) - set(offered))
-check("the only additions are the project tools `project`, `init`, `build`, the contract's "
+check("the only additions are the project tools `project`, `init`, `build`, `import`, the contract's "
       "`contract`, `interfaces`, `envelope`, `integrate`, `bom`, the electrical record's `electrical_show`, "
       "`electrical`, `power`, `harness`, `render` and `review`; `begin` (the run ceremony) is gone",
-      set(offered) - set(agent) == {"project", "init", "build", "contract", "interfaces", "envelope",
+      set(offered) - set(agent) == {"project", "init", "build", "import", "contract", "interfaces", "envelope",
                                     "integrate", "bom", "electrical_show", "electrical", "power",
                                     "harness", "render", "review"}
       and "begin" not in offered, set(offered) - set(agent))
@@ -86,7 +86,7 @@ check("the project-level tools (project, init, part, catalog, search, contract, 
 check("`session` is no longer in any schema (it is still accepted, below)",
       not any("session" in t["inputSchema"]["properties"] for t in offered.values()))
 stated = (set(athena_mcp.MCP_DESCRIPTIONS) | set(athena_mcp.MCP_PREFIX)
-          | {"build", "project", "init", "render", "contract", "interfaces", "envelope", "integrate",
+          | {"build", "import", "project", "init", "render", "contract", "interfaces", "envelope", "integrate",
              "bom", "review"})
 check("every tool the server describes for a project says what it acts on (a design, the "
       "project, the library or a file) and stands alone",
@@ -137,7 +137,7 @@ check("build takes no required argument: `design` names the file",
 listed = rpc("tools/list")["result"]["tools"]
 check("tools/list serves the project tools first, then the one agent's tools in its order, then "
       "render and review",
-      [t["name"] for t in listed] == ["project", "init", "build", "contract", "interfaces", "envelope",
+      [t["name"] for t in listed] == ["project", "init", "build", "import", "contract", "interfaces", "envelope",
                                       "integrate", "bom", "electrical_show", "electrical", "power",
                                       "harness"] + [n for n in agent if n not in GONE]
       + ["render", "review"], [t["name"] for t in listed][:12])
@@ -167,7 +167,7 @@ check("`check` is NOT read-only (with a scope it builds stale designs and writes
 check("everything that changes the design, the project or the run is not",
       not any(by_name[n]["readOnlyHint"] for n in
               ("program", "program_edit", "rewind", "undo", "accept", "done", "photo",
-               "component", "build", "init", "begin", "brief", "swarm", "tests",
+               "component", "build", "import", "init", "begin", "brief", "swarm", "tests",
                "interfaces", "envelope", "electrical")))
 check("every catalog action is a change to the part",
       all(by_name[a.id]["readOnlyHint"] is False for a in fusion_actions.available()))

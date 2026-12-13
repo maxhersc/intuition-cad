@@ -1221,6 +1221,14 @@ def format_state_for_prompt(state: dict | None) -> str:
                     extra += (" DIFFERS from it by "
                               + ", ".join(f"{d:+g}" for d in kind_info["shape_drift"]["delta_mm"])
                               + " mm (sorted extents)")
+            # A body read from another CAD's file (`import_step`): where from, and
+            # a MESH body said loudly, because what can be measured on it is less.
+            imported = b.get("imported")
+            if isinstance(imported, dict) and imported.get("file"):
+                extra += f"  imported from {imported['file']}"
+                if imported.get("mesh"):
+                    extra += (" (a MESH, faceted: no exact cylinder, fillet or hole "
+                              "can be read on it)")
             tangent = b.get("tangent_edges")
             if isinstance(tangent, int) and not isinstance(tangent, bool):
                 if tangent > 0:

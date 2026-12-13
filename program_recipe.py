@@ -245,22 +245,25 @@ def resolve_parts(code: str, lib=None) -> dict[str, dict]:
     return out
 
 
-def script(code: str, parts: dict | None = None, uses: dict | None = None) -> str:
+def script(code: str, parts: dict | None = None, uses: dict | None = None,
+           imports: dict | None = None) -> str:
     """The kernel script that runs *code* as the whole design, with the
-    library parts it names (and, for an assembly, the designs it places)
-    already resolved into numbers and files."""
+    library parts it names (and, for an assembly, the designs it places, and
+    the other CAD's files it imports) already resolved into numbers and files."""
     extra = ""
     if parts:
         extra += f", parts={parts!r}"
     if uses:
         extra += f", uses={uses!r}"
+    if imports:
+        extra += f", imports={imports!r}"
     return f"program_run({code!r}{extra})"
 
 
 def script_for(code: str) -> str:
     """`script`, resolving the program's literal library parts and placed
     designs first."""
-    return script(code, resolve_parts(code), resolve_uses(code))
+    return script(code, resolve_parts(code), resolve_uses(code), resolve_imports(code))
 
 
 # ── placing other designs: `use("parts/shoulder.py", at=...)` ───────────────
@@ -285,18 +288,20 @@ USE_NEEDS = "design needed: "
 
 
 @contextlib.contextmanager
-def using_designs(resolver):
+def using_designs(resolver, importer=None):
     """Inside the block `run` and `script_for` resolve a program's `use(path)`
     through *resolver*, a function from the path as written to the design's
-    manifest `{design, tree_sha, bodies: [{name, brep, stamps}]}`. It raises
-    `ProgramError` with a sentence for a design it cannot give (missing, a
-    cycle, a build that failed)."""
-    before = getattr(_RESOLVER, "fn", None)
-    _RESOLVER.fn = resolver
+    manifest `{design, tree_sha, bodies: [{name, brep, stamps}]}`, and its
+    `import_step(path)` through *importer*, a function from the path as written
+    to the file's manifest `{file, sha256, units, bodies: [{name, brep, ...}],
+    not_read}`. Each raises `ProgramError` with a sentence for what it cannot
+    give (missing, a cycle, a build that failed, a file that cannot be read)."""
+    before = getattr(_RESOLVER, "fn", None), getattr(_RESOLVER, "importer", None)
+    _RESOLVER.fn, _RESOLVER.importer = resolver, importer
     try:
         yield
     finally:
-        _RESOLVER.fn = before
+        _RESOLVER.fn, _RESOLVER.importer = before
 
 
 def use_calls(code: str) -> list[str]:
@@ -347,6 +352,74 @@ def needed_design(response: dict) -> str | None:
     if response.get("status") == "success":
         return None
     m = re.search(re.escape(USE_NEEDS) + r'("(?:[^"\\]|\\.)*")', str(response.get("error") or ""))
+    if not m:
+        return None
+    try:
+        return str(json.loads(m.group(1)))
+    except ValueError:
+        return None
+
+
+# ── another CAD's files: `import_step("imports/motor.step", ...)` ──────────
+#
+# A STEP (or a mesh) another CAD wrote is read by the HARNESS, in the kernel
+# but outside the program's fence (`kernel/athena_kernel/imports.py`), and kept
+# by the file's content hash as exact BREPs under `build/imports/`; the program
+# receives those files, as an assembly receives a placed design's.
+
+#: The program call that brings in another CAD's file.
+IMPORT_CALL = "import_step"
+#: What the kernel's error starts with when a program reached a file it was not
+#: given (`program.IMPORT_NEEDED`), followed by the path as JSON.
+IMPORT_NEEDS = "import needed: "
+
+
+def import_calls(code: str) -> list[str]:
+    """The path of every `import_step("...")` the program makes with a LITERAL
+    path, in order, without repeats. [] for text that does not parse (`use_calls`
+    says that)."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == IMPORT_CALL):
+            continue
+        arg = node.args[0] if node.args else next(
+            (k.value for k in node.keywords if k.arg == "path"), None)
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str) \
+                and arg.value not in found:
+            found.append(arg.value)
+    return found
+
+
+def _resolve_import(path: str) -> dict:
+    importer = getattr(_RESOLVER, "importer", None)
+    if importer is None:
+        raise ProgramError(
+            f"the program imports {path!r} with import_step(), which works only in a "
+            f"project's design built through the MCP server: no project is attached here")
+    return importer(path)
+
+
+def resolve_imports(code: str, have: dict | None = None) -> dict[str, dict]:
+    """The manifest of every file the program imports by a literal path (and of
+    those in *have*), by the path as written. {} for a program that imports none."""
+    out = dict(have or {})
+    for path in import_calls(code):
+        if path not in out:
+            out[path] = _resolve_import(path)
+    return out
+
+
+def needed_import(response: dict) -> str | None:
+    """The path a failed run says it needed (`program.IMPORT_NEEDED`), else None."""
+    if response.get("status") == "success":
+        return None
+    m = re.search(re.escape(IMPORT_NEEDS) + r'("(?:[^"\\]|\\.)*")',
+                  str(response.get("error") or ""))
     if not m:
         return None
     try:
@@ -433,12 +506,17 @@ def run(code: str, runner, lib=None) -> dict:
     lib = lib or parts_library.library()
     parts = resolve_parts(code, lib)
     uses = resolve_uses(code)
+    imports = resolve_imports(code)
     response = {}
     for _ in range(MAX_PASSES):
-        response = runner(script(code, parts, uses))
+        response = runner(script(code, parts, uses, imports))
         design = needed_design(response)
         if design is not None and design not in uses:
             uses[design] = _resolve_use(design)
+            continue
+        wanted = needed_import(response)
+        if wanted is not None and wanted not in imports:
+            imports[wanted] = _resolve_import(wanted)
             continue
         standin = needed_standin(response)
         if standin is not None and key(*standin) not in parts:
