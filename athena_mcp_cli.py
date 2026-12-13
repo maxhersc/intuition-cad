@@ -31,6 +31,13 @@ ROOT = Path(__file__).resolve().parent
 INSTALLED = paths.is_installed(ROOT)
 #: The name each registers under: a checkout keeps the name existing setups use.
 NAME = "intuition-cad" if INSTALLED else "athena"
+#: `--tools` (TOOL_SURFACE.md; `athena_mcp.TOOL_TIER`). Spelled here too: this
+#: file must not import `athena_mcp` before `serve` (its import starts the work).
+TOOL_SETS = ("core", "all")
+TOOLS_HELP = ("which tools the server lists: core (the default for a person's server) or all "
+              "(also the contract, the electrical record, studies, rewind/undo and web "
+              "research; --dev and --run-dir list all unless this says otherwise; "
+              "AI_CAD_TOOLS sets it too)")
 DEV_NEEDS_CHECKOUT = ("--dev (the research tools) needs a checkout of the repository: "
                       "they read its benchmark and tests, which the installed package "
                       "does not carry.")
@@ -144,13 +151,17 @@ def doctor(project: str | None = None) -> int:
     return 1 if bad else 0
 
 
-def _entry(workspace_dir: str | None, dev: bool, spec: str | None = None) -> dict:
+def _entry(workspace_dir: str | None, dev: bool, spec: str | None = None,
+           tools: str | None = None) -> dict:
     """The command a client runs. A checkout: this Python on this checkout's
     `athena_mcp.py`. An installed copy: `uvx --from <spec> intuition-cad serve`,
     pinned to this version's wheel on its GitHub release unless `spec` says
     otherwise (a wheel's path, for a test), so the server never changes under a
     project unasked; without `uvx`
-    on PATH, this environment's Python with `-m intuition_cad`."""
+    on PATH, this environment's Python with `-m intuition_cad`. *tools* (`core`
+    or `all`, TOOL_SURFACE.md) is passed on as `--tools` when given; left out,
+    the server lists the core set."""
+    tools_args = ["--tools", tools] if tools else []
     if INSTALLED:
         import intuition_cad
         uvx = shutil.which("uvx")
@@ -163,13 +174,13 @@ def _entry(workspace_dir: str | None, dev: bool, spec: str | None = None) -> dic
             command = sys.executable
         if workspace_dir:
             args += ["--workspace", str(Path(workspace_dir).expanduser().resolve())]
-        return {"command": command, "args": args}
+        return {"command": command, "args": args + tools_args}
     args = [str(ROOT / "athena_mcp.py"), "serve"]
     if workspace_dir:
         args += ["--workspace", str(Path(workspace_dir).expanduser().resolve())]
     if dev:
         args.append("--dev")
-    return {"command": sys.executable, "args": args}
+    return {"command": sys.executable, "args": args + tools_args}
 
 
 def _kernel_first(no_kernel: bool) -> int:
@@ -196,14 +207,15 @@ def _athena_notice(claude: str) -> None:
 
 
 def install(client: str, workspace_dir: str | None, dev: bool,
-            name: str = NAME, spec: str | None = None, no_kernel: bool = False) -> int:
+            name: str = NAME, spec: str | None = None, no_kernel: bool = False,
+            tools: str | None = None) -> int:
     if INSTALLED:
         if dev:
             print(DEV_NEEDS_CHECKOUT)
             return 2
         if client != "print" and _kernel_first(no_kernel):
             return 1
-    entry = _entry(workspace_dir, dev, spec)
+    entry = _entry(workspace_dir, dev, spec, tools)
     config = {"mcpServers": {name: entry}}
     if client == "print":
         print(json.dumps(config, indent=2))
@@ -227,6 +239,9 @@ def install(client: str, workspace_dir: str | None, dev: bool,
                   "write parts/cube.py, a 40 mm cube, and build it\". By hand: "
                   f"claude mcp add -s user {name} -- {entry['command']} "
                   + " ".join(entry["args"]))
+            if not tools and not dev:
+                print("It lists the core tools; install again with --tools all for the "
+                      "contract, electrical, study, rewind/undo and web research tools too.")
             if INSTALLED:
                 print(f"Check this machine any time: {_command('doctor')}")
         return done.returncode
@@ -367,6 +382,7 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     serve.add_argument("--dev", action="store_true", help="add the research tools")
     serve.add_argument("--run-dir", help="write the finished part and joints here "
                                          "(for a benchmark runner; no tool exposes it)")
+    serve.add_argument("--tools", choices=TOOL_SETS, help=TOOLS_HELP)
     doc = sub.add_parser("doctor", help="check this machine can serve and what the project has")
     doc.add_argument("--project", help="the project folder to look at (default: the current one)")
     inst = sub.add_parser("install", help="register the server with a client")
@@ -374,6 +390,7 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
                       choices=["claude-code", "claude-desktop", "print"])
     inst.add_argument("--workspace")
     inst.add_argument("--dev", action="store_true")
+    inst.add_argument("--tools", choices=TOOL_SETS, help=TOOLS_HELP)
     if INSTALLED:
         inst.add_argument("--spec", help="what `uvx --from` installs the server from "
                                          "(default: this version's wheel on its GitHub release)")
@@ -396,13 +413,13 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
             print(DEV_NEEDS_CHECKOUT, file=sys.stderr)
             return 2
         import athena_mcp
-        return main_stdio(athena_mcp.AthenaServer(dev=args.dev))
+        return main_stdio(athena_mcp.AthenaServer(dev=args.dev, tools=args.tools))
     if args.command == "doctor":
         return doctor(args.project)
     if args.command == "install":
         return install(args.client, args.workspace, args.dev,
                        spec=getattr(args, "spec", None),
-                       no_kernel=getattr(args, "no_kernel", False))
+                       no_kernel=getattr(args, "no_kernel", False), tools=args.tools)
     if args.command == "kernel":
         return kernel(args.replace)
     if args.command == "uninstall":

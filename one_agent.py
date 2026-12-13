@@ -493,6 +493,16 @@ SIMULATE_HELP = (
     "weaker across). For these, args {\"help\": true} gives the full arguments.")
 
 
+#: Every query this description states in a line of its own answers that line to
+#: `args: {"help": true}` too, so a shorter description (the MCP server's core
+#: set, `athena_mcp.CORE_DESCRIPTIONS`) can state a query in one line and point
+#: there without losing an argument.
+for _line in SIMULATE_HELP.split("\n- ")[1:]:
+    _query = _line.split(":", 1)[0]
+    if _query in SIMULATE_QUERIES:
+        SIMULATE_DETAIL.setdefault(_query, _line.split("\n", 1)[0])
+del _line, _query
+
 STUDY_HELP = (
     "Try values of the design's numbers and compare the test results. `vary` "
     "names one or two numbers the program states in `P`, each with the values to "

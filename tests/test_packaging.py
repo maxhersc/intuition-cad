@@ -169,8 +169,10 @@ requests = "\n".join(json.dumps(m) for m in (
 code, out, err = run("serve", stdin=requests)
 replies = [json.loads(line) for line in out.splitlines() if line.strip()]
 tools = next((r["result"]["tools"] for r in replies if r.get("id") == 2), [])
-check("`serve` answers initialize and lists the product's tools from the installed tree",
-      code == 0 and len(tools) > 25 and any(t["name"] == "simulate" for t in tools),
+check("`serve` answers initialize and lists the product's core tools from the installed tree "
+      "(TOOL_SURFACE.md: `--tools all` lists the rest)",
+      code == 0 and len(tools) >= 15 and any(t["name"] == "simulate" for t in tools)
+      and not any(t["name"] == "integrate" for t in tools),
       (len(tools), err[-400:]))
 check("  ...with no research tool (those need a checkout)",
       not any(t["name"] in ("briefs", "score", "swarm") for t in tools))

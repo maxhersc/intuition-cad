@@ -203,6 +203,12 @@ from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  
 LEFT_OUT = (("ask_user", "look", "git", "doc", "note")
             + one_agent.agent_tools.APP_ONLY)
 
+#: The tool sets a server lists (`TOOL_TIER`, below): the values of `--tools`
+#: and `AI_CAD_TOOLS`.
+CORE, ALL = "core", "all"
+TOOL_SETS = (CORE, ALL)
+TOOLS_ENV = "AI_CAD_TOOLS"
+
 BEGIN = {
     "name": "begin",
     "description": (
@@ -624,6 +630,112 @@ MCP_PREFIX = {
                   "shared by every design. "),
 }
 
+#: The CORE set's descriptions where the full one is padded (TOOL_SURFACE.md):
+#: what a tool does, its units, what NOT MEASURED or INCOMPLETE means and what
+#: it writes stay; a query's or a packet's full detail moves behind a pointer.
+#: Used only when a server lists the core set; `all` (every runner, research arm
+#: and `--dev`) keeps the text it was measured with. A callable each, so a text
+#: derived from the one agent's is derived when it is listed.
+_SIMULATE_ONE_LINE = {
+    "beam": ("- beam: deflection and nominal bending stress of a cantilever, supported or "
+             "fixed beam under a point or uniform load, in closed form; the section is numbers "
+             "or read from a body"),
+    "buckle": "- buckle: Euler's critical load of a column and whether it holds",
+    "stress": ("- stress: a linear-static finite-element solve of ONE body (gmsh and ccx): "
+               "peak von Mises and where, displacement, safety factor, the reaction. A peak at "
+               "a fixed or loaded face's edge is NOT a yield prediction; a point load, a "
+               "moment, a missing value or no solver is NOT MEASURED"),
+    "print": ("- print: a layer-by-layer slice of each made body at the stated printer "
+              "settings (or `[print]` in project.toml): what is narrower than a line, "
+              "overhangs, bridges, islands; a setting not stated is NOT MEASURED for what "
+              "needs it"),
+}
+
+
+def _core_simulate() -> str:
+    help_text = one_agent.SIMULATE_HELP
+    head, rest = help_text.split("Queries and their args:\n", 1)
+    queries, footer = rest.split("\nNo modulus", 1)
+    lines = []
+    for line in queries[len("- "):].split("\n- "):
+        query = line.split(":", 1)[0]
+        lines.append(_SIMULATE_ONE_LINE.get(query, "- " + line))
+    footer = ("No modulus" + footer).replace(
+        'For these, args {"help": true} gives the full arguments.',
+        'For ANY query, args {"help": true} answers its full arguments.')
+    return (MCP_PREFIX["simulate"] + head + "Queries and their args:\n"
+            + "\n".join(lines) + "\n" + footer)
+
+
+def _core_program() -> str:
+    # the last sentence contradicts the imports the same text allows
+    text = MCP_PREFIX["program"] + one_agent.PROGRAM_HELP
+    return text.replace(" No imports beyond math; no files.", "")
+
+
+CORE_DESCRIPTIONS = {
+    "simulate": _core_simulate,
+    "program": _core_program,
+    "build": lambda: (
+        "Build a design FROM ITS FILE: runs `parts/<name>.py` (a top-level `P = {...}` of "
+        "the numbers a person might change, then FreeCAD `Part` code; `program` lists every "
+        "name) as `program` runs code, in one transaction, so a program that raises changes "
+        "nothing. Answers each body's size and volume, what changed since the file's last "
+        "build and the findings; an unchanged file is not rebuilt. Edit the file with your own "
+        "tools, then `build` again; nothing rebuilds behind your back. A missing file: say so "
+        "and create it with `program`.\n"
+        "ASSEMBLIES: a file under `assemblies/` places OTHER designs, each as ONE part: "
+        "`use(\"parts/shoulder.py\", at=(x, y, z), rotate=(rx, ry, rz) | axis=, angle=, "
+        "name=\"Shoulder\", grounded=False)` (its bodies named `<name>.<body>`; it returns the "
+        "name), then `joint(...)` / `link(...)` join the parts; exactly one part is "
+        "`grounded=True`. Building it builds or reuses (by content hash) each design it "
+        "places and says which. A placed design's edited file makes every assembly above it "
+        "STALE in `project`. `simulate`, `measure`, `check` and `render` take the assembly as "
+        "`design`."),
+    "check": lambda: (
+        "Measure designs against what they must meet, item by item, with numbers. Without "
+        "`scope`: one design's own `accept` items (one measured before on the same design is "
+        "reused), and what it measured unasked, with no verdict: pairs of bodies that share "
+        "volume and each made body's thinnest wall, with where (mm, mm3). With `scope`: "
+        "`project`, `assembly:assemblies/arm.py` (it and every design it places) or a design "
+        "path; it also re-measures the REQUIREMENTS in `project.toml` (`[[requirement]]` "
+        "tables: `id`, `says`, `design` and an `accept` item's fields, e.g. `kind = \"mass\"`, "
+        "`max_g = 400`). A design whose file changed, or that this server has not built, is "
+        "BUILT FIRST and the answer says so. Writes one table to `build/check.md` and answers "
+        "with the counts (passed, failed, NOT MEASURED, given up) and every item that is not a "
+        "pass, with its number and why. A measurement that could not be made is NOT MEASURED, "
+        "never a pass; an item resting on your own estimate is judged on it and says so. It "
+        "never refuses on a result: you decide. It never changes a design file or "
+        "`project.toml`."),
+    "bom": lambda: (
+        "The bill of materials of a BUILT assembly (`assembly`, e.g. `assemblies/arm.py`; a "
+        "part works too), in sections by what each body IS: MAKE (made: material, volume, "
+        "mass), BUY (bought and hardware: library id, the maker's mass with its source; 12 "
+        "screws of one size are one line), BUY AND CUT (stock), REFERENCE (in no total). A "
+        "body nobody gave a kind is read as made and named \"assumed made\". A bought body's "
+        "mass is the maker's number or MISSING, never a density-table guess; a body with no "
+        "mass is MISSING and the total reads INCOMPLETE (a lower bound), never 0. A component "
+        "of `electrical.json` that names its `body` is counted ONCE, in BUY; the others have a "
+        "section of their own. Answers the totals and the gaps and writes the whole table to "
+        "`build/bom.md` and `build/bom.csv`; changes nothing else."),
+    "review": lambda: (
+        "A REVIEW PACKET of one design as it stands, for a reader who did not build it (a "
+        "subagent with a context of its own, or a person). This server has no model: it "
+        "judges nothing and prepares what such a reader needs. Writes "
+        "`build/review/<design>/packet.md` and PNG pictures and answers with them: the "
+        "request (`brief`), `ATHENA.md`, the acceptance items and `project.toml` requirements "
+        "measured again, bodies, parts and joint records, `check`'s findings, `held` with "
+        "nothing stated as bonded, mass and bill of materials, each joint swept with balance "
+        "and statics, and pictures (six sides, sections, cuts through bought and made parts, "
+        "joints at their limits). It holds none of the program, its parameters or any reason "
+        "given while building. It asks for findings with a place and a measurement, and no "
+        "score; nothing here gates `done`. A measurement that could not be made reads NOT "
+        "MEASURED. `pictures: false` sends the text and file names only. Seconds to minutes; "
+        "the design must have been built in this server. Reads only: the design, its state "
+        "and its file are unchanged."),
+}
+
+
 #: The one agent's system prompt tells it to `ask_user`; a client has no such
 #: tool. Replaced by exact text so a change to the prompt fails loudly (the
 #: test asserts nothing of `ask_user` is left).
@@ -687,12 +799,31 @@ _HELD = """\
 """
 
 
-def instructions() -> str:
+#: The core set's lines in place of the ones that name tools it does not list:
+#: the one short line that says more exist, so a model can tell the person.
+_BEYOND = """\
+- Beyond one part: `interfaces`, `envelope`, `integrate`; `electrical`, `power`,
+  `harness`; `check` with a `scope`, `bom`. Each description says what it measures.
+"""
+_BEYOND_CORE = """\
+- Beyond one part: `check` with a `scope`, `bom`. More tools (contract, wiring,
+  studies): the person restarts the server with --tools all.
+"""
+_NUMBERS = "`state`, `measure`, `simulate`, `study`, not a picture"
+_NUMBERS_CORE = "`state`, `measure`, `simulate`, not a picture"
+
+
+def instructions(tools: str = ALL) -> str:
+    """What a client reads first. `tools` as `mcp_tools`: `all` (the default
+    here: the benchmark reads it in its own process) or `core`, which names
+    only core tools and says in one line how to have the rest."""
     arm = research_arms.current()
     if arm:
         return research_arms.instructions(arm).replace(_ASK, _ASK_HERE)
     held = _HELD if one_agent.held_gate() else ""
     product = _PRODUCT
+    if tools == CORE:
+        product = product.replace(_BEYOND, _BEYOND_CORE).replace(_NUMBERS, _NUMBERS_CORE)
     if review_listed():
         product = product.replace("`check` with a `scope`, `bom`.",
                                   "`check` with a `scope`, `bom`, `review`.")
@@ -848,6 +979,90 @@ ANNOTATIONS = {
 }
 
 
+#: WHICH TOOLS A PERSON'S SERVER LISTS (TOOL_SURFACE.md, 2026-12-13). Research
+#: runs showed models call few of the tools they are offered, and every listed
+#: tool costs context and blurs the choice, so a person's server lists the CORE
+#: set by default and the rest with `--tools all` (or `AI_CAD_TOOLS=all`).
+#: A tier decides what is LISTED, never what can run: a tool left out still
+#: answers a call made by name. One line per tool; a NEW TOOL IS ONE LINE HERE
+#: (`test_athena_mcp` refuses a listed tool with no line, as it does for
+#: ANNOTATIONS). A name with no line (a catalog action in the typed mode, a
+#: research arm's own tool, `--dev`'s research tools) is core.
+#:
+#:   core          why a design session needs it on turn one
+#:   engineering   a project beyond one part, an older way to edit, or the web
+TOOL_TIER = {
+    "project": "core",          # the first read: files, stale builds, what to do next
+    "init": "core",             # lays out a fresh project folder (first run)
+    "build": "core",            # a design is a file; this makes it
+    "program": "core",          # the whole design as code, for a client with no file tools
+    "program_edit": "core",     # part of it, likewise
+    "state": "core",            # the numbers of what was built
+    "render": "core",           # the only way to see it
+    "measure": "core",          # gaps, overlaps, walls, sections: the commonest questions
+    "simulate": "core",         # every machine and strength question (2-5 calls a run, REPORT.md)
+    "check": "core",            # the acceptance list and the project's requirements, measured
+    "accept": "core",           # states what the part must be
+    "done": "core",             # ends the run and reports what fails
+    "part": "core",             # sourced sizes of real parts: no dimension from memory
+    "catalog": "core",          # gears, hinges, threads as `ops.<id>()` in a program
+    "bom": "core",              # what to make and buy, and the mass
+    "review": "core",           # a packet for a reader that did not build it
+    "intent": "core",           # AI_CAD_DESIGN_REVIEW=1 only: listed when asked for
+    "critique": "core",
+    "study": "engineering",     # parameter sweeps: rebuilds a design per value
+    "contract": "engineering",  # interfaces.json between parts (agent teams)
+    "interfaces": "engineering",
+    "envelope": "engineering",
+    "integrate": "engineering",  # an assembly against its contract
+    "electrical_show": "engineering",  # electrical.json and its sums
+    "electrical": "engineering",
+    "power": "engineering",
+    "harness": "engineering",
+    "script": "engineering",    # the typed mode's escape hatch (core there, TYPED_CORE)
+    "rewind": "engineering",    # a design is a file: editing `P` and `build` does it
+    "undo": "engineering",      # likewise (git, or the previous program)
+    "recipe": "engineering",    # the file's text, for a client that cannot read files
+    "search": "engineering",    # the web; 0 of every logged research turn called it
+    "fetch": "engineering",
+    "facts": "engineering",
+    "photo": "engineering",     # a reference photo for a design
+    "component": "engineering",  # publishes a part the person uses to the project
+}
+
+#: In the typed authoring mode (`AI_CAD_AUTHORING=actions`) a design is changed
+#: by the catalog's action tools, `script` and `rewind`, which its instructions
+#: name: those are core there.
+TYPED_CORE = ("script", "rewind")
+
+
+def tier_of(name: str) -> str:
+    """`core` or `engineering` (a tool with no line is core)."""
+    if name in TYPED_CORE and one_agent.authoring() == "actions":
+        return "core"
+    return TOOL_TIER.get(name, "core")
+
+
+def tool_set(named: str | None = None, *, dev: bool = False, run_dir=None) -> str:
+    """The set a server lists. `--tools` (*named*) when given; else `all` for
+    a research arm, `--dev` and a runner's `--run-dir`, so every measurement
+    lists exactly what it listed before tiers (an inherited `AI_CAD_TOOLS`
+    changes none of them); else `AI_CAD_TOOLS`, else `core`."""
+    if named:
+        return named if named in TOOL_SETS else CORE
+    if research_arms.current() or dev or run_dir:
+        return ALL
+    value = os.environ.get(TOOLS_ENV, "").strip().lower()
+    return value if value in TOOL_SETS else CORE
+
+
+def more_tools_line(listed: int, total: int) -> str:
+    """The one line that says tools were left out and how to have them."""
+    return (f"Tools: the core {listed} of {total}. The others (the contract between parts, "
+            "the electrical record, parameter studies, rewind/undo, web research) come with "
+            "the server started with --tools all (or AI_CAD_TOOLS=all); tell the person.")
+
+
 def annotations_for(name: str) -> dict:
     """A tool's annotations: its entry above, else (a catalog action, a
     research arm's own tool) a tool that changes the part."""
@@ -859,12 +1074,14 @@ PROJECT_LEVEL = ("project", "init", "part", "catalog", "search",
                  "contract", "interfaces", "envelope", "electrical_show", "electrical", "power")
 
 
-def _with_design(tool: dict) -> dict:
+def _with_design(tool: dict, core: bool = False) -> dict:
     tool = copy.deepcopy(tool)
     name = tool["name"]
     if name not in PROJECT_LEVEL:
         tool["inputSchema"].setdefault("properties", {})["design"] = DESIGN
-    if name in MCP_DESCRIPTIONS:
+    if core and name in CORE_DESCRIPTIONS:
+        tool["description"] = CORE_DESCRIPTIONS[name]()
+    elif name in MCP_DESCRIPTIONS:
         tool["description"] = MCP_DESCRIPTIONS[name]
     elif name in MCP_PREFIX:
         tool["description"] = MCP_PREFIX[name] + tool["description"]
@@ -872,10 +1089,21 @@ def _with_design(tool: dict) -> dict:
     return tool
 
 
-def mcp_tools(dev: bool = False) -> list[dict]:
+def mcp_tools(dev: bool = False, tools: str = ALL) -> list[dict]:
     """`one_agent.tools()` in MCP's shape, plus `begin` and `render`, and with
     `dev` the research tools (`athena_research.py`). Every design-level tool
-    takes an optional `design` and every tool carries its `annotations`."""
+    takes an optional `design` and every tool carries its `annotations`.
+    `tools` is the set (`TOOL_TIER`): `all` (the default here, so every caller
+    in this process, the benchmark's included, sees what it always saw) or
+    `core`, the product's default, chosen by the server (`tool_set`), with the
+    core tools' tighter descriptions. A research arm ignores it."""
+    listed = _all_tools(dev)
+    if tools != CORE or research_arms.current():
+        return [_with_design(t) for t in listed]
+    return [_with_design(t, core=True) for t in listed if tier_of(t["name"]) == "core"]
+
+
+def _all_tools(dev: bool) -> list[dict]:
     arm = research_arms.current()
     # `begin` (the run ceremony) is gone from the product: a run opens at the
     # first call and is recorded per change. A research arm is measured as it
@@ -901,7 +1129,7 @@ def mcp_tools(dev: bool = False) -> list[dict]:
         tools = research_arms.tools(arm, tools)
     elif dev:
         tools += athena_research.TOOLS
-    return [_with_design(t) for t in tools]
+    return tools
 
 
 class _Here(threading.local):
@@ -996,13 +1224,16 @@ class AthenaServer(StdioServer):
     SERVER = {"name": "athena", "version": "2"}
 
     def __init__(self, pl=pipeline, session_id: str | None = None,
-                 dev: bool = False):
+                 dev: bool = False, tools: str | None = None):
         self.pl = pl
         self.session_id = session_id or f"mcp-{uuid.uuid4().hex[:8]}"
         self.dev = dev
         named = os.environ.get("ATHENA_RUN_DIR", "").strip()
         #: Where a finished run's part and joints are written for a runner.
         self.run_dir = Path(named) if named else None
+        #: The tools this server LISTS (`TOOL_TIER`): `core` for a person's
+        #: server, `all` for `--tools all`, `--dev`, `--run-dir` and an arm.
+        self.tools = tool_set(tools, dev=dev, run_dir=self.run_dir)
         self.tmp = Path(tempfile.mkdtemp(prefix="athena-mcp-"))
         self.slots: dict[str, _Slot] = {}
         self._slots_lock = threading.Lock()
@@ -1011,7 +1242,7 @@ class AthenaServer(StdioServer):
         self._pool: kernel_pool.KernelPool | None = None
         self._pool_lock = threading.Lock()
         self.cur = self._slot(MAIN)
-        self.INSTRUCTIONS = instructions()
+        self.INSTRUCTIONS = instructions(self.tools)
         # The project is the folder the client started the server in (Claude
         # Code starts it in the person's project): its ATHENA.md rules, its git,
         # its notes and components. A caller that already named one keeps it, and
@@ -1175,7 +1406,12 @@ class AthenaServer(StdioServer):
     # ── tools ───────────────────────────────────────────────────────────────
 
     def tool_list(self) -> list[dict]:
-        return mcp_tools(self.dev)
+        return mcp_tools(self.dev, self.tools)
+
+    def _known(self, name) -> bool:
+        """A tool outside the listed set still runs when called by name: the
+        set decides what a model reads, not what the server can do."""
+        return name in {t["name"] for t in mcp_tools(self.dev, ALL)}
 
     def lane_key(self, name: str, arguments: dict):
         """Calls on one design queue; different designs, and the tools that
@@ -1623,6 +1859,8 @@ class AthenaServer(StdioServer):
         update = updates.notice()
         if update:
             lines.append(update)
+        if self.tools == CORE:
+            lines.append(more_tools_line(len(self.tool_list()), len(mcp_tools(self.dev, ALL))))
         rules = project_rules.load_rules(str(root))
         lines.append(f"Rules: ATHENA.md present ({len(rules.text.splitlines())} lines; the "
                      f"person's, read on every request)." if rules.text else

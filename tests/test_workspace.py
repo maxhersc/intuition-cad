@@ -81,6 +81,11 @@ check("each carries the research tools and the swarm root",
 check("no research tools when asked not to",
       all("--dev" not in s["args"]
           for s in workspace.swarm_config(TMP, 1, dev=False)["mcpServers"].values()))
+check("every worker lists every tool, with or without the research tools (TOOL_SURFACE.md: agent "
+      "teams are what the contract between parts is for)",
+      all(s["args"][s["args"].index("--tools") + 1] == "all"
+          for dev in (True, False)
+          for s in workspace.swarm_config(TMP, 2, dev=dev)["mcpServers"].values()))
 for bad in (0, 65):
     try:
         workspace.swarm_config(TMP, bad)
@@ -88,4 +93,4 @@ for bad in (0, 65):
     except ValueError:
         check(f"{bad} workers is refused", True)
 
-raise SystemExit(report(min_checks=18))
+raise SystemExit(report(min_checks=19))
