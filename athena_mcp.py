@@ -207,7 +207,6 @@ LEFT_OUT = (("ask_user", "look", "git", "doc", "note")
 #: and `AI_CAD_TOOLS`.
 CORE, ALL = "core", "all"
 TOOL_SETS = (CORE, ALL)
-TOOLS_ENV = "AI_CAD_TOOLS"
 
 BEGIN = {
     "name": "begin",
@@ -1052,7 +1051,7 @@ def tool_set(named: str | None = None, *, dev: bool = False, run_dir=None) -> st
         return named if named in TOOL_SETS else CORE
     if research_arms.current() or dev or run_dir:
         return ALL
-    value = os.environ.get(TOOLS_ENV, "").strip().lower()
+    value = os.environ.get("AI_CAD_TOOLS", "").strip().lower()
     return value if value in TOOL_SETS else CORE
 
 
