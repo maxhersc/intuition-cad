@@ -52,7 +52,9 @@ returns): `%LOCALAPPDATA%\Athena` (`~\AppData\Local\Athena` when the variable is
 missing). LOCAL, not roaming: the kernel alone is 2.3 GB. The name stays
 `Athena` (CLAUDE.md: renaming it loses data). The kernel's private settings are
 `kernel-home` inside it, as on the other platforms (`kernel_client.private_home`
-now asks `paths.support_dir()` instead of repeating the macOS and Linux paths).
+now asks `paths.support_dir()` instead of repeating the macOS and Linux paths),
+and so is the person's own parts library, `parts` inside it
+(`parts_library.user_parts_dir`, which repeated them too).
 
 **Finding the kernel** (`kernel_client._find_windows`), after `AI_CAD_KERNEL`
 and an app bundle's kernel, as on Linux:

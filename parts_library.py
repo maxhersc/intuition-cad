@@ -43,9 +43,8 @@ def user_parts_dir() -> Path:
     named = os.environ.get(USER_PARTS_ENV)
     if named:
         return Path(named).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Athena" / "parts"
-    return Path.home() / ".local" / "share" / "Athena" / "parts"
+    import paths      # the support folder on every platform (%LOCALAPPDATA%\\Athena on Windows)
+    return paths.support_dir() / "parts"
 SOURCES_FILE = "sources.json"
 
 CATEGORIES = ("board", "device", "connector", "fastener", "motion", "power",

@@ -112,6 +112,11 @@ with as_windows(), Env(LOCALAPPDATA=local):
     kdir = kernel_client.kernel_dir()
 check("on Windows it is %LOCALAPPDATA%\\Athena (the folder keeps the name Athena)",
       got == local / "Athena", got)
+import parts_library  # noqa: E402
+with as_windows(), Env(LOCALAPPDATA=local, AI_CAD_USER_PARTS=None):
+    user_parts = parts_library.user_parts_dir()
+check("the person's own parts library is %LOCALAPPDATA%\\Athena\\parts",
+      user_parts == local / "Athena" / "parts", user_parts)
 check("  ...the kernel's settings and the kernel folder are inside it",
       home == local / "Athena" / "kernel-home" and kdir == local / "Athena" / "kernel",
       (home, kdir))
