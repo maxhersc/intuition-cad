@@ -259,7 +259,7 @@ else:
     code, out, _ = run("try", "--project", str(TMP / "try"),
                        env={**ENV, "AI_CAD_KERNEL": str(REAL_KERNEL)})
     check("`intuition-cad try` builds the sample through `python -m intuition_cad serve` "
-          "and writes its STEP", code == 0 and (TMP / "try" / "bracket.step").is_file()
+          "and exports its STEP", code == 0 and (TMP / "try" / "build" / "export" / "parts-bracket.step").is_file()
           and "use intuition-cad:" in out, out[-1500:])
 
 section("nothing was written into the environment")

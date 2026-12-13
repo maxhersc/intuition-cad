@@ -2,7 +2,7 @@
 
 The command starts the REAL server over stdio in a project folder, as a client
 does, builds the bundled sample bracket, declares and checks three items, draws
-it and ends the run, which writes the STEP. This runs the command itself in a
+it, exports it as a STEP through the `export` tool and ends the run. This runs the command itself in a
 subprocess with a throwaway HOME (its own kernel settings, nothing of the
 person's) and pins what a person is told and what is left on disk:
 
@@ -52,14 +52,15 @@ section("try: the sample part through the real server")
 code, out, took = run_try()
 check("it exits 0 and says Done", code == 0 and "Done in" in out, out[-3000:])
 for label in ("start the server", "list its tools", "build parts/bracket.py",
-              "measure it (check)", "draw it (render)", "end the run and export a STEP"):
+              "measure it (check)", "draw it (render)", "write it as a STEP file (export)",
+              "end the run and stop the server"):
     check(f"  ok: {label}", re.search(r"ok\s+" + re.escape(label), out) is not None, out[-2000:])
 check("  ...each step with its time in seconds",
-      len(re.findall(r"\(\d+\.\d s\)", out)) >= 8, out[-2000:])
+      len(re.findall(r"\(\d+\.\d s\)", out)) >= 9, out[-2000:])
 print(f"   (first run took {took:.0f} s)")
 
 design = PROJECT / "parts" / "bracket.py"
-step = PROJECT / "bracket.step"
+step = PROJECT / "build" / "export" / "parts-bracket.step"
 pictures = list((PROJECT / "build").glob("*bracket*.png"))
 check("the design file is the bundled sample", design.is_file()
       and 'add_body("Bracket"' in design.read_text())

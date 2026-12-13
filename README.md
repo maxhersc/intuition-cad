@@ -98,9 +98,9 @@ Where each file and schema was read, and which were not re-read, is in `mcp_clie
 **`try`** starts the real server over stdio in a fresh project folder (default: one
 under the support folder; `--project DIR` names it), writes the bundled sample
 `parts/bracket.py` (a 60 x 30 x 40 mm angle bracket with two M5 holes), and calls
-`build`, `accept` (two through-holes, 60 mm long, walls of at least 3 mm), `check`
-and `render`; ending the run writes the part as `bracket.step`. It prints each step
-with its time, and where the design, the picture and the STEP are. About 20 s on a
+`build`, `accept` (two through-holes, 60 mm long, walls of at least 3 mm), `check`,
+`render` and `export` (the STEP, `build/export/parts-bracket.step`). It prints each step
+with its time, and where the design, the picture and the STEP are. About 15 s on a
 warm kernel here (Linux, 4 cores); it downloads the kernel first when there is none
 (`--no-kernel` says how instead).
 

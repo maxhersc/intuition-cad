@@ -13,11 +13,9 @@ server work before they ask their own model for anything:
      `python -m intuition_cad serve` installed), and spoken to in JSON-RPC:
      `initialize`, `tools/list`, `build`, `accept` (three measurable items:
      two through-holes, 60 mm long, walls of at least 3 mm), `check`,
-     `render`;
-  4. the server's stdin is closed, which ends the run; the server was started
-     with `--run-dir`, so it writes the finished part as `part.step` (the MCP
-     server has no export tool, `MCP_ONLY.md`), and that file is copied to
-     `bracket.step` in the project;
+     `render`, and `export` (the STEP, under the project's `build/export/`);
+  4. the server's stdin is closed, which ends the run, and the server must
+     stop;
   5. it says in plain words what happened, how long each step took, and where
      the files are.
 
@@ -86,13 +84,14 @@ def default_project() -> Path:
     return paths.support_dir() / "try" / time.strftime("%Y%m%d-%H%M%S")
 
 
-def server_command(workspace: Path, run_dir: Path) -> list[str]:
-    """The command a client runs, with a workspace and a run folder of its own."""
+def server_command(workspace: Path) -> list[str]:
+    """The command a client runs, with a workspace of its own. No `--run-dir`:
+    a server started with one is a benchmark runner's and offers no `export`."""
     if INSTALLED:
         head = [sys.executable, "-m", "intuition_cad", "serve"]
     else:
         head = [sys.executable, str(ROOT / "athena_mcp.py"), "serve"]
-    return head + ["--workspace", str(workspace), "--run-dir", str(run_dir)]
+    return head + ["--workspace", str(workspace)]
 
 
 class StepFailed(Exception):
@@ -229,17 +228,15 @@ def run(project: str | Path | None = None, no_kernel: bool = False,
     folder.mkdir(parents=True, exist_ok=True)
     build_dir = folder / "build"
     workspace = build_dir / "try-workspace"
-    run_dir = build_dir / "try-run"
-    for old in (workspace, run_dir):
-        shutil.rmtree(old, ignore_errors=True)
+    shutil.rmtree(workspace, ignore_errors=True)
     build_dir.mkdir(exist_ok=True)
     say(f"Project folder: {folder}")
 
     steps: list[tuple[str, float, bool, str]] = []
     started = time.monotonic()
-    client = _Client(server_command(workspace, run_dir), folder,
+    client = _Client(server_command(workspace), folder,
                      build_dir / "try-server.log")
-    picture = None
+    picture = exported = None
     failed = False
 
     def step(label: str, fn):
@@ -268,7 +265,7 @@ def run(project: str | Path | None = None, no_kernel: bool = False,
     def tools():
         reply = client.request("tools/list", None, LIMITS["tools/list"])
         names = {t["name"] for t in (reply.get("result") or {}).get("tools") or []}
-        missing = {"init", "build", "accept", "check", "render"} - names
+        missing = {"init", "build", "accept", "check", "render", "export"} - names
         return not missing, (f"{len(names)} tools offered" if not missing else
                              f"{len(names)} tools offered; missing: {', '.join(sorted(missing))}")
 
@@ -314,6 +311,18 @@ def run(project: str | Path | None = None, no_kernel: bool = False,
         return (not bad and (has_image or picture is not None)), (
             text if bad else (f"picture: {picture}" if picture else "a picture was returned"))
 
+    def export():
+        nonlocal exported
+        bad, text, _ = client.call("export", LIMITS["render"], design=SAMPLE_NAME,
+                                   format="step")
+        # "STEP: build/export/parts-bracket.step (12,345 bytes)"
+        for ln in text.splitlines():
+            if ln.startswith("STEP: ") and "(" in ln:
+                path = folder / ln[6:].rsplit(" (", 1)[0].strip()
+                if path.is_file() and path.read_bytes()[:12] == b"ISO-10303-21":
+                    exported = path
+        return not bad and exported is not None, text
+
     if step("start the server and say hello (initialize)", initialize):
         step("list its tools", tools)
         if step("lay out the project (init) and write the sample design", init) \
@@ -322,21 +331,15 @@ def run(project: str | Path | None = None, no_kernel: bool = False,
                  accept)
             step("measure it (check)", check)
             step("draw it (render)", render)
+            step("write it as a STEP file (export)", export)
     t0 = time.monotonic()
     code = client.close()
-    step_file = next(iter(sorted(run_dir.rglob("part.step"))), None) if run_dir.is_dir() else None
-    step_ok = step_file is not None and step_file.stat().st_size > 0
-    exported = folder / f"{SAMPLE_NAME}.step"
-    if step_ok:
-        shutil.copy2(step_file, exported)
+    stopped = code is not None
     took = time.monotonic() - t0
-    note = (f"{exported} ({exported.stat().st_size // 1024} KB)" if step_ok else
-            "no part.step was written" + (" (the server did not stop in time)"
-                                          if code is None else ""))
-    steps.append(("end the run and export a STEP", took, step_ok, note))
-    say(f"  {'ok  ' if step_ok else 'FAIL'}  end the run and export a STEP ({took:.1f} s)")
-    say(_first_lines(note))
-    failed = failed or not step_ok
+    steps.append(("end the run and stop the server", took, stopped, ""))
+    say(f"  {'ok  ' if stopped else 'FAIL'}  end the run and stop the server ({took:.1f} s)"
+        + ("" if stopped else f"\n    it did not stop within {CLOSE_LIMIT} s and was killed"))
+    failed = failed or not stopped
     total = time.monotonic() - started
 
     say("")
@@ -351,7 +354,7 @@ def run(project: str | Path | None = None, no_kernel: bool = False,
     say(f"  the design      {design}")
     if picture:
         say(f"  its picture     {picture}")
-    say(f"  the STEP file   {exported}  (opens in Fusion, FreeCAD, SolidWorks, a slicer)")
+    say(f"  the STEP file   {exported}  ({exported.stat().st_size // 1024} KB; opens in Fusion, FreeCAD, SolidWorks, a slicer)")
     say(f"  the check       {build_dir / 'check.md'}" if (build_dir / "check.md").exists()
         else f"  build records   {build_dir}")
     say("")
