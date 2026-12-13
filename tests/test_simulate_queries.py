@@ -69,8 +69,9 @@ try:
         check(f"help for {q} is its text, not an error", not error
               and text == one_agent.SIMULATE_DETAIL[q])
     text, error = one_agent.simulate_answer({"query": "mass", "args": {"help": True}})
-    check("help for an older query points at the description", not error
-          and "description" in text)
+    check("help for an older query answers its own line of the description (so a shorter "
+          "description, the MCP core set's, can point there; TOOL_SURFACE.md)", not error
+          and text.startswith("mass: pose, masses") and text in one_agent.SIMULATE_HELP, text)
 finally:
     llm.measure = real
 check("no help call reached the kernel", called == [], called)
