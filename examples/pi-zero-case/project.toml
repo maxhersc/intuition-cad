@@ -1,0 +1,73 @@
+name = "pi-zero-case"
+
+[print]
+source = "guess: a common 0.4 mm nozzle profile, not read off a printer"
+nozzle_mm = 0.4
+layer_mm = 0.2
+line_width_mm = 0.45
+perimeters = 3
+overhang_deg = 45
+bridge_mm = 10
+
+# The lid is held by two hooks in two windows. Held, it cannot slide 1.5 mm any
+# way; taken apart, the hooks are a clip that flexes, which no rigid test sees,
+# so the requirement says so (`snap`) and the answer repeats it as stated.
+[[requirement]]
+id = "holds-together"
+says = "the board is screwed down, the lid stays on, and it all comes apart"
+design = "parts/case.py"
+kind = "held"
+snap = [["Lid", "Case", "the lid's two hooks flex inward out of the windows"]]
+
+[[requirement]]
+id = "connector-room"
+says = "at least 3.5 mm between the board and the lid for the connectors"
+design = "parts/case.py"
+kind = "clearance"
+a = "Pi"
+b = "Lid"
+min_mm = 3.5
+
+[[requirement]]
+id = "lid-fits"
+says = "the lid goes in without forcing: it shares no volume with the case"
+design = "parts/case.py"
+kind = "interference"
+a = "Lid"
+b = "Case"
+max_mm3 = 0
+
+[[requirement]]
+id = "case-prints"
+says = "the case prints on its floor with no more than 5 mm2 the printer cannot bridge"
+design = "parts/case.py"
+kind = "print_overhang"
+body = "Case"
+max_mm2 = 5
+limit_source = "brief"
+
+[[requirement]]
+id = "case-no-thin-spots"
+says = "no part of the case is narrower than one extrusion line"
+design = "parts/case.py"
+kind = "print_unprinted"
+body = "Case"
+max_mm3 = 0
+limit_source = "brief"
+
+[[requirement]]
+id = "case-islands"
+says = "every layer of the case stands on the one below"
+design = "parts/case.py"
+kind = "print_islands"
+body = "Case"
+max = 0
+limit_source = "brief"
+
+[[requirement]]
+id = "walls"
+says = "the case's walls are at least 1.6 mm (four lines)"
+design = "parts/case.py"
+kind = "wall"
+body = "Case"
+min_mm = 1.6

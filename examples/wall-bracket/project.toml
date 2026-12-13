@@ -1,0 +1,104 @@
+name = "wall-bracket"
+
+# The printer the print check reads (`simulate print` and the print_* items).
+# Replace these with your own printer's profile and say where each came from.
+[print]
+source = "guess: a common 0.4 mm nozzle profile, not read off a printer"
+nozzle_mm = 0.4
+layer_mm = 0.2
+line_width_mm = 0.45
+perimeters = 3
+overhang_deg = 45
+bridge_mm = 10
+
+# 100 N on the shelf face (about 10 kg per bracket), the back face held by the wall.
+# E, Poisson's ratio and yield are PLA figures stated as `guess`: the check
+# uses them and names them as estimates. Put your filament's datasheet values
+# here, with `datasheet: <page>` as the source, and the verdict stops saying so.
+[[requirement]]
+id = "shelf-load-stress"
+says = "under 100 N on the shelf the bracket has a safety factor of at least 2 away from the screws"
+design = "parts/bracket.py"
+kind = "fem_stress"
+body = "bracket"
+fixed = 'faces(at="min x")'
+loads = [{ faces = 'faces(at="max y")', force_n = [0, -100, 0] }]
+E_gpa = 3.5
+poisson = 0.36
+yield_mpa = 50
+source = "guess"
+mesh_mm = 3
+away_mm = 10
+min_safety_factor = 2
+
+[[requirement]]
+id = "shelf-load-sag"
+says = "under 100 N the shelf's tip moves less than 3 mm"
+design = "parts/bracket.py"
+kind = "fem_displacement"
+body = "bracket"
+fixed = 'faces(at="min x")'
+loads = [{ faces = 'faces(at="max y")', force_n = [0, -100, 0] }]
+E_gpa = 3.5
+poisson = 0.36
+source = "guess"
+mesh_mm = 3
+max_displacement_mm = 3
+limit_source = "brief"
+
+[[requirement]]
+id = "light"
+says = "the bracket weighs under 60 g of PLA"
+design = "parts/bracket.py"
+kind = "mass"
+max_g = 60
+
+[[requirement]]
+id = "prints-without-support"
+says = "no more than 30 mm2 of overhang the printer cannot bridge"
+design = "parts/bracket.py"
+kind = "print_overhang"
+body = "bracket"
+max_mm2 = 30
+limit_source = "brief"
+
+[[requirement]]
+id = "nothing-too-thin"
+says = "no part of the bracket is narrower than one extrusion line"
+design = "parts/bracket.py"
+kind = "print_unprinted"
+body = "bracket"
+max_mm3 = 0
+limit_source = "brief"
+
+[[requirement]]
+id = "screw-holes"
+says = "two screw holes through the wall plate, and the window behind the brace"
+design = "parts/bracket.py"
+kind = "through_holes"
+body = "bracket"
+count = 3
+
+[[requirement]]
+id = "plank-sits-on-brackets"
+says = "the plank rests on the bracket without digging into it"
+design = "assemblies/shelf.py"
+kind = "interference"
+a = "Shelf.plank"
+b = "Left.bracket"
+max_mm3 = 0
+
+[[requirement]]
+id = "shelf-height"
+says = "the shelf's top is 108 mm above the brackets' foot"
+design = "assemblies/shelf.py"
+kind = "size"
+axis = "z"
+mm = 108
+
+[[requirement]]
+id = "shelf-weight"
+says = "the whole shelf, plank and two brackets, weighs under 700 g"
+design = "assemblies/shelf.py"
+kind = "mass"
+max_g = 700

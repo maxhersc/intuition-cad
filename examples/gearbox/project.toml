@@ -1,0 +1,54 @@
+name = "gearbox"
+
+[print]
+source = "guess: a common 0.4 mm nozzle profile, not read off a printer"
+nozzle_mm = 0.4
+layer_mm = 0.2
+line_width_mm = 0.45
+perimeters = 3
+overhang_deg = 45
+bridge_mm = 10
+
+# The whole train turned through one full turn of the input, every pair of
+# parts tested for collision at steps small enough that no surface moves more
+# than 1 mm between two samples (`simulate sweep`).
+[[requirement]]
+id = "turns-freely"
+says = "the input turns a full turn and no gear touches another gear or the plate"
+design = "parts/gearbox.py"
+kind = "motion"
+joints = [{ joint = "Gear1 axle", from = 0, to = 360 }]
+time_limit_s = 240
+
+[[requirement]]
+id = "teeth-clear-at-rest"
+says = "the pinion's teeth do not dig into the first wheel as built"
+design = "parts/gearbox.py"
+kind = "interference"
+a = "Gear1"
+b = "Gear2"
+max_mm3 = 0
+
+[[requirement]]
+id = "fits-the-shelf"
+says = "the gearbox is no longer than 125 mm"
+design = "parts/gearbox.py"
+kind = "size"
+axis = "x"
+max_mm = 125
+
+[[requirement]]
+id = "light"
+says = "the whole gearbox is under 100 g of PLA"
+design = "parts/gearbox.py"
+kind = "mass"
+max_g = 100
+
+[[requirement]]
+id = "gears-print-flat"
+says = "the output gear prints with no part narrower than a line"
+design = "parts/gearbox.py"
+kind = "print_unprinted"
+body = "Gear3"
+max_mm3 = 1
+limit_source = "brief"

@@ -1,0 +1,67 @@
+name = "desk-robot-arm"
+
+[print]
+source = "guess: a common 0.4 mm nozzle profile, not read off a printer"
+nozzle_mm = 0.4
+layer_mm = 0.2
+line_width_mm = 0.45
+perimeters = 3
+overhang_deg = 45
+bridge_mm = 10
+
+# Every servo is mounted by two screws and every link is held on its spline by
+# a horn screw; `held` slides each piece 1.5 mm each way and then takes the arm
+# apart with the screws out.
+[[requirement]]
+id = "holds-together"
+says = "every servo and link is held, and the arm comes apart with the screws out"
+design = "parts/arm.py"
+kind = "held"
+
+[[requirement]]
+id = "joints-sweep"
+says = "each joint swings through its whole range without the arm hitting itself"
+design = "parts/arm.py"
+kind = "motion"
+mode = "each"
+
+# The worst case for the shoulder: upper arm and forearm both straight out
+# along +X, a 20 g load at the tip. The SG90's limit is not in the parts
+# library, so the limit is stated here as an estimate: about half of the
+# 1.8 kgf.cm stall torque sellers list. Put your servo's datasheet figure in.
+[[requirement]]
+id = "shoulder-torque"
+says = "straight out with 20 g at the tip, the shoulder needs under 0.09 N.m"
+design = "parts/arm.py"
+kind = "joint_torque"
+joint = "shoulder"
+pose = { shoulder = 90, elbow = -90 }
+payload = { mass_g = 20, source = "brief", body = "Forearm", at = [70, 58.6, 131.3] }
+max_load = 0.09
+limit_source = "guess: half the 1.8 kgf.cm stall torque sellers list for an SG90"
+
+[[requirement]]
+id = "does-not-tip"
+says = "straight out with 20 g at the tip, the arm's centre of mass stays over the base"
+design = "parts/arm.py"
+kind = "balance"
+pose = { shoulder = 90, elbow = -90 }
+extra = [{ name = "payload", mass_g = 20, source = "brief", body = "Forearm", at = [70, 58.6, 131.3] }]
+min_margin_mm = 10
+
+[[requirement]]
+id = "reach"
+says = "the forearm reaches at least 120 mm from the top of the base block, on the yaw axis"
+design = "parts/arm.py"
+kind = "reach"
+body = "Forearm"
+from_point = [0, 0, 30]
+joints = ["shoulder", "elbow"]
+min_mm = 120
+
+[[requirement]]
+id = "weight"
+says = "the whole arm, servos and screws included, is under 250 g"
+design = "parts/arm.py"
+kind = "mass"
+max_g = 250

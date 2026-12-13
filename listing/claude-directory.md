@@ -1,0 +1,90 @@
+# Intuition CAD: text for a connectors directory
+
+Written for Anthropic's connectors directory and any directory that asks for
+the same things (a name, a one-line summary, a description, what it does with
+data, how to set it up, example prompts). Every claim here is true of
+version 0.3.1; `listing/CHECKLIST.md` says what the owner must still decide.
+
+## Name
+
+Intuition CAD
+
+## One line (under 100 characters)
+
+Plain English to parametric CAD: build, measure, simulate and print-check parts in a local kernel.
+
+## Description
+
+Intuition CAD turns a part described in plain English into real parametric
+CAD. Claude writes the design as a short program, builds it in Intuition CAD's
+own CAD kernel (FreeCAD 1.1, running headless on your machine), and reads back
+what it made: sizes, volumes, pictures, measurements and simulations. It keeps
+going until the numbers you asked for are met.
+
+The server measures; it does not guess. You (or Claude) state what a design
+must meet in `project.toml` or with `accept`: a gap, a wall thickness, a mass,
+a reach, a joint torque, a stress under a load, what will not print. `check`
+measures each item against the exact solid and answers PASS, FAIL or NOT
+MEASURED with the reason. A figure that is an estimate (a material's modulus
+you did not look up) is used and named in the verdict, never hidden.
+
+What it can do:
+
+- **Model**: parts and assemblies as files in your project (`parts/*.py`,
+  `assemblies/*.py`), involute gears that mesh, gear trains, hinges, threads,
+  shells, patterns, and real library parts (ISO and DIN screws, nuts, bearings,
+  SG90 servos, Raspberry Pi boards, connectors, cells), every dimension cited.
+- **Measure**: distances, clearances, interference, sampled wall thickness,
+  whether an assembly holds together and can be taken apart.
+- **Simulate**: mass and centre of mass, balance, joint loads, joint sweeps for
+  collisions, beams and columns, linear-static finite-element stress (gmsh and
+  CalculiX), modal and buckling, rigid-body dynamics (MuJoCo), motors and a
+  controller in the loop.
+- **Print-check**: each body sliced layer by layer at your printer's settings:
+  overhangs, bridges, islands, features narrower than a line.
+- **Project tools**: a bill of materials, interfaces between parts, an
+  electrical record with power and harness checks, pictures and sections, and
+  export to STEP, STL or 3MF.
+
+## How it handles data
+
+- It runs locally as a stdio server started by your MCP client. Your designs
+  are files in your project folder; nothing is uploaded.
+- It calls no model and needs no API key: the client's own model is the
+  intelligence.
+- Network use: the first `install` (or `intuition-cad kernel`) downloads
+  FreeCAD 1.1 from FreeCAD's own GitHub release and checks its size and
+  SHA-256; an installed copy asks GitHub's releases API at most once a day
+  whether a newer release exists (`AI_CAD_UPDATE_CHECK=0` turns that off); the
+  `search` and `fetch` tools reach the web only when the client calls them, to
+  read a dimension from a page.
+- Every tool carries `readOnlyHint`; the ones that only read say so.
+
+## Setup
+
+Requires `uv` (https://docs.astral.sh/uv/) on macOS (Apple silicon or Intel) or
+Linux (x86_64 or aarch64).
+
+```bash
+uvx --from https://github.com/maxhersc/intuition-cad/releases/download/v0.3.1/intuition_cad-0.3.1-py3-none-any.whl intuition-cad install
+```
+
+`install` downloads the CAD kernel once and registers the server with Claude
+Code (`--client claude-desktop` for Claude Desktop, `--client print` for any
+other client). Open your client in a project folder: the folder the server
+starts in is the project.
+
+## Example prompts
+
+- "Design a wall shelf bracket for 100 N, print it lying on its side, and check
+  the stress with a safety factor of 2." (`examples/wall-bracket`)
+- "Make a two-stage 9:1 spur gearbox and show me it turns a full turn without
+  any collision." (`examples/gearbox`)
+- "A 3-servo desk arm with SG90 servos: check the shoulder torque with 20 g at
+  the tip, and that it doesn't tip over." (`examples/desk-robot-arm`)
+- "A snap-fit case for a Raspberry Pi Zero 2 W that prints without supports."
+  (`examples/pi-zero-case`)
+
+## Pictures
+
+`examples/*/picture.png` (640 x 480, drawn by the server's own `render`).

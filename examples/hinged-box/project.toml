@@ -1,0 +1,57 @@
+name = "hinged-box"
+
+[print]
+source = "guess: a common 0.4 mm nozzle profile, not read off a printer"
+nozzle_mm = 0.4
+layer_mm = 0.2
+line_width_mm = 0.45
+perimeters = 3
+overhang_deg = 45
+bridge_mm = 10
+
+[[requirement]]
+id = "lid-opens"
+says = "the lid swings from shut to 110 degrees open without hitting the tray"
+design = "parts/box.py"
+kind = "motion"
+joints = [{ joint = "lid hinge", from = 0, to = 110 }]
+
+[[requirement]]
+id = "lid-clears-the-tray"
+says = "shut, the lid shares no volume with the tray"
+design = "parts/box.py"
+kind = "interference"
+a = "Lid"
+b = "Tray"
+max_mm3 = 0
+
+[[requirement]]
+id = "holds-together"
+says = "the lid is kept by the pin, and the box comes apart once the pin is pushed out"
+design = "parts/box.py"
+kind = "held"
+
+[[requirement]]
+id = "walls"
+says = "no wall of the tray is thinner than 2 mm"
+design = "parts/box.py"
+kind = "wall"
+body = "Tray"
+min_mm = 2
+
+[[requirement]]
+id = "tray-prints"
+says = "the tray prints upright with no more than 50 mm2 the printer cannot bridge"
+design = "parts/box.py"
+kind = "print_overhang"
+body = "Tray"
+max_mm2 = 50
+limit_source = "brief"
+
+[[requirement]]
+id = "light"
+says = "the box weighs under 80 g of PETG"
+design = "parts/box.py"
+kind = "mass"
+masses = { DowelPin = { mass_g = 6.3, source = "calculated: 0.80 cm3 of steel at 7.85 g/cm3" } }
+max_g = 80
