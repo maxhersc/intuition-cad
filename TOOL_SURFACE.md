@@ -1,15 +1,16 @@
 # The tool surface: core by default, the rest behind `--tools all`
 
-2026-12-13. A person's server lists **16 tools** (the CORE set); `--tools all` (or
-`AI_CAD_TOOLS=all`, or `install --tools all`) lists all **33**. Every runner and
+2026-12-13. A person's server lists **17 tools** (the CORE set); `--tools all` (or
+`AI_CAD_TOOLS=all`, or `install --tools all`) lists all **34**. Every runner and
 research measurement lists exactly what it listed before. The table is
 `athena_mcp.TOOL_TIER`, one line per tool.
 
 ## Measured first: what the product offered
 
-The product server, program mode (the default), before this change: **33 tools,
-38,275 description characters, 58,218 characters of tool JSON**; instructions
-1,899 of `MCP_LIMIT` 1,900. (The typed mode, `AI_CAD_AUTHORING=actions`, lists 86: the
+The product server, program mode (the default), before this change: **34 tools,
+39,294 description characters, 59,967 characters of tool JSON** (33 and 38,275
+before `export` landed on `main` the same day); instructions 1,899 of
+`MCP_LIMIT` 1,900. (The typed mode, `AI_CAD_AUTHORING=actions`, lists 86: the
 catalog's actions are tools there. That is the "about 76 tools" of the first live
 listing, before `program` became the default.)
 
@@ -48,8 +49,9 @@ listing, before `program` became the default.)
 | `program_edit` | 478 | core | 478 |
 | `render` | 1,039 | core | 1,039 |
 | `review` | 1,613 | core | 1,073 |
+| `export` | 1,019 | core | 1,019 |
 
-**After:** core = 16 tools, 22,148 description characters (58 % of 38,275), 31,839
+**After:** core = 17 tools, 23,167 description characters (59 % of 39,294), 33,588
 characters of tool JSON; instructions 1,866. `all` is unchanged, byte for byte.
 
 ### Which tools runs call
@@ -81,7 +83,9 @@ every call) and is not built.
 (every machine and strength question; the one checking tool runs did use),
 `accept`, `check`, `done` (the acceptance loop), `part` (sourced sizes, no
 dimension from memory), `catalog` (gears, hinges, threads as `ops.<id>()`),
-`bom` (what to make and buy, and the mass), `review` (a reader that did not build it).
+`bom` (what to make and buy, and the mass), `review` (a reader that did not build it),
+`export` (STEP, STL or 3MF: how the part leaves for a slicer or another CAD; a
+`--run-dir` server still does not list it, as on `main`).
 
 **Engineering** (beyond one part, an older way to edit, or the web):
 `contract`, `interfaces`, `envelope`, `integrate` (agent teams on one project),
@@ -90,7 +94,7 @@ dimension from memory), `catalog` (gears, hinges, threads as `ops.<id>()`),
 `build`, or git), `search`, `fetch`, `facts` (Claude Code has its own web tools),
 `photo`, `component`.
 
-There is no `export` tool: nothing over MCP exports (`MCP_ONLY.md`). In the typed
+In the typed
 mode `script` and `rewind` are core (`TYPED_CORE`), since its instructions build
 with them.
 
@@ -130,7 +134,7 @@ instructions must be core (pinned).
 
 ## Not verified
 
-- That a model does better, or spends less, with 16 tools than with 33: no live
+- That a model does better, or spends less, with 17 tools than with 34: no live
   run, and no benchmark arm compares the two (`--run-dir --tools core` would).
 - Which tools runs call: not counted (above).
 - That a model relays the "--tools all" line to the person when it needs a

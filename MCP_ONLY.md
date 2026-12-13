@@ -153,9 +153,9 @@ that pinned removed names, and passes the touched modules' tests and
   provider list, NVIDIA, any OpenAI-compatible host). The client's model is
   the only model.
 - **Export as STEP, STL or 3MF**: `exports.py` is kept, but its only callers
-  were `/export` and the app's File > Export; the MCP server has no export
-  tool (a benchmark run folder still gets `part.step` through `--run-dir`).
-  Adding one is a small change, left to the owner.
+  were `/export` and the app's File > Export. **Done 2026-12-09 (0.3.1):** the
+  MCP tool `export` calls `llm.export_part` and writes STEP, STL or 3MF under
+  the project's `build/export/` (`tests/test_kernel_export.py`).
 - What only the app offered: the whiteboard, picked faces and the face-edit
   grammar, hand edits, the Library and Git pages, pills, comments pinned on the
   part, the mascot, automatic updates, the condition-B2 workers, the agent
@@ -288,5 +288,5 @@ removed. Of those, Python 102 files, +464 / -26,501 (tests 70 files, +355 /
   re-read after the change beyond `test_ledger`.
 - Page text from `fetch` reaches the client's model with no untrusted frame
   (section 6, item 9); this was so before and was not changed.
-- There is no export tool over MCP (section 5); `exports.py` is tested only
-  through its own module (`test_export`).
+- The `export` tool (0.3.1) is tested through the real server
+  (`test_kernel_export`); `exports.py`'s own `export()` is still only `test_export`'s.
