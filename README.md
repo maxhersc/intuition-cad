@@ -66,12 +66,43 @@ What holds it together:
 3. **Check it and register it:**
    ```bash
    python3 athena_mcp.py doctor      # Python, packages, the CAD kernel, gmsh/ccx, the project folder
-   python3 athena_mcp.py install     # register it with Claude Code (--client claude-desktop | print)
-   # by hand, the same thing:
+   python3 athena_mcp.py install     # register it with every MCP client found here, and say which
+   python3 athena_mcp.py try         # build a sample part through the real server: time, files
+   # by hand, for Claude Code alone:
    claude mcp add -s user athena -- python3 "$PWD/athena_mcp.py" serve   # from this checkout
    ```
 
-No API key is needed.
+No API key is needed. From the packaged release the same commands are
+`intuition-cad install`, `intuition-cad try` (run through `uvx --from <wheel URL>`,
+`PACKAGING.md`), and `install` downloads the kernel first when there is none.
+
+**Which clients.** `install` with no `--client` (or `--client auto`) looks for each
+client below, registers with every one it finds, and ends with the list. Or name one:
+
+| `--client` | What it writes | `--scope project` |
+|---|---|---|
+| `claude-code` | `claude mcp add -s user` | `claude mcp add -s project` (the project's `.mcp.json`) |
+| `claude-desktop` | `claude_desktop_config.json`, `mcpServers` | none |
+| `cursor` | `~/.cursor/mcp.json`, `mcpServers` | `<project>/.cursor/mcp.json` |
+| `vscode` | `~/.copilot/mcp-config.json` (`$COPILOT_HOME`), `mcpServers` with `"type": "stdio"`: the Copilot file VS Code's docs now name; never the deprecated `.vscode/mcp.json` | `<project>/.mcp.json` |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json`, `mcpServers` | none |
+| `codex` | `~/.codex/config.toml` (`$CODEX_HOME`), `[mcp_servers.athena]` | none |
+| `print` | prints the entry for any other client | |
+
+Every file is MERGED: it is parsed first (one that does not parse is refused and left
+exactly as it is), only this server's entry is added or replaced, every other server
+and setting is kept, and the old file stays beside it as `.bak`; Codex's TOML is edited
+as text so its comments survive. `uninstall` takes the entry out of the same places.
+Where each file and schema was read, and which were not re-read, is in `mcp_clients.py`.
+
+**`try`** starts the real server over stdio in a fresh project folder (default: one
+under the support folder; `--project DIR` names it), writes the bundled sample
+`parts/bracket.py` (a 60 x 30 x 40 mm angle bracket with two M5 holes), and calls
+`build`, `accept` (two through-holes, 60 mm long, walls of at least 3 mm), `check`
+and `render`; ending the run writes the part as `bracket.step`. It prints each step
+with its time, and where the design, the picture and the STEP are. About 20 s on a
+warm kernel here (Linux, 4 cores); it downloads the kernel first when there is none
+(`--no-kernel` says how instead).
 
 ---
 
@@ -368,7 +399,7 @@ identifier `com.athena.app`. `CLAUDE.md` lists them all.
 
 - **`CLAUDE.md`** has the module layout and the rules, next to the code they
   describe; `docs/notes/` holds the history behind them.
-- **Entry point**: `python3 athena_mcp.py` (`serve`, `install`, `doctor`).
+- **Entry point**: `python3 athena_mcp.py` (`serve`, `install`, `uninstall`, `doctor`, `try`).
   `python pipeline.py` only says so.
 - **Tests**: `python tests/run_tests.py` (or `run_tests.py <filter>`). Plain
   scripts, no pytest; each case is a failure that actually happened. Where a

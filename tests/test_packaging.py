@@ -250,6 +250,18 @@ check("with this version the latest, `update` says so and installs nothing",
 code, out, _ = run("doctor", env={**ENV, "AI_CAD_UPDATE_CHECK": "0"})
 check("AI_CAD_UPDATE_CHECK=0: doctor says the check is off", "update check off" in out, out[-400:])
 
+section("try: the first-run check from the installed copy")
+import kernel_client  # noqa: E402
+REAL_KERNEL = kernel_client.find_kernel()
+if REAL_KERNEL is None:
+    print("SKIP  try: no CAD kernel installed here (test_kernel_first_run covers it from a checkout)")
+else:
+    code, out, _ = run("try", "--project", str(TMP / "try"),
+                       env={**ENV, "AI_CAD_KERNEL": str(REAL_KERNEL)})
+    check("`intuition-cad try` builds the sample through `python -m intuition_cad serve` "
+          "and writes its STEP", code == 0 and (TMP / "try" / "bracket.step").is_file()
+          and "use intuition-cad:" in out, out[-1500:])
+
 section("nothing was written into the environment")
 after = files_in(SITE_APP)
 check("the installed tree has exactly the files it was installed with",
