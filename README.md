@@ -215,8 +215,9 @@ Claude Code session with subagents on a whole project.
 - **Components** are parts a project reuses (a board, a device): published to
   `<project>/components/` with their exact solid, and placed by their mounting
   faces.
-- **Export**: the server has no export tool yet (the app's File > Export went
-  with it); a benchmark run folder gets `part.step` (`serve --run-dir`).
+- **Export**: the `export` tool writes the design as STEP, STL or 3MF under
+  `build/export/` (since 0.3.1); a benchmark run folder also gets `part.step`
+  (`serve --run-dir`).
 
 ---
 
