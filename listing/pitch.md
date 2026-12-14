@@ -23,7 +23,7 @@ print. It runs on your own machine with no API key and calls no model of its own
 ## awesome-mcp-servers line
 
 (punkpeye/awesome-mcp-servers format; the legend: 🐍 Python, 🏠 local, 🍎 macOS, 🐧 Linux.
-Not 🪟: Windows is not supported in 0.3.1.)
+Not 🪟 yet: Windows (x86_64) is supported from 0.4.0 but has not yet run on a real Windows machine (`docs/WINDOWS.md`), so add 🪟 only once it has.)
 
 ```markdown
 - [maxhersc/intuition-cad](https://github.com/maxhersc/intuition-cad) 🐍 🏠 🍎 🐧 - Plain English to parametric CAD in a local kernel: builds parts and assemblies, checks requirements by measurement and FEM, sweeps joints and print-checks each layer.
