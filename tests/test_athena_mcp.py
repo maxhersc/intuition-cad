@@ -11,6 +11,7 @@ import io
 import os
 import json
 import re
+import tempfile
 from pathlib import Path
 
 from _harness import ROOT, check, report, section
@@ -21,11 +22,14 @@ os.environ["AI_CAD_AUTHORING"] = "actions"
 
 import athena_mcp
 import athena_research
+import runtime
 import fusion_actions
 import mcp_stdio
 import one_agent
 
-server = athena_mcp.AthenaServer(session_id="mcp-test")
+# Every tool (`--tools all`): the list below is the whole one; the core set a
+# person's server lists by default is tested under "Tiers".
+server = athena_mcp.AthenaServer(session_id="mcp-test", tools="all")
 
 
 def rpc(method, params=None, msg_id=1):
@@ -295,6 +299,214 @@ os.environ.pop("ATHENA_ARM")
 check("a research arm is never offered it: it keeps the list it was measured with",
       "review" not in arm_tools and "`review`" not in arm_text, sorted(arm_tools))
 
+section("Tiers: a small default surface, the rest behind --tools all (TOOL_SURFACE.md)")
+import athena_mcp_cli  # noqa: E402
+import benchmark_launch  # noqa: E402
+ALL, CORE = athena_mcp.ALL, athena_mcp.CORE
+#: The product's tools on 2026-12-13, program mode, before tiers: every runner
+#: (`--run-dir`), `--dev` and `--tools all` still lists each of them.
+TODAY = {"project", "init", "build", "contract", "interfaces", "envelope", "integrate", "bom",
+         "electrical_show", "electrical", "power", "harness", "state", "part", "measure",
+         "simulate", "study", "accept", "check", "rewind", "done", "search", "fetch", "facts",
+         "photo", "catalog", "recipe", "undo", "component", "program", "program_edit",
+         "render", "review"}
+ESSENTIAL = {"project", "init", "build", "program", "program_edit", "state", "render", "measure",
+             "simulate", "check", "accept", "done", "part", "catalog", "bom", "review", "export"}
+saved_env = {k: os.environ.pop(k, None) for k in ("AI_CAD_TOOLS", "ATHENA_RUN_DIR", "ATHENA_ARM")}
+os.environ["AI_CAD_AUTHORING"] = "program"
+all_list = athena_mcp.mcp_tools(dev=False, tools=ALL)
+core_list = athena_mcp.mcp_tools(dev=False, tools=CORE)
+all_names = [t["name"] for t in all_list]
+core_names = [t["name"] for t in core_list]
+check("every tool any mode lists has its OWN line in TOOL_TIER (a new tool is one line there), "
+      "and each line is core or engineering",
+      (named - {"begin"} - set(athena_research.NAMES) | set(all_names)) <= set(athena_mcp.TOOL_TIER)
+      and set(athena_mcp.TOOL_TIER.values()) == {"core", "engineering"},
+      sorted((named | set(all_names)) - set(athena_mcp.TOOL_TIER) - {"begin"} - set(athena_research.NAMES)))
+check("`all` is today's list, in today's order: mcp_tools' default, and every tool of 2026-12-13",
+      athena_mcp.mcp_tools() == all_list and TODAY <= set(all_names), sorted(TODAY - set(all_names)))
+check("the core list is roughly 15: the essential tools, and none marked engineering",
+      ESSENTIAL <= set(core_names) and len(core_names) <= 20
+      and all(athena_mcp.TOOL_TIER.get(n, "core") == "core" for n in core_names),
+      core_names)
+check("  ...in the same order as `all`, each with the same schema and annotations",
+      core_names == [n for n in all_names if n in core_names]
+      and all(c["inputSchema"] == a["inputSchema"] and c["annotations"] == a["annotations"]
+              for c in core_list for a in all_list if a["name"] == c["name"]))
+check("  ...and the contract, electrical, study, rewind/undo/recipe and web tools are left out of it",
+      not ({"contract", "interfaces", "envelope", "integrate", "electrical", "electrical_show", "power",
+            "harness", "study", "rewind", "undo", "recipe", "search", "fetch", "facts"} & set(core_names)))
+before = sum(len(t["description"]) for t in all_list)
+after = sum(len(t["description"]) for t in core_list)
+check("the core set carries well under two thirds of the description characters",
+      after < 0.65 * before, (after, before))
+core_by = {t["name"]: t for t in core_list}
+check("every core description is 100 to 5,200 characters and names no removed concept",
+      all(100 <= len(t["description"]) <= 5200 for t in core_list)
+      and not [n for n, t in core_by.items() if REMOVED.search(t["description"])])
+check("a tightened core description keeps what the tests pin on the full one: NOT MEASURED / "
+      "INCOMPLETE, `Reads only`, the files it writes, the kinds of a body",
+      all("NOT MEASURED" in core_by[n]["description"] for n in ("check", "simulate", "review"))
+      and "INCOMPLETE" in core_by["bom"]["description"]
+      and all("Reads only" in core_by[n]["description"] for n in ("project", "review", "state"))
+      and "build/check.md" in core_by["check"]["description"]
+      and "build/bom.md" in core_by["bom"]["description"]
+      and all(w in core_by["bom"]["description"] for w in ("MAKE", "BUY", "assumed made",
+                                                          "MISSING, never a density-table guess",
+                                                          "counted ONCE, in BUY"))
+      and "SAY WHAT EACH BODY IS" in core_by["program"]["description"]
+      and all(w in core_by["check"]["description"] for w in
+              ("project.toml", "assembly:", "BUILT FIRST", "never refuses", "NOT MEASURED"))
+      and "used and listed in the answer" in core_by["simulate"]["description"]
+      and all(w in core_by["review"]["description"] for w in
+              ("judges nothing", "did not build", "none of the program", "nothing here gates `done`",
+               "no score")))
+check("core `program` drops the sentence that contradicted its own list of imports",
+      "No imports beyond math" not in core_by["program"]["description"]
+      and "`numpy`" in core_by["program"]["description"])
+check("core `simulate` states each query, and every query it shortens answers its whole line to "
+      "args {\"help\": true}",
+      all(f"- {q}:" in core_by["simulate"]["description"] for q in ("sweep", "mass", "balance", "statics",
+                                                                 "beam", "buckle", "stress", "print"))
+      and all(one_agent.SIMULATE_HELP.split(f"\n- {q}:", 1)[1].split("\n", 1)[0].strip()
+              in one_agent.simulate_answer({"query": q, "args": {"help": True}})[0]
+              for q in ("beam", "buckle", "stress", "print"))
+      and "probes" not in core_by["simulate"]["description"]
+      and 'For ANY query, args {"help": true}' in core_by["simulate"]["description"])
+check("no `all` description is a core one: a runner reads exactly the text it was measured with",
+      all(t["description"] != athena_mcp.CORE_DESCRIPTIONS[t["name"]]()
+          for t in all_list if t["name"] in athena_mcp.CORE_DESCRIPTIONS))
+
+for mode in ("program", "actions"):
+    os.environ["AI_CAD_AUTHORING"] = mode
+    core_text = athena_mcp.instructions(CORE)
+    core_set = {t["name"] for t in athena_mcp.mcp_tools(dev=False, tools=CORE)}
+    mentioned = set(re.findall(r"`([a-z_]+)`", core_text)) - {"design", "ops", "id", "length_mm", "at",
+                                                              "add_body", "library_part", "scope", "why",
+                                                              "expect"}
+    check(f"{mode}: the core instructions fit, name only core tools, and say in one line how to "
+          "have the rest",
+          len(core_text) <= athena_mcp.MCP_LIMIT and mentioned <= core_set
+          and core_text.count("--tools all") == 1,
+          (len(core_text), sorted(mentioned - core_set)))
+os.environ["AI_CAD_AUTHORING"] = "actions"
+check("actions mode: `script` and `rewind` (how a typed design changes) are core there, every catalog "
+      "action is too",
+      {"script", "rewind"} | {a.id for a in fusion_actions.available()}
+      <= {t["name"] for t in athena_mcp.mcp_tools(dev=False, tools=CORE)})
+os.environ["AI_CAD_AUTHORING"] = "program"
+check("program mode: `rewind` is not core", "rewind" not in core_names)
+
+ts = athena_mcp.tool_set
+check("the switch: a person's server lists core; `--tools` wins; AI_CAD_TOOLS when no flag",
+      ts(None) == CORE and ts("all") == ALL and ts("core") == CORE)
+os.environ["AI_CAD_TOOLS"] = "all"
+env_all = ts(None)
+os.environ["AI_CAD_TOOLS"] = "ALL "
+env_case = ts(None)
+os.environ["AI_CAD_TOOLS"] = "everything"
+env_junk = ts(None)
+os.environ["AI_CAD_TOOLS"] = "core"
+runner_env = (ts(None, run_dir="/tmp/x"), ts(None, dev=True))
+os.environ.pop("AI_CAD_TOOLS")
+check("  ...AI_CAD_TOOLS=all lists all (read case-blind); a value that is no set leaves core",
+      env_all == ALL and env_case == ALL and env_junk == CORE, (env_all, env_case, env_junk))
+check("  ...--run-dir and --dev list all, and an inherited AI_CAD_TOOLS=core changes neither",
+      runner_env == (ALL, ALL), runner_env)
+check("  ...only an explicit --tools changes a runner's set",
+      ts("core", run_dir="/tmp/x") == CORE)
+os.environ["ATHENA_ARM"] = "freecad-plus"
+arm_core = [t["name"] for t in athena_mcp.mcp_tools(dev=False, tools=CORE)]
+arm_all = [t["name"] for t in athena_mcp.mcp_tools(dev=False, tools=ALL)]
+arm_set = ts(None)
+arm_text = (athena_mcp.instructions(CORE), athena_mcp.instructions(ALL))
+os.environ.pop("ATHENA_ARM")
+check("a research arm lists exactly what it listed, whatever the set, with its own prompt",
+      arm_core == arm_all and arm_set == ALL and arm_text[0] == arm_text[1], (len(arm_core), len(arm_all)))
+
+person = athena_mcp.AthenaServer(session_id="mcp-person")
+listed_core = person.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+init_core = person.handle({"jsonrpc": "2.0", "id": 2, "method": "initialize",
+                           "params": {"protocolVersion": "2025-06-18"}})["result"]
+check("a person's server (no flag, no variable) lists the core set and gives the core instructions",
+      person.tools == CORE and [t["name"] for t in listed_core] == core_names
+      and init_core["instructions"] == athena_mcp.instructions(CORE), person.tools)
+hidden = person.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                        "params": {"name": "power", "arguments": {}}})
+check("  ...and a tool it does not list still answers a call by name (the set is what is LISTED)",
+      "result" in hidden and "error" not in hidden, hidden)
+check("  ...but a tool no set has is still a protocol error",
+      person.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                     "params": {"name": "ask_user", "arguments": {}}})["error"]["code"] == -32602)
+proj = Path(tempfile.mkdtemp(prefix="athena-tiers-"))
+was_project = getattr(runtime, "_project_folder", None)
+runtime.use_project(str(proj))
+try:
+    core_project = person._project()[0]
+    all_project = athena_mcp.AthenaServer(session_id="mcp-everything", tools="all")._project()[0]
+finally:
+    runtime.use_project(was_project)
+check("`project` says in ONE line that tools were left out and how to have them; `all` says nothing",
+      core_project.count("--tools all") == 1 and f"core {len(core_names)} of {len(all_names)}" in core_project
+      and "--tools all" not in all_project, core_project[:400])
+everything = athena_mcp.AthenaServer(session_id="mcp-all", tools="all")
+check("`--tools all` lists every tool of today, with today's instructions",
+      [t["name"] for t in everything.tool_list()] == all_names
+      and everything.INSTRUCTIONS == athena_mcp.instructions())
+dev_server = athena_mcp.AthenaServer(session_id="mcp-dev", dev=True)
+check("`--dev` lists exactly what it listed before tiers (all, and the research tools)",
+      dev_server.tool_list() == athena_mcp.mcp_tools(dev=True)
+      and set(athena_research.NAMES) <= {t["name"] for t in dev_server.tool_list()})
+os.environ["ATHENA_RUN_DIR"] = str(proj / "run")
+runner = athena_mcp.AthenaServer(session_id="mcp-runner")
+os.environ.pop("ATHENA_RUN_DIR")
+check("a runner's server (`--run-dir`, as benchmark_launch starts it) lists exactly today's tools "
+      "(all, without `export`, which a run folder writes through no tool) and instructions",
+      runner.tools == ALL and runner.tool_list() == [t for t in all_list if t["name"] != "export"]
+      and runner.INSTRUCTIONS == athena_mcp.instructions())
+launch_args = benchmark_launch.mcp_config(proj / "run", model_id="m")["mcpServers"]
+launch_args = next(iter(launch_args.values()))["args"]
+check("  ...benchmark_launch passes --run-dir and no --tools, and the benchmark's prompt is the "
+      "`all` instructions (`experiment.product_prompt` calls `instructions()`)",
+      "--run-dir" in launch_args and "--tools" not in launch_args
+      and athena_mcp.instructions() == athena_mcp.instructions(ALL))
+
+section("Tiers: the command line")
+entry = athena_mcp_cli._entry(None, False)
+entry_all = athena_mcp_cli._entry(None, False, tools="all")
+check("`install` registers the core set by default and `install --tools all` the full one",
+      "--tools" not in entry["args"] and entry_all["args"][-2:] == ["--tools", "all"], entry_all)
+check("the CLI's spelling of the sets is the server's", athena_mcp_cli.TOOL_SETS == athena_mcp.TOOL_SETS)
+import contextlib  # noqa: E402
+seen = {}
+was_main = athena_mcp_cli.main_stdio
+was_server = athena_mcp.AthenaServer
+athena_mcp_cli.main_stdio = lambda srv: 0
+athena_mcp.AthenaServer = lambda **kw: seen.update(kw) or object()
+try:
+    code = athena_mcp_cli.main(["serve", "--tools", "all"])
+    flag_all = dict(seen)
+    seen.clear()
+    athena_mcp_cli.main(["serve"])
+    flag_none = dict(seen)
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            athena_mcp_cli.main(["serve", "--tools", "some"])
+            bad_flag = False
+        except SystemExit as exc:
+            bad_flag = exc.code == 2
+finally:
+    athena_mcp_cli.main_stdio = was_main
+    athena_mcp.AthenaServer = was_server
+check("`serve --tools all` hands the set to the server; no flag leaves the choice to it; a set "
+      "that does not exist is a usage error",
+      code == 0 and flag_all.get("tools") == "all" and flag_none.get("tools") is None and bad_flag,
+      (flag_all, flag_none))
+for key, value in saved_env.items():
+    if value is not None:
+        os.environ[key] = value
+os.environ["AI_CAD_AUTHORING"] = "actions"
+
 section("The protocol")
 init = rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]
 check("initialize names the server and carries the instructions",
@@ -397,4 +609,4 @@ finally:
     llm.measure = was
     runtime.use_project(was_project)
 
-raise SystemExit(report(min_checks=36))
+raise SystemExit(report(min_checks=105))

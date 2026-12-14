@@ -67,6 +67,7 @@ What holds it together:
    ```bash
    python3 athena_mcp.py doctor      # Python, packages, the CAD kernel, gmsh/ccx, the project folder
    python3 athena_mcp.py install     # register it with Claude Code (--client claude-desktop | print)
+                                     # --tools all lists every tool, not only the core set
    # by hand, the same thing:
    claude mcp add -s user athena -- python3 "$PWD/athena_mcp.py" serve   # from this checkout
    ```
@@ -157,8 +158,17 @@ its subagents, its own file tools and git) decides the order.
 - `serve --workspace DIR` gives a server its own kernel settings, logs and
   renders, for running many at once; `swarm --root DIR --count N` writes one
   config per worker. See `SWARM.md`.
+- **The core set by default.** A server lists 17 tools: `project`, `init`, `build`,
+  `program`, `program_edit`, `state`, `render`, `measure`, `simulate`, `accept`,
+  `check`, `done`, `part`, `catalog`, `bom`, `review` and `export`. `serve --tools all` (or
+  `AI_CAD_TOOLS=all`, or `install --tools all`) also lists the contract between parts
+  (`contract`, `interfaces`, `envelope`, `integrate`), the electrical record
+  (`electrical`, `electrical_show`, `power`, `harness`), `study`, `rewind`, `undo`,
+  `recipe`, `search`, `fetch`, `facts`, `photo` and `component`; the core instructions
+  and `project` say so in one line. Why each is where it is: `TOOL_SURFACE.md`.
 - `serve --dev` adds the research tools: the held briefs, the benchmark's own
-  scorer, the run ledger, run logs and the test suite.
+  scorer, the run ledger, run logs and the test suite. It lists every tool, as
+  `--run-dir` (a benchmark runner) and `swarm`'s configs do.
 - Git, notes and documents are the client's own tools; the server offers none of them.
 - `rewind`, `undo` and `recipe` are kept for clients that work through the server rather than
   the files; for a design that is a file they are the same as editing `P`, `git checkout` and
@@ -259,6 +269,7 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the MCP server gives each design one, and designs past the cap share a kernel. |
 | `AI_CAD_UPDATE_CHECK` | on (installed copy only) | `0` stops the installed server asking GitHub, at most once a day, whether a newer release exists (`updates.py`). |
 | `AI_CAD_RELEASES_API` | GitHub's `releases/latest` | Another URL to ask for the latest release (the tests use a local file). |
+| `AI_CAD_TOOLS` | `core` | `all` lists every tool, not only the 17 of the core set (`TOOL_SURFACE.md`); `serve --tools` wins over it, and `--dev`, `--run-dir` and a research arm list `all` whatever it says. |
 | `AI_CAD_REVIEWER` | — | The MCP server's `review`, which prepares a packet for a reader that did not build the design (`DESIGN_REVIEW.md`), is listed unless this is `0`. |
 
 **Runs and edits**

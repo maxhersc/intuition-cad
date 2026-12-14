@@ -49,7 +49,7 @@ class Client:
                if k not in ("ATHENA_ARM", "AI_CAD_AUTHORING", "ATHENA_BRIEF")}
         self.proc = subprocess.Popen(
             [sys.executable, str(ROOT / "athena_mcp.py"), "serve",
-             "--workspace", str(TMP / workspace)], cwd=str(PROJECT),
+             "--workspace", str(TMP / workspace), "--tools", "all"], cwd=str(PROJECT),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, env=env)
         self.n = 0

@@ -131,7 +131,9 @@ def swarm_config(root: str | Path, count: int, *, python: str = "python3",
     servers = {}
     for n in range(1, count + 1):
         name = f"{prefix}{n}"
-        args = [str(here), "serve", "--workspace", str(base / name)]
+        # Every tool (TOOL_SURFACE.md): agent teams on one project are what the
+        # contract between parts (`interfaces`, `envelope`, `integrate`) is for.
+        args = [str(here), "serve", "--workspace", str(base / name), "--tools", "all"]
         if dev:
             args.append("--dev")
         servers[f"athena-{name}"] = {"command": python, "args": args,
