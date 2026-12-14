@@ -130,26 +130,40 @@ def cancelled() -> bool:
 
 
 class _Lane:
-    """Calls that must run one at a time, in arrival order."""
+    """Calls that must not overlap, in arrival order. A call is EXCLUSIVE (it
+    runs alone: after every call before it, before every call after it) or
+    SHARED (it runs with the shared calls beside it, after any exclusive call
+    before it, before any exclusive call after it). With no shared call it is
+    the one-at-a-time queue it always was."""
 
     def __init__(self):
         self.cond = threading.Condition()
         self.issued = 0
-        self.serving = 0
+        self.pending: dict[int, bool] = {}       # ticket -> shared, until released
 
-    def ticket(self) -> int:
+    def ticket(self, shared: bool = False) -> int:
         with self.cond:
             n, self.issued = self.issued, self.issued + 1
+            self.pending[n] = bool(shared)
             return n
 
     def wait(self, ticket: int) -> None:
         with self.cond:
-            while self.serving != ticket:
+            while not self._ready(ticket):
                 self.cond.wait()
 
-    def release(self) -> None:
+    def _ready(self, ticket: int) -> bool:
+        shared = self.pending[ticket]
+        for other, other_shared in self.pending.items():   # in ticket order
+            if other >= ticket:
+                return True
+            if not (shared and other_shared):
+                return False
+        return True
+
+    def release(self, ticket: int) -> None:
         with self.cond:
-            self.serving += 1
+            self.pending.pop(ticket, None)
             self.cond.notify_all()
 
 
@@ -178,6 +192,11 @@ class StdioServer:
         one at a time in arrival order; `None` runs freely. Called by the
         reader, so it must be quick and must not touch the CAD."""
         return "all"
+
+    def lane_shared(self, name: str, arguments: dict) -> bool:
+        """True when this call may run beside other shared calls in its lane
+        (a read), still after every call before it that is not shared."""
+        return False
 
     def cancelled_call(self, name: str, arguments: dict, started: bool) -> None:
         """A call was cancelled (*started*: it had begun). For a subclass to
@@ -276,7 +295,7 @@ class StdioServer:
                     except Exception:   # noqa: BLE001 — a note is never worth a crash
                         pass
                 if lane is not None:
-                    lane.release()
+                    lane.release(ticket)
                 with guard:
                     inflight.pop(msg_id, None)
 
@@ -322,7 +341,12 @@ class StdioServer:
                 with guard:
                     lane = lanes.setdefault(key, _Lane()) if key is not None else None
                     inflight[msg_id] = ctx
-                ticket = lane.ticket() if lane is not None else 0
+                try:
+                    shared = lane is not None and bool(self.lane_shared(
+                        name, params.get("arguments") or {}))
+                except Exception:   # noqa: BLE001 — an odd call runs alone
+                    shared = False
+                ticket = lane.ticket(shared) if lane is not None else 0
                 thread = threading.Thread(
                     target=run_call, args=(msg_id, params, ctx, lane, ticket),
                     name=f"mcp-call-{msg_id}", daemon=True)

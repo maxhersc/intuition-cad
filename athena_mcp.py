@@ -169,6 +169,8 @@ import agent_tools  # noqa: E402
 import kernel_client  # noqa: E402
 import portable  # noqa: E402
 import kernel_pool  # noqa: E402
+import kernel_reads  # noqa: E402
+import precompute  # noqa: E402
 import llm  # noqa: E402
 import mcp_stdio  # noqa: E402
 import one_agent  # noqa: E402
@@ -1257,6 +1259,41 @@ class _Here(threading.local):
         self.imported: list = []
 
 
+class _SlotLock:
+    """A design's lock. Used as `with lock:` it is EXCLUSIVE and reentrant, as
+    the RLock it replaces was, and it also waits for the shared calls running
+    on the design to finish. `lock.shared()` is for a read (`measure`, `check`
+    ...): any number run at once, none beside an exclusive call (SPEED.md)."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._cv = threading.Condition(threading.Lock())
+        self._readers = 0
+
+    def __enter__(self):
+        self._lock.acquire()
+        with self._cv:
+            while self._readers:
+                self._cv.wait()
+        return self
+
+    def __exit__(self, *exc):
+        self._lock.release()
+        return False
+
+    @contextlib.contextmanager
+    def shared(self):
+        with self._lock:                 # waits for an exclusive call
+            with self._cv:
+                self._readers += 1
+        try:
+            yield
+        finally:
+            with self._cv:
+                self._readers -= 1
+                self._cv.notify_all()
+
+
 class _Slot:
     """One session's run: what the server used to hold once."""
 
@@ -1279,7 +1316,12 @@ class _Slot:
         #: One call at a time on a session, whatever calls it. The lane in
         #: `mcp_stdio` already queues them in arrival order; this is what keeps
         #: a caller that bypasses it (`handle` from two threads) honest.
-        self.lock = threading.RLock()
+        self.lock = _SlotLock()
+        #: Opening the run on a design's first call, once, when several shared
+        #: calls arrive together.
+        self.open_lock = threading.Lock()
+        #: A precompute in flight for this design (`precompute.py`).
+        self.pre = None
         #: Said at the front of the next answer: a call on this session was
         #: cancelled while the kernel was working on it.
         self.cancel_note = ""
@@ -1326,6 +1368,15 @@ class _KernelOf:
             self._member = self._server.pool().home(self._design)
         return self._member
 
+    def request(self, kind, **fields):
+        """Every kernel request of a call on this design. With the speed-ups
+        (`kernel_reads.py`) a read may be answered by a copy or by the cache;
+        any other request moves the design's write counter first."""
+        server = self._server
+        if not server._speedy():
+            return self._get().request(kind, **fields)
+        return server.reads.request(self._get, kind, **fields)
+
     def __getattr__(self, name):
         return getattr(self._get(), name)
 
@@ -1351,6 +1402,10 @@ class AthenaServer(StdioServer):
         self._here = _Here()
         self._pool: kernel_pool.KernelPool | None = None
         self._pool_lock = threading.Lock()
+        #: Reads on copies, the cache and the precompute (`kernel_reads.py`);
+        #: the read copies' own kernels, made on first use.
+        self._copies: kernel_pool.KernelPool | None = None
+        self.reads = kernel_reads.Reads(self.copy_pool)
         self.cur = self._slot(MAIN)
         self.INSTRUCTIONS = instructions(self.tools)
         # The project is the folder the client started the server in (Claude
@@ -1436,7 +1491,33 @@ class AthenaServer(StdioServer):
                 atexit.register(shutil.rmtree, root, ignore_errors=True)
                 self._pool = kernel_pool.KernelPool(
                     size=kernel_pool.server_pool_size(), root=root)
+                # a kernel started ahead of the next design (SPEED.md)
+                self._pool.keep_spare = self._speedy() and kernel_reads.warm_on()
             return self._pool
+
+    def _kernel_of(self, design: str):
+        """The lazy kernel handle of a design id (for a precompute's thread)."""
+        return _KernelOf(self, design)
+
+    def _speedy(self) -> bool:
+        """The speed-ups apply: a person's server. A research arm and a runner's
+        `--run-dir` are measured as they were."""
+        return (kernel_reads.enabled() and self.run_dir is None
+                and research_arms.current() is None)
+
+    def copy_pool(self) -> kernel_pool.KernelPool:
+        """The kernels that hold copies of designs for reads, up to
+        `AI_CAD_READ_KERNELS`; their folders are under the pool's."""
+        with self._pool_lock:
+            copies = self._copies
+        if copies is None:
+            root = self.pool().root / "copies"
+            with self._pool_lock:
+                if self._copies is None:
+                    self._copies = kernel_pool.KernelPool(
+                        size=max(1, kernel_reads.copies_cap()), root=root)
+                copies = self._copies
+        return copies
 
     @contextlib.contextmanager
     def _aim(self, slot: _Slot):
@@ -1475,6 +1556,8 @@ class AthenaServer(StdioServer):
         slot.stack, slot.ctx, slot.run = stack, ctx, run
         slot.state = one_agent._Run(pl, ctx, run, sess)
         slot.state.client_asks = True       # the client asks the person itself
+        if self._speedy():
+            slot.state.spawn = self._spawn  # a check's measurements at once
         slot.state.file = slot.file         # the design's file, if it has one
         # ...and decides when it is done. A research ARM is measured as it was
         # (its `done` still refuses), so only the product reports.
@@ -1542,6 +1625,19 @@ class AthenaServer(StdioServer):
         slot_name, _, error = self._named(dict(arguments or {}))
         return ("design", MAIN if error else slot_name)
 
+    #: The calls that only read the design: they run beside each other (and,
+    #: when the home kernel is busy, on copies of the design), never beside a
+    #: call that changes it. `check` without a scope builds nothing.
+    SHARED = ("measure", "simulate", "state", "render", "check")
+
+    def _shared_call(self, name: str, arguments) -> bool:
+        return (name in self.SHARED and self._speedy() and kernel_reads.parallel_reads_on()
+                and not self._scoped_check(name, arguments)
+                and not self._is_stateless(name, arguments))
+
+    def lane_shared(self, name: str, arguments: dict) -> bool:
+        return self._shared_call(name, arguments or {})
+
     @staticmethod
     def _is_stateless(name: str, arguments) -> bool:
         """A tool that needs no design and no kernel: the project's files only.
@@ -1605,18 +1701,103 @@ class AthenaServer(StdioServer):
         self._here.used = []
         self._here.imported = []
         self._here.stack = [slot.file.ref.rel] if slot.file is not None else []
-        with slot.lock:
+        speedy = self._speedy()
+        shared = speedy and self._shared_call(name, arguments)
+        pre = slot.pre
+        if pre is not None and not pre.started.is_set():
+            pre.cancelled.set()     # a call at once: the model did not think
+        with (slot.lock.shared() if shared else slot.lock):
             llm.set_call_hooks(poll, note)
             try:
                 with self._aim(slot), program_recipe.using_designs(
-                        self._resolve_use, importer=self._resolve_import):
+                        self._resolve_use, importer=self._resolve_import), \
+                        self.reads.mode("balance" if shared else "home", slot.design_id):
+                    if speedy:
+                        self._here.carry = self._carry()
+                    if shared and slot.state is None:
+                        with slot.open_lock:
+                            if slot.state is None:
+                                self._open("(no request given; opened by a tool call)")
                     blocks, bad = self._call_on(slot, name, arguments, arm)
+                    if speedy and not shared and not bad:
+                        self._precompute_after(slot, name)
             finally:
+                self._here.carry = None
                 llm.set_call_hooks(None, None)
         if slot.cancel_note and blocks and blocks[0].get("type") == "text":
             blocks = [text_block(slot.cancel_note + "\n" + blocks[0]["text"])] + blocks[1:]
             slot.cancel_note = ""
         return blocks, bad
+
+    # ── speed: work on copies, and work done ahead (SPEED.md) ───────────────
+
+    def _carry(self):
+        """A function that runs another function on ANOTHER thread as this
+        thread's call would: the same design, kernel, hooks and read mode."""
+        design = llm.active_design()
+        kernel = getattr(kernel_client._local, "kernel", None)
+        poll = getattr(llm._call_hooks, "poll", None)
+        progress = getattr(llm._call_hooks, "progress", None)
+        mode = self.reads.snapshot_mode()
+
+        def run(fn):
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(llm.scoped_design())
+                if kernel is not None:
+                    stack.enter_context(kernel_client.using(kernel))
+                stack.enter_context(self.reads.adopt(mode))
+                llm.use_design(design)
+                llm.set_call_hooks(poll, progress)
+                self._here.carry = run_with
+                try:
+                    return fn()
+                finally:
+                    self._here.carry = None
+                    llm.set_call_hooks(None, None)
+
+        run_with = run
+        return run
+
+    def _spawn(self, fn):
+        """`_Run.spawn`: start *fn* on a thread of its own, as this call would
+        run it, and give back a function that waits for its value. Outside a
+        call's own thread (or with the speed-ups off) it runs *fn* now."""
+        carry = getattr(self._here, "carry", None)
+        if carry is None or not kernel_reads.parallel_reads_on():
+            return one_agent._now(fn)
+        box: dict = {}
+
+        def work():
+            try:
+                box["value"] = carry(fn)
+            except BaseException as exc:   # noqa: BLE001 — handed to the joiner
+                box["error"] = exc
+
+        thread = threading.Thread(target=work, name="mcp-read", daemon=True)
+        thread.start()
+
+        def join():
+            thread.join()
+            if "error" in box:
+                raise box["error"]
+            value = box["value"]
+            return list(value) if isinstance(value, list) else value
+
+        return join
+
+    #: A call that changes the design, after which its facts are measured ahead.
+    PRECOMPUTE_AFTER = ("build", "program", "program_edit", "undo", "rewind", "script")
+
+    def _precompute_after(self, slot: _Slot, name: str) -> None:
+        """After a write that succeeded, start measuring on copies what is
+        usually asked next (`precompute.py`). Never raises, never waits."""
+        if (name not in self.PRECOMPUTE_AFTER or not kernel_reads.precompute_on()
+                or slot.state is None or not (slot.state.ctx.state or {}).get("bodies")):
+            return
+        try:
+            precompute.start(self, slot, slot.state)
+        except Exception as exc:   # noqa: BLE001 — a head start is never worth a failed call
+            print(f"athena_mcp: precompute not started: {exc}", file=sys.stderr)
 
     def _stateless(self, name: str, arguments: dict):
         """`part`, `catalog`, `search`, `project` and `init` need no design: no
@@ -2883,6 +3064,8 @@ class AthenaServer(StdioServer):
                     self._close(slot)
             except Exception as exc:   # noqa: BLE001 — an epitaph never blocks exit
                 print(f"athena_mcp: could not close the run: {exc}", file=sys.stderr)
+        if self._copies is not None:
+            self._copies.shutdown()
         if self._pool is not None:
             root = self._pool.root
             self._pool.shutdown()

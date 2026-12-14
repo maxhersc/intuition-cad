@@ -937,6 +937,19 @@ class _Run:
         #: Each acceptance item's deep result, kept by the design it was
         #: measured on and the item (`results`); the last call's counts.
         self._kept: dict = {}
+        #: Answers measured ahead, on copies, while the model thought
+        #: (`precompute.py`), by the same keys as `_kept`; taken, never counted
+        #: as reused.
+        self.precomputed: dict = {}
+        #: key -> an Event, set when the head start measuring it is done: a
+        #: call that needs the same thing waits for it rather than measure it
+        #: a second time beside it.
+        self.pending: dict = {}
+        #: `spawn(fn)` starts *fn* and returns a function that gives its value.
+        #: The MCP server sets it to run a check's independent measurements at
+        #: once; unset, it runs *fn* now, in order, as it always did.
+        self.spawn = _now
+        self._taken = None
         self.reused_items = self.measured_items = 0
         #: The acceptance list, the same list object the context and the
         #: session hold, so what is declared is what is saved.
@@ -1106,34 +1119,54 @@ class _Run:
         # one item (exp6) measured everything again: 41% of exp5's kernel
         # time in check and done measured a design that had not changed.
         out: list = []
-        design = hashlib.sha256(json.dumps(self.ctx.state, sort_keys=True,
-                                           default=str).encode()).hexdigest()
+        design = design_hash(self.ctx.state)
         units = list(self.items)
         if held_gate() and not any(i["kind"] == "held" for i in units):
             units.insert(0, None)            # the harness's own `held` item
         reused = 0
+        plan, started = [], {}
         for n, unit in enumerate(units, 1):
             llm.note_progress(
                 f"check: item {n} of {len(units)} "
                 f"({'held and take-apart' if unit is None else unit.get('id', '?')})",
                 n - 1, len(units))
-            key = (design, json.dumps(unit, sort_keys=True, default=str))
-            if unit is not None and unit.get("kind") in acceptance.PRINT_KINDS:
-                # the same design measures differently when the project's printer changed
-                key += (print_settings.signature(),)
+            key = unit_key(design, unit)
             if key in self._kept:
                 reused += 1
-                got = self._kept[key]
+                plan.append((key, self._kept[key], None))
+            elif self._take_precomputed(key) is not None:
+                # measured while the model was thinking (`precompute.py`): the
+                # same measurement, counted as measured now, as it was
+                plan.append((key, self._taken, None))
+            elif key in started:
+                reused += 1                  # the same item twice: measured once
+                plan.append((key, None, started[key]))
             else:
-                got = acceptance.evaluate([] if unit is None else [unit],
-                                          self.ctx.state, measure=_measure,
-                                          held=unit is None)
+                state = self.ctx.state
+                started[key] = self.spawn(
+                    lambda unit=unit, state=state: acceptance.evaluate(
+                        [] if unit is None else [unit], state, measure=_measure,
+                        held=unit is None))
+                plan.append((key, None, started[key]))
+        for key, got, join in plan:
+            if join is not None:
+                got = join()
+            if key not in self._kept:
                 if len(self._kept) > 512:
                     self._kept.clear()
                 self._kept[key] = got
             out += got
         self.reused_items, self.measured_items = reused, len(units) - reused
         return out
+
+    def _take_precomputed(self, key):
+        """A measurement a head start made (or is making: wait for it); the
+        value is left in `_taken` and returned, None when there is none."""
+        wait = self.pending.get(key)
+        while wait is not None and not wait.wait(0.25):
+            llm.raise_if_cancelled()
+        self._taken = self.precomputed.pop(key, None)
+        return self._taken
 
     def acceptance_line(self) -> str:
         """One line after an operation, once there is a list to report on."""
@@ -1143,6 +1176,9 @@ class _Run:
 
     def check(self, _args):
         self.ctx.refresh_state()
+        # With a `spawn` (the MCP server's), the unasked facts are measured
+        # beside the acceptance items, not after them; the answer is the same.
+        ahead = (self.spawn(self.unasked_facts) if self.spawn != _now else None)
         found = self.findings()
         lines = [f"note {f.code}: {f.text}" for f in found]
         out = llm.state_digest(self.ctx.state) + ("\n" + "\n".join(lines) if lines else "")
@@ -1158,7 +1194,7 @@ class _Run:
         else:
             out += ("\nThere is no acceptance list yet: declare it with "
                     "`accept` before `done`.")
-        facts = self.unasked_facts()
+        facts = ahead() if ahead is not None else self.unasked_facts()
         if facts:
             out += ("\nMEASURED WITHOUT BEING ASKED (facts, no verdict):\n"
                     + "\n".join(f"- {line}" for line in facts))
@@ -1170,12 +1206,14 @@ class _Run:
         measures nothing again (`AI_CAD_FACTS`, `design_checks.facts_on`)."""
         if not design_checks.facts_on() or not (self.ctx.state or {}).get("bodies"):
             return []
-        design = hashlib.sha256(json.dumps(self.ctx.state, sort_keys=True,
-                                           default=str).encode()).hexdigest()
+        design = design_hash(self.ctx.state)
         key = (design, "unasked facts")
         if key not in self._kept:
             llm.note_progress("check: shared volume and the thinnest walls", 0, 1)
-            self._kept[key] = design_checks.measured_facts(self.ctx.state, _measure)
+            if self._take_precomputed(key) is not None:
+                self._kept[key] = self._taken
+            else:
+                self._kept[key] = design_checks.measured_facts(self.ctx.state, _measure)
         return self._kept[key]
 
     def accept(self, args):
@@ -1585,6 +1623,27 @@ def _probe_lines(probes) -> str:
                      f"{p.get('von_mises_mpa')}, {tensor}, displacement "
                      f"{p.get('displacement_mm')}{far}")
     return "\n".join(lines)
+
+
+def _now(fn):
+    """The default `spawn`: run *fn* here and now."""
+    value = fn()
+    return lambda: list(value) if isinstance(value, list) else value
+
+
+def design_hash(state) -> str:
+    """The key a measurement is kept by: the design's state."""
+    return hashlib.sha256(json.dumps(state, sort_keys=True,
+                                     default=str).encode()).hexdigest()
+
+
+def unit_key(design: str, unit) -> tuple:
+    """What an acceptance item's measurement is kept against: the design, the
+    item, and for a print item the printer settings it was read with."""
+    key = (design, json.dumps(unit, sort_keys=True, default=str))
+    if unit is not None and unit.get("kind") in acceptance.PRINT_KINDS:
+        key += (print_settings.signature(),)
+    return key
 
 
 def _measure(query: str, **args):
