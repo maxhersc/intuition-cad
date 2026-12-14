@@ -767,7 +767,8 @@ def _core_simulate() -> str:
 def _core_program() -> str:
     # the last sentence contradicts the imports the same text allows
     text = MCP_PREFIX["program"] + one_agent.PROGRAM_HELP
-    return text.replace(" No imports beyond math; no files.", "")
+    return text.replace(" No imports beyond math; no files.", "").replace(
+        " No imports beyond math; no other files.", "")
 
 
 CORE_DESCRIPTIONS = {
@@ -1522,7 +1523,7 @@ class AthenaServer(StdioServer):
             # a benchmark run (`--run-dir`) is measured as it was, with no
             # tool that writes a part file: the run folder's own `part.step`
             # is written when the run ends, through no tool
-            tools = [t for t in tools if t["name"] not in ("export", "view")]
+            tools = [t for t in tools if t["name"] not in ("export", "view", "import")]
         return tools
 
     def _known(self, name) -> bool:

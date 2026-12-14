@@ -39,3 +39,9 @@ path = "hatch_build.py"
 include = ["/*.py", "/kernel", "/parts", "/agents", "/intuition_cad",
            "/pyproject.toml"]
 exclude = ["__pycache__", "*.pyc"]
+
+[tool.ruff]
+# examples/ holds design programs: they run in the kernel with `P`, `Part`,
+# `add_body`, `use` ... in scope, so a module-level lint reads every name as
+# undefined (as it would `parts/*.py` in a person's project).
+extend-exclude = ["examples"]

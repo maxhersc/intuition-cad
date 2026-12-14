@@ -189,9 +189,9 @@ its subagents, its own file tools and git) decides the order.
 - `serve --workspace DIR` gives a server its own kernel settings, logs and
   renders, for running many at once; `swarm --root DIR --count N` writes one
   config per worker. See `SWARM.md`.
-- **The core set by default.** A server lists 17 tools: `project`, `init`, `build`,
+- **The core set by default.** A server lists 19 tools: `project`, `init`, `build`, `import`,
   `program`, `program_edit`, `state`, `render`, `measure`, `simulate`, `accept`,
-  `check`, `done`, `part`, `catalog`, `bom`, `review` and `export`. `serve --tools all` (or
+  `check`, `done`, `part`, `catalog`, `bom`, `review`, `export` and `view`. `serve --tools all` (or
   `AI_CAD_TOOLS=all`, or `install --tools all`) also lists the contract between parts
   (`contract`, `interfaces`, `envelope`, `integrate`), the electrical record
   (`electrical`, `electrical_show`, `power`, `harness`), `study`, `rewind`, `undo`,
@@ -339,7 +339,7 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the MCP server gives each design one, and designs past the cap share a kernel. |
 | `AI_CAD_UPDATE_CHECK` | on (installed copy only) | `0` stops the installed server asking GitHub, at most once a day, whether a newer release exists (`updates.py`). |
 | `AI_CAD_RELEASES_API` | GitHub's `releases/latest` | Another URL to ask for the latest release (the tests use a local file). |
-| `AI_CAD_TOOLS` | `core` | `all` lists every tool, not only the 17 of the core set (`TOOL_SURFACE.md`); `serve --tools` wins over it, and `--dev`, `--run-dir` and a research arm list `all` whatever it says. |
+| `AI_CAD_TOOLS` | `core` | `all` lists every tool, not only the 19 of the core set (`TOOL_SURFACE.md`); `serve --tools` wins over it, and `--dev`, `--run-dir` and a research arm list `all` whatever it says. |
 | `AI_CAD_REVIEWER` | — | The MCP server's `review`, which prepares a packet for a reader that did not build the design (`DESIGN_REVIEW.md`), is listed unless this is `0`. |
 
 **Runs and edits**

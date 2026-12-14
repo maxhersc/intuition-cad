@@ -1,7 +1,9 @@
 # The tool surface: core by default, the rest behind `--tools all`
 
-2026-12-13. A person's server lists **17 tools** (the CORE set); `--tools all` (or
-`AI_CAD_TOOLS=all`, or `install --tools all`) lists all **34**. Every runner and
+2026-12-13. A person's server lists **19 tools** (the CORE set); `--tools all` (or
+`AI_CAD_TOOLS=all`, or `install --tools all`) lists all **36**. (17 of 34 when this
+note was written; `import` and `view` were added to the core set the same day, when
+their branches were merged.) Every runner and
 research measurement lists exactly what it listed before. The table is
 `athena_mcp.TOOL_TIER`, one line per tool.
 
@@ -53,6 +55,8 @@ listing, before `program` became the default.)
 
 **After:** core = 17 tools, 23,167 description characters (59 % of 39,294), 33,588
 characters of tool JSON; instructions 1,866. `all` is unchanged, byte for byte.
+With `import` and `view` merged: core = 19 tools, 26,903 description characters (of
+43,036 for all 36).
 
 ### Which tools runs call
 

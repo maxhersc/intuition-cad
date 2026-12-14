@@ -363,7 +363,8 @@ try:
         got_posix = fem.find_tool("gmsh", nt=False)
 finally:
     sys.executable = real_exe
-check("the kernel finds bin\\gmsh.exe beside freecadcmd.exe", got == str(gmsh), got)
+check("the kernel finds bin\\gmsh.exe beside freecadcmd.exe",
+      got is not None and Path(got).resolve() == gmsh.resolve(), got)
 check("  ...and off Windows looks for gmsh, not gmsh.exe", got_posix is None, got_posix)
 check("fem's children open no console window on Windows (CREATE_NO_WINDOW in its run)",
       "**NO_WINDOW" in (ROOT / "kernel" / "athena_kernel" / "fem.py").read_text())
@@ -372,7 +373,8 @@ import athena_mcp_cli  # noqa: E402
 ccx = touch(kbin / "ccx.exe")
 with as_windows(), Env(AI_CAD_CCX=None, PATH=empty_bin):
     got = athena_mcp_cli._solver("ccx", fake_exe)
-check("doctor finds ccx.exe beside the kernel on Windows", got == str(ccx), got)
+check("doctor finds ccx.exe beside the kernel on Windows",
+      got is not None and Path(got).resolve() == ccx.resolve(), got)
 
 section("no console window, and the kernel's start")
 for rel in ("kernel/athena_kernel/motion.py", "kernel/athena_kernel/dyn_control.py"):

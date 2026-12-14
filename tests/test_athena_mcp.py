@@ -461,8 +461,9 @@ os.environ["ATHENA_RUN_DIR"] = str(proj / "run")
 runner = athena_mcp.AthenaServer(session_id="mcp-runner")
 os.environ.pop("ATHENA_RUN_DIR")
 check("a runner's server (`--run-dir`, as benchmark_launch starts it) lists exactly today's tools "
-      "(all, without `export`, which a run folder writes through no tool) and instructions",
-      runner.tools == ALL and runner.tool_list() == [t for t in all_list if t["name"] != "export"]
+      "(all, without `export`, `view` and `import`, which a run is measured without) and instructions",
+      runner.tools == ALL and runner.tool_list() == [t for t in all_list
+                                                     if t["name"] not in ("export", "view", "import")]
       and runner.INSTRUCTIONS == athena_mcp.instructions())
 launch_args = benchmark_launch.mcp_config(proj / "run", model_id="m")["mcpServers"]
 launch_args = next(iter(launch_args.values()))["args"]
