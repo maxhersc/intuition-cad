@@ -1,5 +1,5 @@
 """The `intuition-cad` command (PACKAGING.md): `install`, `doctor`, `serve`,
-`kernel`, `uninstall`.
+`try`, `kernel`, `update`, `uninstall`.
 
 Puts the product's tree on `sys.path` and hands over to
 `athena_mcp_cli.main`, which knows every command. Nothing here prints: `serve`

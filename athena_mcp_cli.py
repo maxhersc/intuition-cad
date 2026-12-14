@@ -1,6 +1,13 @@
-"""The command line of `athena_mcp.py`: `doctor`, `install` and `swarm`, and of
-the installed `intuition-cad` command (PACKAGING.md), which adds `kernel`,
-`update` and `uninstall` and registers itself as `intuition-cad` rather than `athena`.
+"""The command line of `athena_mcp.py`: `doctor`, `install`, `uninstall`, `try`
+and `swarm`, and of the installed `intuition-cad` command (PACKAGING.md), which
+adds `kernel` and `update` and registers itself as `intuition-cad` rather than
+`athena`.
+
+`install --client` names one client (Claude Code through `claude mcp add`;
+Claude Desktop, Cursor, VS Code, Windsurf and Codex by merging into their own
+config file, `mcp_clients.py`), `print` prints the entry, and `auto`, the
+default, registers with every client found on this machine and says which.
+`try` (`first_run.py`) builds a sample part through the real server.
 
 The server's start folder IS the project (Claude Code starts it in the folder it
 was opened in), and it needs NO API KEY: the client's own model is the
@@ -22,6 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import mcp_clients
 import paths
 import portable
 import workspace
@@ -148,6 +156,8 @@ def doctor(project: str | None = None) -> int:
               "  Claude Code     claude mcp add -s user athena -- "
               f"{sys.executable} {ROOT / 'athena_mcp.py'} serve   (or: {py} athena_mcp.py install)\n"
               f"  Claude Desktop  {py} athena_mcp.py install --client claude-desktop\n"
+              "  Cursor, VS Code, Windsurf, Codex   --client cursor | vscode | windsurf | codex\n"
+              f"  every client found here   {py} athena_mcp.py install\n"
               f"  any other       {py} athena_mcp.py install --client print\n"
               "Open the client in the PROJECT folder: the server's start folder is the project.")
     print("\n" + ("Ready." if not bad else f"{bad} problem(s) above."))
@@ -211,7 +221,14 @@ def _athena_notice(claude: str) -> None:
 
 def install(client: str, workspace_dir: str | None, dev: bool,
             name: str = NAME, spec: str | None = None, no_kernel: bool = False,
-            tools: str | None = None) -> int:
+            tools: str | None = None, scope: str = "user",
+            project: str | None = None) -> int:
+    if client == "auto":
+        return install_auto(workspace_dir, dev, name, spec, no_kernel, scope, project, tools)
+    if scope == "project" and client in ("claude-desktop", "windsurf", "codex"):
+        print(f"{mcp_clients.LABELS[client]} has no project-level file this command writes; "
+              "use --scope user (the default).")
+        return 2
     if INSTALLED:
         if dev:
             print(DEV_NEEDS_CHECKOUT)
@@ -229,18 +246,19 @@ def install(client: str, workspace_dir: str | None, dev: bool,
             print("Claude Code (`claude`) is not on PATH. The config for any "
                   "client:\n" + json.dumps(config, indent=2))
             return 1
-        subprocess.run([claude, "mcp", "remove", name, "-s", "user"],
-                       capture_output=True)
-        done = subprocess.run([claude, "mcp", "add", "-s", "user", name, "--",
-                               entry["command"], *entry["args"]])
+        where = _claude_cwd(scope, project)
+        subprocess.run([claude, "mcp", "remove", name, "-s", scope],
+                       capture_output=True, cwd=where)
+        done = subprocess.run([claude, "mcp", "add", "-s", scope, name, "--",
+                               entry["command"], *entry["args"]], cwd=where)
         if done.returncode == 0 and INSTALLED:
             _athena_notice(claude)
         if done.returncode == 0:
-            print(f"Added `{name}` to Claude Code (user scope). Open Claude Code in your "
+            print(f"Added `{name}` to Claude Code ({scope} scope). Open Claude Code in your "
                   "PROJECT folder (the server's start folder is the project; no API key "
                   f"is needed), restart it, then try: \"use {name}: init this project, then "
                   "write parts/cube.py, a 40 mm cube, and build it\". By hand: "
-                  f"claude mcp add -s user {name} -- {entry['command']} "
+                  f"claude mcp add -s {scope} {name} -- {entry['command']} "
                   + " ".join(entry["args"]))
             if not tools and not dev:
                 print("It lists the core tools; install again with --tools all for the "
@@ -270,32 +288,140 @@ def install(client: str, workspace_dir: str | None, dev: bool,
                   "read it, docs/LINUX.md). If yours reads another file, use "
                   "--client print and paste the entry there.")
         return 0
+    if client in mcp_clients.FILE_CLIENTS:
+        return _install_file(client, name, entry, scope, project)
     print(f"Unknown client {client!r}.")
     return 2
 
 
-def uninstall(remove_kernel: bool) -> int:
-    """Take the registration out of Claude Code, and the kernel only when asked.
-    Designs and project folders are never touched."""
+def _claude_cwd(scope: str, project: str | None) -> str | None:
+    """`claude mcp add -s project` writes the `.mcp.json` of the folder it runs in."""
+    return str(_project(project)) if scope == "project" else None
+
+
+def _project(project: str | None) -> Path:
+    return Path(project or os.getcwd()).expanduser().resolve()
+
+
+def _install_file(client: str, name: str, entry: dict, scope: str,
+                  project: str | None) -> int:
+    """Register with a client that is a file to edit (`mcp_clients.py`)."""
+    t = mcp_clients.target(client, scope, _project(project))
+    label = mcp_clients.LABELS[client]
+    if t is None:
+        print(f"{label} has no project-level file this command writes; use --scope user "
+              "(the default).")
+        return 2
+    try:
+        print(mcp_clients.register(t, name, entry))
+    except mcp_clients.ConfigError as exc:
+        print(exc)
+        return 1
+    print(f"Restart {label} (or reload its MCP servers). "
+          + mcp_clients.start_folder_note(client))
+    return 0
+
+
+def detect(scope: str = "user") -> list[tuple[str, str]]:
+    """(client, why it looks installed) for each client found on this machine.
+    Claude Code by `claude` on PATH, Claude Desktop by its settings folder, the
+    rest by `mcp_clients.present`. At project scope only the clients that read a
+    project file are offered."""
+    found = []
+    claude = shutil.which("claude")
+    if claude:
+        found.append(("claude-code", f"`claude` at {claude}"))
+    if scope == "user" and desktop_config().parent.is_dir():
+        found.append(("claude-desktop", f"{desktop_config().parent} exists"))
+    for client in mcp_clients.FILE_CLIENTS:
+        why = mcp_clients.present(client)
+        if why and (scope == "user" or mcp_clients.target(client, scope) is not None):
+            found.append((client, why))
+    return found
+
+
+def install_auto(workspace_dir: str | None, dev: bool, name: str, spec: str | None,
+                 no_kernel: bool, scope: str, project: str | None,
+                 tools: str | None = None) -> int:
+    """Register with every client this machine has, and say which."""
+    if INSTALLED and dev:
+        print(DEV_NEEDS_CHECKOUT)
+        return 2
+    found = detect(scope)
+    if not found:
+        looked = ", ".join(mcp_clients.LABELS.values())
+        print(f"No MCP client was found on this machine (looked for {looked}). "
+              "Name one with --client, or paste this into your client's MCP config:\n"
+              + json.dumps({"mcpServers": {name: _entry(workspace_dir, dev, spec, tools)}}, indent=2))
+        return 1
+    if INSTALLED and _kernel_first(no_kernel):
+        return 1
+    print("Found: " + "; ".join(f"{mcp_clients.LABELS[c]} ({why})" for c, why in found))
+    done, failed = [], []
+    for client, _ in found:
+        print(f"\n== {mcp_clients.LABELS[client]}")
+        code = install(client, workspace_dir, dev, name, spec, no_kernel=True,
+                       tools=tools, scope=scope, project=project)
+        (done if code == 0 else failed).append(mcp_clients.LABELS[client])
+    print("\nRegistered `" + name + "` with: " + (", ".join(done) or "none")
+          + (f". NOT registered with: {', '.join(failed)} (said above)." if failed else "."))
+    return 0 if done and not failed else 1
+
+
+def uninstall(remove_kernel: bool, scope: str = "user", project: str | None = None) -> int:
+    """Take the registration out of Claude Code and every client file this
+    command writes, and the kernel only when asked. Designs and project folders
+    are never touched."""
     claude = shutil.which("claude")
     code = 0
     if claude:
-        done = subprocess.run([claude, "mcp", "remove", NAME, "-s", "user"],
-                              capture_output=True, text=True)
+        done = subprocess.run([claude, "mcp", "remove", NAME, "-s", scope],
+                              capture_output=True, text=True, cwd=_claude_cwd(scope, project))
         print(f"Removed `{NAME}` from Claude Code." if done.returncode == 0 else
-              f"Claude Code has no server named `{NAME}` (user scope).")
+              f"Claude Code has no server named `{NAME}` ({scope} scope).")
     else:
-        print("Claude Code (`claude`) is not on PATH; nothing was unregistered.")
-        code = 1
+        print("Claude Code (`claude`) is not on PATH; it was not asked.")
+    code = max(code, _uninstall_files(scope, project))
     import kernel_fetch
     if remove_kernel:
         if not kernel_fetch.remove():
             print(f"No kernel this command installed was found in {kernel_fetch.kernel_home()}.")
     else:
         print(f"The CAD kernel was left in {kernel_fetch.kernel_home()}; "
-              f"`{_command('uninstall --kernel')}` removes it. Designs and project "
+              f"`{_command('uninstall --kernel') if INSTALLED else 'python3 athena_mcp.py uninstall --kernel'}` removes it. Designs and project "
               "folders are never touched.")
     return code
+
+
+def _uninstall_files(scope: str, project: str | None) -> int:
+    """Take `NAME` out of each client file this command writes (Claude
+    Desktop's included, at user scope). Says each; a file it will not edit is
+    said and left, and makes the exit 1."""
+    code = 0
+    targets = [mcp_clients.target(c, scope, _project(project))
+               for c in mcp_clients.FILE_CLIENTS]
+    if scope == "user":
+        targets.append(mcp_clients.Target("claude-desktop", desktop_config(), "json",
+                                          "mcpServers", False))
+    for t in targets:
+        if t is None:
+            continue
+        try:
+            said = mcp_clients.unregister(t, NAME)
+        except mcp_clients.ConfigError as exc:
+            print(exc)
+            code = 1
+            continue
+        if said:
+            print(said)
+    return code
+
+
+def _try_hint() -> str:
+    return ("See it work before you ask for anything: "
+            + (_command("try") if INSTALLED else "python3 athena_mcp.py try")
+            + " builds a sample part through the real server, as your client "
+            "would, and says how long it took and where the files are.")
 
 
 def _command(sub: str) -> str:
@@ -397,8 +523,15 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     doc = sub.add_parser("doctor", help="check this machine can serve and what the project has")
     doc.add_argument("--project", help="the project folder to look at (default: the current one)")
     inst = sub.add_parser("install", help="register the server with a client")
-    inst.add_argument("--client", default="claude-code",
-                      choices=["claude-code", "claude-desktop", "print"])
+    clients = ["auto", "claude-code", "claude-desktop", *mcp_clients.FILE_CLIENTS, "print"]
+    inst.add_argument("--client", default="auto", choices=clients,
+                      help="which client to register with (default auto: every one "
+                           "found on this machine)")
+    inst.add_argument("--scope", default="user", choices=["user", "project"],
+                      help="user (default): every project; project: this folder's own "
+                           "file (Claude Code, Cursor and VS Code only)")
+    inst.add_argument("--project", help="the project folder for --scope project "
+                                        "(default: the current one)")
     inst.add_argument("--workspace")
     inst.add_argument("--dev", action="store_true")
     inst.add_argument("--tools", choices=TOOL_SETS, help=TOOLS_HELP)
@@ -411,8 +544,16 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     ker.add_argument("--replace", action="store_true",
                      help="download it again even if it is installed")
     sub.add_parser("update", help="install the latest release, if it is newer")
-    un = sub.add_parser("uninstall", help="remove the registration from Claude Code")
+    tr = sub.add_parser("try", help="build a sample part through the real server, "
+                                    "as a client would, and say what happened")
+    tr.add_argument("--project", help="the folder to build it in (default: a new one "
+                                      "in Intuition CAD's support folder)")
+    tr.add_argument("--no-kernel", action="store_true",
+                    help="do not download the CAD kernel when there is none")
+    un = sub.add_parser("uninstall", help="remove the registration from every client")
     un.add_argument("--kernel", action="store_true", help="also delete the downloaded kernel")
+    un.add_argument("--scope", default="user", choices=["user", "project"])
+    un.add_argument("--project", help="the project folder for --scope project")
     sw = sub.add_parser("swarm", help="one config per worker, each its own workspace")
     sw.add_argument("--root", required=True)
     sw.add_argument("--count", type=int, required=True)
@@ -423,19 +564,34 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
         if INSTALLED and args.dev:
             print(DEV_NEEDS_CHECKOUT, file=sys.stderr)
             return 2
+        # Before `athena_mcp` (and `llm`) is imported: they read these at import
+        # time. `athena_mcp.py` run as a script did this itself; the installed
+        # `intuition-cad serve` reaches here first, and ignored both until
+        # 2026-12-13 (found by `try`, which starts it with both).
+        if args.workspace:
+            workspace.apply(args.workspace)
+        if args.run_dir:
+            os.environ["ATHENA_RUN_DIR"] = str(Path(args.run_dir).expanduser().resolve())
         import athena_mcp
         return main_stdio(athena_mcp.AthenaServer(dev=args.dev, tools=args.tools))
     if args.command == "doctor":
         return doctor(args.project)
     if args.command == "install":
-        return install(args.client, args.workspace, args.dev,
+        code = install(args.client, args.workspace, args.dev,
                        spec=getattr(args, "spec", None),
-                       no_kernel=getattr(args, "no_kernel", False), tools=args.tools)
+                       no_kernel=getattr(args, "no_kernel", False), tools=args.tools,
+                       scope=args.scope, project=args.project)
+        if code == 0 and args.client != "print":
+            print("\n" + _try_hint())
+        return code
     if args.command == "kernel":
         return kernel(args.replace)
     if args.command == "uninstall":
-        return uninstall(args.kernel)
+        return uninstall(args.kernel, args.scope, args.project)
     if args.command == "update":
         return update()
+    if args.command == "try":
+        import first_run
+        return first_run.run(args.project, no_kernel=args.no_kernel)
     return swarm(args.root, args.count, args.out, not args.no_dev)
 
