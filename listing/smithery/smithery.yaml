@@ -1,0 +1,24 @@
+# DRAFT for Smithery (smithery.ai). NOT VERIFIED: smithery.ai could not be
+# reached from the session that wrote this, so the field names below are the
+# long-standing local stdio form and must be checked against Smithery's current
+# docs before submitting (CHECKLIST.md, Smithery).
+#
+# Intuition CAD is a LOCAL stdio server: it runs on the person's machine with a
+# CAD kernel (FreeCAD 1.1, downloaded once by `intuition-cad install` or
+# `intuition-cad kernel`) and needs no configuration and no API key.
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties: {}
+  commandFunction: |-
+    (config) => ({
+      command: "uvx",
+      args: [
+        "--from",
+        "https://github.com/maxhersc/intuition-cad/releases/download/v0.3.1/intuition_cad-0.3.1-py3-none-any.whl",
+        "intuition-cad",
+        "serve"
+      ]
+    })
+  exampleConfig: {}

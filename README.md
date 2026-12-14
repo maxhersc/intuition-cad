@@ -212,6 +212,22 @@ Claude Code session with subagents on a whole project.
 
 ---
 
+## Examples
+
+Five projects in [`examples/`](examples/), each a folder to copy and open in
+Claude Code: designs in `parts/` and `assemblies/`, requirements in
+`project.toml`, printer preferences in `ATHENA.md`, and a README saying what to
+ask. Every requirement passes on the kernel (`tests/test_kernel_examples.py`
+builds each one through the real server).
+
+| | |
+|---|---|
+| ![](examples/wall-bracket/picture.png) [Wall shelf bracket](examples/wall-bracket/): a 100 N load checked by FEM, two brackets under a plank | ![](examples/gearbox/picture.png) [Two-stage gearbox](examples/gearbox/): 9:1, swept a full input turn with no collision |
+| ![](examples/hinged-box/picture.png) [Hinged box](examples/hinged-box/): lid swept to 110 degrees, held, taken apart, print-checked | ![](examples/desk-robot-arm/picture.png) [Desk robot arm](examples/desk-robot-arm/): three SG90 servos, joint torque, balance, reach |
+| ![](examples/pi-zero-case/picture.png) [Raspberry Pi Zero 2 W case](examples/pi-zero-case/): a snap-fit lid, sliced layer by layer | |
+
+---
+
 ## Designs and projects
 
 - **A project is a folder.** `ATHENA.md` in it holds your standing preferences
@@ -446,6 +462,21 @@ identifier `com.athena.app`. `CLAUDE.md` lists them all.
 - When you add a check, break the thing on purpose and confirm the check
   fails. `python tests/vacuity_sweep.py --all` does that for every check in
   turn, slowly.
+
+---
+
+## Where to find it
+
+- **The release**: the wheel `intuition-cad` on the GitHub releases of
+  [`maxhersc/intuition-cad`](https://github.com/maxhersc/intuition-cad/releases),
+  installed with `uvx --from <wheel URL> intuition-cad install`. There is no
+  PyPI package yet.
+- **Directories**: not listed anywhere yet. The files for each (the MCP
+  Registry's `server.json`, a Smithery draft, a connectors-directory
+  description and a pitch for the awesome lists) are in [`listing/`](listing/),
+  and [`listing/CHECKLIST.md`](listing/CHECKLIST.md) says where each goes and
+  what is blocked: the official MCP Registry needs a PyPI package or an MCPB
+  bundle, and most lists want a public source repository.
 
 ---
 
