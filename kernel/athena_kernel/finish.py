@@ -22,7 +22,7 @@ from __future__ import annotations
 import FreeCAD as App
 import Part
 
-from . import model
+from . import model, opcache
 
 V = App.Vector
 _AX = {"x": V(1, 0, 0), "y": V(0, 1, 0), "z": V(0, 0, 1)}
@@ -119,7 +119,8 @@ def round_edges(shape, r, which="outside"):
     shape, r = _solid(shape, "round_edges"), _pos(r, "r")
     edges = _edges(shape, which)
     try:
-        result = shape.makeFillet(r, edges)
+        result = opcache.memo("fillet", opcache.keyed((shape, r, which)),
+                              lambda: shape.makeFillet(r, edges))
     except Exception as exc:
         raise FinishError(f"round_edges r={r:g} on {len(edges)} {which} edges failed "
                           f"({exc}); a radius has to be under half the thinnest wall "
@@ -132,7 +133,8 @@ def chamfer_edges(shape, d, which="outside"):
     shape, d = _solid(shape, "chamfer_edges"), _pos(d, "d")
     edges = _edges(shape, which)
     try:
-        result = shape.makeChamfer(d, edges)
+        result = opcache.memo("chamfer", opcache.keyed((shape, d, which)),
+                              lambda: shape.makeChamfer(d, edges))
     except Exception as exc:
         raise FinishError(f"chamfer_edges d={d:g} on {len(edges)} {which} edges failed "
                           f"({exc}); a chamfer has to be under half the thinnest wall")

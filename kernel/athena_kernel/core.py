@@ -28,7 +28,7 @@ import math
 import FreeCAD as App
 import Part
 
-from . import helpers, kinds, model, pick, surface
+from . import helpers, kinds, model, opcache, pick, surface
 from .helpers import V, need_solid
 from .model import KernelError
 
@@ -1464,23 +1464,31 @@ def helix(body_name, radius_mm, pitch_mm, turns, profile_size_mm,
             f"{r:g} mm away: make radius_mm larger or the section smaller")
     if hand not in ("right", "left"):
         raise KernelError(f"hand is right or left, not {hand!r}")
-    wire, area, centroid_r = _helix_profile(profile, size, r)
-    path = Part.makeHelix(p, p * n, r, 0.0, hand == "left")
-    try:
-        tool = Part.Wire(path).makePipeShell([wire], True, True)
-    except Exception as exc:  # noqa: BLE001 — OCC's own words are not a sentence
-        raise KernelError(f"the kernel could not sweep the section round the "
-                          f"helix ({type(exc).__name__}): try fewer turns or a "
-                          f"smaller section") from None
-    tool = need_solid(tool, "the helix")
-    if tool.Volume < 0:
-        tool.reverse()
-    expected = area * 2.0 * math.pi * centroid_r * n
-    if abs(abs(tool.Volume) - expected) > 0.03 * expected:
-        raise KernelError(
-            f"the coil came out {abs(tool.Volume):.1f} mm3 where its section "
-            f"carried round {n:g} turns makes {expected:.1f}: the sweep "
-            f"twisted. Try fewer turns or a larger pitch")
+    def sweep():
+        wire, area, centroid_r = _helix_profile(profile, size, r)
+        path = Part.makeHelix(p, p * n, r, 0.0, hand == "left")
+        try:
+            tool = Part.Wire(path).makePipeShell([wire], True, True)
+        except Exception as exc:  # noqa: BLE001 — OCC's own words are not a sentence
+            raise KernelError(f"the kernel could not sweep the section round the "
+                              f"helix ({type(exc).__name__}): try fewer turns or a "
+                              f"smaller section") from None
+        tool = need_solid(tool, "the helix")
+        if tool.Volume < 0:
+            tool.reverse()
+        expected = area * 2.0 * math.pi * centroid_r * n
+        if abs(abs(tool.Volume) - expected) > 0.03 * expected:
+            raise KernelError(
+                f"the coil came out {abs(tool.Volume):.1f} mm3 where its section "
+                f"carried round {n:g} turns makes {expected:.1f}: the sweep "
+                f"twisted. Try fewer turns or a larger pitch")
+        return tool, expected
+
+    # The sweep is the slow part and a pure function of these numbers: one the
+    # program has made before (a thread under an edit of something else) is
+    # remembered (`opcache`), as a copy.
+    tool, expected = opcache.memo("helix_tool", (profile, repr((size, r, p, n, hand))),
+                                  sweep)
     if axis == "x":
         tool.rotate(V(0, 0, 0), V(0, 1, 0), 90)
     elif axis == "y":

@@ -11,8 +11,9 @@ returns False and the pipeline reviews from the state alone, which it already
 knows how to do.
 """
 import math
+import os
 
-from . import mesh, model
+from . import mesh, model, opcache
 
 try:
     import numpy as np
@@ -64,7 +65,7 @@ VIEWS = {name: basis(d) for name, d in DIRECTIONS.items()}
 CUT = (222, 96, 72)
 
 
-def _raster(tri, shade, zbuf, img, colour):
+def _raster_reference(tri, shade, zbuf, img, colour):
     """Fill one screen-space triangle with a depth test. *shade* is one
     brightness per corner, blended across the triangle."""
     (x0, y0, d0), (x1, y1, d1), (x2, y2, d2) = tri
@@ -96,7 +97,7 @@ def _raster(tri, shade, zbuf, img, colour):
         light[:, None] * np.array(colour, dtype=float)).clip(0, 255)
 
 
-def _draw(bodies, basis, size, supersample, colours, marks=None):
+def _draw_reference(bodies, basis, size, supersample, colours, marks=None):
     """The picture as pixels. *marks* ([(text, (x, y, z))]) are returned as
     screen points beside it when given: `(img, [(text, (sx, sy))])`."""
     right, up, toward = (np.array(v, dtype=float) for v in basis)
@@ -137,7 +138,7 @@ def _draw(bodies, basis, size, supersample, colours, marks=None):
             np.array(normals, dtype=float).reshape(-1, 3) @ light)
         colour = colours[index]
         for tri in tris:
-            _raster(screen[tri], shades[tri], zbuf, img, colour)
+            _raster_reference(screen[tri], shades[tri], zbuf, img, colour)
 
     # The outline of the whole part against the background. A revolved side
     # has no edge where it turns away from the eye, so without this a cylinder
@@ -183,6 +184,202 @@ def _draw(bodies, basis, size, supersample, colours, marks=None):
     return img, placed
 
 
+#: Fragments (candidate pixels of triangles) handled at once; bounds memory.
+FRAGMENT_CHUNK = 2_000_000
+
+
+def _fill(screen, tris, shades, colour, zbuf, img):
+    """Every triangle of one body, filled with a depth test: the pixels
+    `_raster_reference` gives triangle by triangle, computed for many
+    triangles at once. Each pixel's arithmetic is the same operations in the
+    same order, and the nearest fragment wins with the EARLIER triangle on a
+    tie (the reference replaces only on a strictly greater depth), so the
+    picture is identical (`tests/test_kernel_render_speed.py`)."""
+    h, w = zbuf.shape
+    big = 1.0e9
+    corner = screen[tris]                                   # (T, 3, 3)
+    x, y, d = corner[:, :, 0], corner[:, :, 1], corner[:, :, 2]
+    lo_x = np.maximum(np.trunc(np.clip(x.min(axis=1), -big, big)).astype(np.int64), 0)
+    hi_x = np.minimum(np.trunc(np.clip(x.max(axis=1), -big, big)).astype(np.int64) + 1, w - 1)
+    lo_y = np.maximum(np.trunc(np.clip(y.min(axis=1), -big, big)).astype(np.int64), 0)
+    hi_y = np.minimum(np.trunc(np.clip(y.max(axis=1), -big, big)).astype(np.int64) + 1, h - 1)
+    x0, x1, x2 = x[:, 0], x[:, 1], x[:, 2]
+    y0, y1, y2 = y[:, 0], y[:, 1], y[:, 2]
+    area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+    live = (lo_x <= hi_x) & (lo_y <= hi_y) & (np.abs(area) >= 1e-9)
+    order = np.nonzero(live)[0]
+    if not len(order):
+        return
+    nx = (hi_x - lo_x + 1)[order]
+    ny = (hi_y - lo_y + 1)[order]
+    count = nx * ny
+    colour = np.array(colour, dtype=float)
+    start = 0
+    while start < len(order):
+        # as many triangles as fit one chunk (at least one)
+        room = np.cumsum(count[start:])
+        stop = start + max(1, int(np.searchsorted(room, FRAGMENT_CHUNK, side="right")))
+        idx = order[start:stop]
+        c = count[start:stop]
+        total = int(c.sum())
+        own = np.repeat(np.arange(len(idx)), c)
+        first = np.cumsum(c) - c
+        local = np.arange(total) - first[own]
+        nxr = nx[start:stop][own]
+        gx = (lo_x[idx][own] + local % nxr) + 0.5
+        gy = (lo_y[idx][own] + local // nxr) + 0.5
+        t = idx[own]
+        ax0, ax1, ax2 = x0[t], x1[t], x2[t]
+        ay0, ay1, ay2 = y0[t], y1[t], y2[t]
+        ar = area[t]
+        w0 = (ax1 - gx) * (ay2 - gy)
+        w0 -= (ax2 - gx) * (ay1 - gy)
+        w0 /= ar
+        w1 = (ax2 - gx) * (ay0 - gy)
+        w1 -= (ax0 - gx) * (ay2 - gy)
+        w1 /= ar
+        w2 = 1.0 - w0 - w1
+        inside = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6)
+        keep = np.nonzero(inside)[0]
+        start = stop
+        if not len(keep):
+            continue
+        w0, w1, w2, t = w0[keep], w1[keep], w2[keep], t[keep]
+        px = (gx[keep] - 0.5).astype(np.int64)
+        py = (gy[keep] - 0.5).astype(np.int64)
+        depth = w0 * d[t, 0] + w1 * d[t, 1] + w2 * d[t, 2]
+        pix = py * w + px
+        # the nearest fragment of each pixel, the earlier triangle on a tie;
+        # only a pixel two fragments reach needs the sort
+        seen = np.bincount(pix, minlength=h * w)[pix]
+        many = np.nonzero(seen > 1)[0]
+        best = np.nonzero(seen == 1)[0]
+        if len(many):
+            pick = many[np.lexsort((t[many], -depth[many], pix[many]))]
+            pix_sorted = pix[pick]
+            head = np.ones(len(pick), dtype=bool)
+            head[1:] = pix_sorted[1:] != pix_sorted[:-1]
+            best = np.concatenate([best, pick[head]])
+        win = depth[best] > zbuf[py[best], px[best]]
+        best = best[win]
+        if not len(best):
+            continue
+        zbuf[py[best], px[best]] = depth[best]
+        light = w0[best] * shades[t[best], 0] + w1[best] * shades[t[best], 1] \
+            + w2[best] * shades[t[best], 2]
+        img[py[best], px[best]] = (light[:, None] * colour).clip(0, 255)
+
+
+def _draw_lines(bodies, project, zbuf, img, bias, supersample):
+    """The solid's own edges, hidden where something is in front of them: the
+    samples `_draw_reference` walks segment by segment, taken together."""
+    height, width = zbuf.shape
+    starts, ends = [], []
+    for _vertices, _normals, _triangles, lines in bodies:
+        for line in lines:
+            path = project(np.array(line, dtype=float).reshape(-1, 3))
+            if len(path) > 1:
+                starts.append(path[:-1])
+                ends.append(path[1:])
+    if not starts:
+        return
+    a, b = np.vstack(starts), np.vstack(ends)
+    steps = (np.trunc(np.clip(np.maximum(np.abs(b[:, 0] - a[:, 0]),
+                                         np.abs(b[:, 1] - a[:, 1])),
+                              0, 1.0e9)).astype(np.int64) + 2)
+    reach = range(-(supersample // 2), supersample // 2 + 1)
+    begin = 0
+    while begin < len(a):
+        room = np.cumsum(steps[begin:])
+        end = begin + max(1, int(np.searchsorted(room, FRAGMENT_CHUNK, side="right")))
+        n = steps[begin:end]
+        total = int(n.sum())
+        own = np.repeat(np.arange(len(n)), n)
+        first = np.cumsum(n) - n
+        k = np.arange(total) - first[own]
+        # numpy's own `linspace(0, 1, n)`: k * (1 / (n - 1)), the end exactly 1
+        t = k * (1.0 / (n[own] - 1))
+        t[k == n[own] - 1] = 1.0
+        sa, sb = a[begin:end][own], b[begin:end][own]
+        samples = sa + (sb - sa) * t[:, None]
+        begin = end
+        px = samples[:, 0].astype(np.int64)
+        py = samples[:, 1].astype(np.int64)
+        ok = (px >= 0) & (px < width) & (py >= 0) & (py < height)
+        px, py, depth = px[ok], py[ok], samples[ok, 2]
+        visible = depth >= zbuf[py, px] - bias
+        px, py = px[visible], py[visible]
+        for dx in reach:
+            for dy in reach:
+                img[np.clip(py + dy, 0, height - 1), np.clip(px + dx, 0, width - 1)] = EDGE
+
+
+def _draw(bodies, basis, size, supersample, colours, marks=None):
+    """The picture as pixels. *marks* ([(text, (x, y, z))]) are returned as
+    screen points beside it when given: `(img, [(text, (sx, sy))])`. The same
+    pixels as `_draw_reference`, faster."""
+    right, up, toward = (np.array(v, dtype=float) for v in basis)
+    width, height = size[0] * supersample, size[1] * supersample
+    img = np.empty((height, width, 3), dtype=np.uint8)
+    img[:] = BACKGROUND
+    zbuf = np.full((height, width), -np.inf)
+
+    clouds = [np.array(b[0], dtype=float).reshape(-1, 3) for b in bodies if b[0]]
+    if not clouds:
+        return (img, []) if marks is not None else img
+    pts = np.vstack(clouds)
+    u, v = pts @ right, pts @ up
+    span = max(u.max() - u.min(), 1e-6), max(v.max() - v.min(), 1e-6)
+    margin = 0.12
+    scale = min(width * (1 - 2 * margin) / span[0],
+                height * (1 - 2 * margin) / span[1])
+    cu, cv = (u.max() + u.min()) / 2.0, (v.max() + v.min()) / 2.0
+
+    def project(points):
+        sx = (points @ right - cu) * scale + width / 2.0
+        sy = height / 2.0 - (points @ up - cv) * scale
+        return np.stack([sx, sy, points @ toward], axis=1)
+
+    light = toward * 0.80 + up * 0.50 - right * 0.33
+    light /= np.linalg.norm(light)
+    depth_span = float((pts @ toward).max() - (pts @ toward).min()) or 1.0
+    bias = 0.004 * max(depth_span, span[0] / 1.0, span[1] / 1.0)
+
+    for index, (vertices, normals, triangles, _lines) in enumerate(bodies):
+        if not vertices or not triangles:
+            continue
+        screen = project(np.array(vertices, dtype=float).reshape(-1, 3))
+        tris = np.array(triangles, dtype=int).reshape(-1, 3)
+        shades = 0.34 + 0.66 * np.abs(
+            np.array(normals, dtype=float).reshape(-1, 3) @ light)
+        _fill(screen, tris, shades[tris], colours[index], zbuf, img)
+
+    _outline(zbuf, img, supersample)
+    _draw_lines(bodies, project, zbuf, img, bias, supersample)
+    if marks is None:
+        return img
+    placed = []
+    for text, point in marks:
+        s = project(np.array([point], dtype=float))[0]
+        placed.append((text, (float(s[0]), float(s[1]))))
+    return img, placed
+
+
+def _outline(zbuf, img, supersample):
+    """The outline of the whole part against the background."""
+    solid = np.isfinite(zbuf)
+    rim = solid.copy()
+    for shift in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+        rim &= np.roll(solid, shift, axis=(0, 1))
+    outline = solid & ~rim
+    for _ in range(max(0, supersample - 1)):
+        grown = outline.copy()
+        for shift in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            grown |= np.roll(outline, shift, axis=(0, 1))
+        outline = grown & solid
+    img[outline] = EDGE
+
+
 AXES = {"x": 0, "y": 1, "z": 2}
 
 
@@ -214,6 +411,15 @@ def _section(section, shapes, first_view):
         raise model.KernelError("a section's `keep` is '+' (the material above `at`) "
                                 "or '-' (below it)")
     return {"axis": axis, "at": round(at, 4), "keep": keep}
+
+
+def _meshed(shape, deflection):
+    """`mesh.shape_mesh`, remembered by the exact shape and deflection: the
+    next picture of a design, or of a body an edit did not touch, is not
+    tessellated again. Read-only to every caller."""
+    return opcache.memo("shape_mesh", (opcache.shape_key(shape), repr(deflection)),
+                        lambda: mesh.shape_mesh(shape, deflection),
+                        weight=lambda r: len(r[2]) // 40 + 1)
 
 
 def _cut_meshes(name, shape, sec, deflection):
@@ -332,7 +538,11 @@ def render_views(paths, size=(1280, 960), supersample=2, options=None):
         sec = _section(opts["section"], shapes, order[0] if order else "iso")
         bodies, colours, drawn = [], [], []
         for o, shape in zip(chosen, shapes):
-            got = _cut_meshes(o.Label, shape, sec, deflection)
+            got = opcache.memo(
+                "cut_meshes", (opcache.shape_key(shape), o.Label, repr(sorted(sec.items())),
+                               repr(deflection)),
+                lambda o=o, shape=shape: _cut_meshes(o.Label, shape, sec, deflection),
+                weight=lambda r: sum(len(b[1][2]) for b in r or []) // 40 + 1)
             for name, tri, is_cut in got or []:
                 bodies.append(tri)
                 colours.append(CUT if is_cut else colour_of[name])
@@ -343,7 +553,7 @@ def render_views(paths, size=(1280, 960), supersample=2, options=None):
                 f"nothing is on the kept side of {sec['axis']} = {sec['at']:g} mm "
                 f"(keep {sec['keep']})")
     else:
-        bodies = [mesh.shape_mesh(s, deflection) for s in shapes]
+        bodies = [_meshed(s, deflection) for s in shapes]
         colours = [colour_of[o.Label] for o in chosen]
         drawn = [o.Label for o in chosen]
     marks = None
@@ -362,7 +572,8 @@ def render_views(paths, size=(1280, 960), supersample=2, options=None):
     # companions, the order the Fusion add-in used.
     for view in order:
         try:
-            got = _draw(bodies, VIEWS[view], size, supersample, colours, marks)
+            got = (_draw_reference if os.environ.get("AI_CAD_RENDER_REFERENCE") == "1"
+                   else _draw)(bodies, VIEWS[view], size, supersample, colours, marks)
             pixels, placed_marks = got if marks is not None else (got, [])
             picture = Image.fromarray(pixels, "RGB")
             if supersample > 1:

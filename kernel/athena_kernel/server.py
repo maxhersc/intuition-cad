@@ -645,6 +645,28 @@ def _dispatch(kind, request):
                 "state": _state(), "render_updated": False}
 
 
+_PROFILES = [0]
+
+
+def _profiled(kind, request):
+    """`_dispatch`, under cProfile when `AI_CAD_KERNEL_PROFILE` names a folder
+    (a measuring aid, off by default): one `<n>-<kind>.prof` per request."""
+    folder = os.environ.get("AI_CAD_KERNEL_PROFILE")
+    if not folder:
+        return _dispatch(kind, request)
+    import cProfile
+    prof = cProfile.Profile()
+    try:
+        return prof.runcall(_dispatch, kind, request)
+    finally:
+        try:
+            os.makedirs(folder, exist_ok=True)
+            _PROFILES[0] += 1
+            prof.dump_stats(os.path.join(folder, f"{_PROFILES[0]:03d}-{kind}.prof"))
+        except OSError:
+            pass
+
+
 def _send(payload):
     _OUT.write(json.dumps(payload) + "\n")
     _OUT.flush()
@@ -682,7 +704,7 @@ def main():
         if kind == "quit":
             break
         started = time.time()
-        reply = _dispatch(kind, request)
+        reply = _profiled(kind, request)
         reply["request_id"] = request.get("request_id")
         reply["seconds"] = round(time.time() - started, 3)
         reply["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S")

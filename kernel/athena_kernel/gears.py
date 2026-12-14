@@ -23,7 +23,7 @@ import math
 
 import Part
 
-from . import assembly, helpers, model, transmission
+from . import assembly, helpers, model, opcache, transmission
 from .helpers import V
 from .model import KernelError
 
@@ -186,6 +186,32 @@ def _teeth(value, what="teeth"):
 
 
 def _level_solid(points, z, thickness, bore, cx, cy):
+    """One level's solid from its outline: a pure function of its arguments,
+    so one the program has built before is remembered (`opcache`)."""
+    return opcache.memo(
+        "level_solid", (repr(points), repr((z, thickness, bore, cx, cy))),
+        lambda: _make_level_solid(points, z, thickness, bore, cx, cy))
+
+
+def _overlap(one, two):
+    """`assembly.overlap_mm3`, remembered by the exact shapes."""
+    return opcache.memo("overlap_mm3", opcache.keyed((one, two)),
+                        lambda: assembly.overlap_mm3(one, two))
+
+
+def _valid(shape):
+    return opcache.memo("is_valid", opcache.keyed((shape,)), shape.isValid)
+
+
+def _fuse_clean(shape, tools):
+    """`helpers.one_solid(shape.fuse(tools))`, remembered by the exact shapes."""
+    tools = list(tools)
+    return opcache.memo(
+        "fuse_clean", opcache.keyed([shape] + tools),
+        lambda: helpers.one_solid(shape.fuse(tools if len(tools) > 1 else tools[0])))
+
+
+def _make_level_solid(points, z, thickness, bore, cx, cy):
     ring = [V(x, y, z) for x, y in points]
     solid = Part.Face(Part.makePolygon(ring + [ring[0]])).extrude(
         V(0, 0, thickness))
@@ -200,7 +226,7 @@ def _clear_below(gear, frame, run, body_name, frame_name):
     nothing."""
     low = gear.copy()
     low.translate(V(0, 0, -(run - 0.01)))
-    hit = assembly.overlap_mm3(low, frame)
+    hit = _overlap(low, frame)
     print(f"  runs {run} mm clear of {frame_name}: shifted down that far it "
           f"touches {hit:.3f} mm3")
     if hit > 0.001:
@@ -385,7 +411,7 @@ def spur_gear(body_name, module_mm, teeth, thickness_mm, bore_dia_mm=0.0,
             f"teeth (root diameter {2 * rf:.2f} mm). Use a bore of at most "
             f"{2 * (rf - m):.1f} mm, or more teeth")
     gear = _level_solid(points, bz, t, bore, cx, cy)
-    if gear.isNull() or not gear.isValid() or len(gear.Solids) != 1:
+    if gear.isNull() or not _valid(gear) or len(gear.Solids) != 1:
         raise KernelError(f"the tooth profile of {body_name!r} did not make "
                           f"one valid solid")
     want = (shoelace(points) - math.pi * (bore / 2.0) ** 2) * t
@@ -453,19 +479,19 @@ def spur_gear(body_name, module_mm, teeth, thickness_mm, bore_dia_mm=0.0,
         end = bz + t + 1.0
         axle = Part.makeCylinder(axle_dia / 2.0, end - start,
                                  V(cx, cy, start))
-        new_frame = helpers.one_solid(frame.fuse(axle))
+        new_frame = _fuse_clean(frame, [axle])
         gained = new_frame.Volume - frame.Volume
         want_gain = math.pi * (axle_dia / 2.0) ** 2 * (end - top)
         print(f"  axle Ø{axle_dia:.2f} stands on {axle_into} from z "
               f"{top:.2f} to {end:.2f}; {axle_into} gained {gained:.1f} mm3 "
               f"of {want_gain:.1f}")
-        if (not new_frame.isValid() or len(new_frame.Solids) != 1
+        if (not _valid(new_frame) or len(new_frame.Solids) != 1
                 or abs(gained - want_gain) > 0.01 * want_gain + 0.5):
             raise KernelError(
                 f"the axle added {gained:.1f} mm3 to {axle_into!r} where it "
                 f"should add {want_gain:.1f} — it did not fuse to the frame "
                 f"as a single pin")
-        rub = assembly.overlap_mm3(gear, new_frame)
+        rub = _overlap(gear, new_frame)
         if rub > 0.01:
             raise KernelError(
                 f"{body_name!r} shares {rub:.2f} mm3 with {axle_into!r} — "
@@ -474,7 +500,7 @@ def spur_gear(body_name, module_mm, teeth, thickness_mm, bore_dia_mm=0.0,
             _clear_below(gear, new_frame, run, body_name, axle_into)
 
     if partner is not None:
-        shared = assembly.overlap_mm3(gear, model.shape_of(partner))
+        shared = _overlap(gear, model.shape_of(partner))
         print(f"  MESHES with {partner.Label} ({int(level['teeth'])} teeth) "
               f"at centre distance {centre_distance:.2f} mm: {body_name} "
               f"turns {level['teeth'] / z:.4g} x as far, the OPPOSITE way; "
@@ -604,8 +630,8 @@ def stack_gear(onto, teeth, thickness_mm, base_z_mm, module_mm=None,
     if bore:
         hub = hub.cut(Part.makeCylinder(bore / 2.0, gap_hi - gap_lo + 3.0,
                                         V(cx, cy, gap_lo - 1.5)))
-    result = helpers.one_solid(shape.fuse([level, hub]))
-    if result.isNull() or not result.isValid() or len(result.Solids) != 1:
+    result = _fuse_clean(shape, [level, hub])
+    if result.isNull() or not _valid(result) or len(result.Solids) != 1:
         raise KernelError(
             f"joining the new level into {onto!r} left "
             f"{len(result.Solids)} pieces — the level and hub did not fuse "
@@ -645,10 +671,10 @@ def stack_gear(onto, teeth, thickness_mm, base_z_mm, module_mm=None,
         want_top = ceiling + 1.0
         new_frame = frame
         if axle_top < want_top - 0.05:
-            new_frame = helpers.one_solid(frame.fuse(Part.makeCylinder(
+            new_frame = _fuse_clean(frame, [Part.makeCylinder(
                 axle_r, want_top - axle_top + 0.5,
-                V(cx, cy, axle_top - 0.5))))
-            if not new_frame.isValid() or len(new_frame.Solids) != 1:
+                V(cx, cy, axle_top - 0.5))])
+            if not _valid(new_frame) or len(new_frame.Solids) != 1:
                 raise KernelError("the axle extension did not fuse into the "
                                   "frame")
             print(f"  axle Ø{2 * axle_r:.2f} carried up from z "
@@ -657,7 +683,7 @@ def stack_gear(onto, teeth, thickness_mm, base_z_mm, module_mm=None,
             raise KernelError(
                 f"the axle does not pass through the new level at z "
                 f"{bz:.2f}..{bz + t:.2f}")
-        rub = assembly.overlap_mm3(result, new_frame)
+        rub = _overlap(result, new_frame)
         if rub > 0.01:
             raise KernelError(
                 f"{onto!r} shares {rub:.2f} mm3 with {axle_into!r} — the new "
@@ -666,7 +692,7 @@ def stack_gear(onto, teeth, thickness_mm, base_z_mm, module_mm=None,
         if not above and run > 0:
             _clear_below(result, new_frame, run, onto, axle_into)
     if mate is not None:
-        shared = assembly.overlap_mm3(result, model.shape_of(mate))
+        shared = _overlap(result, model.shape_of(mate))
         print(f"  the new level MESHES with {mate.Label}; teeth overlap "
               f"{shared:.3f} mm3")
         if shared > 0.01:
@@ -822,7 +848,7 @@ def motion_link(link_name, joint_one, joint_two, value_one=None,
                 worst[way] = 0.0
                 for fraction in DRIVE_FRACTIONS:
                     assembly.pose({joint_one: fraction * pitch})
-                    worst[way] = max(worst[way], assembly.overlap_mm3(
+                    worst[way] = max(worst[way], _overlap(
                         model.shape_of(bodies[0]), model.shape_of(bodies[1])))
                 if worst[way] <= 0.01:
                     kept = way
