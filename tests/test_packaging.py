@@ -138,6 +138,10 @@ def files_in(folder: Path) -> set:
 
 
 before = files_in(SITE_APP)
+check("the installed tree carries the `view` page's template, viewer and vendored three.js",
+      {"view_page.py", "viewer/page.html", "viewer/viewer.js", "viewer/three-viewer.min.js",
+       "viewer/LICENSE-three.txt"} <= before,
+      sorted(p for p in before if p.startswith("viewer") or p == "view_page.py"))
 
 
 def run(*args, env=None, stdin=""):

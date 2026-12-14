@@ -3,7 +3,8 @@ into `intuition_cad/app/` unchanged, and mark it INSTALLED so `paths.py`
 sends what it writes to the support folder, never into the environment.
 
 What goes in: every top-level module whose name is an importable identifier,
-`kernel/`, `parts/` and `agents/`. What stays out: everything else (tests,
+`kernel/`, `parts/`, `agents/` and `viewer/` (the `view` tool's page and its
+vendored three.js). What stays out: everything else (tests,
 benchmark, research, docs, tools, the design notes), bytecode, and files
 whose names cannot be imported (`one_agent 2.py`, a Finder copy).
 """
@@ -16,7 +17,7 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.py$")
 #: Top-level files that are the build's own, not the product's.
 NOT_PRODUCT = {"hatch_build.py", "setup.py", "conftest.py"}
-FOLDERS = ("kernel", "parts", "agents")
+FOLDERS = ("kernel", "parts", "agents", "viewer")
 SKIP_PARTS = {"__pycache__", ".DS_Store"}
 
 
