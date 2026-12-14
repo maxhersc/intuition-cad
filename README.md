@@ -235,6 +235,22 @@ Claude Code session with subagents on a whole project.
   points in mm, and see the edges and joint axes. `open: true` opens it in
   your browser. It shows the design as last built: `build`, then `view` again,
   to refresh it.
+- **Bring your own CAD.** Copy a STEP from Onshape, SolidWorks, Fusion or any
+  other CAD into the project (e.g. `imports/motor.step`) and call
+  `import {file}`: it writes `parts/motor.py` (one `import_step(...)` line) and
+  builds it, so `check`, `measure`, `simulate` (stress, print, mass), `render`,
+  `bom` and, in an assembly, `integrate` act on it with no program of yours.
+  The answer gives the units the file states (every length is converted to mm),
+  each body named after its part in the source CAD with its size and volume,
+  and what is NOT a body and so NOT MEASURED (an invalid solid, a shell that is
+  not closed, loose faces). To design AROUND a bought part, call
+  `import_step("imports/motor.step", kind="bought", at=..., rotate=...)` in
+  your own design: it returns the body names. The harness reads the file, never
+  the program; the read is kept by the file's hash under `build/imports/`, and
+  changing the file makes every design that imports it STALE. STL, 3MF and OBJ
+  meshes come in as FACETED bodies (closed meshes of up to 20,000 triangles),
+  labelled MESH everywhere: no exact cylinder, fillet or hole can be read on
+  them. Not yet tried on a real Fusion, Onshape or SolidWorks export.
 
 ---
 

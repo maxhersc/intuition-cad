@@ -35,6 +35,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import import_files
 import program_recipe
 import project_files
 from project_files import DesignError, DesignRef
@@ -48,7 +49,8 @@ KEEP_SECONDS = 900
 #: raise this whenever the kernel writes out something it did not before: an
 #: older kept build is then built again instead of being read without it.
 #: 2: bodies carry their kind stamp, and the manifest the design's mounts.
-FORMAT = 2
+#: 3: bodies carry their `imported` stamp (the file another CAD wrote).
+FORMAT = 3
 
 
 class AssemblyError(ValueError):
@@ -62,6 +64,9 @@ class Node:
     uses: list[str] = field(default_factory=list)       # direct, as rel paths
     missing: list[str] = field(default_factory=list)    # paths that name no file
     problems: list[str] = field(default_factory=list)   # unreadable, unparsable
+    #: another CAD's files it imports (`import_step`): {rel: sha256 of the bytes}
+    imports: dict[str, str] = field(default_factory=dict)
+    bad_imports: list[str] = field(default_factory=list)  # named, but not readable
 
 
 @dataclass
@@ -100,6 +105,13 @@ def read_node(project: Path, ref: DesignRef) -> Node:
     except program_recipe.ProgramError as exc:
         node.problems.append(str(exc))
         return node
+    for path in program_recipe.import_calls(text):
+        try:
+            iref = import_files.resolve(project, path)
+        except import_files.ImportFileError as exc:
+            node.bad_imports.append(f"{path} ({exc})")
+            continue
+        node.imports.setdefault(iref.rel, import_files.file_sha(iref.path))
     for path in paths:
         try:
             dep = project_files.resolve(project, path)
@@ -142,9 +154,14 @@ def tree_sha(g: Graph, rel: str | None = None, _stack: tuple = ()) -> str:
     places folded in. A design that places nothing: its own text's hash."""
     rel = rel or g.root
     node = g.nodes[rel]
-    if not node.uses and not node.missing:
+    if not node.uses and not node.missing and not node.imports and not node.bad_imports:
         return node.sha
     parts = [node.sha]
+    # another CAD's file it imports: its bytes are part of what the design is
+    for path, digest in sorted(node.imports.items()):
+        parts.append(f"IMPORT:{path}:{digest}")
+    for gone in sorted(node.bad_imports):
+        parts.append(f"IMPORT-MISSING:{gone}")
     for dep in sorted(node.uses):
         if dep in _stack or dep == rel:
             parts.append(f"{dep}:CYCLE")
@@ -183,13 +200,37 @@ def stale_reasons(project: Path, ref: DesignRef, record: dict | None) -> list[st
             continue
         sub = graph(project, other)
         if tree_sha(sub) != was:
-            deeper = bool(sub.nodes[other.rel].uses)
-            reasons.append(f"{rel} changed" + (" (itself, or a design it places)" if deeper else ""))
+            node = sub.nodes[other.rel]
+            deeper = (" (itself, a design it places or a file it imports)" if node.imports
+                      else " (itself, or a design it places)" if node.uses else "")
+            reasons.append(f"{rel} changed{deeper}")
     for rel in g.nodes[ref.rel].uses:
         if rel not in built_uses:
             reasons.append(f"{rel} is placed now but was not by the last build")
+    reasons += import_reasons(project, record, g.nodes[ref.rel])
     if g.cycle:
         reasons.append("a cycle: " + cycle_text(g.cycle))
+    return reasons
+
+
+def import_reasons(project: Path, record: dict, node: Node) -> list[str]:
+    """Which imported files changed, appeared or went since the build in
+    *record* (its `imports`: {rel: sha256})."""
+    reasons = []
+    built = record.get("imports") or {}
+    for rel, was in sorted(built.items()):
+        try:
+            now = import_files.file_sha(import_files.resolve(project, rel).path)
+        except import_files.ImportFileError:
+            reasons.append(f"{rel} (imported by the last build) is gone")
+            continue
+        if now != was:
+            reasons.append(f"{rel} (an imported file) changed")
+    for rel in node.imports:
+        if rel not in built:
+            reasons.append(f"{rel} is imported now but was not by the last build")
+    for bad in node.bad_imports:
+        reasons.append(f"it imports a file that cannot be read: {bad}")
     return reasons
 
 

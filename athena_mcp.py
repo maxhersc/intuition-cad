@@ -182,6 +182,7 @@ import updates  # noqa: E402
 import exports  # noqa: E402
 import view_page  # noqa: E402
 import assembly_files  # noqa: E402
+import import_files  # noqa: E402
 import bom as bom_lines  # noqa: E402
 import components  # noqa: E402
 import electrical  # noqa: E402
@@ -289,6 +290,49 @@ BUILD = {
         "`grounded=True`. `simulate`, `measure`, `check`, `render` and `integrate` take the "
         "assembly as `design`."),
     "inputSchema": {"type": "object", "properties": {}},
+}
+
+IMPORT = {
+    "name": "import",
+    "description": (
+        "Bring a file another CAD wrote into the project and make it checkable in ONE "
+        "call: a STEP (.step/.stp) from Onshape, SolidWorks or any other CAD, or a mesh "
+        "(.stl, .3mf, .obj). `file` is its path INSIDE the project folder (copy it in first, "
+        "e.g. `imports/motor.step`). Writes the design `parts/<file stem>.py` (or `design`), "
+        "whose only line is `bodies = import_step(\"imports/motor.step\", part=\"motor\")`, "
+        "and builds it: the harness reads the file in the kernel (the design program never "
+        "reads files) and keeps each solid as an exact BREP under `build/imports/` by the "
+        "file's SHA-256, so reading an unchanged file again is free. Answers the units the "
+        "STEP states (every length is converted to mm on reading), each body with its size, "
+        "volume and face count, named after the part it is in the CAD it came from when the "
+        "file states one, and everything that is NOT a body and so NOT MEASURED by any "
+        "check: an invalid solid the repair could not mend, a shell that is not closed or a "
+        "loose face (surface only: no volume), wires and points passed over. A MESH becomes a "
+        "faceted solid (one flat per triangle, at most 20,000 triangles, closed meshes only) "
+        "and is labelled MESH: no exact cylinder, fillet or hole can be read on it, so `fit` "
+        "and `coaxial` find no bore and a wall, stress or print slice is read off the "
+        "facets. Then `check`, `measure`, `simulate` (stress, print, mass), `render`, `bom` "
+        "and, placed in an assembly with `use`, `integrate` act on it as on any design, with "
+        "`design` the file this wrote. All bodies are filed as ONE part named after the file "
+        "(so `held` tests whether they hold together; `part: \"\"` leaves them loose). "
+        "`kind` says what they ARE (made, bought, hardware, stock, reference; none reads "
+        "made). A design file that exists and is not one this tool wrote is never written "
+        "over: name another `design`. To design AROUND an imported part, call "
+        "`import_step(...)` in your own design program instead (it returns the body names; "
+        "`at=`, `rotate=` place it). Editing or replacing the imported file makes every "
+        "design that imports it STALE in `project`, naming the file."),
+    "inputSchema": {"type": "object", "properties": {
+        "file": {"type": "string",
+                 "description": "The file in the project, e.g. imports/motor.step."},
+        "kind": {"type": "string", "enum": ["made", "bought", "hardware", "stock", "reference"],
+                 "description": "What every body in the file is (none stated: made)."},
+        "part": {"type": "string",
+                 "description": "The part the bodies are filed as (default: the file's "
+                                "stem; \"\" for none)."},
+        "name": {"type": "string",
+                 "description": "The bodies' name (one solid) or prefix (several); "
+                                "default the file's stem."}},
+        "required": ["file"]},
 }
 
 PROJECT = {
@@ -1015,6 +1059,8 @@ ANNOTATIONS = {
     "git": {"readOnlyHint": False},
     "begin": {"readOnlyHint": False},
     "build": {"readOnlyHint": False, "destructiveHint": False},
+    # writes parts/<stem>.py only when it is absent or one `import` wrote, then builds
+    "import": {"readOnlyHint": False, "destructiveHint": False},
     "project": {"readOnlyHint": True},
     "init": {"readOnlyHint": False, "destructiveHint": False},
     "contract": {"readOnlyHint": True},
@@ -1054,6 +1100,7 @@ TOOL_TIER = {
     "project": "core",          # the first read: files, stale builds, what to do next
     "init": "core",             # lays out a fresh project folder (first run)
     "build": "core",            # a design is a file; this makes it
+    "import": "core",           # another CAD's STEP, made a design the checks act on
     "program": "core",          # the whole design as code, for a client with no file tools
     "program_edit": "core",     # part of it, likewise
     "state": "core",            # the numbers of what was built
@@ -1169,7 +1216,7 @@ def _all_tools(dev: bool) -> list[dict]:
     # `begin` (the run ceremony) is gone from the product: a run opens at the
     # first call and is recorded per change. A research arm is measured as it
     # was, with `begin` and without the project tools.
-    tools = [BEGIN] if arm else [PROJECT, INIT, BUILD, CONTRACT, INTERFACES, ENVELOPE,
+    tools = [BEGIN] if arm else [PROJECT, INIT, BUILD, IMPORT, CONTRACT, INTERFACES, ENVELOPE,
                                  INTEGRATE, BOM, ELECTRICAL_SHOW, ELECTRICAL, POWER, HARNESS]
     # A research arm filters the product list as it stood when the research
     # ran (the typed catalog and `script`); the product builds with `program`.
@@ -1204,6 +1251,9 @@ class _Here(threading.local):
     def __init__(self):
         self.used: list = []
         self.stack: list = []
+        #: another CAD's files read for the program being built (`import_step`):
+        #: {rel, sha256, outcome, seconds, manifest}
+        self.imported: list = []
 
 
 class _Slot:
@@ -1547,14 +1597,18 @@ class AthenaServer(StdioServer):
             return self._stateless(name, arguments)
         if self._scoped_check(name, arguments):
             return self._check_scope(arguments)
+        if name == "import" and not arm:
+            return self._import({**arguments, **({"design": ref.rel} if ref else {})})
         slot = self._select(slot_name, ref)
         poll, note = self._poll_for(name)
         self._here.used = []
+        self._here.imported = []
         self._here.stack = [slot.file.ref.rel] if slot.file is not None else []
         with slot.lock:
             llm.set_call_hooks(poll, note)
             try:
-                with self._aim(slot), program_recipe.using_designs(self._resolve_use):
+                with self._aim(slot), program_recipe.using_designs(
+                        self._resolve_use, importer=self._resolve_import):
                     blocks, bad = self._call_on(slot, name, arguments, arm)
             finally:
                 llm.set_call_hooks(None, None)
@@ -1683,10 +1737,12 @@ class AthenaServer(StdioServer):
         if root is not None and text is not None:
             tree = assembly_files.tree_of(root, file.ref)[0]
         used = {u["rel"]: u["tree_sha"] for u in self._here.used if not u.get("nested")}
+        imported = {u["rel"]: u["sha256"] for u in self._here.imported}
         record = {
             "file": file.ref.rel,
             "sha256": project_files.sha(text) if text is not None else "",
             "tree_sha": tree, "uses": used,
+            **({"imports": imported} if imported else {}),
             "fingerprint": project_files.fingerprint(state.ctx.state),
             "bodies": table, "volume_cm3": project_files.total_volume(table),
             "findings": [f"{f.code}: {f.text}" for f in state.findings()],
@@ -1728,10 +1784,12 @@ class AthenaServer(StdioServer):
             if project_files.fingerprint(state.ctx.state) == built.get("fingerprint"):
                 slot.last_build = "unchanged"
                 placed = self._placed_lines(built.get("uses") or {}, {})
+                imported = self._imported_lines(root, built.get("imports") or {}, [])
                 return (f"{rel} is unchanged since its last build (sha256 "
                         f"{digest[:12]}, built {built['built_at']}): nothing was "
                         f"rebuilt.\n" + "\n".join(project_files.table_lines(built["bodies"]))
                         + ("\n" + placed if placed else "")
+                        + ("\n" + "\n".join(imported) if imported else "")
                         + state.acceptance_line()), False
         started = time.monotonic()
         answer, bad = state.program({"code": text, "why": f"build {rel}"})
@@ -1747,6 +1805,7 @@ class AthenaServer(StdioServer):
                                     {u["rel"]: u for u in self._here.used})
         if placed:
             lines.append(placed)
+        lines += self._imported_lines(root, record.get("imports") or {}, self._here.imported)
         if changes is None:
             lines.append("First build of this file.")
         elif changes:
@@ -1779,6 +1838,124 @@ class AthenaServer(StdioServer):
         return ("Placed designs: " + ", ".join(parts) + ". "
                 + (f"Rebuilt: {', '.join(rebuilt)}." if rebuilt
                    else ("Nothing it places was rebuilt." if outcomes else "")))
+
+    @staticmethod
+    def _imported_lines(root, imports: dict, outcomes: list) -> list[str]:
+        """What each imported file held, read now or kept from before."""
+        lines = []
+        done = {u["rel"]: u for u in outcomes}
+        for rel in sorted(set(imports) | set(done)):
+            got = done.get(rel)
+            manifest = got["manifest"] if got else None
+            if manifest is None and root is not None:
+                try:
+                    ref = import_files.resolve(root, rel)
+                    manifest = import_files.read_manifest(root, ref, imports[rel])
+                except import_files.ImportFileError:
+                    manifest = None
+            if manifest is None:
+                lines.append(f"Imported {rel} (as last built).")
+                continue
+            how = ("read now" + (f", {got['seconds']:g} s" if got.get("seconds") else "")
+                   if got and got["outcome"] == "read" else "kept read, by its hash")
+            lines += import_files.report_lines(manifest, how)
+        return lines
+
+    # ── another CAD's files: the resolver behind `import_step(...)` ─────────
+
+    def _resolve_import(self, path: str) -> dict:
+        """The bodies of the file a program imported with `import_step(path)`,
+        as BREP files: kept by the file's hash under `build/imports/` (free for
+        an unchanged file, whichever server process read it), else read now by
+        the kernel, outside the program's fence. Raises
+        `program_recipe.ProgramError` in words for a file that cannot be found
+        or read at all."""
+        root = project_files.project_root(self._project_folder())
+        try:
+            ref = import_files.resolve(root, path)
+        except import_files.ImportFileError as exc:
+            raise program_recipe.ProgramError(f"import_step({path!r}): {exc}") from None
+        digest = import_files.file_sha(ref.path)
+        if not digest:
+            raise program_recipe.ProgramError(f"import_step({path!r}): {ref.rel} could not "
+                                              f"be read")
+        started = time.monotonic()
+        manifest = import_files.read_manifest(root, ref, digest)
+        outcome = "kept"
+        if manifest is None:
+            scratch = import_files.new_scratch(root, ref)
+            try:
+                reply = llm.send_request_to_fusion(
+                    "import_file", path=str(ref.path), dir=str(scratch), timeout=600)
+            except Exception as exc:          # a kernel that died on the file
+                reply = {"status": "failure", "error": str(exc)}
+            if reply.get("status") != "success":
+                shutil.rmtree(scratch, ignore_errors=True)
+                said = [ln.strip() for ln in str(reply.get("error") or "").splitlines()
+                        if ln.strip()]
+                raise program_recipe.ProgramError(
+                    f"import_step({path!r}): {ref.rel} could not be read: "
+                    f"{said[-1] if said else 'the kernel gave no reason'}")
+            manifest = import_files.keep(root, ref, digest, scratch, reply,
+                                         time.monotonic() - started)
+            outcome = "read"
+        if not manifest.get("bodies"):
+            raise program_recipe.ProgramError(
+                f"import_step({path!r}): {ref.rel} holds no solid that could be read, so "
+                f"there is nothing to measure: " + "; ".join(
+                    f"{n.get('name')}: {n.get('why')}" for n in manifest.get("not_read") or [])
+                + "".join(f" ({n})" for n in manifest.get("notes") or []))
+        self._here.imported = [u for u in self._here.imported if u["rel"] != ref.rel] + [
+            {"rel": ref.rel, "sha256": digest, "outcome": outcome, "manifest": manifest,
+             "seconds": round(time.monotonic() - started, 2)}]
+        keep = ("file", "sha256", "units", "not_read")
+        return {**{k: manifest.get(k) for k in keep},
+                "bodies": [{k: b.get(k) for k in ("name", "product", "brep", "mesh")}
+                           for b in manifest.get("bodies") or []]}
+
+    def _import(self, arguments: dict):
+        """`import {file, design?, kind?, part?, name?}`: write a design that
+        imports the file, and build it."""
+        root = project_files.project_root(self._project_folder())
+        try:
+            iref = import_files.resolve(root, arguments.get("file"))
+        except import_files.ImportFileError as exc:
+            return [text_block(str(exc))], True
+        design = arguments.get("design") or import_files.design_rel(iref.rel)
+        try:
+            ref = project_files.resolve(root, design)
+        except project_files.DesignError as exc:
+            return [text_block(str(exc))], True
+        text = import_files.wrapper(iref.rel, kind=arguments.get("kind") or None,
+                                    part=arguments.get("part"), name=arguments.get("name") or None)
+        existing = None
+        if ref.exists:
+            try:
+                existing = ref.path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                existing = ""
+            if not import_files.is_wrapper(existing):
+                return [text_block(
+                    f"{ref.rel} already exists and is a design of yours, not one `import` "
+                    f"wrote, so it was not written over. Pass `design` with another path, "
+                    f"or add `import_step({iref.rel!r})` to that design yourself.")], True
+        if existing != text:
+            ref.path.parent.mkdir(parents=True, exist_ok=True)
+            project_files.write_atomic(ref.path, text)
+        blocks, bad = self.call_tool("build", {"design": ref.rel})
+        head = (f"{ref.rel} imports {iref.rel}"
+                + (" (written now)" if existing is None else
+                   " (rewritten)" if existing != text else "") + ".")
+        first = blocks[0]["text"] if blocks and blocks[0].get("type") == "text" else ""
+        if bad and existing is None:
+            try:
+                ref.path.unlink()
+                head = f"Nothing was written: {ref.rel} would import {iref.rel}, which did not build."
+                first = "\n".join(ln for ln in first.splitlines()
+                                  if "it is still the file you wrote" not in ln)
+            except OSError:
+                pass
+        return [text_block(head + "\n" + first)] + blocks[1:], bad
 
     # ── placing other designs: the resolver behind `use(...)` ───────────────
 
@@ -1826,7 +2003,9 @@ class AthenaServer(StdioServer):
         Returns (manifest, "built" | "kernel")."""
         slot = self._slot(f"file:{ref.rel}", ref)
         outer_cur, outer_used, outer_stack = self.cur, self._here.used, self._here.stack
+        outer_imported = self._here.imported
         self._here.used, self._here.stack = [], outer_stack + [ref.rel]
+        self._here.imported = []
         try:
             with slot.lock:
                 self.cur = slot
@@ -1850,6 +2029,7 @@ class AthenaServer(StdioServer):
         finally:
             nested = self._here.used
             self.cur, self._here.used, self._here.stack = outer_cur, outer_used, outer_stack
+            self._here.imported = outer_imported
             # what the design placed in turn is part of what was rebuilt, said
             # in the outermost answer; it is not a direct use of the assembly
             self._here.used.extend({**u, "nested": True} for u in nested)
@@ -2278,11 +2458,13 @@ class AthenaServer(StdioServer):
         build ('' when it was fresh), whether this server holds items for it)."""
         slot = self._select(f"file:{ref.rel}", ref)
         self._here.used = []
+        self._here.imported = []
         self._here.stack = [ref.rel]
         rows: list[project_check.Row] = []
         rel = ref.rel
         with slot.lock:
-            with self._aim(slot), program_recipe.using_designs(self._resolve_use):
+            with self._aim(slot), program_recipe.using_designs(
+                    self._resolve_use, importer=self._resolve_import):
                 if slot.state is None:
                     self._open("(no request given; opened by a tool call)")
                 state = slot.state

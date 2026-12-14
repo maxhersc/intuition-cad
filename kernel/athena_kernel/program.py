@@ -273,7 +273,7 @@ def _rotation(rotate, axis, angle):
 #: Body stamps a placed design keeps (a material is what gives a body mass; a
 #: library stamp is what makes a screw held by its thread). A `placed` stamp
 #: belongs to the mates of the design it was made in and is not carried.
-CARRIED_STAMPS = ("material", "library", "kind")
+CARRIED_STAMPS = ("material", "library", "kind", "imported")
 
 
 class Placed(str):
@@ -402,6 +402,106 @@ def _using(manifests, record):
     return use
 
 
+#: What a program's `import_step(...)` of a file it was not given raises: the
+#: harness (`program_recipe.run`) reads the path out of the error, reads the
+#: file in the kernel outside the fence, keeps its bodies by the file's hash,
+#: and runs the program again, as for `use(...)`.
+IMPORT_NEEDED = "import needed: "
+
+
+class Imported(list):
+    """What `import_step(...)` gives back: the names of the bodies it added, in
+    the file's order (a list of strings, so `body(names[0])` is the first
+    solid), with `.part` (the part they were filed as, or None), `.file` and
+    `.units` (the length unit the file states)."""
+    part = None
+    file = ""
+    units: list = []
+
+
+def _importing(manifests):
+    """`import_step(path, name=, kind=, at=, rotate=, axis=, angle=, part=)`: the
+    bodies of a file another CAD wrote (a STEP, or an STL, 3MF or OBJ mesh) in
+    the project, added to this design.
+
+    The harness has read the file (`imports.read`, in the kernel but outside
+    this program's fence) and kept each solid as an exact BREP by the file's
+    hash; `manifests` maps the path as the program spelled it to that list.
+    A file of one solid comes in as the body `name` (default: the file's
+    stem); a file of several as `<name>.<product>`, each solid named after the
+    part it is in the CAD it came from when the STEP states one. Each is
+    turned about the file's own origin (X then Y then Z, as `use`) and then
+    moved to `at`. `kind` is what every body IS (made, bought, hardware, stock
+    or reference; none stated reads `made`); `mass_g` and `mass_source` the
+    maker's mass of a file of one solid. `part=` files them all as one
+    part of that name (so `held` tests them against each other); none leaves
+    them as bodies of their own."""
+    def import_step(path, name=None, kind=None, at=(0, 0, 0), rotate=None, axis=None,
+                    angle=None, part=None, mass_g=None, mass_source=None):
+        if not isinstance(path, str) or not path.strip():
+            raise ProgramError("import_step() takes the file's path in the project as a "
+                               "string, e.g. import_step(\"imports/motor.step\")")
+        manifest = manifests.get(path)
+        if manifest is None:
+            raise ProgramError(IMPORT_NEEDED + json.dumps(path))
+        try:
+            stated = None if kind is None else kinds.check(kind)
+        except ValueError as exc:
+            raise ProgramError(str(exc)) from None
+        entries = manifest.get("bodies") or []
+        if mass_g is not None and len(entries) != 1:
+            raise ProgramError(f"import_step({path!r}, mass_g=): the file holds "
+                               f"{len(entries)} solids; a mass is stated for one body "
+                               f"(import it, then state each body's mass with `masses` "
+                               f"in `simulate mass`)")
+        if not entries:
+            raise ProgramError(f"import_step({path!r}): the file holds no solid this could "
+                               f"read: " + "; ".join(
+                                   f"{n.get('name')}: {n.get('why')}"
+                                   for n in manifest.get("not_read") or []))
+        stem = os.path.splitext(os.path.basename(path))[0]
+        base = str(name).strip() if name else stem
+        if not base:
+            raise ProgramError("import_step(): `name` is empty")
+        try:
+            where = App.Vector(*[float(c) for c in at])
+        except (TypeError, ValueError):
+            raise ProgramError("import_step(): `at` is three numbers (x, y, z) in mm") from None
+        placement = App.Placement(where, _rotation(rotate, axis, angle))
+        out = Imported()
+        for entry in entries:
+            label = base if len(entries) == 1 else f"{base}.{entry['name']}"
+            if model.find_body(label) is not None:
+                raise ProgramError(f"import_step(): the name {label!r} is already taken in "
+                                   f"this design; give this file its own `name=`")
+            shape = Part.Shape()
+            shape.read(str(entry["brep"]))
+            shape = shape.copy()
+            shape.Placement = placement.multiply(shape.Placement)
+            obj = model.add_body(label, shape)
+            model.stamp(obj, "imported", {
+                "file": manifest.get("file", path), "sha256": manifest.get("sha256", ""),
+                "solid": entry["name"], "product": entry.get("product"),
+                **({"mesh": True} if entry.get("mesh") else {})})
+            if stated is not None or mass_g is not None:
+                try:
+                    kinds.set_kind(obj, stated or kinds.DEFAULT, mass_g=mass_g,
+                                   mass_source=mass_source)
+                except ValueError as exc:
+                    raise ProgramError(str(exc)) from None
+            out.append(obj.Label)
+        if part is not None:
+            part = str(part).strip()
+            if not part:
+                raise ProgramError("import_step(): `part` is empty")
+            plus.make_part(part, list(out))
+            out.part = part
+        out.file = manifest.get("file", path)
+        out.units = list(manifest.get("units") or [])
+        return out
+    return import_step
+
+
 def _params(code):
     """`P`'s literal numbers, as the harness reads them (program_recipe.params)."""
     try:
@@ -425,14 +525,16 @@ def _params(code):
     return {}
 
 
-def run(code, parts=None, uses=None):
+def run(code, parts=None, uses=None, imports=None):
     """Replace the design with what *code* builds. Raises (rolling the
     transaction back) on any error, a refusal by the fence, or no body.
     *parts* holds the library parts the program names, resolved by the harness
     (`program_recipe.resolve_parts`): the kernel holds no library. *uses* maps
     each design a `use(...)` names to the BREP files of its bodies, resolved by
     the harness the same way (`program_recipe.resolve_uses`): the kernel that
-    holds an assembly never holds the parts it places."""
+    holds an assembly never holds the parts it places. *imports* maps each file
+    an `import_step(...)` names to the BREP files the harness read it into
+    (`program_recipe.resolve_imports`): the program itself reads no file."""
     code = str(code or "")
     if not code.strip():
         raise ProgramError("the program is empty")
@@ -452,6 +554,7 @@ def run(code, parts=None, uses=None):
     made = {}
     placed = {}
     names["use"] = _using(dict(uses or {}), placed)
+    names["import_step"] = _importing(dict(imports or {}))
     names["library_part"] = _library(dict(parts or {}), made)
     names["add_body"] = _stamping_add(made, dict(parts or {}))
     if fenced:
