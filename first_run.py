@@ -265,17 +265,16 @@ def run(project: str | Path | None = None, no_kernel: bool = False,
     def tools():
         reply = client.request("tools/list", None, LIMITS["tools/list"])
         names = {t["name"] for t in (reply.get("result") or {}).get("tools") or []}
-        missing = {"init", "build", "accept", "check", "render", "export"} - names
+        missing = {"build", "accept", "check", "render", "export"} - names
         return not missing, (f"{len(names)} tools offered" if not missing else
                              f"{len(names)} tools offered; missing: {', '.join(sorted(missing))}")
 
     def init():
-        bad, text, _ = client.call("init", LIMITS["accept"])
-        if not bad:
-            design.parent.mkdir(parents=True, exist_ok=True)
-            design.write_text(SAMPLE, encoding="utf-8")
-        return not bad, ("" if not bad else text) + (
-            f"wrote the sample design to {design.relative_to(folder)}" if not bad else "")
+        # As a coding harness does: it writes the design file with its own tools
+        # (the server's `init` is not in the core set since 2026-12-14).
+        design.parent.mkdir(parents=True, exist_ok=True)
+        design.write_text(SAMPLE, encoding="utf-8")
+        return True, f"wrote the sample design to {design.relative_to(folder)}"
 
     def build():
         bad, text, _ = client.call("build", LIMITS["build"], design=SAMPLE_NAME)
@@ -325,7 +324,7 @@ def run(project: str | Path | None = None, no_kernel: bool = False,
 
     if step("start the server and say hello (initialize)", initialize):
         step("list its tools", tools)
-        if step("lay out the project (init) and write the sample design", init) \
+        if step("write the sample design, as your client would", init) \
                 and step("build parts/bracket.py", build):
             step("declare what it must be (accept: 2 holes, 60 mm long, walls >= 3 mm)",
                  accept)

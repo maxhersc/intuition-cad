@@ -205,7 +205,6 @@ in the ANSI code page.
    lock race: six processes, nothing lost), `test_kernel_athena_mcp` (the real
    server over stdio).
 4. Register it: `py -3.14 athena_mcp.py install` (Claude Code), then open
-   Claude Code in a project folder and ask it to build a 40 mm cube; and
-   `install --client claude-desktop` for Claude Desktop.
+   Claude Code in a project folder and ask it to build a 40 mm cube.
 5. Once a wheel is released: `uvx --from <wheel URL> intuition-cad install` on
    a Windows machine with nothing else installed.

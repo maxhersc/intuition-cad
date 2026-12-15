@@ -83,7 +83,8 @@ c = Client()
 try:
     section("the surface: project tools in, the run ceremony and Claude Code's own tools out")
     names = {t["name"] for t in c.send("tools/list")["result"]["tools"]}
-    check("project, init and build are offered", {"project", "init", "build"} <= names)
+    check("project and build are offered; init and program are not (a coding harness writes files itself)",
+          {"project", "build"} <= names and not {"init", "program", "program_edit"} & names, sorted(names))
     check("begin, git, doc and note are not", not ({"begin", "git", "doc", "note"} & names), names)
 
     section("init lays the project out")

@@ -42,31 +42,25 @@ check("the workspace and --dev are carried", "--dev" in entry["args"]
 code, out, _ = cli("install", "--client", "print")
 check("without them it is the plain server", "--dev" not in out and "--workspace" not in out)
 
-section("install --client claude-desktop: merged, never clobbered")
-# macOS's own place; off macOS, Electron's settings folder (docs/LINUX.md).
+section("install --client claude-desktop: not supported, said, nothing written")
+# The owner, 2026-12-14: coding harnesses only (they write the design files).
 target = (HOME / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
           if sys.platform == "darwin"
           else HOME / ".config" / "Claude" / "claude_desktop_config.json")
 target.parent.mkdir(parents=True)
-target.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}))
+before = json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"})
+target.write_text(before)
 code, out, _ = cli("install", "--client", "claude-desktop")
-check("it says, off macOS only, that the place is not verified",
-      ("not verified" in out.split("Restart Claude Desktop")[-1].split("better fit.")[-1])
-      == (sys.platform != "darwin"), out)
-merged = json.loads(target.read_text())
-check("athena is added, the other server and setting are kept",
-      code == 0 and "athena" in merged["mcpServers"] and merged["mcpServers"]["other"] == {"command": "x"}
-      and merged["theme"] == "dark", merged)
-backup = target.with_name(target.name + ".bak")
-check("a backup of the old file is kept", backup.exists()
-      and "athena" not in json.loads(backup.read_text())["mcpServers"])
-code, out, _ = cli("install", "--client", "claude-desktop")
-check("running it again does not duplicate", code == 0
-      and list(json.loads(target.read_text())["mcpServers"]) == ["other", "athena"])
-target.write_text("{ not json")
-code, out, _ = cli("install", "--client", "claude-desktop")
-check("a config that is not JSON is refused and left alone",
-      code == 1 and target.read_text() == "{ not json", out)
+check("it says Claude Desktop is not supported and names the coding harnesses, exit 2",
+      code == 2 and "not supported" in out and "Cursor" in out and "--client print" in out, out)
+check("its config is left exactly as it was", target.read_text() == before)
+code, out, _ = cli("install")
+check("auto never registers it, even with its settings folder present",
+      "Claude Desktop" not in out and target.read_text() == before, out)
+target.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}, "athena": {"command": "y"}}}))
+code, out, _ = cli("uninstall")
+check("uninstall still takes out an entry an earlier version wrote, and keeps the rest",
+      json.loads(target.read_text())["mcpServers"] == {"other": {"command": "x"}}, out)
 
 section("swarm: one config per worker")
 root = TMP / "swarm"
@@ -95,8 +89,8 @@ proj = TMP / "proj"
 proj.mkdir()
 env2 = {**env, "AI_CAD_GMSH": str(TMP / "no-gmsh"), "AI_CAD_CCX": str(TMP / "no-ccx")}
 code, out, _ = cli("doctor", "--project", str(proj), env=env2)
-check("a folder with no parts/ is a note, not a failure, and says `init` lays it out",
-      "note  project folder" in out and "has no parts/ yet" in out and "`init`" in out, out)
+check("a folder with no parts/ is a note, not a failure, and says where designs go",
+      "note  project folder" in out and "has no parts/ yet" in out and "parts/<name>.py" in out, out)
 check("gmsh and ccx missing are notes that say stress reads NOT MEASURED and the rest works (not FAIL)",
       "note  gmsh not found" in out and "note  ccx not found" in out and "NOT MEASURED" in out
       and "FAIL  gmsh" not in out and "FAIL  ccx" not in out, out)
@@ -108,6 +102,8 @@ code, out, _ = cli("doctor", "--project", str(proj), env=env2)
 check("with parts/ it says so, and lists the contract and the electrical record when present",
       "ok    project folder" in out and "has parts/" in out and "interfaces.json" not in out.split("project folder")[0]
       and "the contract present" in out and "the electrical record present" in out, out)
+check("doctor offers no Claude Desktop registration (coding harnesses only)",
+      "Claude Desktop" not in out and "claude-desktop" not in out, out)
 code, out, _ = cli("install", "--client", "print")
 check("install's print config is the one `claude mcp add` takes", json.loads(out)["mcpServers"]["athena"]["args"][1] == "serve")
 

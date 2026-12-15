@@ -4,9 +4,12 @@ adds `kernel` and `update` and registers itself as `intuition-cad` rather than
 `athena`.
 
 `install --client` names one client (Claude Code through `claude mcp add`;
-Claude Desktop, Cursor, VS Code, Windsurf and Codex by merging into their own
-config file, `mcp_clients.py`), `print` prints the entry, and `auto`, the
-default, registers with every client found on this machine and says which.
+Cursor, VS Code, Windsurf and Codex by merging into their own config file,
+`mcp_clients.py`), `print` prints the entry, and `auto`, the default, registers
+with every client found on this machine and says which. Claude Desktop is not
+offered (the owner, 2026-12-14: Intuition CAD is for coding harnesses, which
+edit the project's files themselves); `uninstall` still takes an entry an
+earlier version wrote out of its config.
 `try` (`first_run.py`) builds a sample part through the real server.
 
 The server's start folder IS the project (Claude Code starts it in the folder it
@@ -119,7 +122,7 @@ def doctor(project: str | None = None) -> int:
     print(("ok    " if has_parts else "note  ")
           + (f"project folder {folder} has parts/" if has_parts else
              f"project folder {folder} has no parts/ yet: the server started there treats it as "
-             f"the project; the `init` tool lays it out"))
+             f"the project; designs go in parts/<name>.py"))
     for name, what in (("assemblies", "assemblies/"), ("interfaces.json", "the contract"),
                        ("electrical.json", "the electrical record"), ("project.toml", "project.toml")):
         if (folder / name).exists():
@@ -155,7 +158,6 @@ def doctor(project: str | None = None) -> int:
         print("\nRegister it:\n"
               "  Claude Code     claude mcp add -s user athena -- "
               f"{sys.executable} {ROOT / 'athena_mcp.py'} serve   (or: {py} athena_mcp.py install)\n"
-              f"  Claude Desktop  {py} athena_mcp.py install --client claude-desktop\n"
               "  Cursor, VS Code, Windsurf, Codex   --client cursor | vscode | windsurf | codex\n"
               f"  every client found here   {py} athena_mcp.py install\n"
               f"  any other       {py} athena_mcp.py install --client print\n"
@@ -219,13 +221,23 @@ def _athena_notice(claude: str) -> None:
               "  claude mcp remove athena -s user")
 
 
+#: What `install --client claude-desktop` says (the owner, 2026-12-14).
+DESKTOP_UNSUPPORTED = (
+    "Claude Desktop is not supported: Intuition CAD is for coding harnesses (Claude Code, "
+    "Cursor, VS Code, Windsurf, Codex), which write the project's design files with their "
+    "own tools. Nothing was written. `--client print` prints the entry for any other client.")
+
+
 def install(client: str, workspace_dir: str | None, dev: bool,
             name: str = NAME, spec: str | None = None, no_kernel: bool = False,
             tools: str | None = None, scope: str = "user",
             project: str | None = None) -> int:
     if client == "auto":
         return install_auto(workspace_dir, dev, name, spec, no_kernel, scope, project, tools)
-    if scope == "project" and client in ("claude-desktop", "windsurf", "codex"):
+    if client == "claude-desktop":
+        print(DESKTOP_UNSUPPORTED)
+        return 2
+    if scope == "project" and client in ("windsurf", "codex"):
         print(f"{mcp_clients.LABELS[client]} has no project-level file this command writes; "
               "use --scope user (the default).")
         return 2
@@ -256,8 +268,8 @@ def install(client: str, workspace_dir: str | None, dev: bool,
         if done.returncode == 0:
             print(f"Added `{name}` to Claude Code ({scope} scope). Open Claude Code in your "
                   "PROJECT folder (the server's start folder is the project; no API key "
-                  f"is needed), restart it, then try: \"use {name}: init this project, then "
-                  "write parts/cube.py, a 40 mm cube, and build it\". By hand: "
+                  f"is needed), restart it, then try: \"use {name}: write parts/cube.py, "
+                  "a 40 mm cube, and build it\". By hand: "
                   f"claude mcp add -s {scope} {name} -- {entry['command']} "
                   + " ".join(entry["args"]))
             if not tools and not dev:
@@ -266,28 +278,6 @@ def install(client: str, workspace_dir: str | None, dev: bool,
             if INSTALLED:
                 print(f"Check this machine any time: {_command('doctor')}")
         return done.returncode
-    if client == "claude-desktop":
-        target = desktop_config()
-        try:
-            current = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
-        except ValueError:
-            print(f"{target} is not valid JSON; fix or move it first.")
-            return 1
-        if target.exists():
-            shutil.copy2(target, target.with_name(target.name + ".bak"))
-        current.setdefault("mcpServers", {})[name] = entry
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
-        print(f"Wrote `{name}` into {target} (a .bak copy beside it). Restart Claude "
-              "Desktop. Whichever folder Claude Desktop starts the server in becomes the "
-              "project (not verified here which that is); Claude Code starts it in the "
-              "folder you opened, which is the better fit.")
-        if portable.system() == "linux":
-            print("Off macOS this is ~/.config/Claude, where an Electron app named Claude "
-                  "keeps its settings (not verified: no Claude Desktop on this system has been seen to "
-                  "read it, docs/LINUX.md). If yours reads another file, use "
-                  "--client print and paste the entry there.")
-        return 0
     if client in mcp_clients.FILE_CLIENTS:
         return _install_file(client, name, entry, scope, project)
     print(f"Unknown client {client!r}.")
@@ -324,15 +314,12 @@ def _install_file(client: str, name: str, entry: dict, scope: str,
 
 def detect(scope: str = "user") -> list[tuple[str, str]]:
     """(client, why it looks installed) for each client found on this machine.
-    Claude Code by `claude` on PATH, Claude Desktop by its settings folder, the
-    rest by `mcp_clients.present`. At project scope only the clients that read a
+    Claude Code by `claude` on PATH, the rest by `mcp_clients.present`. At project scope only the clients that read a
     project file are offered."""
     found = []
     claude = shutil.which("claude")
     if claude:
         found.append(("claude-code", f"`claude` at {claude}"))
-    if scope == "user" and desktop_config().parent.is_dir():
-        found.append(("claude-desktop", f"{desktop_config().parent} exists"))
     for client in mcp_clients.FILE_CLIENTS:
         why = mcp_clients.present(client)
         if why and (scope == "user" or mcp_clients.target(client, scope) is not None):
