@@ -1,4 +1,4 @@
-import sys, numpy as np, time; sys.path.insert(0,'.')
+import sys, numpy as np; sys.path.insert(0,'.')
 import simp
 case=sys.argv[1]
 if case=='cantilever':
