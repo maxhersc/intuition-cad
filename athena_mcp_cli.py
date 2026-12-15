@@ -69,6 +69,13 @@ def _solver(name: str, exe) -> str | None:
     return shutil.which(name)
 
 
+def _slicer() -> tuple[str | None, str]:
+    """(where `simulate("print", slicer=true)` would find a slicer, or None and why not).
+    Looked for, never run."""
+    import print_settings
+    return print_settings.slicer.find()
+
+
 def doctor(project: str | None = None) -> int:
     """Say, in one line each, whether this machine can serve and what the project folder
     has. Exit 0 if it can; `note` lines are information and never a failure."""
@@ -109,6 +116,10 @@ def doctor(project: str | None = None) -> int:
               + (f"{tool} at {found} (`simulate stress`)" if found else
                  f"{tool} not found beside the kernel or on PATH: `simulate stress` will answer "
                  f"NOT MEASURED; everything else works"))
+    found, why = _slicer()
+    print(f"ok    slicer at {found} (`simulate print` with slicer: true)" if found else
+          f"note  {why}. `simulate print` with slicer: true will answer NOT MEASURED; "
+          "everything else works")
     try:
         import mujoco  # noqa: F401
         print("ok    package mujoco (`simulate motion` and the controller)")
