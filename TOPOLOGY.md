@@ -197,6 +197,43 @@ Assembly is a third of the time and is rebuilt from scratch each iteration; a
 fixed sparsity pattern scaled in place should cut most of it (not tried).
 Not compared yet: the published 3D benchmark compliances.
 
+### Phase 0, the two showcase runs and the geometry (2026-12-14)
+
+Code in `tools/topology_spike/` (`simp.py` the solver, `mesh.py` the mesher,
+`show.py` the two problems, `present.py` the project brought through the real
+server). Both runs were made side by side on the same machine.
+
+| Run | Grid | Material | Iterations | Time | Grey at the end |
+|---|---|---|---|---|---|
+| Cantilever (held on one face, tip load) | 64×32×32, 2 mm cells | 12 % | 150 | 623 s | 0.8 % |
+| Bridge (two bottom supports, load mid-top) | 96×24×32, 2 mm cells | 10 % | 150 | 507 s | 0.6 % |
+
+The shapes are the expected ones (four arms converging on the load for the
+cantilever; an arch, diagonals and a tie for the bridge). Iterations hit the
+cap of 150 rather than converging on change; a convergence rule is phase 1's.
+
+**Geometry.** Surface nets on the density smoothed once or twice, Taubin
+smoothing: 17,208 and 19,848 triangles. FreeCAD's mesh checks: closed,
+manifold, no self-intersection. Through the server, `import`, `build`,
+`measure wall_thickness` (sampled: 4.41 mm and 4.61 mm thinnest), `render` and
+`view` all work on them. What phase 0 found:
+
+- **Pinched edges.** Surface nets joins two cells that touch only along an edge
+  with an edge shared by four faces, which FreeCAD reads as open. Fixed by
+  filling one corner of every diagonal 2×2 square before meshing (`unpinch`).
+  Corner-only contacts still need a second blur pass to pass as a valid solid.
+- **The import limit.** `imports.MESH_MAX_FACETS` is 20,000 triangles; a finer
+  result would exceed it. The product's own `topology()` body needs either a
+  higher limit for its own bodies or decimation (phase 2 decides, with times).
+- **`render` draws every facet edge,** so a faceted body looks dark and busy.
+  Phase 2: draw only sharp edges (by dihedral angle) on mesh bodies.
+- **Mesh volume is 12-23 % below the voxel volume** (smoothing and the iso level).
+  The volume target should be met on the final body, not on the voxels.
+- **Grid-boundary faces are cut flat and ragged,** and one hair-thin strut survived
+  in the cantilever. A one-cell void border around the design space and a
+  minimum-member check belong in phase 2.
+- Not tried: the join with exact B-rep keep-in features (a boss through the mesh).
+
 ## 11. Not verified
 
 Everything above section 10: the iteration count, the multigrid's speed, the
