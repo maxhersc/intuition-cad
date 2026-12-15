@@ -210,16 +210,17 @@ class _FaceTest:
         return self.face.distToShape(Part.Vertex(V(*p)))[0] <= self.tol
 
 
-def _face_triangles(mesh, tests, memo):
+def _face_triangles(mesh, tests, memo, corners=False):
     """For each face test: the surface triangles all of whose edge-middle nodes lie
     on it (found by DISTANCE to the face's own shape, never by a face number, which
-    does not survive meshing)."""
+    does not survive meshing). With *corners* (a mesh whose mid-side nodes are on
+    the straight edges, so off a curved face) the corner nodes are tested instead."""
     found = {}
     for key, test in tests.items():
         hits = []
         for t, tri in enumerate(mesh.tris):
             ok = True
-            for n in tri[3:]:
+            for n in (tri[:3] if corners else tri[3:]):
                 cached = memo.get((key, n))
                 if cached is None:
                     cached = memo[(key, n)] = test.on(mesh.nodes[n])
@@ -257,8 +258,9 @@ class Setup:
                  need_support=True):
         brep = f"{work}/shape.brep"
         mdl.write_brep(brep)
+        straight = any(model.is_faceted(s) for s in mdl.shapes)
         mesh = fem.mesh_gmsh(brep, h, work, max(2.0, deadline - time.monotonic()),
-                             straight=any(model.is_faceted(s) for s in mdl.shapes))
+                             straight=straight)
         mdl.assign_regions(mesh)
         bb = mdl.bbox()
         tol = max(1e-3, 1e-4 * math_diag(bb))
@@ -270,7 +272,7 @@ class Setup:
         for _, refs, _, _ in loads:
             for r in refs:
                 tests.setdefault(("load", r), _FaceTest(mdl.face(r), tol))
-        hits = _face_triangles(mesh, tests, memo)
+        hits = _face_triangles(mesh, tests, memo, corners=straight)
         fixed_nodes = set()
         for r in fixed:
             for t in hits[("fix", r)]:

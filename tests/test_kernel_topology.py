@@ -162,7 +162,7 @@ check("the preview answers numbers for a body as the space", p.get("measured") i
       and p.get("iterations", 0) > 0 and "summary" in p, p.get("summary") or p)
 check("and changes nothing in the design", fingerprint() == before)
 bad = ask("topology", space="Arm", fixed=['Arm:faces(at="min x")'],
-          loads=[{"at": Part_box if False else "Arm:faces(at=\"max z\")", "force_n": [0, 0, 0]}])
+          loads=[{"at": "Arm:faces(at=\"max z\")", "force_n": [0, 0, 0]}])
 check("a zero force is NOT MEASURED with the reason", bad.get("status") == "NOT MEASURED"
       and "zero" in bad.get("summary", ""), bad)
 nofix = ask("topology", space="Arm", fixed=[], loads=[{"at": "Arm", "force_n": [0, 0, -1]}])

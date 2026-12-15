@@ -52,6 +52,7 @@ import Part
 from . import (aero, assembly, contact, drive, fem_modes, kinds, measure, model, print_check,
                structural, transmission)
 from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
+from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1693,15 +1694,10 @@ def joint_records():
     return {"joints": joints, "links": links, "summary": summary}
 
 
-def _topology_preview(**args):
-    from . import topology
-    return topology.topology_preview(**args)
-
-
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
            "print": print_check.print_check, "joint_records": joint_records,
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
            "motion": _refuse(_motion.motion),
-           "drive": drive.drive, "topology": _topology_preview}
+           "drive": drive.drive, "topology": topology.topology_preview}

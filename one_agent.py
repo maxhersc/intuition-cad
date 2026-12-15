@@ -507,8 +507,8 @@ SIMULATE_HELP = (
     "Also: motion (dynamics over time: drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
     "frequencies), buckling (load factors), thrust (from a stated thrust table), drag (measured "
-    "area), topology (the stiffest shape that fills part of a region for the loads; the "
-    "same arguments to topology() in a program make it a body). stress also takes bodies (bonded), supports and print_frame (layers "
+    "area), topology (the stiffest shape filling part of a region; topology() in a "
+    "program makes it a body). stress also takes bodies (bonded), supports and print_frame (layers "
     "weaker across). For these, args {\"help\": true} gives the full arguments.")
 
 

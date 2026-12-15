@@ -318,8 +318,18 @@ class Problem:
             said.append(f"`min_feature_mm` {min_feature_mm:g} is under three cells "
                         f"({3 * h:.3g} mm): features are about {3 * h:.3g} mm at the finest")
         self.said = said
+        self._key = None
+        self.key()
 
     def key(self):
+        """The run's identity, computed ONCE: a shape's BREP text gains its
+        triangulation when the solve tessellates it, so hashing it again later gave
+        another key and the solid was kept where nothing asked for it."""
+        if getattr(self, "_key", None) is None:
+            self._key = self._compute_key()
+        return self._key
+
+    def _compute_key(self):
         parts = [CACHE_VERSION, _key(self.space),
                  [_key(s) for s in self.keep], [_key(s) for s in self.avoid],
                  [_key(s) for s in self.fixed],
