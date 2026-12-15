@@ -191,6 +191,8 @@ def shape_mesh(shape, deflection, faces=None, edge_infos=None):
         vertices.extend(pts)
         normals.extend(_face_normals(pts, tris))
         triangles.extend((a + base, b + base, c + base) for a, b, c in tris)
+    if model.is_faceted(shape):
+        normals = _facet_normals(vertices, normals)
     lines = []
     soft = _soft_facet_edge(shape)
     for edge in helpers._real_edges(shape):
@@ -212,7 +214,28 @@ def shape_mesh(shape, deflection, faces=None, edge_infos=None):
 #: On a FACETED body (`model.is_faceted`: a mesh read as a solid, a topology result)
 #: an edge between two of its flats that meet at less than FACET_CREASE_DEG is a facet
 #: seam, not a feature, and is not drawn.
-FACET_CREASE_DEG = 30.0
+FACET_CREASE_DEG = 45.0
+
+
+def _facet_normals(vertices, normals):
+    """Smooth shading across a faceted body: each vertex takes the mean normal of
+    every facet meeting at its point, unless that mean is more than
+    FACET_CREASE_DEG from its own facet (a real crease stays sharp)."""
+    import numpy as np
+    if not vertices:
+        return normals
+    V = np.asarray(vertices, float)
+    N = np.asarray(normals, float)
+    keys = np.round(V / 1e-4).astype(np.int64)
+    _, inverse = np.unique(keys, axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+    sums = np.zeros((inverse.max() + 1, 3))
+    np.add.at(sums, inverse, N)
+    mean = sums[inverse]
+    mean /= np.maximum(np.linalg.norm(mean, axis=1), 1e-12)[:, None]
+    keep = np.einsum("ij,ij->i", mean, N) > math.cos(math.radians(FACET_CREASE_DEG))
+    out = np.where(keep[:, None], mean, N)
+    return [tuple(r) for r in out]
 
 
 def _soft_facet_edge(shape):

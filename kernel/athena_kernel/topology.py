@@ -37,7 +37,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import time
 
 import numpy as np
@@ -57,8 +56,15 @@ DEFAULT_ITERATIONS = 120
 MAX_ITERATIONS = 300
 DEFAULT_SECONDS = 240.0
 MAX_SECONDS = 900.0
-#: Triangles the solid is decimated to at most (one flat face per triangle).
-MAX_TRIANGLES = 12_000
+#: Triangles the solid is decimated to at most (one flat face per triangle), and how
+#: many times finer than the grid its surface is sampled.
+MAX_TRIANGLES = 20_000
+UPSAMPLE = 3
+#: The blur (in cells) before the level is cut, Taubin passes after, and how far
+#: (cells) material is carried into a kept, avoided or outside region to be trimmed.
+SIGMA = 1.0
+TAUBIN = 25
+REACH_CELLS = 2
 PROCESSES = ("printed", "machined", "cast", "molded", "any")
 CACHE_VERSION = "topology-1"
 
@@ -327,14 +333,32 @@ _SOLVER = [None]
 
 
 def _solver_version():
+    """A hash of the code a SOLVE depends on (not the surface made from it, so a
+    change to the mesher keeps every solve)."""
     if _SOLVER[0] is None:
-        h = hashlib.sha1()
-        here = os.path.dirname(__file__)
-        for name in ("topopt.py", "topology.py"):
-            with open(os.path.join(here, name), "rb") as f:
-                h.update(f.read())
+        import inspect
+        h = hashlib.sha1(CACHE_VERSION.encode())
+        for obj in (topopt.ke_h8, topopt.Grid, topopt._interp_1d, topopt.prolongations,
+                    topopt._Multigrid, topopt._Stiffness, topopt.density_filter,
+                    topopt.project, topopt.optimize, topopt.full_compliance, _inside, _near,
+                    _node_mask, _solve):
+            h.update(inspect.getsource(obj).encode())
         _SOLVER[0] = h.hexdigest()[:12]
     return _SOLVER[0]
+
+
+_MESHER = [None]
+
+
+def _mesher_version():
+    if _MESHER[0] is None:
+        import inspect
+        h = hashlib.sha1(str((MAX_TRIANGLES, UPSAMPLE, SIGMA, TAUBIN, REACH_CELLS)).encode())
+        for obj in (topopt.smooth_surface, topopt.reach_into, topopt.surface_nets,
+                    topopt.unpinch, topopt.taubin, _solid, _joined):
+            h.update(inspect.getsource(obj).encode())
+        _MESHER[0] = h.hexdigest()[:12]
+    return _MESHER[0]
 
 
 def _solve(pb: Problem):
@@ -404,11 +428,11 @@ def _solve(pb: Problem):
                             "are taken out")
     deadline = time.monotonic() + pb.seconds
     full = topopt.full_compliance(n, design.ravel(), solid.ravel(), force, fixed_dofs, pb.poisson)
+    extra: dict = {}
     dens, history, stopped = topopt.optimize(
         n, design.ravel(), solid.ravel(), force, fixed_dofs, pb.volume, pb.radius,
-        nu=pb.poisson, max_iterations=pb.max_iterations, deadline=deadline)
+        nu=pb.poisson, max_iterations=pb.max_iterations, deadline=deadline, out=extra)
     dens = dens.reshape(n)
-    verts, tris = topopt.surface(dens)
     last = history[-1] if history else {}
     out = {
         "grid": list(n), "cell_mm": pb.h, "origin_mm": list(o),
@@ -421,11 +445,23 @@ def _solve(pb: Problem):
         "history": [{k: (round(v, 6) if isinstance(v, float) else v) for k, v in r.items()}
                     for r in history[:: max(1, len(history) // 30)] + history[-1:]],
         "solid_cells": int((dens > 0.5).sum()),
-        "verts": [[round(float(c), 4) for c in p] for p in verts],
-        "tris": tris.tolist(),
+        "field": [round(float(v), 4) for v in extra["filtered"]],
+        "masks": {"space": _pack(space), "keep": _pack(solid), "avoid": _pack(avoid)},
+        "material_cells": int((dens > 0.5).sum()),
         "seconds": round(time.monotonic() - started, 2),
     }
     return out
+
+
+def _pack(mask):
+    import base64
+    return base64.b64encode(np.packbits(np.asarray(mask, bool).ravel()).tobytes()).decode()
+
+
+def _unpack(text, shape):
+    import base64
+    bits = np.unpackbits(np.frombuffer(base64.b64decode(text), np.uint8))
+    return bits[:int(np.prod(shape))].astype(bool).reshape(shape)
 
 
 def result(pb: Problem):
@@ -435,7 +471,7 @@ def result(pb: Problem):
     def compute():
         return diskcache.cached("topology", key, lambda: _solve(pb), min_seconds=0)
     hit, _ = diskcache.get("topology", key)
-    data = opcache.memo("topology-data", (key,), compute, weight=lambda d: len(d["tris"]) // 4)
+    data = opcache.memo("topology-data", (key,), compute, weight=lambda d: len(d["field"]) // 40)
     return data, hit
 
 
@@ -490,17 +526,31 @@ def numbers(pb, data, E_gpa=None, E_source=None, process=None, kept=False):
     return out
 
 
-def _solid(data):
-    """The faceted solid, in world coordinates, decimated to MAX_TRIANGLES."""
+def _solid(data, sigma=None, upsample=None, taubin=None, max_triangles=None):
+    """The faceted solid, in world coordinates, before it is trimmed: the smooth level
+    surface of the filtered density (`topopt.smooth_surface`) with the material that
+    meets a kept, avoided or outside region carried two cells into it, so `_joined`
+    trims it there with the exact shapes; decimated to MAX_TRIANGLES."""
     import Mesh
-    v = np.asarray(data["verts"], float) * data["cell_mm"] + np.asarray(data["origin_mm"])
-    t = np.asarray(data["tris"], int)
+    n = tuple(data["grid"])
+    field = np.asarray(data["field"], float).reshape(n)
+    masks = data.get("masks")
+    if masks:
+        keep, avoid = _unpack(masks["keep"], n), _unpack(masks["avoid"], n)
+        outside = ~_unpack(masks["space"], n) & ~keep
+        field = topopt.reach_into(field, keep | avoid | outside, REACH_CELLS)
+    verts, tris = topopt.smooth_surface(
+        field, upsample or UPSAMPLE, SIGMA if sigma is None else sigma,
+        TAUBIN if taubin is None else taubin)
+    v = np.asarray(verts, float) * data["cell_mm"] + np.asarray(data["origin_mm"])
+    t = np.asarray(tris, int)
     if not len(t):
         raise TopologyError("the optimization left no material above half density")
     mesh = Mesh.Mesh([[tuple(v[a]), tuple(v[b]), tuple(v[c])] for a, b, c in t])
-    if mesh.CountFacets > MAX_TRIANGLES:
+    cap = max_triangles or MAX_TRIANGLES
+    if mesh.CountFacets > cap:
         try:
-            mesh.decimate(data["cell_mm"] * 0.15, 1.0 - MAX_TRIANGLES / mesh.CountFacets)
+            mesh.decimate(data["cell_mm"] * 0.1, 1.0 - cap / mesh.CountFacets)
         except Exception:
             pass
     if not mesh.isSolid():
@@ -523,17 +573,25 @@ def _solid(data):
 def topology(space, fixed, loads, keep=None, avoid=None, volume=0.3, min_feature_mm=None,
              cell_mm=None, E_gpa=None, E_source=None, poisson=0.3, process=None,
              max_iterations=None, time_limit_s=None, join_keep=True):
-    """The program function: the optimized solid. With `join_keep` (default) the
-    exact `keep` shapes are fused in, so a bolt face or bore is the exact one."""
+    """The program function: the optimized solid. With `join_keep` (default) it is
+    trimmed to the exact `space`, the exact `keep` shapes are fused in and the exact
+    `avoid` shapes cut out, so a bolt face, a bore or the space's wall is exact."""
     if process is not None and process not in PROCESSES:
         raise TopologyError(f"`process` is one of {', '.join(PROCESSES)} (got {process!r})")
     pb = Problem(space, fixed, loads, keep, avoid, volume, min_feature_mm, cell_mm, poisson,
                  max_iterations, time_limit_s)
     data, kept = result(pb)
     key = pb.key()
-    shape = opcache.memo("topology-solid", (key, bool(join_keep)),
-                         lambda: _joined(_solid(data), pb.keep if join_keep else []))
+    shape = opcache.memo("topology-solid", (key, _mesher_version(), bool(join_keep)),
+                         lambda: _kept_solid(key, data, pb.keep if join_keep else [],
+                                             pb.avoid if join_keep else [],
+                                             pb.space if join_keep else None))
     info = numbers(pb, data, E_gpa, E_source, process, kept)
+    if TRIM_SKIPPED:
+        info["not_trimmed"] = list(TRIM_SKIPPED)
+        info["summary"] += ("; NOT trimmed by " + ", ".join(TRIM_SKIPPED)
+                            + " (the boolean failed: the surface there is the smooth one)")
+    info["faces"] = len(shape.Faces)
     print("topology: " + info["summary"])
     LAST.clear()
     LAST.update(info)
@@ -544,18 +602,58 @@ def topology(space, fixed, loads, keep=None, avoid=None, volume=0.3, min_feature
 LAST: dict = {}
 
 
-def _joined(shape, keeps):
-    solids = [s for k in keeps for s in k.Solids]
-    if not solids:
-        return shape
-    try:
-        fused = shape.fuse(solids)
-        fused = fused.removeSplitter() if len(fused.Faces) < 4000 else fused
-        if fused.Solids and fused.isValid():
-            return fused.Solids[0] if len(fused.Solids) == 1 else fused
-    except Exception:
-        pass
+def _kept_solid(key, data, keeps, avoids=(), space=None):
+    """The solid, from its exact BREP on disk when a kernel made it before (making
+    it from the triangles and fusing the keeps took 13 s for a 12,000-triangle
+    bracket; reading it back takes well under one)."""
+    disk_key = (key, _mesher_version(), [_key(k) for k in keeps], [_key(a) for a in avoids],
+                _key(space) if space is not None else None)
+    hit, text = diskcache.get("topology-solid", disk_key)
+    if hit and text:
+        shape = Part.Shape()
+        try:
+            shape.importBrepFromString(text)
+            solids = shape.Solids
+            if solids:
+                return solids[0] if len(solids) == 1 else shape
+        except Exception:
+            pass
+    shape = _joined(_solid(data), keeps, avoids, space)
+    diskcache.put("topology-solid", disk_key, shape.exportBrepToString())
     return shape
+
+
+def _joined(shape, keeps, avoids=(), space=None):
+    """The trimmed solid: within the exact `space`, the exact `keep` shapes fused in,
+    the exact `avoid` shapes cut out. A step that fails is skipped and named in
+    TRIM_SKIPPED, never a refusal: the untrimmed surface is still the design."""
+    TRIM_SKIPPED.clear()
+    out = shape
+
+    def step(name, make):
+        nonlocal out
+        try:
+            r = make(out)
+            solids = r.Solids
+            if solids and r.isValid():
+                out = solids[0] if len(solids) == 1 else Part.Compound(solids)
+                return
+        except Exception:
+            pass
+        TRIM_SKIPPED.append(name)
+    if space is not None:
+        step("the space", lambda s: s.common(space))
+    solids = [x for k in keeps for x in k.Solids]
+    if solids:
+        step("keep", lambda s: s.fuse(solids))
+    cuts = [x for a in avoids for x in a.Solids]
+    if cuts:
+        step("avoid", lambda s: s.cut(cuts))
+    return out
+
+
+#: The trims `_joined` could not make on the last solid.
+TRIM_SKIPPED: list = []
 
 
 def topology_preview(space, fixed, loads, keep=None, avoid=None, volume=0.3,

@@ -208,14 +208,17 @@ def project(xt, beta, eta=0.5):
 
 
 def optimize(n, design, solid, force, fixed, volume, radius, nu=0.3, max_iterations=150,
-             deadline=None, progress=None, betas=BETAS):
+             deadline=None, progress=None, betas=BETAS, out=None):
     """The density of each cell (nx*ny*nz, in [0, 1]) and the history.
 
     *design*: cells that may change; *solid*: cells kept solid; every other cell is
     empty. *force*: the load per dof (N), *fixed*: held dof indices. *volume*: the
     fraction of design+solid cells to fill. Compliance is in the units of *force*
     times the displacement for a modulus of 1 and a cell of 1 (`topology.py` scales).
-    Raises nothing for the time limit: it stops and says so in the history."""
+    Raises nothing for the time limit: it stops and says so in the history. A dict
+    passed as *out* gets `filtered`: the filtered density before projection, a
+    smooth field whose 0.5 level is the design's surface (what `smooth_surface`
+    meshes)."""
     grid = Grid(*n)
     ke = ke_h8(nu)
     stiff = _Stiffness(grid, ke, np.asarray(fixed))
@@ -291,6 +294,8 @@ def optimize(n, design, solid, force, fixed, volume, radius, nu=0.3, max_iterati
             break
         if (change < SETTLED or it % BETA_EVERY == 0) and not last:
             beta_i += 1
+    if out is not None:
+        out["filtered"] = clamp((H @ x) / Hs)
     return xp, history, stopped
 
 
@@ -461,6 +466,55 @@ def surface(density, smooth_passes=1, taubin_iterations=15):
     if len(tris) == 0:
         return verts, tris
     verts = taubin(verts, tris, taubin_iterations)
+    if signed_volume(verts, tris) < 0:
+        tris = tris[:, ::-1]
+    return verts, tris
+
+
+def reach_into(field, regions, cells=2):
+    """The field with each cell of *regions* (a boolean array) within *cells* of their
+    edge given the value of the NEAREST cell outside them (0 deeper in): material that
+    meets a region carries straight on into it by that much and spreads no wider, so
+    the surface CROSSES the region's exact boundary instead of lying along it
+    (`topology.py` then trims or joins the solid there exactly)."""
+    from scipy import ndimage
+    regions = np.asarray(regions, bool)
+    if not regions.any() or regions.all():
+        return np.where(regions, 0.0, field)
+    dist, idx = ndimage.distance_transform_edt(regions, return_indices=True)
+    nearest = field[tuple(idx)]
+    return np.where(regions, np.where(dist <= cells, nearest, 0.0), field)
+
+
+def smooth_surface(field, upsample=3, sigma=0.6, taubin_iterations=10, cells_solid=None):
+    """(vertices in grid units, triangles) of a smooth level surface of *field*
+    (the filtered density): sampled `upsample` times finer by cubic interpolation,
+    blurred by `sigma` cells, and cut at the level that keeps the solid's volume
+    (`cells_solid` cells' worth, else the level 0.5), then Taubin-smoothed. The
+    surface follows the field between the cells instead of their staircase. Closed
+    and oriented outward."""
+    from scipy import ndimage
+    f = np.pad(np.asarray(field, float), 2)
+    n = f.shape
+    axes = [(np.arange(k * upsample) + 0.5) / upsample - 0.5 for k in n]
+    grid = np.meshgrid(*axes, indexing="ij")
+    fine = ndimage.map_coordinates(f, grid, order=3, mode="constant", cval=0.0)
+    if sigma:
+        fine = ndimage.gaussian_filter(fine, sigma * upsample)
+    fine = np.clip(fine, 0.0, 1.0)
+    iso = 0.5
+    if cells_solid:
+        count = int(round(cells_solid * upsample ** 3))
+        flat = fine.ravel()
+        if 0 < count < flat.size:
+            iso = float(np.partition(flat, flat.size - count)[flat.size - count])
+            iso = min(0.8, max(0.2, iso))
+    fine = unpinch(fine, iso)
+    verts, tris = surface_nets(fine, iso)
+    if len(tris) == 0:
+        return verts, tris
+    verts = taubin(verts, tris, taubin_iterations)
+    verts = verts / upsample - 2.0
     if signed_volume(verts, tris) < 0:
         tris = tris[:, ::-1]
     return verts, tris

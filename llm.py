@@ -570,6 +570,13 @@ def _kernel_request(request_type: str, script: str | None = None,
 _KERNEL_TRAIN = re.compile(r"ops\.gear_train\(\s*teeth='([^']*)'")
 
 _KERNEL_ASSEMBLE = re.compile(r"ops\.assemble_gears\([^)]*?gears='([^']*)'")
+#: A `topology(...)` call solves for up to its own time limit (240 s unless
+#: `time_limit_s` says otherwise, at most 900) and then makes its solid: the bracket
+#: of TOPOLOGY.md took 80 s and died at the 90 s wait while it was working.
+_TOPOLOGY_CALL = re.compile(r"\btopology\s*\(")
+_TOPOLOGY_LIMIT = re.compile(r"time_limit_s\s*=\s*([0-9.]+)")
+TOPOLOGY_SECONDS = 240
+TOPOLOGY_SOLID_SECONDS = 90
 
 
 def response_timeout(script: str | None) -> float:
@@ -587,7 +594,13 @@ def response_timeout(script: str | None) -> float:
         pieces += 3 * len(re.findall(r"\d+", teeth))
     for gears in _KERNEL_ASSEMBLE.findall(script):
         pieces += 2 * len([g for g in gears.split(",") if g.strip()])
-    return RESPONSE_TIMEOUT_SECONDS + MACRO_PIECE_SECONDS * pieces
+    extra = 0.0
+    calls = len(_TOPOLOGY_CALL.findall(script))
+    if calls:
+        limits = [float(v) for v in _TOPOLOGY_LIMIT.findall(script) if v.replace(".", "", 1).isdigit()]
+        each = min(900.0, max([TOPOLOGY_SECONDS] + limits))
+        extra = calls * (each + TOPOLOGY_SOLID_SECONDS)
+    return RESPONSE_TIMEOUT_SECONDS + MACRO_PIECE_SECONDS * pieces + extra
 
 
 def get_fusion_state(timeout: float | None = None) -> dict:
