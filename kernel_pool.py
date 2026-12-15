@@ -80,6 +80,9 @@ class Member(Kernel):
         self.folder = folder
         #: The designs this member currently holds as a fork.
         self.designs: set[str] = set()
+        #: design id -> the key (a write epoch) of the snapshot it holds open,
+        #: for a member leased as a read copy (`KernelPool.lease`).
+        self.held: dict[str, object] = {}
 
     def render_paths(self) -> dict:
         """The `render` field for an execute_script on this member, so its
@@ -90,6 +93,11 @@ class Member(Kernel):
 
     def pid(self) -> int | None:
         return self.proc.pid if self.running() else None
+
+    def busy(self) -> bool:
+        """True while a request is in flight on this kernel (a hint: it may
+        have finished by the time the caller acts on it)."""
+        return self._lock.locked()
 
 
 class KernelPool:
@@ -107,6 +115,13 @@ class KernelPool:
         self._members: list[Member] = []
         self._free: list[Member] = []
         self._homes: dict[str, Member] = {}
+        #: A kernel started ahead of need (`keep_spare`), so the next design
+        #: named does not wait for FreeCAD to start. Not in `_members` until
+        #: a design takes it.
+        self._spare: Member | None = None
+        self._spare_starting = False
+        self._starting = 0
+        self.keep_spare = False
         self._cond = threading.Condition()
         self._closed = False
         atexit.register(self.shutdown)
@@ -150,6 +165,7 @@ class KernelPool:
             except Exception:
                 clean = False
         member.designs.clear()
+        member.held.clear()
         member.recovery.clear()
         if not clean:
             member.stop()
@@ -180,8 +196,11 @@ class KernelPool:
             member = self._homes.get(design)
             if member is None:
                 if len(self._members) < self.size:
-                    member = Member(self.root / f"k{len(self._members)}",
-                                    self.executable)
+                    if self._spare is not None:
+                        member, self._spare = self._spare, None
+                    else:
+                        member = Member(self.root / f"k{len(self._members)}",
+                                        self.executable)
                     self._members.append(member)
                 else:
                     member = min(self._members, key=lambda m: len(m.designs))
@@ -189,6 +208,7 @@ class KernelPool:
                 self._homes[design] = member
         with member._lock:                 # two designs sharing a member start it once
             member.start()
+        self._start_spare()
         return member
 
     def shared_homes(self) -> dict[str, list[str]]:
@@ -197,6 +217,161 @@ class KernelPool:
         for design, member in self._homes.items():
             out.setdefault(member.folder.name, []).append(design)
         return out
+
+    def _start_spare(self) -> None:
+        """With `keep_spare`, start the next kernel in the background while the
+        model thinks, if there is room under the cap. Never raises."""
+        with self._cond:
+            if (not self.keep_spare or self._closed or self._spare is not None
+                    or self._spare_starting or len(self._members) >= self.size):
+                return
+            self._spare_starting = True
+            folder = self.root / f"k{len(self._members)}"
+
+        def run():
+            member = None
+            try:
+                member = Member(folder, self.executable)
+                member.start()
+            except Exception:    # noqa: BLE001 — a spare that fails is just not there
+                member = None
+            with self._cond:
+                self._spare_starting = False
+                if member is not None and not self._closed:
+                    self._spare = member
+                    member = None
+            if member is not None:
+                member.stop()
+
+        threading.Thread(target=run, name="kernel-spare", daemon=True).start()
+
+    # ── read copies: a snapshot opened in a member, kept for reuse ──────────
+
+    def lease(self, design: str, key, path, *, wait: float = 0.0,
+              started_only: bool = False) -> Member:
+        """A member holding the snapshot at *path* of *design* under *key*.
+
+        A free member that already holds that very key is returned as it is
+        (no reopen); else a free or new member is made to open the file. *wait*
+        seconds may be spent waiting for one; past that, `PoolFull`. Give it
+        back with `give_back` (the copy stays open, for the next reader of the
+        same key) or `discard` (a member that is in an unknown state)."""
+        deadline = time.monotonic() + wait
+        with self._cond:
+            while True:
+                if self._closed:
+                    raise KernelError("the kernel pool was shut down")
+                same = next((m for m in self._free if m.held.get(design) == key), None)
+                if same is not None:
+                    self._free.remove(same)
+                    return same
+                if started_only:
+                    # Only a kernel that is already running: starting FreeCAD
+                    # takes longer than a busy kernel's request usually does,
+                    # so the caller waits for the busy one, and the next
+                    # reader finds a copy ready (`warm`).
+                    ready = next((m for m in self._free if m.running()), None)
+                    if ready is not None:
+                        self._free.remove(ready)
+                        member = ready
+                        break
+                    if self._spare is not None and self._spare.running():
+                        member, self._spare = self._spare, None
+                        self._members.append(member)
+                        break
+                    self._warm_locked()
+                    raise PoolFull("no read copy is running yet")
+                if self._free:
+                    member = self._free.pop()
+                    break
+                if self._spare is not None:
+                    member, self._spare = self._spare, None
+                    self._members.append(member)
+                    break
+                if len(self._members) < self.size:
+                    member = Member(self.root / f"k{len(self._members)}", self.executable)
+                    self._members.append(member)
+                    break
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise PoolFull(f"all {self.size} read kernels are in use")
+                self._cond.wait(left)
+        try:
+            member.start()
+            for old in list(member.designs):
+                member.request("close_document", design=old, timeout=30)
+            member.designs.clear()
+            member.held.clear()
+            reply = member.request("open_document", path=str(path), design=design,
+                                   timeout=120)
+            if reply.get("status") != "success":
+                raise KernelError(f"the read copy could not open {design!r}: "
+                                  f"{reply.get('error')}")
+            member.recovery.clear()
+            member.recovery[design] = str(path)
+            member.designs.add(design)
+            member.held[design] = key
+            return member
+        except BaseException:
+            self.discard(member)
+            raise
+
+    def give_back(self, member: Member) -> None:
+        """Return a leased member, its copy still open."""
+        with self._cond:
+            if not self._closed and member in self._members and member not in self._free:
+                self._free.append(member)
+            self._cond.notify()
+
+    def discard(self, member: Member) -> None:
+        """Return a member that must not be trusted (a request was abandoned on
+        it, or it failed): stopped, and started afresh at its next lease."""
+        try:
+            member.stop()
+        finally:
+            member.designs.clear()
+            member.held.clear()
+            member.recovery.clear()
+            self.give_back(member)
+
+    def warm(self, count: int = 1) -> None:
+        """Start up to *count* members in the background so a later `lease`
+        does not wait for FreeCAD to start. Never raises."""
+        for _ in range(count):
+            self._warm_locked(locked=False)
+
+    def _warm_locked(self, locked: bool = True) -> None:
+        """Start one more member in the background if there is room (the
+        caller may hold `_cond`)."""
+        def start_one(member):
+            try:
+                member.start()
+            except Exception:    # noqa: BLE001 — a member that will not start is just not warm
+                pass
+            self.give_back(member)
+
+        def make():
+            if (self._closed or self._starting >= 1 or self._spare_starting
+                    or len(self._members) + (self._spare is not None) >= self.size):
+                return None
+            member = Member(self.root / f"k{len(self._members)}", self.executable)
+            self._members.append(member)
+            self._starting += 1
+            return member
+
+        if locked:
+            member = make()
+        else:
+            with self._cond:
+                member = make()
+        if member is not None:
+            def run():
+                try:
+                    start_one(member)
+                finally:
+                    with self._cond:
+                        self._starting -= 1
+            threading.Thread(target=run, name="kernel-warm", daemon=True).start()
 
     # ── fork ────────────────────────────────────────────────────────────────
 
