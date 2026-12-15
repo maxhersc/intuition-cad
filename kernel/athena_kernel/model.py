@@ -553,6 +553,18 @@ def is_planar(face):
         return False
 
 
+#: A body with this many flat faces, nearly all of its faces, is FACETED: a mesh read
+#: as a solid, or a topology result (one flat per triangle).
+FACETED_FACES = 600
+
+
+def is_faceted(shape):
+    faces = shape.Faces
+    if len(faces) < FACETED_FACES:
+        return False
+    return sum(1 for f in faces if is_planar(f)) >= 0.9 * len(faces)
+
+
 def outward(face):
     """The face's outward normal at its middle, as (x, y, z)."""
     u0, u1, v0, v1 = face.ParameterRange

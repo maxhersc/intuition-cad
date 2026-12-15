@@ -530,9 +530,13 @@ def _run(argv, cwd, limit_s, what):
     return done, time.monotonic() - started
 
 
-def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float) -> Mesh:
+def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
+              straight: bool = False) -> Mesh:
     """Mesh the solid in *brep_path* with `gmsh` into second-order tetrahedra of
-    about *mesh_mm*. Needs a closed solid."""
+    about *mesh_mm*. Needs a closed solid. *straight* puts the mid-side nodes on
+    the straight edges (`Mesh.SecondOrderLinear`), which is exact for a FACETED
+    body and keeps its thousands of small flats from folding an element inside
+    out (a topology result failed with "nonpositive jacobian" without it)."""
     exe = find_tool("gmsh")
     if exe is None:
         raise Unavailable("`gmsh` was not found beside the kernel or on PATH (it is not "
@@ -542,7 +546,8 @@ def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float) -> M
         handle.write(f'Merge "{brep_path}";\n'
                      f"Mesh.MshFileVersion = 2.2;\nMesh.SaveAll = 1;\nMesh.ElementOrder = 2;\n"
                      f"Mesh.MeshSizeMax = {mesh_mm:.9g};\nMesh.MeshSizeMin = {mesh_mm / 4:.9g};\n"
-                     f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n")
+                     f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n"
+                     + ("Mesh.SecondOrderLinear = 1;\n" if straight else ""))
     msh = os.path.join(workdir, "model.msh")
     done, seconds = _run([exe, geo, "-3", "-o", msh, "-format", "msh2", "-v", "1"],
                          workdir, limit_s, "gmsh")

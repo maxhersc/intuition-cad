@@ -335,12 +335,30 @@ def _object(**props) -> dict:
 
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
-                    "print", "motion", "drive", "modal", "buckling", "thrust", "drag")
+                    "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
+                    "topology")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
 #: each, inside its 5,200 characters. Their own notes are `docs/sim/*.md`.
 SIMULATE_DETAIL = {
+    "topology": (
+        "topology: topology optimization (SIMP on a voxel grid; numbers only, no body; the "
+        "same arguments to `topology(...)` in a program return the shape as a solid for "
+        "add_body, and the run is kept, so it costs nothing again). Args: space (the "
+        "region material may fill: a body's name; in a program also a Part solid), fixed "
+        "(regions held: body names or \"Body:faces(...)\"), loads ([{at: region, force_n: "
+        "[fx, fy, fz]}], the total force), keep (regions that stay solid: bosses, bolt "
+        "faces, seats), avoid (regions that stay empty: clearances, mating parts), volume "
+        "(fraction of the space to fill, default 0.3), min_feature_mm, cell_mm (default "
+        "about 24,000 cells), E_gpa + E_source (only scale the compliance; the shape does "
+        "not depend on them), poisson (0.3), process (printed | machined | cast | molded "
+        "| any: recorded; no manufacturing constraint shapes the result), max_iterations "
+        "(120), time_limit_s (240, at most 900) - iterations, why it stopped, the fill "
+        "reached, the stiffness against the whole space solid, the fraction left grey, the "
+        "grid, and its limits: stiffest for these loads only, stiffness not strength (run "
+        "stress on the result). The cells at held and loaded regions stay solid; a load on "
+        "no material is NOT MEASURED"),
     "motion": (
         "motion: time-stepped dynamics in MuJoCo (its own process) of the parts as "
         "rigid bodies: mass and centre from `mass`, inertia from each exact solid. "
@@ -489,7 +507,8 @@ SIMULATE_HELP = (
     "Also: motion (dynamics over time: drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
     "frequencies), buckling (load factors), thrust (from a stated thrust table), drag (measured "
-    "area). stress also takes bodies (bonded), supports and print_frame (layers "
+    "area), topology (the stiffest shape that fills part of a region for the loads; the "
+    "same arguments to topology() in a program make it a body). stress also takes bodies (bonded), supports and print_frame (layers "
     "weaker across). For these, args {\"help\": true} gives the full arguments.")
 
 

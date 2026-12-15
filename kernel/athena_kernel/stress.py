@@ -94,6 +94,7 @@ class _Model:
                 raise NotMeasured(f"{name!r} is not a valid closed solid, so it cannot be meshed")
         self.region_body: dict = {}
         self.overlaps: list = []
+        self._faces: dict = {}
         if len(names) > 1:
             for i in range(len(names)):
                 for j in range(i + 1, len(names)):
@@ -175,7 +176,13 @@ class _Model:
         return refs
 
     def face(self, ref):
-        return self.shapes[ref[0]].Faces[ref[1]]
+        # `Shape.Faces` builds the whole list on every call: 33 ms for a topology
+        # result's 9,089 faces, asked 8,448 times by `_far_peak` (282 of a 326 s
+        # analysis), so each body's list is made once
+        faces = self._faces.get(ref[0])
+        if faces is None:
+            faces = self._faces[ref[0]] = self.shapes[ref[0]].Faces
+        return faces[ref[1]]
 
 
 # ── which mesh triangles lie on which faces ─────────────────────────────────
@@ -250,7 +257,8 @@ class Setup:
                  need_support=True):
         brep = f"{work}/shape.brep"
         mdl.write_brep(brep)
-        mesh = fem.mesh_gmsh(brep, h, work, max(2.0, deadline - time.monotonic()))
+        mesh = fem.mesh_gmsh(brep, h, work, max(2.0, deadline - time.monotonic()),
+                             straight=any(model.is_faceted(s) for s in mdl.shapes))
         mdl.assign_regions(mesh)
         bb = mdl.bbox()
         tol = max(1e-3, 1e-4 * math_diag(bb))

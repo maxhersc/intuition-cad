@@ -192,7 +192,10 @@ def shape_mesh(shape, deflection, faces=None, edge_infos=None):
         normals.extend(_face_normals(pts, tris))
         triangles.extend((a + base, b + base, c + base) for a, b, c in tris)
     lines = []
+    soft = _soft_facet_edge(shape)
     for edge in helpers._real_edges(shape):
+        if soft is not None and soft(edge):
+            continue
         try:
             # Finer than the faces: a circle drawn as a line has no shading
             # to hide its corners behind.
@@ -204,6 +207,38 @@ def shape_mesh(shape, deflection, faces=None, edge_infos=None):
             if edge_infos is not None:
                 edge_infos.append(edge_info(edge))
     return vertices, normals, triangles, lines
+
+
+#: On a FACETED body (`model.is_faceted`: a mesh read as a solid, a topology result)
+#: an edge between two of its flats that meet at less than FACET_CREASE_DEG is a facet
+#: seam, not a feature, and is not drawn.
+FACET_CREASE_DEG = 30.0
+
+
+def _soft_facet_edge(shape):
+    """A test for the edges of a faceted body not to draw, else None."""
+    if not model.is_faceted(shape):
+        return None
+    faces_of = helpers.edge_faces(shape)
+    normals = {}
+
+    def normal(face):
+        key = face.hashCode()
+        for held, n in normals.get(key, ()):
+            if held.isSame(face):
+                return n
+        n = model.outward(face)
+        normals.setdefault(key, []).append((face, n))
+        return n
+    limit = math.cos(math.radians(FACET_CREASE_DEG))
+
+    def soft(edge):
+        pair = faces_of(edge)
+        if len(pair) != 2 or not (model.is_planar(pair[0]) and model.is_planar(pair[1])):
+            return False
+        a, b = normal(pair[0]), normal(pair[1])
+        return (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) > limit
+    return soft
 
 
 #: One tint per body, so two parts that touch still read as two.

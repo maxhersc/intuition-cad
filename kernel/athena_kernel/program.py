@@ -65,6 +65,8 @@ def namespace():
     # acting on bodies by name, as `ops.<id>(...)` (2026-11-29).
     from . import ops
     names["ops"] = ops
+    from . import topology
+    names["topology"] = topology.topology
     return names
 
 
