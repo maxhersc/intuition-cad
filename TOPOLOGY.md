@@ -1,0 +1,176 @@
+# Topology optimization — design note
+
+*Proposed 2026-12-14. The owner approved the plan in conversation with one
+change (no lattice infill as geometry; simulations take a printed part's infill
+into account; the feature is for every way of making a part, not printing
+alone). Nothing is built yet. Phase 0 is a spike before any product code.*
+
+It replaces section 7 of `GENERATIVE.md` (stage (c), "topology as guidance
+only"), whose central rule this note reverses. Read `GENERATIVE.md` sections 3
+and 4 and `docs/sim/fem.md` first.
+
+## 1. What it is, in one paragraph
+
+Give the agent a region it may fill, the material that must stay (bosses, bores,
+mounting faces), the space that must stay empty, the faces that are held, the
+loads, a material and a target, and the server removes every bit of material
+that does not carry load. What is left is the organic, branching shape of a
+generatively designed bracket or racket throat. It runs locally in the kernel,
+in numpy and scipy, and nothing leaves the machine.
+
+## 2. The rule that changes
+
+`GENERATIVE.md` §7 said the result is a picture for the agent to redraw with
+ordinary B-rep, "never a solid". That cannot produce the shapes this feature is
+for: a redraw gives struts and webs, not grown material. **The result is now a
+body of the design.** I made the original call (the owner had left it to me),
+so I reverse it here. What stays from that section: the inputs, the method,
+the honest limits, and that the solver's own number is never the check on its
+result (`stress` is).
+
+## 3. How the agent uses it (no new tool)
+
+The tool list stays at 16. It enters in two places the agent already uses.
+
+1. **A preview, read-only**: `simulate("topology", {...})`. It answers pictures
+   of the density (three views and sections), the optimum's compliance against
+   the full region's, the volume reached, the share of cells that are neither
+   solid nor empty, and the time. It changes nothing in the design, so the
+   agent can compare 25 % material against 15 % before committing.
+2. **A function in the design program**: `topology(...)`, used as
+   `ops.spur_gear(...)` is today. It returns a shape for `add_body`:
+
+   ```python
+   P = {"load_n": 800, "volume": 0.25, "min_feature_mm": 3}
+   bracket = topology(space=body("Envelope"), keep=[boss_a, boss_b, base],
+                      avoid=[body("Clearance")], fixed=faces_of(base),
+                      loads=[{"faces": bore_faces, "force_n": (0, 0, -P["load_n"])}],
+                      E_gpa=69, E_source="datasheet: ...", poisson=0.33,
+                      volume=P["volume"], min_feature_mm=P["min_feature_mm"],
+                      process="machined")
+   add_body("Bracket", bracket)
+   ```
+
+   Because it lives in the file, a number in `P` regrows the shape on `build`;
+   an unchanged call is answered from the 0.5.0 caches (`opcache`, the shared
+   `diskcache`) by the exact hash of its inputs, so a rebuild costs nothing.
+3. **Checking**: `stress`, `mass`, `print`, `held`, `render` and `view` read the
+   result like any body. The agent decides whether it is good enough.
+
+The harness informs and never refuses, as everywhere: a load on no face, nothing
+fixed, a keep-in outside the region or a figure with no source is said in the
+answer, with what was assumed, and the solve still runs where it can.
+
+## 4. Not only for printing
+
+`process` is the caller's statement of how the part is made, and it changes only
+what that process makes true:
+
+- `printed`: the material is the printed one, with its infill (section 6), and
+  an optional overhang limit (phase 4).
+- `machined`, `cast`, `molded` or `any`: fully dense material; the minimum feature
+  size is the caller's (a tool radius, a casting wall). Milling-direction and
+  draw-direction constraints are NOT built in this series (section 9).
+
+No process is the default in the code: none stated is `any`, and the answer says so.
+
+## 5. Method
+
+- **Grid.** The region (a body, or the box around named bodies) is voxelised at a
+  cell size chosen so the run fits its time limit, and the size is stated.
+  Keep-in cells are solid in every iteration; keep-out cells empty. Symmetry
+  planes may be stated and are then enforced.
+- **Solver.** SIMP (penalty 3), a density filter with radius `min_feature_mm`,
+  a Heaviside projection for crisp solid and void, optimality-criteria updates;
+  8-node hexes, the stiffness assembled in numpy and solved by conjugate
+  gradients with a **geometric multigrid** preconditioner (a plain Jacobi
+  preconditioner stalls once densities span 1e-9 to 1). Several load cases are
+  weighted in one solve (phase 4). No GPL code: neither `gmsh` nor `ccx`.
+- **Geometry.** The final density is smoothed and turned into a closed surface
+  (surface nets or marching cubes, written in numpy: the kernel's Python has no
+  scikit-image), smoothed again (Taubin, which does not shrink), made into a
+  solid, and joined to the exact keep-in features so bosses and bores keep
+  their exact size. Which join is robust, an OCC boolean of the faceted solid
+  with B-rep features or a join in mesh space, is phase 0's question.
+- **What the body is.** A solid made of many flat triangles, not smooth CAD
+  surfaces. STL and 3MF are natural; STEP works but is large and opens in Fusion
+  as a faceted body. Fitting smooth B-spline or T-spline surfaces is not in this
+  series.
+
+## 6. Printed strength and infill (in `stress`, for every query)
+
+Today `stress` assumes every body is dense and says "infill is ignored";
+`print_frame` already makes a printed body orthotropic and judges the tension
+across layers. This adds the rest of a printed part:
+
+- A printed body's **shell** (its perimeters, top and bottom layers, from the
+  stated print settings or the `[print]` table in `project.toml`) is the printed
+  material; its **core** is the infill.
+- The core's stiffness and strength are the **caller's figures**, each with its
+  source (a datasheet for that material and infill, a test, or `guess`). When
+  only the infill percentage and pattern are stated, an estimate from a named
+  scaling law (Gibson-Ashby, with the exponent stated) is used, labelled an
+  estimate in the answer, never silently.
+- `topology` with `process="printed"` uses the same model, so the optimizer and
+  the check agree on what the material is.
+
+No infill figure is written in the code.
+
+## 7. Phases
+
+0. **Spike (no product code).**
+   - Solver: multigrid CG matching the published 3D cantilever and MBB-beam
+     benchmark compliance and shapes; time at 40×20×20, 60×30×30 and 80×40×40
+     with real density contrast.
+   - Geometry: a result smoothed into a solid and joined to exact bosses;
+     validity, time, face count, STL and STEP sizes; both join methods tried.
+   - Output: numbers in this note's section 10 and a go or stop.
+1. **Preview**: `simulate("topology")`, read-only, with its tests.
+2. **The program function**: `topology(...)` returning a body, cached, keep-ins
+   exact; `build` and `simulate` descriptions gain a few lines.
+3. **Checks at speed on faceted bodies**: `stress` (gmsh from the surface
+   triangles rather than from thousands of planar B-rep faces), `print`,
+   `measure`, `held`.
+4. **Printed infill in `stress`** (section 6), an overhang limit for `printed`,
+   several load cases.
+5. **Measure it**: a bracket brief run with and without `topology`, comparing
+   mass at equal stiffness and stress, scored by code that shares nothing with
+   the solver.
+
+## 8. Tests, and how each is broken on purpose
+
+- The uniform region's compliance against `stress` or the closed form on the same
+  loads.
+- The cantilever and MBB problems against published compliance.
+- Keep-out cells empty and keep-in cells solid in every iteration; symmetry in,
+  symmetry out.
+- Broken on purpose: the keep-out ignored; no filter (the test counts
+  checkerboards); penalty 1 (no solid/void separation); the load on the wrong
+  face; the multigrid turned off (the time limit must say so, not hang).
+
+## 9. Deliberately not built
+
+Lattice infill as geometry (the owner, 2026-12-14); milling, casting and molding
+direction constraints; stress-constrained optimization; smooth B-spline or
+T-spline output; a gallery of outcomes; a cloud solve; a materials table.
+
+## 10. Numbers so far (2026-12-14, Apple M4, kernel Python: numpy 1.26, scipy 1.16)
+
+One stiffness solve on a uniform density (0.3), Jacobi-preconditioned CG,
+8-node hexes:
+
+| Grid | Elements | DOF | Assemble | First CG solve |
+|---|---|---|---|---|
+| 40×20×20 | 16,000 | 52,920 | 0.15 s | 0.44 s |
+| 60×30×30 | 54,000 | 172,980 | 0.54 s | 2.2 s |
+| 80×40×40 | 128,000 | 403,440 | 1.5 s | 7.3 s |
+
+These are the easy case. Real iterations have density contrast and need the
+multigrid; 50 to 100 iterations suggest 2 to 10 minutes for a 60×30×30 bracket,
+a guess until phase 0 measures it.
+
+## 11. Not verified
+
+Everything above section 10: the iteration count, the multigrid's speed, the
+smoothing and the join, the sizes of the output, and whether a model given this
+function uses it well.
