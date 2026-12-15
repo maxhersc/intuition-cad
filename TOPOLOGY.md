@@ -169,6 +169,34 @@ These are the easy case. Real iterations have density contrast and need the
 multigrid; 50 to 100 iterations suggest 2 to 10 minutes for a 60×30×30 bracket,
 a guess until phase 0 measures it.
 
+### Phase 0, first spike (2026-12-14, same machine)
+
+`simp.py` (scratch, not product code): 8-node hexes, a density filter, Heaviside
+projection, optimality-criteria updates, CG preconditioned by a node-based
+geometric multigrid (Galerkin coarse levels, damped Jacobi smoothing, a direct
+solve at the coarsest).
+
+- **The element is right.** A solid 48×16×8 cantilever under a unit tip load:
+  tip deflection 53.72 against 55.17 from beam theory with shear (0.974; 8-node
+  hexes are slightly stiff in bending).
+- **The optimizer works.** The same cantilever at 30 % volume: 0.4 % grey cells
+  at the end, symmetric to 0.0 about its mid-plane, 38 s for 120 iterations.
+- **Multigrid is needed.** At 64×32×16 with real contrast, CG took 961
+  iterations a solve with Jacobi and 46 with multigrid: 4.2 s against 1.5 s an
+  iteration.
+- **Time per optimization iteration, multigrid** (late iterations, densities
+  well separated):
+
+| Grid | Elements | Per iteration | Assembly share | 100 iterations |
+|---|---|---|---|---|
+| 64×32×16 | 32,768 | 1.5 s | 0.37 s | about 2.5 min |
+| 64×32×32 | 65,536 | 2.2 s | 0.75 s | about 3.6 min |
+| 96×48×48 | 221,184 | 9.0 s | 3.1 s | about 15 min |
+
+Assembly is a third of the time and is rebuilt from scratch each iteration; a
+fixed sparsity pattern scaled in place should cut most of it (not tried).
+Not compared yet: the published 3D benchmark compliances.
+
 ## 11. Not verified
 
 Everything above section 10: the iteration count, the multigrid's speed, the
