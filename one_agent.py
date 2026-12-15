@@ -917,6 +917,13 @@ def simulate_answer(args) -> tuple[str, bool]:
 class _Run:
     """What one turn holds: the pipeline module, the context and the counters."""
 
+    # Defaults for a run built without `__init__` (a test does): no head start,
+    # nothing measured ahead. `spawn` None means `_now`.
+    spawn = None
+    precomputed: dict = {}
+    pending: dict = {}
+    _taken = None
+
     def __init__(self, pl, ctx, run, sess):
         self.pl, self.ctx, self.run, self.sess = pl, ctx, run, sess
         self.calls = self.actions = self.failures = 0
@@ -1143,7 +1150,7 @@ class _Run:
                 plan.append((key, None, started[key]))
             else:
                 state = self.ctx.state
-                started[key] = self.spawn(
+                started[key] = (self.spawn or _now)(
                     lambda unit=unit, state=state: acceptance.evaluate(
                         [] if unit is None else [unit], state, measure=_measure,
                         held=unit is None))
@@ -1178,7 +1185,7 @@ class _Run:
         self.ctx.refresh_state()
         # With a `spawn` (the MCP server's), the unasked facts are measured
         # beside the acceptance items, not after them; the answer is the same.
-        ahead = (self.spawn(self.unasked_facts) if self.spawn != _now else None)
+        ahead = (self.spawn(self.unasked_facts) if self.spawn not in (None, _now) else None)
         found = self.findings()
         lines = [f"note {f.code}: {f.text}" for f in found]
         out = llm.state_digest(self.ctx.state) + ("\n" + "\n".join(lines) if lines else "")

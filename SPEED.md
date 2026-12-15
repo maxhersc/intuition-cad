@@ -78,7 +78,15 @@ Answers compared: 63; 8 differ after masking. The ones inspected differ only in
 seconds fields, `kept: {reused, measured}` counters and the time-limited walls'
 sampling (`rays_cast`); the 5 listed for desk-arm and wall-bracket
 (`simulate print`, `check`) were cut off in inspection at 300 characters and
-were not read to the end. NOT VERIFIED to be identical in every field.
+were then all read to the end (below).
+
+### The 8 differing answers, each read in full
+
+- `simulate print` (gearbox, desk-arm, wall-bracket; 3 answers): only `seconds` fields (e.g. Gear2 11.55 vs 15.77 s): the loaded machine.
+- `measure walls`, gearbox, and the `batch measure` (2): `rays_cast` (650 vs 549, 614 vs 294) and, in the batch, `through_to_face` null vs a face number. Both are the 20 s wall time limit: `wall_thickness` samples until the limit and keeps what it finished, so a run that is slower (loaded) or continues an earlier one reaches a different sample. This is the old behaviour of the query too (two calls on one kernel differ the same way); no new route changes it, because `wall_thickness` always goes to the home kernel.
+- desk-arm `check`, `check again`, `batch check` (3): the walls line lists UpperArm (2.10 mm) before, and "not reached in the time limit: UpperArm" after: the same time limit, hit because the machine was busier.
+
+None differs in substance; every difference is a seconds field or the load-dependent wall sample.
 
 ## Hooks left for the other sessions
 
