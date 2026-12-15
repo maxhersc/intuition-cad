@@ -1,8 +1,8 @@
 # Listing Intuition CAD: the checklist
 
 Everything here is PREPARED, nothing is submitted. The owner submits each one.
-Written 2026-12-13 for version 0.3.1, updated 2026-12-14 for 0.4.0 (the wheel
-`https://github.com/maxhersc/intuition-cad/releases/download/v0.4.0/intuition_cad-0.4.0-py3-none-any.whl`).
+Written 2026-12-13 for version 0.3.1, updated 2026-12-14 for 0.5.0 (the wheel
+`https://github.com/maxhersc/intuition-cad/releases/download/v0.5.0/intuition_cad-0.5.0-py3-none-any.whl`).
 
 ## The files
 
@@ -46,7 +46,7 @@ Written 2026-12-13 for version 0.3.1, updated 2026-12-14 for 0.4.0 (the wheel
   It validates against
   https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json.
 - What the owner does (PyPI route):
-  1. Publish `intuition-cad` 0.4.0 to PyPI (`uv build --wheel`, then
+  1. Publish `intuition-cad` 0.5.0 to PyPI (`uv build --wheel`, then
      `uv publish`), with this line in the README PyPI shows (the package's
      long description), which is how the registry proves the package is yours:
      `<!-- mcp-name: io.github.maxhersc/intuition-cad -->`.
@@ -61,7 +61,7 @@ Written 2026-12-13 for version 0.3.1, updated 2026-12-14 for 0.4.0 (the wheel
 - The MCPB route instead: build a `.mcpb` bundle (https://github.com/modelcontextprotocol/mcpb;
   its manifest supports `server.type` `uv`, with a `pyproject.toml` in the bundle),
   attach it to the GitHub release under a name containing "mcp" (for example
-  `intuition-cad-mcp-0.4.0.mcpb`), and replace the package in `server.json` with
+  `intuition-cad-mcp-0.5.0.mcpb`), and replace the package in `server.json` with
   `registryType` `mcpb`, `identifier` the asset's URL, and `fileSha256` its
   SHA-256. Not prepared here: no bundle exists, and the kernel (about 1 GB,
   downloaded on first install) is not something a bundle carries.

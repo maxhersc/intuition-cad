@@ -10,7 +10,7 @@ the tree.
 """
 from pathlib import Path
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 #: Where a version's wheel is published: an asset of a GitHub release of the
 #: public `maxhersc/intuition-cad` repository (no PyPI yet, the owner's choice

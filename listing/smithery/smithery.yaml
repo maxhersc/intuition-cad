@@ -16,7 +16,7 @@ startCommand:
       command: "uvx",
       args: [
         "--from",
-        "https://github.com/maxhersc/intuition-cad/releases/download/v0.4.0/intuition_cad-0.4.0-py3-none-any.whl",
+        "https://github.com/maxhersc/intuition-cad/releases/download/v0.5.0/intuition_cad-0.5.0-py3-none-any.whl",
         "intuition-cad",
         "serve"
       ]
