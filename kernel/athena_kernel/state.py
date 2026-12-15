@@ -224,6 +224,9 @@ def kind_fields(obj, shape):
     for it with its source, and `shape_drift`."""
     kind, stated = kinds.kind_of(obj)
     out = {"kind": kind, "kind_stated": stated}
+    process = model.stamp_of(obj, "process")
+    if process:
+        out["process"] = process
     record = kinds.record_of(obj)
     if record:
         info = {k: record[k] for k in ("stands_for", "unresolved",

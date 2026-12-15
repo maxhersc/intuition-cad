@@ -53,6 +53,7 @@ from . import (aero, assembly, contact, drive, fem_modes, kinds, measure, model,
                structural, transmission)
 from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
+from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 7
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1701,4 +1702,4 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
            "motion": _refuse(_motion.motion),
-           "drive": drive.drive, "topology": topology.topology_preview}
+           "drive": drive.drive, "topology": topology.topology_preview, "make": manufacture.make}

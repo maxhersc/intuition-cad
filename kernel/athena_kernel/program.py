@@ -31,7 +31,7 @@ import types
 import FreeCAD as App
 import Part
 
-from . import finish, geom, kinds, model, parts, plus, sandbox
+from . import finish, geom, kinds, manufacture, model, parts, plus, sandbox
 
 
 class ProgramError(model.KernelError):
@@ -153,7 +153,8 @@ def _key(part_id, length_mm=None):
 
 
 def _stamping_add(made, specs=None):
-    """`add_body(name, shape, kind=, library=, length_mm=, mass_g=, mass_source=)`.
+    """`add_body(name, shape, kind=, library=, length_mm=, mass_g=, mass_source=,
+    process=)`.
 
     A body is remembered as a library part when its shape is one
     `LibraryPart.shape` or `.at()` handed out, unchanged: `held` takes a library
@@ -170,7 +171,9 @@ def _stamping_add(made, specs=None):
       length_mm    the length of a library part that has one;
       mass_g,      the maker's mass of a bought body, and where it came from
       mass_source  (`"datasheet: SG90 page"`; a mass with no source is kept
-                   and flagged as a guess).
+                   and flagged as a guess);
+      process      how a made body is made: printed, machined, cast or molded
+                   (`simulate("make")` measures what that process needs).
 
     A kind that is not one is a mistake and is said; a library part that is
     not in the library, or whose size cannot be read, is KEPT and said: the
@@ -178,9 +181,10 @@ def _stamping_add(made, specs=None):
     specs = specs or {}
 
     def add_body(name, shape, kind=None, library=None, length_mm=None,
-                 mass_g=None, mass_source=None):
+                 mass_g=None, mass_source=None, process=None):
         try:
             stated = None if kind is None else kinds.check(kind)
+            made_by = manufacture.check_process(process, "add_body(process=)")
         except ValueError as exc:
             raise ProgramError(str(exc)) from None
         ref_id = None
@@ -201,6 +205,8 @@ def _stamping_add(made, specs=None):
                 # the harness resolves it and runs again, as for `library_part`
                 raise ProgramError(STANDIN_NEEDED + json.dumps([ref_id, length_mm]))
         obj = model.add_body(name, shape)
+        if made_by is not None:
+            model.stamp(obj, "process", made_by)
         seen = made.get(id(shape))
         if seen is not None and seen[0] is shape:
             parts.stamp_library(obj, seen[3])
@@ -275,7 +281,7 @@ def _rotation(rotate, axis, angle):
 #: Body stamps a placed design keeps (a material is what gives a body mass; a
 #: library stamp is what makes a screw held by its thread). A `placed` stamp
 #: belongs to the mates of the design it was made in and is not carried.
-CARRIED_STAMPS = ("material", "library", "kind", "imported")
+CARRIED_STAMPS = ("material", "library", "kind", "imported", "process")
 
 
 class Placed(str):

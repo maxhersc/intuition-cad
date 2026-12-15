@@ -336,12 +336,26 @@ def _object(**props) -> dict:
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
                     "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
-                    "topology")
+                    "topology", "make")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
 #: each, inside its 5,200 characters. Their own notes are `docs/sim/*.md`.
 SIMULATE_DETAIL = {
+    "make": (
+        "make: whether each made body can be made as stated (read-only). A body's process "
+        "is add_body(..., process=printed | machined | cast | molded), or this call's "
+        "`process`; a body with none is named, not judged. Args: body, process, pull (x, "
+        "y, z, -z, ... or a vector; not stated: x, y and z each tried, the least undercut "
+        "first), min_draft_deg + draft_source, tool_axes (the side each tool comes from, +z from above; default "
+        "all six, a 3-axis machine with the part turned), tool_radius_mm + tool_source, time_limit_s (45) - molded and cast: the "
+        "UNDERCUT area (a point whose line along the pull meets the body again) and the "
+        "area under the draft stated (or in bands under 0.5, 1, 2, 3 deg), with places; "
+        "machined: the area no tool axis reaches, sharp inside corners along a tool axis "
+        "a round tool cannot cut (count, length, places), inside radii under the tool's. "
+        "Printed: `print` slices it. Sampled: a feature narrower than the spacing (given) "
+        "can be missed. Acceptance kinds make_undercut (max_mm2), make_draft (max_mm2 "
+        "under min_draft_deg), make_unreachable (max_mm2), make_sharp_inside (max)"),
     "topology": (
         "topology: topology optimization (SIMP on a voxel grid; numbers only, no body; the "
         "same arguments to `topology(...)` in a program return the shape as a solid for "
@@ -507,8 +521,8 @@ SIMULATE_HELP = (
     "Also: motion (dynamics over time: drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
     "frequencies), buckling (load factors), thrust (from a stated thrust table), drag (measured "
-    "area), topology (the stiffest shape for a region; topology() in a program builds "
-    "it). stress also takes bodies (bonded), supports, print_frame (layers "
+    "area), topology (stiffest shape; topology() builds it), make (draft, undercuts, tool "
+    "reach by process). stress also takes bodies (bonded), supports, print_frame (layers "
     "weaker across) and infill. For these, args {\"help\": true} gives the full arguments.")
 
 
