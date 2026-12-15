@@ -20,7 +20,7 @@ crashes):
 |---|---|
 | Support folder `~/Library/Application Support/Athena` | `~/.local/share/Athena` (`paths.support_dir`, `parts_library`, the kernel's settings). This was already so. |
 | Benchmark folder `/Users/Shared/athena-bench` | `/var/tmp/athena-bench` (`benchmark/looks.BENCH_DEFAULT`): outside the home folder, as a judge's run folder must be. |
-| Claude Desktop's config (`install --client claude-desktop`) | Written to `~/.config/Claude/claude_desktop_config.json` with a sentence that this place is not verified; `--client print` gives the entry for any client. |
+| Claude Desktop's config (`install --client claude-desktop`, removed 2026-12-14: coding harnesses only; `uninstall` still reads it) | Written to `~/.config/Claude/claude_desktop_config.json` with a sentence that this place is not verified; `--client print` gives the entry for any client. |
 | `git_repo`'s Xcode check (`xcode-select`) | Absent, so the system git is trusted, as it always was off macOS. |
 
 ## The install (`tools/cloud_setup.sh`)

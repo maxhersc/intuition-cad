@@ -32,7 +32,7 @@ Every tool takes an optional `session`.
 
 ```bash
 python3 athena_mcp.py doctor      # Python, packages, the CAD kernel; says the fix for each
-python3 athena_mcp.py install     # registers `athena` with Claude Code (user scope); --client claude-desktop | print
+python3 athena_mcp.py install     # registers `athena` with Claude Code (user scope); --client print
 ```
 
 `doctor` needs no key. If the kernel is missing it says where to unpack FreeCAD

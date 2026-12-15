@@ -3,7 +3,7 @@
 ## One paragraph
 
 **Intuition CAD** turns plain English into real parametric CAD. Your MCP client
-(Claude Code, Claude Desktop, any other) writes each part as a short program
+(Claude Code, Cursor, Codex or another coding harness) writes each part as a short program
 and builds it in a local CAD kernel, then reads back the geometry, pictures and
 measurements and keeps going until the design meets the numbers you stated: a
 clearance, a wall, a mass, a stress under load, a joint torque, what will not

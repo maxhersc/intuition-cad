@@ -70,8 +70,8 @@ uvx --from https://github.com/maxhersc/intuition-cad/releases/download/v0.4.0/in
 ```
 
 `install` downloads the CAD kernel once and registers the server with Claude
-Code (`--client claude-desktop` for Claude Desktop, `--client print` for any
-other client). Open your client in a project folder: the folder the server
+Code, Cursor, VS Code, Windsurf and Codex, whichever it finds (`--client print`
+for another coding harness). Open your client in a project folder: the folder the server
 starts in is the project.
 
 ## Example prompts

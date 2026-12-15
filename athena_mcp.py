@@ -40,7 +40,7 @@ The protocol is `mcp_stdio.py`'s. STDOUT BELONGS TO THE PROTOCOL.
 
     python3 athena_mcp.py [serve] [--workspace DIR] [--dev]
     python3 athena_mcp.py doctor
-    python3 athena_mcp.py install [--client claude-code|claude-desktop|print]
+    python3 athena_mcp.py install [--client auto|claude-code|cursor|vscode|windsurf|codex|print]
     python3 athena_mcp.py swarm --root DIR --count N
 
 DESIGNS ARE FILES (ENGINEERING_MCP.md sections 4 and 5; `project_files.py`).
@@ -771,25 +771,35 @@ def _core_program() -> str:
         " No imports beyond math; no other files.", "")
 
 
+def _core_build() -> str:
+    """`build` in the core set, where `program` is not listed (a coding harness
+    writes the file itself): the program's own names move here."""
+    names = one_agent.PROGRAM_HELP.replace(
+        "Build the WHOLE design as one FreeCAD Part program; it replaces the design "
+        "every call (a program that raises changes nothing); to change a few lines "
+        "of it, `program_edit`. ", "")
+    for tail in (" No imports beyond math; no files.", " No imports beyond math; no other files."):
+        names = names.replace(tail, "")
+    return (
+        "Build a design FROM ITS FILE: runs `parts/<name>.py` (a top-level `P = {...}` of "
+        "the numbers a person might change, then FreeCAD `Part` code making the WHOLE "
+        "design) in one transaction, so a program that raises changes nothing. Answers each "
+        "body's size and volume, what changed since the file's last build and the findings; "
+        "an unchanged file is not rebuilt. Write and edit the file with your own tools (a "
+        "missing one: create it), then `build`; nothing rebuilds behind your back.\n"
+        "ASSEMBLIES: a file under `assemblies/` places OTHER designs, each as ONE part: "
+        "`use(\"parts/shoulder.py\", at=(x, y, z), rotate=(rx, ry, rz) | axis=, angle=, "
+        "name=\"Shoulder\", grounded=False)` (bodies `<name>.<body>`; returns the name), then "
+        "`joint` / `link` join the parts; one part is `grounded=True`. Each placed design is "
+        "built or reused by content hash; an edited one makes every assembly above it STALE "
+        "in `project`. `simulate`, `measure`, `check`, `render` take the assembly as "
+        "`design`.\nTHE PROGRAM: " + names)
+
+
 CORE_DESCRIPTIONS = {
     "simulate": _core_simulate,
     "program": _core_program,
-    "build": lambda: (
-        "Build a design FROM ITS FILE: runs `parts/<name>.py` (a top-level `P = {...}` of "
-        "the numbers a person might change, then FreeCAD `Part` code; `program` lists every "
-        "name) as `program` runs code, in one transaction, so a program that raises changes "
-        "nothing. Answers each body's size and volume, what changed since the file's last "
-        "build and the findings; an unchanged file is not rebuilt. Edit the file with your own "
-        "tools, then `build` again; nothing rebuilds behind your back. A missing file: say so "
-        "and create it with `program`.\n"
-        "ASSEMBLIES: a file under `assemblies/` places OTHER designs, each as ONE part: "
-        "`use(\"parts/shoulder.py\", at=(x, y, z), rotate=(rx, ry, rz) | axis=, angle=, "
-        "name=\"Shoulder\", grounded=False)` (its bodies named `<name>.<body>`; it returns the "
-        "name), then `joint(...)` / `link(...)` join the parts; exactly one part is "
-        "`grounded=True`. Building it builds or reuses (by content hash) each design it "
-        "places and says which. A placed design's edited file makes every assembly above it "
-        "STALE in `project`. `simulate`, `measure`, `check` and `render` take the assembly as "
-        "`design`."),
+    "build": _core_build,
     "check": lambda: (
         "Measure designs against what they must meet, item by item, with numbers. Without "
         "`scope`: one design's own `accept` items (one measured before on the same design is "
@@ -1099,11 +1109,12 @@ ANNOTATIONS = {
 #:   engineering   a project beyond one part, an older way to edit, or the web
 TOOL_TIER = {
     "project": "core",          # the first read: files, stale builds, what to do next
-    "init": "core",             # lays out a fresh project folder (first run)
+    "init": "engineering",      # three folders a coding harness makes itself
     "build": "core",            # a design is a file; this makes it
     "import": "core",           # another CAD's STEP, made a design the checks act on
-    "program": "core",          # the whole design as code, for a client with no file tools
-    "program_edit": "core",     # part of it, likewise
+    "program": "engineering",   # the design as code, for a client with no file tools: a
+                                # coding harness writes `parts/<name>.py` and calls `build`
+    "program_edit": "engineering",  # part of it, likewise
     "state": "core",            # the numbers of what was built
     "render": "core",           # the only way to see it
     "measure": "core",          # gaps, overlaps, walls, sections: the commonest questions
@@ -2119,7 +2130,8 @@ class AthenaServer(StdioServer):
                      "Rules: no ATHENA.md.")
         refs = project_files.parts_listing(root)
         if not (root / project_files.PARTS).is_dir():
-            lines.append("Layout: no `parts/` folder yet: `init` lays the project out.")
+            lines.append("Layout: no `parts/` folder yet: a design is `parts/<name>.py`, an "
+                         "assembly `assemblies/<name>.py`; write one, then `build` it.")
         nodes = {ref.rel: assembly_files.read_node(root, ref) for ref in refs}
         users: dict[str, list[str]] = {}
         for rel, node in nodes.items():
@@ -2437,7 +2449,7 @@ class AthenaServer(StdioServer):
                          f"{project_check.TOML} are what every server shares)")
         if not loaded.present:
             notes.append(f"There is no {project_check.TOML}, so there are no project "
-                         f"requirements (`init` with a `name` makes one).")
+                         f"requirements (write `[[requirement]]` tables in it to add some).")
         at = project_files.now_text()
         text = project_check.table(label, at, rows, builds, notes, loaded.problems)
         out = project_files.build_dir(root) / "check.md"

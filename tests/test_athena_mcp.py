@@ -310,7 +310,7 @@ TODAY = {"project", "init", "build", "contract", "interfaces", "envelope", "inte
          "simulate", "study", "accept", "check", "rewind", "done", "search", "fetch", "facts",
          "photo", "catalog", "recipe", "undo", "component", "program", "program_edit",
          "render", "review"}
-ESSENTIAL = {"project", "init", "build", "program", "program_edit", "state", "render", "measure",
+ESSENTIAL = {"project", "build", "state", "render", "measure",
              "simulate", "check", "accept", "done", "part", "catalog", "bom", "review", "export"}
 saved_env = {k: os.environ.pop(k, None) for k in ("AI_CAD_TOOLS", "ATHENA_RUN_DIR", "ATHENA_ARM")}
 os.environ["AI_CAD_AUTHORING"] = "program"
@@ -354,16 +354,20 @@ check("a tightened core description keeps what the tests pin on the full one: NO
       and all(w in core_by["bom"]["description"] for w in ("MAKE", "BUY", "assumed made",
                                                           "MISSING, never a density-table guess",
                                                           "counted ONCE, in BUY"))
-      and "SAY WHAT EACH BODY IS" in core_by["program"]["description"]
+      and "SAY WHAT EACH BODY IS" in core_by["build"]["description"]
       and all(w in core_by["check"]["description"] for w in
               ("project.toml", "assembly:", "BUILT FIRST", "never refuses", "NOT MEASURED"))
       and "used and listed in the answer" in core_by["simulate"]["description"]
       and all(w in core_by["review"]["description"] for w in
               ("judges nothing", "did not build", "none of the program", "nothing here gates `done`",
                "no score")))
-check("core `program` drops the sentence that contradicted its own list of imports",
-      "No imports beyond math" not in core_by["program"]["description"]
-      and "`numpy`" in core_by["program"]["description"])
+check("core `build` carries the program's names (no `program` in the core set) and drops "
+      "the sentence that contradicted its own list of imports",
+      "No imports beyond math" not in core_by["build"]["description"]
+      and "`numpy`" in core_by["build"]["description"]
+      and "add_body(" in core_by["build"]["description"]
+      and not {"program", "program_edit", "init"} & set(core_by)
+      and "program_edit" not in core_by["build"]["description"])
 check("core `simulate` states each query, and every query it shortens answers its whole line to "
       "args {\"help\": true}",
       all(f"- {q}:" in core_by["simulate"]["description"] for q in ("sweep", "mass", "balance", "statics",

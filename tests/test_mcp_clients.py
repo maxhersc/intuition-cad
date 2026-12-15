@@ -144,9 +144,12 @@ check("cursor: <project>/.cursor/mcp.json",
 code, out = cli(env, "install", "--client", "vscode", "--scope", "project", cwd=str(proj))
 check("vscode: <project>/.mcp.json at the workspace root (the current folder by default)",
       code == 0 and json.loads((proj / ".mcp.json").read_text())["mcpServers"]["athena"].get("type") == "stdio", out)
-for client in ("windsurf", "codex", "claude-desktop"):
+for client in ("windsurf", "codex"):
     code, out = cli(env, "install", "--client", client, "--scope", "project", "--project", str(proj))
     check(f"{client}: no project file, said, exit 2", code == 2 and "no project-level file" in out, out)
+code, out = cli(env, "install", "--client", "claude-desktop", "--scope", "project", "--project", str(proj))
+check("claude-desktop: not supported at any scope, said, exit 2",
+      code == 2 and "not supported" in out, out)
 log = fake_claude(home)
 code, out = cli(env, "install", "--client", "claude-code", "--scope", "project", "--project", str(proj))
 check("claude-code: `claude mcp add -s project`, run in the project folder",

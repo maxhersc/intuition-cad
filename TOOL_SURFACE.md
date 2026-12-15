@@ -1,9 +1,10 @@
 # The tool surface: core by default, the rest behind `--tools all`
 
-2026-12-13. A person's server lists **19 tools** (the CORE set); `--tools all` (or
+2026-12-13. A person's server lists **16 tools** (the CORE set); `--tools all` (or
 `AI_CAD_TOOLS=all`, or `install --tools all`) lists all **36**. (17 of 34 when this
 note was written; `import` and `view` were added to the core set the same day, when
-their branches were merged.) Every runner and
+their branches were merged; `program`, `program_edit` and `init` left it on 2026-12-14, see
+**Coding harnesses only** below.) Every runner and
 research measurement lists exactly what it listed before. The table is
 `athena_mcp.TOOL_TIER`, one line per tool.
 
@@ -145,3 +146,21 @@ instructions must be core (pinned).
   left-out tool.
 - How Claude Desktop or any client but Claude Code treats a call to a tool it was
   not listed (the server answers it; Claude Code does not send one).
+
+## Coding harnesses only (2026-12-14)
+
+The owner: Intuition CAD is for coding harnesses (Claude Code, Cursor, VS Code,
+Windsurf, Codex), each of which writes and reads files and runs commands itself;
+Claude Desktop is not a supported client, and `install` no longer registers with
+it. So the three core tools that existed only for a client with no file tools
+moved to `engineering`: `program` and `program_edit` (write the design's file and
+`build` it) and `init` (three folders). In the core set `build`'s description
+carries the program's names in their place (`athena_mcp._core_build`), so nothing
+the model needs to write a design is lost. Core = 16 tools, 25,336 description
+characters (of 43,036 for all 36). `all`, every runner and every research arm are
+unchanged.
+
+**Not verified:** a live session building a design with `build` alone. The
+benchmark agents called `program` and `program_edit` 20 to 33 times a batch; a
+coding harness writing the file instead has not been measured.
+

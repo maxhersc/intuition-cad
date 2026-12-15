@@ -83,11 +83,14 @@ client below, registers with every one it finds, and ends with the list. Or name
 | `--client` | What it writes | `--scope project` |
 |---|---|---|
 | `claude-code` | `claude mcp add -s user` | `claude mcp add -s project` (the project's `.mcp.json`) |
-| `claude-desktop` | `claude_desktop_config.json`, `mcpServers` | none |
 | `cursor` | `~/.cursor/mcp.json`, `mcpServers` | `<project>/.cursor/mcp.json` |
 | `vscode` | `~/.copilot/mcp-config.json` (`$COPILOT_HOME`), `mcpServers` with `"type": "stdio"`: the Copilot file VS Code's docs now name; never the deprecated `.vscode/mcp.json` | `<project>/.mcp.json` |
 | `windsurf` | `~/.codeium/windsurf/mcp_config.json`, `mcpServers` | none |
 | `codex` | `~/.codex/config.toml` (`$CODEX_HOME`), `[mcp_servers.athena]` | none |
+
+Claude Desktop is not supported: Intuition CAD is for coding harnesses, which write
+the project's design files with their own tools (`--client claude-desktop` says so and
+writes nothing; `uninstall` still removes an entry an earlier version wrote).
 | `print` | prints the entry for any other client | |
 
 Every file is MERGED: it is parsed first (one that does not parse is refused and left
@@ -111,9 +114,9 @@ warm kernel here (Linux, 4 cores); it downloads the kernel first when there is n
 
 Open Claude Code in the folder of your project: **the folder the server is started in
 is the project** (its `ATHENA.md`, `parts/`, `assemblies/`, `interfaces.json`,
-`electrical.json`, `project.toml` and `build/`). Claude Desktop is registered the same
-way (`install --client claude-desktop`, or paste the `--client print` config into any
-other client); which folder it starts the server in is its own choice. `doctor` also
+`electrical.json`, `project.toml` and `build/`). Cursor, VS Code, Windsurf and Codex are
+registered the same way; for another coding harness, paste the `--client print` config
+into it. `doctor` also
 says whether `gmsh` and `ccx` are present (only `simulate stress` needs them; without
 them it answers NOT MEASURED and nothing else changes) and whether the folder has `parts/`.
 
@@ -189,13 +192,14 @@ its subagents, its own file tools and git) decides the order.
 - `serve --workspace DIR` gives a server its own kernel settings, logs and
   renders, for running many at once; `swarm --root DIR --count N` writes one
   config per worker. See `SWARM.md`.
-- **The core set by default.** A server lists 19 tools: `project`, `init`, `build`, `import`,
-  `program`, `program_edit`, `state`, `render`, `measure`, `simulate`, `accept`,
+- **The core set by default.** A server lists 16 tools: `project`, `build`, `import`,
+  `state`, `render`, `measure`, `simulate`, `accept`,
   `check`, `done`, `part`, `catalog`, `bom`, `review`, `export` and `view`. `serve --tools all` (or
   `AI_CAD_TOOLS=all`, or `install --tools all`) also lists the contract between parts
   (`contract`, `interfaces`, `envelope`, `integrate`), the electrical record
   (`electrical`, `electrical_show`, `power`, `harness`), `study`, `rewind`, `undo`,
-  `recipe`, `search`, `fetch`, `facts`, `photo` and `component`; the core instructions
+  `recipe`, `search`, `fetch`, `facts`, `photo`, `component`, and `program`,
+  `program_edit` and `init` (a coding harness writes `parts/<name>.py` itself and calls `build`); the core instructions
   and `project` say so in one line. Why each is where it is: `TOOL_SURFACE.md`.
 - `serve --dev` adds the research tools: the held briefs, the benchmark's own
   scorer, the run ledger, run logs and the test suite. It lists every tool, as
@@ -339,7 +343,7 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the MCP server gives each design one, and designs past the cap share a kernel. |
 | `AI_CAD_UPDATE_CHECK` | on (installed copy only) | `0` stops the installed server asking GitHub, at most once a day, whether a newer release exists (`updates.py`). |
 | `AI_CAD_RELEASES_API` | GitHub's `releases/latest` | Another URL to ask for the latest release (the tests use a local file). |
-| `AI_CAD_TOOLS` | `core` | `all` lists every tool, not only the 19 of the core set (`TOOL_SURFACE.md`); `serve --tools` wins over it, and `--dev`, `--run-dir` and a research arm list `all` whatever it says. |
+| `AI_CAD_TOOLS` | `core` | `all` lists every tool, not only the 16 of the core set (`TOOL_SURFACE.md`); `serve --tools` wins over it, and `--dev`, `--run-dir` and a research arm list `all` whatever it says. |
 | `AI_CAD_REVIEWER` | — | The MCP server's `review`, which prepares a packet for a reader that did not build the design (`DESIGN_REVIEW.md`), is listed unless this is `0`. |
 
 **Runs and edits**
