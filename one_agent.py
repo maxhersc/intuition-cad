@@ -507,9 +507,9 @@ SIMULATE_HELP = (
     "Also: motion (dynamics over time: drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
     "frequencies), buckling (load factors), thrust (from a stated thrust table), drag (measured "
-    "area), topology (the stiffest shape filling part of a region; topology() in a "
-    "program makes it a body). stress also takes bodies (bonded), supports and print_frame (layers "
-    "weaker across). For these, args {\"help\": true} gives the full arguments.")
+    "area), topology (the stiffest shape for a region; topology() in a program builds "
+    "it). stress also takes bodies (bonded), supports, print_frame (layers "
+    "weaker across) and infill. For these, args {\"help\": true} gives the full arguments.")
 
 
 #: Every query this description states in a line of its own answers that line to
@@ -520,6 +520,13 @@ for _line in SIMULATE_HELP.split("\n- ")[1:]:
     _query = _line.split(":", 1)[0]
     if _query in SIMULATE_QUERIES:
         SIMULATE_DETAIL.setdefault(_query, _line.split("\n", 1)[0])
+SIMULATE_DETAIL["stress"] += (
+    ". infill {percent, wall_mm (or perimeters and line_width_mm), E_gpa + E_source and "
+    "yield_mpa + yield_source of the infill if known, pattern}: a printed body's points "
+    "within wall_mm of its surface are solid, deeper ones the infill; the infill's modulus "
+    "and strength not stated are ESTIMATED (Gibson-Ashby E x rho^2, 0.3 x yield x "
+    "rho^1.5) and named so; the answer gives the wall's and the core's peak stress apart "
+    "and the core's safety factor. One body; not with print_frame")
 del _line, _query
 
 STUDY_HELP = (
