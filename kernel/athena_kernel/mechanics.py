@@ -53,7 +53,7 @@ from . import (aero, assembly, contact, drive, fem_modes, kinds, measure, model,
                structural, transmission)
 from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
-from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 7
+from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 12
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as

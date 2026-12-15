@@ -1,4 +1,4 @@
-"""Whether a body can be MADE the way it is meant to be (TOPOLOGY.md section 7):
+"""Whether a body can be MADE the way it is meant to be (TOPOLOGY.md section 12):
 `simulate("make", ...)`, read-only, beside `print` (which slices a printed body).
 
     make(body=None, process=None, pull=None, min_draft_deg=None, draft_source=None,

@@ -1,5 +1,5 @@
 """Whether a body can be made as stated: `simulate("make")` (`kernel/athena_kernel/
-manufacture.py`, TOPOLOGY.md section 7), on the real kernel, with shapes whose answers
+manufacture.py`, TOPOLOGY.md section 12), on the real kernel, with shapes whose answers
 are worked by hand.
 
   * A 40 x 40 x 20 mm block, molded, pulled along z: no undercut; its four sides have

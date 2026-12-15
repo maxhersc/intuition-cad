@@ -3,7 +3,9 @@
 *Proposed 2026-12-14. The owner approved the plan in conversation with one
 change (no lattice infill as geometry; simulations take a printed part's infill
 into account; the feature is for every way of making a part, not printing
-alone). Nothing is built yet. Phase 0 is a spike before any product code.*
+alone). Phases 0 to 4 are built (2026-12-15, section 12), and with them the
+owner's second request: manufacturability in the tests and simulations for every
+process. Phase 5, a measured agent run, is not.*
 
 It replaces section 7 of `GENERATIVE.md` (stage (c), "topology as guidance
 only"), whose central rule this note reverses. Read `GENERATIVE.md` sections 3
@@ -151,7 +153,8 @@ No infill figure is written in the code.
 ## 9. Deliberately not built
 
 Lattice infill as geometry (the owner, 2026-12-14); milling, casting and molding
-direction constraints; stress-constrained optimization; smooth B-spline or
+direction constraints INSIDE the optimizer (the result is measured for its process
+afterwards, section 12, not shaped by it); stress-constrained optimization; smooth B-spline or
 T-spline output; a gallery of outcomes; a cloud solve; a materials table.
 
 ## 10. Numbers so far (2026-12-14, Apple M4, kernel Python: numpy 1.26, scipy 1.16)
@@ -236,6 +239,84 @@ manifold, no self-intersection. Through the server, `import`, `build`,
 
 ## 11. Not verified
 
-Everything above section 10: the iteration count, the multigrid's speed, the
-smoothing and the join, the sizes of the output, and whether a model given this
-function uses it well.
+Whether a model given this function uses it well (no live agent run, phase 5);
+the optimizer on anything but the test problems and the bracket; designs larger
+than 160,000 cells; `make` on curved inside corners (only flat ones are judged
+sharp) and against a real machinist's or toolmaker's opinion; the infill model
+against a printed coupon.
+
+## 12. What was built (2026-12-15)
+
+**The solver** (`kernel/athena_kernel/topopt.py`, numpy and scipy only): SIMP,
+penalty 3, a density filter, Heaviside projection stepped 1, 2, 4, 8, 16,
+optimality-criteria updates, 8-node hexahedra, CG with a geometric multigrid
+preconditioner on a fixed sparsity pattern. A 48 x 16 x 16 cantilever at 30 %
+solves in 36 s with 0.1 % grey cells.
+
+**`topology(...)` in a program and `simulate("topology")`**
+(`kernel/athena_kernel/topology.py`): the region, `fixed`, `loads`, `keep`,
+`avoid`, `volume`, `min_feature_mm`, `process`. The answer is the solid and its
+numbers (stiffness against the full region, the volume reached, the limits:
+these loads only, stiffness not strength, no manufacturing constraint applied in
+the optimizer, features under two cells not resolved). The preview is read-only
+and changes no fingerprint. A load on no material, nothing held, a zero force or
+an unknown process is NOT MEASURED with the reason.
+
+**The surface.** The filtered density is sampled three times finer (cubic),
+blurred, unpinched, meshed by surface nets and Taubin-smoothed. Where it meets a
+keep, an avoid or the region's wall it is first extended two cells by the
+NEAREST inside value (dilation flared lips at the walls), then cut exactly: common
+with the region, fused with the keeps, the avoids cut. So a bore stays an exact
+cylinder. Decimated to 20,000 triangles. The bracket: solve 65.6 s at the default
+2.3 mm cells (224 s at 1.5 mm), the solid about 14 s, the trims about 7 s, about
+17,000 faces. A render shades it smooth and draws no facet edges
+(`model.is_faceted`, `mesh._soft_facet_edge`).
+
+**Kept.** Solve and solid are kept on disk by a key computed ONCE, before
+anything tessellates: a shape's BREP text gains its triangulation when it is
+tessellated, so a key taken later changed and a kept rebuild took 19.6 s. It now
+takes 0.7 s. The server's kernel timeout grows by each `topology` call's limit
+(`llm.response_timeout`).
+
+**Checks on a faceted body.** `stress` meshes it with straight mid-side nodes
+(ccx refused curved ones as non-positive Jacobians), finds loaded faces by corner
+nodes, and caches the face list (326 s became 14 s). The bracket: 500 N reaction
+balanced; peak 87.7 MPa at a constraint (a singularity, said); 6.7 MPa away from
+the constraints; 0.82 mm largest displacement.
+
+**Infill in `stress`** (`kernel/athena_kernel/infill.py`, section 6): `infill
+{percent, wall_mm | perimeters x line_width_mm, E_gpa + E_source, yield_mpa +
+yield_source, pattern}`. Points within the wall of the surface are solid, deeper
+ones the infill; an element takes a modulus mixed by its share of the wall, in
+six steps. Figures not stated are Gibson-Ashby estimates (E x rho^2, 0.3 x yield x
+rho^1.5), and every answer names them as estimates. The answer gives the wall's
+peak and the core's peak apart, the core with its own safety factor. The core is
+read one mesh size inside the wall: nearer, the node average carried the wall's
+stress into it (10.9 MPa against 0.65). A 20 % sandwich cantilever bends within
+12 % of the hand figure (1.648 times the solid beam), and 100 % infill is the
+solid beam. Not with `print_frame` or several bodies (NOT MEASURED, said).
+
+**Manufacturability** (`kernel/athena_kernel/manufacture.py`), for every process:
+`add_body(..., process=printed | machined | cast | molded)` stamps a body, `state`
+shows it, and `simulate("make")` measures what the process needs from the exact
+solid, sampled:
+
+- *molded, cast*: the undercut area along the pull (stated, else the least of x,
+  y and z first) and the area under a stated draft (else draft bands);
+- *machined*: the area no tool axis reaches (a wall parallel to the tool counts as
+  reached, by the tool's side) and the flat inside corners no flat-ended tool can
+  cut sharp: a corner is fine when some axis square to it has one face as its
+  floor and a clear line out (a pocket's floor edge), and sharp when not (its
+  vertical corners). Inside radii under a stated tool radius are listed;
+- *printed*: left to `simulate("print")`.
+
+`check` reports these unasked for every body that states a process, and the
+acceptance kinds `make_undercut`, `make_draft`, `make_unreachable` and
+`make_sharp_inside` judge them. A body with no process is named, never judged;
+nothing refuses. `tests/test_kernel_make.py` checks a block, a grooved block, a
+pocketed cup with and without fillets, and a closed void against hand figures.
+Breaking the ray test on purpose fails seven of its checks.
+
+Tests: `tests/test_kernel_topology.py`, `test_kernel_infill.py`,
+`test_kernel_make.py`, and additions to `test_measured_facts.py`,
+`test_acceptance_machines.py` and `test_one_agent.py`.

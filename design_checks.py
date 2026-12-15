@@ -236,7 +236,7 @@ def measured_facts(state: dict | None, measure) -> list[str]:
     except Exception as exc:    # noqa: BLE001
         lines.append(f"Thinnest wall: NOT MEASURED ({exc}).")
     # How each body is made, measured for the bodies that SAY (`add_body(process=)`;
-    # TOPOLOGY.md section 7): nothing is asked of a body that states no process.
+    # TOPOLOGY.md section 12): nothing is asked of a body that states no process.
     stated = [b.get("name") for b in bodies
               if b.get("process") in ("machined", "cast", "molded")]
     if stated:
