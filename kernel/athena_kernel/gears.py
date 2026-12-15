@@ -193,8 +193,15 @@ def _level_solid(points, z, thickness, bore, cx, cy):
         lambda: _make_level_solid(points, z, thickness, bore, cx, cy))
 
 
+_REAL_OVERLAP = assembly.overlap_mm3
+
+
 def _overlap(one, two):
-    """`assembly.overlap_mm3`, remembered by the exact shapes."""
+    """`assembly.overlap_mm3`, remembered by the exact shapes. Only the real
+    function is remembered: one that has been replaced (a test's fake) is
+    called every time, so what it says is what the check sees."""
+    if assembly.overlap_mm3 is not _REAL_OVERLAP:
+        return assembly.overlap_mm3(one, two)
     return opcache.memo("overlap_mm3", opcache.keyed((one, two)),
                         lambda: assembly.overlap_mm3(one, two))
 
