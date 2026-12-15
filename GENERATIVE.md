@@ -1,5 +1,7 @@
 # Generative design: stress, optimize, topology — design note
 
+**2026-12-14: stage (c), section 7, is replaced by `TOPOLOGY.md`, which makes the result a body of the design.**
+
 **Status, 2026-11-30: stage (a) BUILT as `simulate("stress")` (`ENGINEERING_MCP.md` step 6a, `kernel/athena_kernel/stress.py`); the rest set aside.**
 Written 2026-11-27 on `claude/busy-dirac-048aac` (commit `21f083a`) and copied here.
 The owner left the call to me. Stage (a), `stress`, is the plan's FEA query (its §5

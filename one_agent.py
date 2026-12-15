@@ -335,12 +335,44 @@ def _object(**props) -> dict:
 
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
-                    "print", "motion", "drive", "modal", "buckling", "thrust", "drag")
+                    "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
+                    "topology", "make")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
 #: each, inside its 5,200 characters. Their own notes are `docs/sim/*.md`.
 SIMULATE_DETAIL = {
+    "make": (
+        "make: whether each made body can be made as stated (read-only). A body's process "
+        "is add_body(..., process=printed | machined | cast | molded), or this call's "
+        "`process`; a body with none is named, not judged. Args: body, process, pull (x, "
+        "y, z, -z, ... or a vector; not stated: x, y and z each tried, the least undercut "
+        "first), min_draft_deg + draft_source, tool_axes (the side each tool comes from, +z from above; default "
+        "all six, a 3-axis machine with the part turned), tool_radius_mm + tool_source, time_limit_s (45) - molded and cast: the "
+        "UNDERCUT area (a point whose line along the pull meets the body again) and the "
+        "area under the draft stated (or in bands under 0.5, 1, 2, 3 deg), with places; "
+        "machined: the area no tool axis reaches, sharp inside corners along a tool axis "
+        "a round tool cannot cut (count, length, places), inside radii under the tool's. "
+        "Printed: `print` slices it. Sampled: a feature narrower than the spacing (given) "
+        "can be missed. Acceptance kinds make_undercut (max_mm2), make_draft (max_mm2 "
+        "under min_draft_deg), make_unreachable (max_mm2), make_sharp_inside (max)"),
+    "topology": (
+        "topology: topology optimization (SIMP on a voxel grid; numbers only, no body; the "
+        "same arguments to `topology(...)` in a program return the shape as a solid for "
+        "add_body, and the run is kept, so it costs nothing again). Args: space (the "
+        "region material may fill: a body's name; in a program also a Part solid), fixed "
+        "(regions held: body names or \"Body:faces(...)\"), loads ([{at: region, force_n: "
+        "[fx, fy, fz]}], the total force), keep (regions that stay solid: bosses, bolt "
+        "faces, seats), avoid (regions that stay empty: clearances, mating parts), volume "
+        "(fraction of the space to fill, default 0.3), min_feature_mm, cell_mm (default "
+        "about 24,000 cells), E_gpa + E_source (only scale the compliance; the shape does "
+        "not depend on them), poisson (0.3), process (printed | machined | cast | molded "
+        "| any: recorded; no manufacturing constraint shapes the result), max_iterations "
+        "(120), time_limit_s (240, at most 900) - iterations, why it stopped, the fill "
+        "reached, the stiffness against the whole space solid, the fraction left grey, the "
+        "grid, and its limits: stiffest for these loads only, stiffness not strength (run "
+        "stress on the result). The cells at held and loaded regions stay solid; a load on "
+        "no material is NOT MEASURED"),
     "motion": (
         "motion: time-stepped dynamics in MuJoCo (its own process) of the parts as "
         "rigid bodies: mass and centre from `mass`, inertia from each exact solid. "
@@ -489,8 +521,9 @@ SIMULATE_HELP = (
     "Also: motion (dynamics over time: drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
     "frequencies), buckling (load factors), thrust (from a stated thrust table), drag (measured "
-    "area). stress also takes bodies (bonded), supports and print_frame (layers "
-    "weaker across). For these, args {\"help\": true} gives the full arguments.")
+    "area), topology (stiffest shape; topology() builds it), make (draft, undercuts, tool "
+    "reach by process). stress also takes bodies (bonded), supports, print_frame (layers "
+    "weaker across) and infill. For these, args {\"help\": true} gives the full arguments.")
 
 
 #: Every query this description states in a line of its own answers that line to
@@ -501,6 +534,13 @@ for _line in SIMULATE_HELP.split("\n- ")[1:]:
     _query = _line.split(":", 1)[0]
     if _query in SIMULATE_QUERIES:
         SIMULATE_DETAIL.setdefault(_query, _line.split("\n", 1)[0])
+SIMULATE_DETAIL["stress"] += (
+    ". infill {percent, wall_mm (or perimeters and line_width_mm), E_gpa + E_source and "
+    "yield_mpa + yield_source of the infill if known, pattern}: a printed body's points "
+    "within wall_mm of its surface are solid, deeper ones the infill; the infill's modulus "
+    "and strength not stated are ESTIMATED (Gibson-Ashby E x rho^2, 0.3 x yield x "
+    "rho^1.5) and named so; the answer gives the wall's and the core's peak stress apart "
+    "and the core's safety factor. One body; not with print_frame")
 del _line, _query
 
 STUDY_HELP = (

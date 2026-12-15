@@ -179,16 +179,11 @@ KINDS: dict[str, str] = {
                  "for a column (no case) section, length_mm, end, E_gpa, "
                  "yield_mpa, source, load_n, then min_buckling_factor. E and "
                  "yield are YOURS: none is looked up.",
-    "fem_stress": "the von Mises stress of one body under stated loads, from a real "
-                  "finite-element solve (`simulate stress`), measured. Fields: body, "
-                  "fixed (face selectors), loads ([{faces, force_n} | {faces, "
-                  "pressure_mpa}]) and/or gravity, E_gpa + E_source, poisson + "
-                  "poisson_source, yield_mpa + yield_source (or one `source`), mesh_mm, "
-                  "converge, then max_stress_mpa with limit_source (where the LIMIT came "
-                  "from) and/or "
-                  "min_safety_factor (needs yield_mpa), and region (away, the default: "
-                  "the peak one depth of the body away from every fixed or loaded face; "
-                  "or peak). A peak at a constraint edge is mesh-dependent and reads NOT "
+    "fem_stress": "von Mises stress of one body from a finite-element solve: `simulate "
+                  "stress`'s own args (body, fixed, loads, E_gpa + E_source, ...), then "
+                  "max_stress_mpa with limit_source and/or min_safety_factor (needs "
+                  "yield_mpa), and region (away, the default: one body depth from every "
+                  "fixed or loaded face; or peak). A peak at a constraint edge reads NOT "
                   "MEASURED; so does a missing value, a point load or no solver.",
     "fem_displacement": "the largest displacement of one body under stated loads, from "
                         "the same finite-element solve. Fields: as `fem_stress`, then "
@@ -206,6 +201,10 @@ KINDS: dict[str, str] = {
                        "max_mm3, limit_source.",
     "print_overhang": "its unsupported overhang: max_mm2, limit_source.",
     "print_islands": "its islands: max (default 0), limit_source.",
+    "make_undercut": "undercut (`simulate make`'s args): max_mm2, limit_source.",
+    "make_draft": "area under min_draft_deg: max_mm2, limit_source.",
+    "make_unreachable": "area no tool reaches: max_mm2, limit_source.",
+    "make_sharp_inside": "sharp inside corners: max (default 0), limit_source.",
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
@@ -213,7 +212,8 @@ KINDS: dict[str, str] = {
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
-        "print_unprinted", "print_overhang", "print_islands")
+        "print_unprinted", "print_overhang", "print_islands", "make_undercut", "make_draft",
+        "make_unreachable", "make_sharp_inside")
 
 #: The kinds the machine tests answer, and for each the arguments an item may
 #: carry (the query's own) and the limits it is checked against. An argument or
@@ -238,6 +238,17 @@ PRINT_KINDS = {
     "print_islands": ("islands", "count", "max", "island(s)"),
 }
 
+#: What a make item carries to `simulate make`, the query's own arguments.
+MAKE_ARGS = ("body", "process", "pull", "min_draft_deg", "draft_source", "tool_axes",
+             "tool_radius_mm", "tool_source", "time_limit_s")
+#: kind -> (the figure on each body's row, its limit field, how it is said)
+MAKE_KINDS = {
+    "make_undercut": ("undercut_mm2", "max_mm2", "mm2 of undercut"),
+    "make_draft": ("under_min_draft_mm2", "max_mm2", "mm2 under the draft"),
+    "make_unreachable": ("unreachable_mm2", "max_mm2", "mm2 no tool axis reaches"),
+    "make_sharp_inside": ("sharp_inside_corners", "max", "sharp inside corner(s)"),
+}
+
 MACHINE_ARGS = {
     "motion": ("joints", "steps", "mode", "at", "ignore", "max_overlap_mm3",
                "min_gap_mm", "time_limit_s"),
@@ -255,6 +266,7 @@ MACHINE_ARGS = {
     "print_unprinted": PRINT_ARGS,
     "print_overhang": PRINT_ARGS,
     "print_islands": PRINT_ARGS,
+    **{k: MAKE_ARGS for k in MAKE_KINDS},
 }
 MACHINE_LIMITS = {
     "motion": (), "reach": ("min_mm", "max_mm"), "mass": ("min_g", "max_g"),
@@ -268,6 +280,7 @@ MACHINE_LIMITS = {
     "print_unprinted": ("max_mm3", "limit_source"),
     "print_overhang": ("max_mm2", "limit_source"),
     "print_islands": ("max", "limit_source"),
+    **{k: (v[1], "limit_source") for k, v in MAKE_KINDS.items()},
 }
 MACHINE = tuple(MACHINE_ARGS)
 
@@ -525,6 +538,16 @@ def _machine_item(kind, raw, item, label) -> list[str]:
             problems.append(f"{label}: `region` is `away` (the default) or `peak`")
         item["region"] = region if kind == "fem_stress" else None
         hi = _num(limits.get("max_stress_mpa", limits.get("max_displacement_mm")))
+    elif kind in MAKE_KINDS:
+        field = MAKE_KINDS[kind][1]
+        hi = (_num(limits[field]) if field in limits
+              else (0.0 if kind == "make_sharp_inside" else None))
+        if hi is None or hi < 0:
+            problems.append(f"{label}: needs `{field}`, 0 or more")
+        if kind == "make_draft" and "min_draft_deg" not in sim:
+            problems.append(f"{label}: needs `min_draft_deg` (with `draft_source`), the "
+                            f"draft the process needs")
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind in PRINT_KINDS:
         field = PRINT_KINDS[kind][2]
         hi = _num(limits[field]) if field in limits else (0.0 if kind == "print_islands" else None)
@@ -702,6 +725,10 @@ def _describe_machine(item: dict, span: str) -> str:
                 "comes apart with the fasteners out"
                 + (f", {len(sim['bonded'])} bond(s) stated" if sim.get("bonded") else "")
                 + (f", {len(sim['snap'])} snap(s) stated" if sim.get("snap") else ""))
+    if kind in MAKE_KINDS:
+        on_body = f" of {sim['body']}" if sim.get("body") else ""
+        return (f"make{on_body}: at most {item['hi']:g} {MAKE_KINDS[kind][2]} "
+                f"[limit: {item.get('limit_source', '?')}]")
     if kind in PRINT_KINDS:
         on_body = f" of {sim['body']}" if sim.get("body") else ""
         return (f"print{on_body}: at most {item['hi']:g} {PRINT_KINDS[kind][3]} "
@@ -978,6 +1005,8 @@ def _machine_result(item, state, measure) -> Result:
             return _fem_result(item, sim, limits, measure, out)
         if kind in PRINT_KINDS:
             return _print_result(item, sim, measure, out)
+        if kind in MAKE_KINDS:
+            return _make_result(item, sim, measure, out)
         return _structure_result(item, sim, limits, measure, out)
     except Unavailable as exc:
         return out(UNMEASURED, str(exc) or "cannot be measured here")
@@ -1058,6 +1087,39 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
     if "min_safety_factor" not in limits:
         estimates = [n for n in estimates if n != "yield_mpa"]
     return _estimated(out, FAIL if bad else PASS, text, estimates)
+
+
+def _make_result(item, sim, measure, out) -> Result:
+    """A make item: the figure summed over the bodies `simulate make` measured for it.
+    No body measured (no process stated, the wrong process, the time limit) is NOT
+    MEASURED; a guessed draft or limit is judged and named."""
+    key, _, words = MAKE_KINDS[item["kind"]]
+    got = measure("make", **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "the make check was not made"))
+    rows = [r for r in got.get("bodies") or []
+            if r.get("measured") and isinstance(r.get(key), (int, float))]
+    if not rows:
+        why = str(got.get("summary") or "")
+        return out(UNMEASURED, f"no body was measured for this ({why})")
+    value = float(sum(r[key] for r in rows))
+    hi = item["hi"]
+    text = (f"{value:g} {words} against at most {hi:g} [{item.get('limit_source')}] on "
+            f"{', '.join(r['body'] for r in rows)}")
+    places = []
+    for r in rows:
+        for p in (r.get("pulls") or [{}])[0].get("undercut_places", [])[:2] \
+                if key == "undercut_mm2" else r.get("unreachable_places", [])[:2] \
+                if key == "unreachable_mm2" else r.get("sharp_inside_places", [])[:2] \
+                if key == "sharp_inside_corners" else []:
+            places.append(f"{r['body']} at {p.get('at_mm')}")
+    if places:
+        text += f"; largest at {'; '.join(places)}"
+    guessed = _limit_guessed(item)
+    if sim.get("min_draft_deg") is not None and str(sim.get("draft_source", "guess")).lower() \
+            .startswith("guess"):
+        guessed.append("min_draft_deg")
+    return _estimated(out, PASS if value <= hi + 1e-6 else FAIL, text, guessed)
 
 
 def _print_result(item, sim, measure, out) -> Result:

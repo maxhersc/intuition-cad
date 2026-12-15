@@ -52,7 +52,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import fem, model, pick, structural
+from . import fem, infill as _infill, model, pick, structural
 from .model import KernelError
 
 V = App.Vector
@@ -94,6 +94,7 @@ class _Model:
                 raise NotMeasured(f"{name!r} is not a valid closed solid, so it cannot be meshed")
         self.region_body: dict = {}
         self.overlaps: list = []
+        self._faces: dict = {}
         if len(names) > 1:
             for i in range(len(names)):
                 for j in range(i + 1, len(names)):
@@ -175,7 +176,13 @@ class _Model:
         return refs
 
     def face(self, ref):
-        return self.shapes[ref[0]].Faces[ref[1]]
+        # `Shape.Faces` builds the whole list on every call: 33 ms for a topology
+        # result's 9,089 faces, asked 8,448 times by `_far_peak` (282 of a 326 s
+        # analysis), so each body's list is made once
+        faces = self._faces.get(ref[0])
+        if faces is None:
+            faces = self._faces[ref[0]] = self.shapes[ref[0]].Faces
+        return faces[ref[1]]
 
 
 # ── which mesh triangles lie on which faces ─────────────────────────────────
@@ -203,16 +210,17 @@ class _FaceTest:
         return self.face.distToShape(Part.Vertex(V(*p)))[0] <= self.tol
 
 
-def _face_triangles(mesh, tests, memo):
+def _face_triangles(mesh, tests, memo, corners=False):
     """For each face test: the surface triangles all of whose edge-middle nodes lie
     on it (found by DISTANCE to the face's own shape, never by a face number, which
-    does not survive meshing)."""
+    does not survive meshing). With *corners* (a mesh whose mid-side nodes are on
+    the straight edges, so off a curved face) the corner nodes are tested instead."""
     found = {}
     for key, test in tests.items():
         hits = []
         for t, tri in enumerate(mesh.tris):
             ok = True
-            for n in tri[3:]:
+            for n in (tri[:3] if corners else tri[3:]):
                 cached = memo.get((key, n))
                 if cached is None:
                     cached = memo[(key, n)] = test.on(mesh.nodes[n])
@@ -250,7 +258,9 @@ class Setup:
                  need_support=True):
         brep = f"{work}/shape.brep"
         mdl.write_brep(brep)
-        mesh = fem.mesh_gmsh(brep, h, work, max(2.0, deadline - time.monotonic()))
+        straight = any(model.is_faceted(s) for s in mdl.shapes)
+        mesh = fem.mesh_gmsh(brep, h, work, max(2.0, deadline - time.monotonic()),
+                             straight=straight)
         mdl.assign_regions(mesh)
         bb = mdl.bbox()
         tol = max(1e-3, 1e-4 * math_diag(bb))
@@ -262,7 +272,7 @@ class Setup:
         for _, refs, _, _ in loads:
             for r in refs:
                 tests.setdefault(("load", r), _FaceTest(mdl.face(r), tol))
-        hits = _face_triangles(mesh, tests, memo)
+        hits = _face_triangles(mesh, tests, memo, corners=straight)
         fixed_nodes = set()
         for r in fixed:
             for t in hits[("fix", r)]:
@@ -372,7 +382,15 @@ def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities
     try:
         setup = Setup(mdl, h, fixed_refs, held_specs, load_specs, gravity, densities, work,
                       deadline)
-        fields = fem.solve(setup.mesh, setup.boundary, setup.material(materials), work,
+        if isinstance(materials, _InfillMaterials):
+            m = materials.material
+            per, depth, mixed = _infill.materials(setup.mesh, materials.spec, m.E_mpa, m.nu,
+                                                  m.density_t_mm3)
+            materials.last = (depth, mixed)
+            solver = per
+        else:
+            solver = setup.material(materials)
+        fields = fem.solve(setup.mesh, setup.boundary, solver, work,
                            max(2.0, deadline - time.monotonic()))
         return setup, fields
     finally:
@@ -474,13 +492,13 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None,
            poisson=None, poisson_source=None, yield_mpa=None, yield_source=None, source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
            away_mm=None, probes=None, time_limit_s=DEFAULT_SECONDS, bodies=None,
-           supports=None, print_frame=None, materials=None):
+           supports=None, print_frame=None, materials=None, infill=None):
     started = time.monotonic()
     try:
         return _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson,
                        poisson_source, yield_mpa, yield_source, source, density_g_cm3,
                        density_source, mesh_mm, converge, away_mm, probes, time_limit_s,
-                       bodies, supports, print_frame, materials)
+                       bodies, supports, print_frame, materials, infill)
     except NotMeasured as exc:
         return not_measured(exc.args[0] if exc.args else "the setup cannot be solved")
     except fem.Unavailable as exc:
@@ -489,6 +507,15 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None,
         return not_measured(str(exc))
     except ValueError as exc:
         return not_measured(str(exc))
+
+
+class _InfillMaterials:
+    """The solid's material and the infill, for `_solve_case` to spread over the
+    elements once the mesh exists (`infill.materials`)."""
+
+    def __init__(self, material, spec):
+        self.material, self.spec = material, spec
+        self.last = None
 
 
 def body_densities(mdl, density, need, own=None):
@@ -544,7 +571,7 @@ def mesh_size(mdl, mesh_mm):
 def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, poisson_source,
             yield_mpa, yield_source, source, density_g_cm3, density_source, mesh_mm,
             converge, away_mm, probes, time_limit_s, bodies, supports, print_frame,
-            materials=None):
+            materials=None, infill=None):
     mdl, fixed_ids, held, deadline = common_inputs(body, bodies, fixed, supports, time_limit_s,
                                                    started)
     material_stamp = model.stamp_of(mdl.objs[0], "material") or {}
@@ -560,6 +587,18 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         if density is None:
             density = given or (per[0][0], "kernel", per[0][1])
     frame = parse_print_frame(print_frame, mat, source) if print_frame is not None else None
+    fill = None
+    if infill is not None:
+        if mdl.several:
+            raise NotMeasured("`infill` is modelled for one body: analyse each printed body "
+                              "on its own, or leave `infill` out for bonded bodies")
+        if frame is not None:
+            raise NotMeasured("`infill` and `print_frame` together are not modelled: give one "
+                              "(the infill's walls are what the layers would weaken)")
+        try:
+            fill = _infill.parse(infill, mat["E"][0], yld[0] if yld else None, source)
+        except _infill.InfillError as exc:
+            raise NotMeasured(str(exc)) from None
     if not fixed_ids and not held:
         raise NotMeasured("nothing holds the body: it would move as a rigid body. Name the faces "
                           "that are fixed in `fixed`, such as faces(at=\"min x\") (a bolt or a "
@@ -582,6 +621,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     away = (structural.number(away_mm, "away_mm", positive=True) if away_mm is not None
             else max(CONSTRAINT_BAND * h, depth))
     solver_mats = _materials(mdl, mats, densities, frame)
+    if fill is not None:
+        solver_mats = _InfillMaterials(solver_mats[0], fill)
     setup, fields = _solve_case(mdl, h, fixed_ids, held, load_specs, solver_mats, densities,
                                 bool(gravity), deadline)
     out = _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, density,
@@ -592,6 +633,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
             row["poisson"] = {"value": m["nu"][0], "source": m["nu"][2]}
     if frame is not None:
         _print_answer(out, mdl, setup, fields, frame, constrained, away, yld)
+    if fill is not None:
+        _infill_answer(out, setup, fields, fill, yld, h, solver_mats.last)
     _more_estimates(out, mdl, mats, own, frame)
     if converge:
         out["convergence"] = _converge(mdl, out, h, fixed_ids, held, load_specs, solver_mats,
@@ -600,6 +643,63 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         out["warnings"].append(out["convergence"]["summary"])
     out["seconds"] = _r(time.monotonic() - started, 2)
     return out
+
+
+def _infill_answer(out, setup, fields, fill, yld, h, last):
+    """The wall's and the core's stresses apart, each against its own strength."""
+    depth, mixed = last
+    wall = fill["wall_mm"]
+    vm = [fem.von_mises(s) for s in fields.s]
+    # A node's stress is averaged over the elements around it, so at the wall's inner
+    # edge the stiff wall's stress is read into the soft core (10.9 MPa against about
+    # 0.4 in the test's sandwich beam): the core is read one mesh size inside it.
+    core = [i for i, d in enumerate(depth) if d > wall + h]
+    shell = [i for i, d in enumerate(depth) if d <= wall]
+    sec = {"percent": fill["percent"], "wall_mm": wall, "pattern": fill["pattern"],
+           "E_core_gpa": {"value": _r(fill["E_core"][0]), "source": fill["E_core"][2]},
+           "elements_mixed": round(mixed, 3), "mesh_over_wall": round(h / wall, 2),
+           "core_read": (f"the core's stress is read at nodes deeper than the wall plus one "
+                         f"mesh size ({wall + h:.3g} mm): nearer, a node's stress averages the "
+                         f"wall's into it")}
+    if shell:
+        i = max(shell, key=lambda k: vm[k])
+        sec["wall_peak_mpa"] = _r(vm[i], 2)
+        sec["wall_peak_at"] = _pt(setup.mesh.nodes[i])
+    if core:
+        i = max(core, key=lambda k: vm[k])
+        sec["core_peak_mpa"] = _r(vm[i], 2)
+        sec["core_peak_at"] = _pt(setup.mesh.nodes[i])
+        if fill["strength"] is not None and vm[i] > 0:
+            sec["core_strength_mpa"] = {"value": _r(fill["strength"][0], 3),
+                                        "source": fill["strength"][2]}
+            sec["core_safety_factor"] = _r(fill["strength"][0] / vm[i], 3)
+        else:
+            sec["core_safety_factor"] = "NOT MEASURED: no strength for the infill (give "\
+                                        "`infill.yield_mpa`, or the solid's `yield_mpa`)"
+    else:
+        sec["core_peak_mpa"] = None
+        sec["core_note"] = (f"no node of the mesh is deeper than {wall + h:.3g} mm (the wall plus "
+                            f"one mesh size): the core is too thin to read at this mesh, so "
+                            f"its stress is NOT MEASURED (give a smaller `mesh_mm`)")
+    out["infill"] = sec
+    out["assumptions"] += fill["assumptions"]
+    out["assumptions"] = [a.replace("its infill is ignored, unless `print_frame` or `infill` says so",
+                                    "its infill is modelled as said below") for a in out["assumptions"]]
+    if h > wall / 2:
+        out["warnings"].append(
+            f"the mesh ({h:.3g} mm) is coarser than half the wall ({wall:g} mm): an element across "
+            f"the wall takes a mixed modulus ({100 * mixed:.0f} % of elements are mixed), "
+            f"which reads the part a little stiff; give `mesh_mm` under {wall / 2:g} to resolve it")
+    if fill["estimates"]:
+        out["estimates"] = list(out.get("estimates", [])) + fill["estimates"]
+    said = (f"; {fill['percent']:g} % infill inside a {wall:g} mm wall: wall peak "
+            f"{sec.get('wall_peak_mpa')} MPa, core peak {sec.get('core_peak_mpa')} MPa")
+    if isinstance(sec.get("core_safety_factor"), float):
+        said += f", core safety factor {sec['core_safety_factor']:.3g}"
+    if fill["estimates"]:
+        said += f" (the infill's {', '.join(n.split('.')[1] for n in fill['estimates'])} " \
+                f"ESTIMATED by Gibson-Ashby)"
+    out["summary"] += said
 
 
 def _more_estimates(out, mdl, mats, own, frame):

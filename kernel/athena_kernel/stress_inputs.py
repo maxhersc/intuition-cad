@@ -35,7 +35,8 @@ ELEMENT_VOLUME = 0.1
 
 ASSUMPTIONS = (
     "linear elastic and small displacement; the material is isotropic and the solid fully "
-    "dense (a printed part is neither: its layers are weaker and its infill is ignored)",
+    "dense (a printed part is neither: its layers are weaker and its infill is ignored, unless `print_frame` or `infill` "
+    "says so)",
     "no contact and no bolts: a bolt is a fixed face or a load face, said as such",
     "no stress concentration below the mesh size",
 )

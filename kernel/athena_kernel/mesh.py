@@ -191,8 +191,13 @@ def shape_mesh(shape, deflection, faces=None, edge_infos=None):
         vertices.extend(pts)
         normals.extend(_face_normals(pts, tris))
         triangles.extend((a + base, b + base, c + base) for a, b, c in tris)
+    if model.is_faceted(shape):
+        normals = _facet_normals(vertices, normals)
     lines = []
+    soft = _soft_facet_edge(shape)
     for edge in helpers._real_edges(shape):
+        if soft is not None and soft(edge):
+            continue
         try:
             # Finer than the faces: a circle drawn as a line has no shading
             # to hide its corners behind.
@@ -204,6 +209,59 @@ def shape_mesh(shape, deflection, faces=None, edge_infos=None):
             if edge_infos is not None:
                 edge_infos.append(edge_info(edge))
     return vertices, normals, triangles, lines
+
+
+#: On a FACETED body (`model.is_faceted`: a mesh read as a solid, a topology result)
+#: an edge between two of its flats that meet at less than FACET_CREASE_DEG is a facet
+#: seam, not a feature, and is not drawn.
+FACET_CREASE_DEG = 45.0
+
+
+def _facet_normals(vertices, normals):
+    """Smooth shading across a faceted body: each vertex takes the mean normal of
+    every facet meeting at its point, unless that mean is more than
+    FACET_CREASE_DEG from its own facet (a real crease stays sharp)."""
+    import numpy as np
+    if not vertices:
+        return normals
+    V = np.asarray(vertices, float)
+    N = np.asarray(normals, float)
+    keys = np.round(V / 1e-4).astype(np.int64)
+    _, inverse = np.unique(keys, axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+    sums = np.zeros((inverse.max() + 1, 3))
+    np.add.at(sums, inverse, N)
+    mean = sums[inverse]
+    mean /= np.maximum(np.linalg.norm(mean, axis=1), 1e-12)[:, None]
+    keep = np.einsum("ij,ij->i", mean, N) > math.cos(math.radians(FACET_CREASE_DEG))
+    out = np.where(keep[:, None], mean, N)
+    return [tuple(r) for r in out]
+
+
+def _soft_facet_edge(shape):
+    """A test for the edges of a faceted body not to draw, else None."""
+    if not model.is_faceted(shape):
+        return None
+    faces_of = helpers.edge_faces(shape)
+    normals = {}
+
+    def normal(face):
+        key = face.hashCode()
+        for held, n in normals.get(key, ()):
+            if held.isSame(face):
+                return n
+        n = model.outward(face)
+        normals.setdefault(key, []).append((face, n))
+        return n
+    limit = math.cos(math.radians(FACET_CREASE_DEG))
+
+    def soft(edge):
+        pair = faces_of(edge)
+        if len(pair) != 2 or not (model.is_planar(pair[0]) and model.is_planar(pair[1])):
+            return False
+        a, b = normal(pair[0]), normal(pair[1])
+        return (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) > limit
+    return soft
 
 
 #: One tint per body, so two parts that touch still read as two.

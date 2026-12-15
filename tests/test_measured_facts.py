@@ -153,4 +153,29 @@ for k, v in saved.items():
     else:
         os.environ[k] = v
 
-raise SystemExit(report(min_checks=17))
+# ═════════════════════════════════════════════════════════════════════════════
+section("How a body that states a process can be made")
+
+check("no body states a process: `make` is never asked",
+      all(q != "make" for q, _ in m.calls), m.calls)
+MADE = {"bodies": [{"name": "Base", "kind": "made", "process": "molded"},
+                   {"name": "Hub", "kind": "made", "process": "machined"},
+                   {"name": "Lid", "kind": "made", "process": "printed"}]}
+MAKE = {"measured": True, "bodies": [
+    {"body": "Base", "process": "molded", "measured": True, "pull": "+z",
+     "undercut_mm2": 256.0, "pulls": [{"draft_bands": {"under_0.5_deg_mm2": 3200.0}}]},
+    {"body": "Hub", "process": "machined", "measured": True, "unreachable_mm2": 0.0,
+     "sharp_inside_corners": 4}]}
+mk = Measure(interference={"pairs": []}, wall_thickness={"bodies": []}, make=MAKE)
+said = " ".join(D.measured_facts(MADE, mk))
+check("a molded and a machined body get their figures unasked, a printed one is left to "
+      "`print`", "Base (molded) pulled +z: 256 mm2 undercut, 3200 mm2 under 0.5 deg" in said
+      and "Hub (machined): 0 mm2 no tool axis reaches, 4 sharp inside corner(s)" in said
+      and "Lid" not in said, said)
+broke = " ".join(D.measured_facts(MADE, Measure(interference={"pairs": []},
+                                                 wall_thickness={"bodies": []},
+                                                 make=RuntimeError("no kernel"))))
+check("a make that cannot run is NOT MEASURED, never silence",
+      "How the bodies can be made: NOT MEASURED (no kernel)" in broke, broke)
+
+raise SystemExit(report(min_checks=20))

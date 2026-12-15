@@ -235,6 +235,36 @@ def measured_facts(state: dict | None, measure) -> list[str]:
         lines.append(line + ".")
     except Exception as exc:    # noqa: BLE001
         lines.append(f"Thinnest wall: NOT MEASURED ({exc}).")
+    # How each body is made, measured for the bodies that SAY (`add_body(process=)`;
+    # TOPOLOGY.md section 12): nothing is asked of a body that states no process.
+    stated = [b.get("name") for b in bodies
+              if b.get("process") in ("machined", "cast", "molded")]
+    if stated:
+        try:
+            got = measure("make") or {}
+            said = [r for r in got.get("bodies") or [] if isinstance(r, dict)
+                    and r.get("body") in stated]
+            words = []
+            for r in said:
+                if not r.get("measured"):
+                    words.append(f"{r.get('body')} ({r.get('process')}): "
+                                 f"{r.get('note') or 'NOT MEASURED'}")
+                elif r.get("process") in ("molded", "cast"):
+                    words.append(f"{r['body']} ({r['process']}) pulled {r.get('pull')}: "
+                                 f"{r.get('undercut_mm2', 0):g} mm2 undercut, "
+                                 f"{r['pulls'][0]['draft_bands']['under_0.5_deg_mm2']:g} mm2 "
+                                 f"under 0.5 deg of draft")
+                else:
+                    sharp = r.get("sharp_inside_corners")
+                    words.append(f"{r['body']} (machined): {r.get('unreachable_mm2', 0):g} "
+                                 f"mm2 no tool axis reaches"
+                                 + (f", {sharp} sharp inside corner(s) no tool cuts sharp"
+                                    if isinstance(sharp, int) else ""))
+            if words:
+                lines.append("How the bodies that state a process can be made (sampled; "
+                             "`simulate make` gives places): " + "; ".join(words) + ".")
+        except Exception as exc:    # noqa: BLE001
+            lines.append(f"How the bodies can be made: NOT MEASURED ({exc}).")
     return lines
 
 

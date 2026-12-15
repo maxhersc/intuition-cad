@@ -58,11 +58,11 @@ def result(it, kernel, state=None):
 # ═════════════════════════════════════════════════════════════════════════════
 section("Declaring: the same fields as the query, and nothing else")
 
-check("the six kinds, `held`, the two finite-element and the three print kinds are listed "
-      "with their fields for the agent",
-      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 12
+check("the six kinds, `held`, the two finite-element, the three print and the four make "
+      "kinds are listed with their fields for the agent",
+      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 16
       and "held" in A.MACHINE and {"fem_stress", "fem_displacement"} <= set(A.MACHINE)
-      and set(A.PRINT_KINDS) <= set(A.MACHINE))
+      and set(A.PRINT_KINDS) <= set(A.MACHINE) and set(A.MAKE_KINDS) <= set(A.MACHINE))
 m = item(id="swing", says="the arm swings 0-90 with no collision", kind="motion",
          joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=30,
          ignore=[["A", "B", "a shaft in its bearing"]])
