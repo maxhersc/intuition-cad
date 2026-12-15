@@ -36,10 +36,13 @@ against the same obstacle in every round, measures each such step once. The
 kernel process keeps the cache for as long as it runs (`MAX_CACHED` entries).
 """
 import hashlib
+import time
 
 import FreeCAD as App
 import Mesh  # noqa: F401  (loads the module MeshPart builds into)
 import MeshPart
+
+from . import diskcache
 
 #: Chord deflection of the meshes, mm. Penetration shallower than about this
 #: can be read as none.
@@ -74,7 +77,11 @@ STATS = {"hits": 0, "misses": 0}
 def _relative(shape_a, shape_b):
     """Where *b* sits in *a*'s own frame, rounded to 1e-6 mm and 1e-9 of a
     quaternion (q and -q are the same turn, so the sign is fixed)."""
-    rel = shape_a.Placement.inverse().multiply(shape_b.Placement)
+    return placement_key(shape_a.Placement.inverse().multiply(shape_b.Placement))
+
+
+def placement_key(rel):
+    """A placement as numbers rounded as `_relative` does (1e-6 mm, 1e-9)."""
     q = list(rel.Rotation.Q)
     lead = next((c for c in (q[3], q[0], q[1], q[2]) if abs(c) > 1e-12), 1.0)
     if lead < 0:
@@ -98,8 +105,17 @@ def cached(kind, la, shape_a, lb, shape_b, keys, compute):
     if key in _CACHE:
         STATS["hits"] += 1
         return _CACHE[key]
-    STATS["misses"] += 1
-    value = compute()
+    # Beside the process's own memory, the files other kernels and earlier
+    # runs wrote (`diskcache.py`); only an answer that took long is written.
+    hit, value = diskcache.get("contact", key)
+    if hit:
+        STATS["hits"] += 1
+    else:
+        STATS["misses"] += 1
+        t0 = time.monotonic()
+        value = compute()
+        if time.monotonic() - t0 >= diskcache.MIN_SECONDS:
+            diskcache.put("contact", key, value)
     if len(_CACHE) >= MAX_CACHED:
         _CACHE.clear()
     _CACHE[key] = value
@@ -113,8 +129,16 @@ def valid(label, shape, keys):
     if key is not None and ("valid", key) in _CACHE:
         STATS["hits"] += 1
         return _CACHE[("valid", key)]
+    if key is not None:
+        hit, got = diskcache.get("valid", key)
+        if hit:
+            _CACHE[("valid", key)] = bool(got)
+            return bool(got)
+    t0 = time.monotonic()
     fine = bool(shape.isValid() and shape.Volume > 1e-9)
     if key is not None:
+        if time.monotonic() - t0 >= diskcache.MIN_SECONDS:
+            diskcache.put("valid", key, fine)
         STATS["misses"] += 1
         _CACHE[("valid", key)] = fine
     return fine

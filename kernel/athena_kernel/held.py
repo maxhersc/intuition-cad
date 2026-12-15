@@ -53,7 +53,7 @@ import math
 
 import FreeCAD as App
 
-from . import contact, kinds, measure, mechanics, model
+from . import contact, diskcache, kinds, measure, mechanics, model
 from .model import KernelError
 
 #: How far a piece is slid, mm. A fit's clearance is well under this; a piece
@@ -175,6 +175,7 @@ class _Scene:
         self.move = move_mm
         self.fasteners = {o.Label for o in scene.bodies if category(o) == FASTENER}
         self._rest = {}
+        self._sigs = {}
         self._table = None
         # Meshes for the quick "they share nothing", and the exact answers
         # kept across queries and edits (`contact.py`).
@@ -196,6 +197,21 @@ class _Scene:
         if contact.apart(sa, self.meshes.of(a, sa), sb, self.meshes.of(b, sb)):
             return 0.0
         return measure._shared_volume(sa, sb)[1]
+
+    def sig(self, names):
+        """What a test of these bodies depends on, as one hashable value: each
+        body's exact geometry (a BREP hash) and where it sits, in no order.
+        None when a body cannot be hashed (then nothing is kept)."""
+        out = []
+        for n in names:
+            if n not in self._sigs:
+                key = self.meshes.key(n, self.shapes[n])
+                self._sigs[n] = None if key is None else \
+                    (key, contact.placement_key(self.shapes[n].Placement))
+            if self._sigs[n] is None:
+                return None
+            out.append(self._sigs[n])
+        return tuple(sorted(out))
 
     def rest(self, a, b):
         key = (a, b) if a <= b else (b, a)
@@ -226,6 +242,21 @@ class _Scene:
         """The directions in *directions* the movers can go with nothing
         gained in their way. The table is in the way of anything that rests
         on it: it cannot go down."""
+        # The answer is a function of the movers' and obstacles' geometry and
+        # placement alone, so a test none of whose bodies changed is read
+        # back (in this process or from `diskcache`) and measures nothing.
+        sm, so = self.sig(movers), self.sig(obstacles)
+        if sm is None or so is None:
+            return self._free(movers, obstacles, directions)
+        key = ("free", self.move, sm, so, tuple(directions))
+        hit, kept = diskcache.get("held", key)
+        if hit and isinstance(kept, list):
+            return kept
+        got = self._free(movers, obstacles, directions)
+        diskcache.put("held", key, got)
+        return got
+
+    def _free(self, movers, obstacles, directions):
         out = []
         pairs = [(m, o) for m in movers for o in obstacles]
         down = bool(self.on_table(set(movers)))
@@ -328,7 +359,26 @@ class _Apart:
         self.cut_short = False
 
     def _clear(self, unit, rest):
-        """The direction *unit* slides clear of *rest* by, or None."""
+        """The direction *unit* slides clear of *rest* by, or None. Kept by
+        the geometry and placement of every body in it, so a take-apart whose
+        bodies did not change (or only some did) re-asks nothing it asked."""
+        su, sr = self.sc.sig(unit), self.sc.sig(rest)
+        key = None
+        if su is not None and sr is not None:
+            skip = sorted((sorted((self.sc.sig([m])[0], self.sc.sig([o])[0]))
+                           for m in unit for o in rest
+                           if frozenset((m, o)) in self.pass_through))
+            key = ("clear", su, sr, repr(skip))
+            hit, kept = diskcache.get("held", key)
+            if hit and (kept is None or kept in _AXES):
+                return kept
+        way = self._clear_now(unit, rest)
+        # a search the time limit cut short says nothing about the pair
+        if key is not None and not self.cut_short:
+            diskcache.put("held", key, way)
+        return way
+
+    def _clear_now(self, unit, rest):
         sc = self.sc
         boxes = {n: sc.shapes[n].BoundBox for n in unit}
         tried = []

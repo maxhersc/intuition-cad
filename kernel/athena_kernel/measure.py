@@ -47,7 +47,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import kinds, model
+from . import diskcache, kinds, model
 
 V = App.Vector
 
@@ -653,11 +653,18 @@ def _wall_kept(name, region, deadline):
     key = _wall_key(shape, region)
     if key is not None and key in _WALLS:
         return dict(_WALLS[key], body=name, kept=True)
+    if key is not None:
+        # a finished wall another kernel or an earlier run kept (`diskcache.py`)
+        hit, kept = diskcache.get("wall", key)
+        if hit and isinstance(kept, dict) and kept.get("complete"):
+            _WALLS[key] = kept
+            return dict(kept, body=name, kept=True)
     got = _wall_of(name, region, deadline, shape)
     if key is not None and got["complete"]:
         if len(_WALLS) >= MAX_WALLS_KEPT:
             _WALLS.clear()
         _WALLS[key] = got
+        diskcache.put("wall", key, got)
     return got
 
 
