@@ -33,6 +33,11 @@ something a user gets is tested and published with no step from anyone
    set, after the PyPI upload when that is on, so a page that shows the PyPI
    command never rebuilds before the package is there.
 
+**An existing release on PyPI.** Actions → release → Run workflow with
+`pypi_existing` set to a published tag (`v0.6.0`) puts that release's wheel on
+PyPI as it is and rebuilds the website; it releases nothing and runs no suite
+(the release passed it when it was made). PyPI never takes a version twice.
+
 Installed servers notice the release within a day (`updates.py`): `project`
 and `doctor` name it with its install command, and `intuition-cad update`
 installs it. Nothing updates a person's install by itself.

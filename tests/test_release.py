@@ -170,6 +170,11 @@ check("it publishes the tagged commit", "ref: ${{ needs.tag.outputs.tag }}" in w
 check("it carries appcast.xml from the latest release", "--pattern appcast.xml" in wf
       and "appcast.xml" in wf.split("gh release create", 1)[1])
 check("it needs RELEASE_TOKEN", "secrets.RELEASE_TOKEN" in wf)
+check("pypi_existing releases nothing: plan is skipped",
+      re.search(r"  plan:\n    if: inputs\.pypi_existing == ''", wf) is not None)
+check("pypi_existing puts a published release on PyPI by trusted publishing",
+      re.search(r"  pypi-existing:\n(?:    #.*\n)*    if: inputs\.pypi_existing != ''\n(?:.*\n)*?    environment: pypi\n    permissions:\n      id-token: write", wf) is not None
+      and "gh release download \"$TAG\" -R maxhersc/intuition-cad" in wf)
 check("the website rebuilds after PyPI, and still when PyPI is off",
       re.search(r"website:\n(?:    #.*\n)*    needs: \[publish, pypi\]\n    if: always\(\) && needs\.publish\.result == 'success'", wf) is not None)
 check("it publishes to the public repository", "maxhersc/intuition-cad" in wf)
