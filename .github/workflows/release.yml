@@ -167,7 +167,10 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   website:
-    needs: publish
+    # After PyPI too, so a site that shows the PyPI command once the package is
+    # there never rebuilds a minute early; still runs when PyPI is off (skipped).
+    needs: [publish, pypi]
+    if: always() && needs.publish.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
