@@ -78,12 +78,15 @@ hexa = lambda flats: math.sqrt(3) / 2 * flats ** 2
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("every new solid is built from the entry's numbers: volume and box")
-new("ss-all")
 LEN = 12.0
 n = 0
 for fam, point in ((4026, "point_dia"), (4027, "tip_flat_dia_max"), (4029, "cup_dia")):
     for s in SIZES:
         eid = f"iso-{fam}-m{s}"
+        # A design of its own per screw: one design holding every block and
+        # screw made each state read walk all of them, and the module took
+        # 35 minutes (2026-12-16, the suite four at a time).
+        new(f"ss-{fam}-{s}")
         # the tip seat is the plane Z=0; mate it to a face of its own block, the axis to nothing else is
         # needed for the solid: build it where the mates say, on a block beside the others
         name = f"B{fam}_{s}"
@@ -103,8 +106,9 @@ for fam, point in ((4026, "point_dia"), (4027, "tip_flat_dia_max"), (4029, "cup_
             continue
         d, sock, depth = p(eid, "thread_dia"), p(eid, "hex_socket_size"), p(eid, "socket_depth_min")
         want = math.pi * (d / 2) ** 2 * LEN - hexa(sock) * depth
-        check(f"{eid}: volume {want:.3f} mm3 (cylinder less socket)", near(mm3(name), want, 0.01 * want + 0.02), mm3(name))
-        b = box(name)
+        got = info(name)  # one state read for the volume and the box
+        vol, b = got["volume_cm3"] * 1000.0, got["bounding_box_mm"]
+        check(f"{eid}: volume {want:.3f} mm3 (cylinder less socket)", near(vol, want, 0.01 * want + 0.02), vol)
         check(f"{eid}: {LEN} mm long along the axis and the thread's diameter across",
               near(b["max"][2] - b["min"][2], LEN, 1e-3) and near(b["max"][0] - b["min"][0], d, 1e-3), b)
 

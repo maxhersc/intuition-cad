@@ -21,6 +21,7 @@ the workflow file is read as text. What it pins:
     RELEASE_TOKEN.
 """
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -156,6 +157,9 @@ check("the suite runs only when there is something to release",
 check("it runs the FULL suite, with the kernel set up",
       "tools/cloud_setup.sh" in wf and re.search(r"tests/run_tests.py(\s|$)", wf) is not None
       and not re.search(r"tests/run_tests.py [a-z]", wf))
+check("the suite runs four modules at a time", "tests/run_tests.py -j 4" in wf)
+check("a failing suite fails the step through the tee (pipefail)", "pipefail" in wf
+      and "shell: bash" in wf.split("The full test suite", 1)[1][:80])
 check("only main is ever tagged", "if: github.ref == 'refs/heads/main'" in wf)
 check("the tag waits for the suite", re.search(r"tag:\n    needs: test", wf) is not None)
 check("it tags with the script", "tools/release.py --auto" in wf)
@@ -169,5 +173,19 @@ check("PyPI waits for the repository variable", "vars.PUBLISH_PYPI == 'true'" in
 check("PyPI uses trusted publishing (no token)", "id-token: write" in wf and "password" not in wf)
 check("runs never cancel one that is testing", "cancel-in-progress: false" in wf)
 check("the release-notes folder exists", release.NOTES_DIR.is_dir())
+
+
+section("the runner's -j")
+_rspec = importlib.util.spec_from_file_location("run_tests", ROOT / "tests" / "run_tests.py")
+run_tests = importlib.util.module_from_spec(_rspec)
+_rspec.loader.exec_module(run_tests)
+check("no -j is one at a time", run_tests._jobs(["contracts"]) == (1, ["contracts"]))
+check("-j 4 is four, and leaves the filters", run_tests._jobs(["-j", "4", "kernel"]) == (4, ["kernel"]))
+check("-j4 and --jobs 4 too", run_tests._jobs(["-j4"])[0] == 4 and run_tests._jobs(["--jobs", "4"])[0] == 4)
+check("-j 0 is one per CPU", run_tests._jobs(["-j", "0"])[0] == (os.cpu_count() or 1))
+out, code, took = run_tests._run_module(ROOT / "tests" / "test_updates.py",
+                                        {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, True)
+check("a module run in parallel gives its whole output and exit code",
+      code == 0 and "RESULT: ALL PASSED" in out and took > 0, (code, round(took, 1)))
 
 raise SystemExit(report(min_checks=50))

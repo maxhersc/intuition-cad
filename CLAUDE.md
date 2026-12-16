@@ -330,7 +330,9 @@ Several test modules pin figures stated in those notes (catalog size and id list
   paste, what runs off macOS, and the suite's result there with every difference.
 - **Lint before done:** `python -m ruff check . --select F,E9`.
 - **Tests:** `python tests/run_tests.py` (or `... run_tests.py backend` to
-  filter). **A fresh clone must `pip install -r requirements.txt` first, and
+  filter; `-j 4` runs four modules at a time, each with its own temporary and
+  runtime folder, and `run_tests.ALONE` the ones that time concurrency after
+  the rest: 37 minutes for the whole suite on the owner's Mac, 2026-12-16). **A fresh clone must `pip install -r requirements.txt` first, and
   the runner now says so instead of failing 24 modules.** It refuses to start
   when `python-dotenv` or `rich` is missing and exits **2** — one
   means the code is wrong, two means the machine is not set up, and the two

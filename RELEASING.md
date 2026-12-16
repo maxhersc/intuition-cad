@@ -13,8 +13,9 @@ something a user gets is tested and published with no step from anyone
    list: the top-level modules, `kernel/`, `parts/`, `agents/`, `viewer/`,
    `intuition_cad/`) or `pyproject.toml` / `requirements.txt`. A merge of
    tests, docs or tools alone releases nothing and costs no test run.
-2. **test** (about 160 minutes): lint and the **full suite** on GitHub's
-   Linux, with the real kernel, gmsh and ccx (`tools/cloud_setup.sh`). A
+2. **test**: lint and the **full suite** on GitHub's Linux, with the real
+   kernel, gmsh and ccx (`tools/cloud_setup.sh`), four modules at a time
+   (`run_tests.py -j 4`; one at a time it was about 160 minutes there). A
    failing module stops the release; its log is kept as the run's
    `suite-log` artifact.
 3. **tag**: the version is raised (a patch, 0.5.0 → 0.5.1; a merged pull
@@ -66,10 +67,12 @@ it. To see what the next release would be: `python3 tools/release.py --plan`.
 
 ## Cost
 
-The repository is private, so the suite uses Actions minutes: about 160 to
-200 minutes per release (a merge that changes only tests, docs or tools
-uses about one). GitHub Free includes 2,000 minutes a month, so roughly ten
-releases a month fit before minutes are billed or Actions stops.
+The repository is private, so the suite uses Actions minutes. Four modules
+at a time, the whole suite took 37 minutes on the owner's Mac (2026-12-16;
+one at a time it is about two hours there and about 160 minutes on GitHub's
+runner); the runner's own time is measured on the pull request. A merge
+that changes only tests, docs or tools uses about one minute. GitHub Free
+includes 2,000 minutes a month.
 
 ## When it goes wrong
 
