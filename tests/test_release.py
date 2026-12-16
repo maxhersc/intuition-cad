@@ -157,7 +157,9 @@ check("the suite runs only when there is something to release",
 check("it runs the FULL suite, with the kernel set up",
       "tools/cloud_setup.sh" in wf and re.search(r"tests/run_tests.py(\s|$)", wf) is not None
       and not re.search(r"tests/run_tests.py [a-z]", wf))
-check("the suite runs four modules at a time", "tests/run_tests.py -j 4" in wf)
+check("the suite runs one module at a time (the private runner has 2 cores)",
+      "tests/run_tests.py 2>&1" in wf and "run_tests.py -j" not in wf)
+check("only main triggers it", re.search(r"branches: \[main\]", wf) is not None)
 check("a failing suite fails the step through the tee (pipefail)", "pipefail" in wf
       and "shell: bash" in wf.split("The full test suite", 1)[1][:80])
 check("only main is ever tagged", "if: github.ref == 'refs/heads/main'" in wf)

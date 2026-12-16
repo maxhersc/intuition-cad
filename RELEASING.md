@@ -14,8 +14,8 @@ something a user gets is tested and published with no step from anyone
    `intuition_cad/`) or `pyproject.toml` / `requirements.txt`. A merge of
    tests, docs or tools alone releases nothing and costs no test run.
 2. **test**: lint and the **full suite** on GitHub's Linux, with the real
-   kernel, gmsh and ccx (`tools/cloud_setup.sh`), four modules at a time
-   (`run_tests.py -j 4`; one at a time it was about 160 minutes there). A
+   kernel, gmsh and ccx (`tools/cloud_setup.sh`), one module at a time
+   (about 3 h 20 min on 2026-12-16). A
    failing module stops the release; its log is kept as the run's
    `suite-log` artifact.
 3. **tag**: the version is raised (a patch, 0.5.0 → 0.5.1; a merged pull
@@ -67,12 +67,20 @@ it. To see what the next release would be: `python3 tools/release.py --plan`.
 
 ## Cost
 
-The repository is private, so the suite uses Actions minutes. Four modules
-at a time, the whole suite took 37 minutes on the owner's Mac (2026-12-16;
-one at a time it is about two hours there and about 160 minutes on GitHub's
-runner); the runner's own time is measured on the pull request. A merge
-that changes only tests, docs or tools uses about one minute. GitHub Free
-includes 2,000 minutes a month.
+The repository is private, so the suite uses Actions minutes: one run took
+3 h 23 min of the test job on 2026-12-16, about 205 minutes with the other
+jobs, so GitHub Free's 2,000 minutes a month hold about nine releases. A
+merge that changes only tests, docs or tools uses about one minute.
+
+Running modules at once does not help there. A private repository's
+standard runner has 2 cores; four at a time (`-j 4`) took 2 h 28 min and
+failed 15 modules that pass alone (kernel operations and gmsh/ccx past
+their time limits, a file-lock race past its wait), because every module
+ran about three times slower. On the owner's Mac (more cores) `-j 4` runs
+the whole suite in 37 minutes with every module passing. A faster gate
+means a bigger machine: a self-hosted runner (the Mac, or a Linux server),
+a paid larger GitHub runner, or a public repository (4 cores, no minutes
+counted).
 
 ## When it goes wrong
 
