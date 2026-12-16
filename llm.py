@@ -687,6 +687,12 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             wait = max(wait, min(float(args.get("time_limit_s", 45.0)), 100.0) + 20.0)
         except (TypeError, ValueError):
             wait = max(wait, 65.0)
+    if which == "print" and args.get("slicer"):
+        # the slicer's pass comes after the slice, under a limit of its own
+        try:
+            wait += min(float(args.get("slicer_time_limit_s", 120.0)), 300.0) + 40.0
+        except (TypeError, ValueError):
+            wait += 160.0
     reply = send_request_to_fusion("measure", query=query, args=args,
                                    timeout=wait, **fields)
     if reply.get("status") != "success":

@@ -51,6 +51,10 @@ def _inputs():
 
 
 inputs = _inputs()
+#: The keys only `slicer=true` reads; they come from the call or the table like the rest.
+slicer = importlib.import_module("athena_kernel_print.print_slicer")
+KEYS = inputs.KEYS + slicer.KEYS
+SOURCE_KEY = {**inputs.SOURCE_KEY, **slicer.SOURCE_KEY}
 
 
 def load(folder) -> tuple[dict, list[str]]:
@@ -84,13 +88,13 @@ def merge(args, table) -> tuple[dict, list[str]]:
     args = dict(args or {})
     table = dict(table or {})
     notes: list[str] = []
-    stray = sorted(set(table) - set(inputs.KEYS))
+    stray = sorted(set(table) - set(KEYS))
     if stray:
         notes.append(f"in {ORIGIN}, not a print setting and ignored: {', '.join(stray)} "
-                     f"(the settings are {', '.join(inputs.SETTINGS)})")
-    out = {k: v for k, v in args.items() if k not in inputs.KEYS}
-    for name in inputs.SETTINGS:
-        key = inputs.SOURCE_KEY[name]
+                     f"(the settings are {', '.join(SOURCE_KEY)})")
+    out = {k: v for k, v in args.items() if k not in KEYS}
+    for name in SOURCE_KEY:
+        key = SOURCE_KEY[name]
         if args.get(name) is not None:
             out[name] = args[name]
             out[key] = inputs.source_of(args.get(key) or args.get("source"))[1]

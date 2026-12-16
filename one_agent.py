@@ -510,8 +510,7 @@ SIMULATE_HELP = (
     "one decides is NOT MEASURED. bed_z, orientations (true: each of six axes up, "
     "side by side), time_limit_s (45, at most 100) - with places: what is narrower "
     "than a line, short of the perimeters, overhang, bridges and their span, "
-    "islands, bed contact, volume. Geometry only: no infill, supports or time. "
-    "Acceptance kinds print_unprinted, print_overhang, print_islands: a cut slice "
+    "islands, bed contact, volume. slicer: true adds time, filament, support. Acceptance kinds print_unprinted, print_overhang, print_islands: a cut slice "
     "can fail one, never pass it\n"
     "No modulus, yield, mass or torque rating is stored anywhere: give yours. "
     "Any number may be {\"range\": [low, high]}: the "
@@ -534,6 +533,17 @@ for _line in SIMULATE_HELP.split("\n- ")[1:]:
     _query = _line.split(":", 1)[0]
     if _query in SIMULATE_QUERIES:
         SIMULATE_DETAIL.setdefault(_query, _line.split("\n", 1)[0])
+SIMULATE_DETAIL["print"] += (
+    ". slicer: true also runs a slicer already on this computer (PrusaSlicer, OrcaSlicer "
+    "or BambuStudio, found in Applications or on PATH, or AI_CAD_SLICER) on each body "
+    "alone, as it stands: estimated print TIME, FILAMENT length and grams, and the "
+    "SUPPORT material in it. Also takes infill_pct + infill_source, supports (true or "
+    "false) + supports_source, density_g_cm3 (the filament's, for grams) + "
+    "density_source, filament_mm (its diameter) + filament_source, slicer_time_limit_s "
+    "(120, at most 300); each may come from `[print]` too. What is not stated is the "
+    "slicer's own default and is listed as that, as are its speeds and machine. No "
+    "slicer, a slicer that fails or times out, no layer_mm, grams with no density and "
+    "support with `supports` not stated are NOT MEASURED")
 SIMULATE_DETAIL["stress"] += (
     ". infill {percent, wall_mm (or perimeters and line_width_mm), E_gpa + E_source and "
     "yield_mpa + yield_source of the infill if known, pattern}: a printed body's points "

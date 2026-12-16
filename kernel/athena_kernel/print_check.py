@@ -9,7 +9,9 @@ sliced at the middle of every layer from its own exact solid (`Shape.slice`), an
 outlines are compared in two dimensions (`print_slice.py`): what is narrower than one
 line width, where fewer than the perimeter count fit, what overhangs, what bridges,
 what starts in mid-air, the contact with the bed, and the volumes. It is a geometric
-slice, not a slicer: no infill, seams, supports, G-code or time.
+slice, not a slicer: no infill, seams, supports, G-code or time. Print time, filament
+and support material come only with `slicer=true`, from a slicer already on the machine
+(`print_slicer.py`), beside the geometric answer, which is the same either way.
 
 IT READS AND NEVER WRITES: every shape is a copy, no document, transaction, log entry
 or history step is touched (the tests compare the design's fingerprint).
@@ -38,7 +40,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import kinds, measure, model, print_inputs, structural
+from . import kinds, measure, model, print_inputs, print_slicer, structural
 
 V = App.Vector
 
@@ -423,6 +425,31 @@ def _turned(shape, up):
     return copy
 
 
+# ── the slicer's pass ───────────────────────────────────────────────────────
+
+def _stl_writer(shape, bed_z):
+    """A function that writes a copy of *shape*, its bed at z 0, as an STL."""
+    def write(path):
+        copy = shape.copy()
+        low = model.bbox(copy).ZMin if bed_z is None else bed_z
+        copy.translate(V(0, 0, -low))
+        points, triangles = copy.tessellate(0.02)
+        print_slicer.write_stl(path, [(p.x, p.y, p.z) for p in points], triangles)
+    return write
+
+
+def _slicer_pass(shapes, settings, given, bed_z, limit):
+    extra, problems = print_slicer.parse(given)
+    try:
+        limit = min(structural.number(limit, "slicer_time_limit_s", positive=True),
+                    print_slicer.MAX_SECONDS)
+    except ValueError as exc:
+        problems.append(f"{exc}; {print_slicer.DEFAULT_SECONDS:g} s was used")
+        limit = print_slicer.DEFAULT_SECONDS
+    return print_slicer.run({n: _stl_writer(s, bed_z) for n, s in shapes.items()},
+                            {**settings, **extra}, problems, limit)
+
+
 # ── the answer ──────────────────────────────────────────────────────────────
 
 def _not_measured(reasons, **extra):
@@ -607,7 +634,10 @@ def print_check(body=None, nozzle_mm=None, nozzle_source=None, layer_mm=None,
                 perimeters=None, perimeters_source=None, overhang_deg=None,
                 overhang_source=None, bridge_mm=None, bridge_source=None, source=None,
                 bed_z=None, orientations=False, time_limit_s=DEFAULT_SECONDS,
-                settings_notes=None):
+                settings_notes=None, slicer=False, infill_pct=None, infill_source=None,
+                supports=None, supports_source=None, density_g_cm3=None,
+                density_source=None, filament_mm=None, filament_source=None,
+                slicer_time_limit_s=print_slicer.DEFAULT_SECONDS):
     """What would not print, where, at the stated settings. See the module."""
     started = time.monotonic()
     given = dict(nozzle_mm=nozzle_mm, nozzle_source=nozzle_source, layer_mm=layer_mm,
@@ -617,6 +647,10 @@ def print_check(body=None, nozzle_mm=None, nozzle_source=None, layer_mm=None,
                  overhang_source=overhang_source, bridge_mm=bridge_mm,
                  bridge_source=bridge_source, source=source)
     settings, problems = print_inputs.parse({k: v for k, v in given.items() if v is not None})
+    slicer_given = dict(infill_pct=infill_pct, infill_source=infill_source, supports=supports,
+                        supports_source=supports_source, density_g_cm3=density_g_cm3,
+                        density_source=density_source, filament_mm=filament_mm,
+                        filament_source=filament_source, source=source)
     problems = [str(n) for n in (settings_notes or [])] + problems
     try:
         limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), MAX_SECONDS)
@@ -655,6 +689,9 @@ def print_check(body=None, nozzle_mm=None, nozzle_source=None, layer_mm=None,
     if "layer_mm" not in settings:
         reason = ("no layer height (`layer_mm`, with a source) was stated, so nothing can be "
                   "sliced. State it as an argument or in `[print]` of project.toml")
+        if slicer:
+            extra["slicer"] = _slicer_pass(shapes, settings, slicer_given, bed_z,
+                                           slicer_time_limit_s)
         return _not_measured(
             [reason] + problems, answers=_answers([], settings, False),
             bodies=[{"body": n, "volume_mm3": _r(s.Volume)} for n, s in shapes.items()], **extra)
@@ -729,6 +766,10 @@ def print_check(body=None, nozzle_mm=None, nozzle_source=None, layer_mm=None,
                             "rows are lower bounds")
     out["warnings"] = warnings
     out["assumptions"] = list(ASSUMPTIONS)
+    if slicer:
+        out["slicer"] = _slicer_pass(shapes, settings, slicer_given, bed_z,
+                                     slicer_time_limit_s)
+        lines.append(out["slicer"]["summary"])
     out["summary"] = ". ".join(lines)
     out["seconds"] = _r(time.monotonic() - started, 2)
     return out
