@@ -3,8 +3,8 @@
 #   plan     reads only: did a file a user gets change since the last release?
 #            (tests, docs and tools alone release nothing; tools/release.py)
 #   test     lint and the FULL suite on Linux, with the real kernel, gmsh and
-#            ccx (tools/cloud_setup.sh), four modules at a time (the
-#            runner's four cores; one at a time it took about 160 minutes)
+#            ccx (tools/cloud_setup.sh), one module at a time (the private
+#            runner has 2 cores; about 3 h 20 min)
 #   tag      raises the version (a patch, or the `minor` / `major` label of a
 #            merged pull request), writes the notes from the pull requests'
 #            titles, and pushes one `Release` commit and its tag to main
@@ -13,6 +13,10 @@
 #   then, only if each is set up: PyPI by trusted publishing (repository
 #   variable PUBLISH_PYPI = true) and the website's Vercel deploy hook
 #   (secret VERCEL_DEPLOY_HOOK).
+#
+# Run by hand with `pypi_existing: v0.6.0`, it does none of the above: it puts
+# that already published (and already tested) release's wheel on PyPI and
+# rebuilds the website (job pypi-existing).
 #
 # Needs the secret RELEASE_TOKEN: a fine-grained token with "Contents: read
 # and write" on maxhersc/intuition-cad only.
@@ -29,6 +33,9 @@ on:
       version:
         description: "Release this version (e.g. 0.6.0) instead of the computed one"
         required: false
+      pypi_existing:
+        description: "Only put this published release (e.g. v0.6.0) on PyPI and rebuild the website; releases nothing"
+        required: false
 
 permissions:
   contents: read
@@ -39,6 +46,7 @@ concurrency:
 
 jobs:
   plan:
+    if: inputs.pypi_existing == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -177,6 +185,35 @@ jobs:
       HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
     steps:
       - name: Rebuild the website so it shows the new release
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "No VERCEL_DEPLOY_HOOK secret: the website is not rebuilt." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Asked Vercel to rebuild the website." >> "$GITHUB_STEP_SUMMARY"
+
+  pypi-existing:
+    # A release already on maxhersc/intuition-cad, which passed the suite when
+    # it was released, put on PyPI as it is; then the website rebuilt.
+    if: inputs.pypi_existing != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Download the release's wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.pypi_existing }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "pypi_existing must be a tag like v0.6.0, not '$TAG'"; exit 1; }
+          gh release download "$TAG" -R maxhersc/intuition-cad -p '*.whl' -D dist
+          ls dist/*.whl
+      - uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Rebuild the website so it shows the PyPI command
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
         run: |
           if [ -z "$HOOK" ]; then
             echo "No VERCEL_DEPLOY_HOOK secret: the website is not rebuilt." >> "$GITHUB_STEP_SUMMARY"; exit 0
