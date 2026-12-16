@@ -1,0 +1,125 @@
+# Publish a release when `tools/release.py` pushes a tag v<version> (RELEASING.md).
+#
+# The full test suite ran on the owner's Mac before the tag was pushed; this
+# job checks the tag, runs the fast checks that guard the package on Linux,
+# builds the wheel, and publishes it as a release of the public repository
+# maxhersc/intuition-cad with an unchanged copy of appcast.xml (the retired
+# Mac app's update feed). Then, only if each is set up:
+#   - PyPI by trusted publishing (repository variable PUBLISH_PYPI = true);
+#   - the website rebuilt by its Vercel deploy hook (secret VERCEL_DEPLOY_HOOK).
+#
+# Needs the secret RELEASE_TOKEN: a fine-grained token with "Contents: read and
+# write" on maxhersc/intuition-cad only.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: The tag matches the code and the notes are ready
+        id: tag
+        run: echo "version=$(python3 tools/release.py --check-tag "$GITHUB_REF_NAME")" >> "$GITHUB_OUTPUT"
+
+      - name: Dependencies
+        run: python3 -m pip install -r requirements.txt ruff
+
+      - name: Lint
+        run: python3 -m ruff check . --select F,E9
+
+      - name: Fast checks (contracts, package, updates, release, MCP surface)
+        run: python3 tests/run_tests.py test_contracts test_packaging test_updates test_release test_athena_mcp
+
+      - name: Build the wheel
+        run: |
+          uv build --wheel
+          ls dist/intuition_cad-${{ steps.tag.outputs.version }}-py3-none-any.whl
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/*.whl
+
+  github-release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+      REPO: maxhersc/intuition-cad
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: dist
+
+      - name: Publish the release on maxhersc/intuition-cad
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::secret RELEASE_TOKEN is not set (RELEASING.md, one-time setup)"; exit 1
+          fi
+          if gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1; then
+            echo "::error::$REPO already has a release v$VERSION"; exit 1
+          fi
+          # The latest release's appcast.xml, unchanged: installed old apps read
+          # releases/latest/download/appcast.xml.
+          gh release download -R "$REPO" --pattern appcast.xml --dir .
+          python3 tools/release.py --body "$VERSION" > body.md
+          gh release create "v$VERSION" -R "$REPO" --target main \
+            --title "$VERSION" --notes-file body.md \
+            "dist/intuition_cad-$VERSION-py3-none-any.whl" appcast.xml
+          echo "Published https://github.com/$REPO/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+  pypi:
+    needs: [build, github-release]
+    if: vars.PUBLISH_PYPI == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  website:
+    needs: github-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+    steps:
+      - name: Rebuild the website so it shows the new release
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "No VERCEL_DEPLOY_HOOK secret: the website is not rebuilt." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Asked Vercel to rebuild the website." >> "$GITHUB_STEP_SUMMARY"
