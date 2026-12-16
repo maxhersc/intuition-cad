@@ -55,6 +55,8 @@ uvx --from https://github.com/maxhersc/intuition-cad/releases/download/v0.3.0/in
 
 and `install` registers that same URL. Moving to PyPI later changes only the default `--spec` and the website's command. That repository's latest release also serves the old app's update feed (`releases/latest/download/appcast.xml`), so every new release carries an unchanged copy of `appcast.xml`, or installed apps would find no feed.
 
+**Releasing** is automatic: every merge to `main` that changes what a user gets is tested and published by a GitHub Actions workflow (`RELEASING.md`, 2026-12-15).
+
 **Updating (`updates.py`, built 2026-12-09).** An installed server asks GitHub at most once a day, in the background, for the latest release of `maxhersc/intuition-cad` (one anonymous request to `releases/latest`, nothing about the person or a design; the answer is kept in the support folder's `run/update-check.json`). When a newer release carries this package's wheel, the `project` tool's answer and `doctor` say so with the command to install it; nothing updates by itself, because the server is pinned on purpose. `intuition-cad update` asks now and runs the newer release's own `install` through `uvx`. `AI_CAD_UPDATE_CHECK=0` turns the check off; a checkout never asks. With no PyPI package a bare `uvx intuition-cad` finds nothing, so every command the package prints carries `--from <wheel URL>` (`intuition_cad.command`). `tests/test_updates.py`, and the `updates` section of `tests/test_packaging.py`.
 The registration is pinned to a version on purpose, so the server never
 changes under a running project without the person asking. (`uvx` keeps the

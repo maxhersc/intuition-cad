@@ -59,6 +59,10 @@ FAKE_KERNEL.write_text("#!/bin/sh\nexit 1\n")
 FAKE_KERNEL.chmod(0o755)
 
 section("the checkout is unchanged")
+# A runner may point this run's runtime files elsewhere (`run_tests.py -j`
+# gives each module its own folder); a checkout with no such setting is what
+# is asked about here.
+os.environ.pop("AI_CAD_RUNTIME_DIR", None)
 check("a checkout is not installed", not paths.is_installed())
 check("  ...and writes its runtime files beside itself, as always",
       paths.runtime_dir() == ROOT.resolve(), paths.runtime_dir())

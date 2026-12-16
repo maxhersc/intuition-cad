@@ -3,6 +3,7 @@
 
     python tests/run_tests.py          # all
     python tests/run_tests.py preflight gate    # only modules matching these
+    python tests/run_tests.py -j 4     # four modules at once (output per module)
 
 Each test_*.py is a standalone script exiting 0 (pass) or 1 (fail); they run
 as subprocesses so one crash cannot take the rest down. No pytest — the
@@ -15,6 +16,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -65,7 +69,63 @@ def _drop_stale_bytecode() -> None:
             shutil.rmtree(cache, ignore_errors=True)
 
 
+#: Modules that run ALONE after the others under `-j`: they time two things
+#: running at once against one after the other, which other modules loading
+#: every core makes meaningless (test_kernel_mcp_concurrent read 33 s against
+#: 27 s for its two designs in a row, four at a time on 2026-12-16).
+ALONE = {"test_kernel_mcp_concurrent", "test_mcp_concurrent"}
+
+
+def _jobs(argv: list[str]) -> tuple[int, list[str]]:
+    """`-j N` / `-jN` / `--jobs N` out of argv: how many modules run at once.
+    `-j 0` means one per CPU."""
+    jobs, rest, i = 1, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-j", "--jobs") and i + 1 < len(argv):
+            jobs, i = int(argv[i + 1]), i + 2
+            continue
+        if a.startswith("-j") and a[2:].isdigit():
+            jobs = int(a[2:])
+        else:
+            rest.append(a)
+        i += 1
+    if jobs == 0:
+        jobs = os.cpu_count() or 1
+    return max(1, jobs), rest
+
+
+def _run_module(module: Path, env: dict, parallel: bool) -> tuple[str, int, float]:
+    """Run one module; its whole output, exit code and seconds.
+
+    In parallel each module writes its runtime files (renders,
+    `latest_mesh.json`) to a folder of its own: they are fixed names, so two
+    modules sharing one folder would read each other's picture. The kernel's
+    settings and caches are already per module (`_kernel_harness`), and the
+    run logs too (`_harness`). Its temporary folder is its own as well
+    (`TMPDIR`), so a check that no solver folder was left behind
+    (test_kernel_buckling) does not see another module's."""
+    child = dict(env)
+    scratch = None
+    if parallel:
+        scratch = tempfile.mkdtemp(prefix=f"athena-{module.stem[5:]}-")
+        child["TMPDIR"] = scratch
+        if not env.get("AI_CAD_RUNTIME_DIR"):
+            run = Path(scratch) / "run"
+            run.mkdir()
+            child["AI_CAD_RUNTIME_DIR"] = str(run)
+    start = time.monotonic()
+    try:
+        proc = subprocess.run([sys.executable, "-B", str(module)], cwd=HERE,
+                              capture_output=True, text=True, env=child)
+    finally:
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
+    return proc.stdout + proc.stderr, proc.returncode, time.monotonic() - start
+
+
 def main(argv: list[str]) -> int:
+    jobs, argv = _jobs(argv)
     modules = sorted(HERE.glob("test_*.py"))
     if argv:
         modules = [m for m in modules if any(a in m.stem for a in argv)]
@@ -114,20 +174,18 @@ def main(argv: list[str]) -> int:
     # -B on the children so a run never leaves a cache behind for the next one.
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
 
-    results: list[tuple[str, int, str]] = []
-    for module in modules:
-        print(f"\n{'━' * 70}\n{module.name}\n{'━' * 70}")
-        proc = subprocess.run([sys.executable, "-B", str(module)], cwd=HERE,
-                              capture_output=True, text=True, env=env)
-        out = proc.stdout + proc.stderr
-        print(out.rstrip())
+    results: list[tuple[str, int, str, str]] = []
+    seconds: dict[str, float] = {}
+
+    def record(module: Path, out: str, code: int, took: float) -> None:
+        print(f"\n{'━' * 70}\n{module.name}  ({took:.0f} s)\n{'━' * 70}")
+        print(out.rstrip(), flush=True)
         skipped = out.lstrip().startswith("SKIP")
         # Surface the assertion count: a module whose number quietly drops is
         # a check that stopped running, which is how this suite once passed
         # while validating nothing.
         found = re.search(r"\((\d+) assertions?(?: ran)?\)", out)
         count = found.group(1) if found else "?"
-        code = proc.returncode
         # A module that exits 0 without ever printing its verdict has not
         # shown that anything passed: on 2026-10-29 six modules (test_actions,
         # test_contracts, ...) printed nothing and exited 0 in a run of the
@@ -139,8 +197,30 @@ def main(argv: list[str]) -> int:
                   f"'RESULT:' line ({len(out)} bytes of output); counted as "
                   f"a failure, not a pass.")
             code = 3
-        results.append((module.stem, code,
-                        "SKIP" if skipped else "", count))
+        results.append((module.stem, code, "SKIP" if skipped else "", count))
+        seconds[module.stem] = took
+
+    began = time.monotonic()
+    if jobs == 1:
+        for module in modules:
+            record(module, *_run_module(module, env, parallel=False))
+    else:
+        # Longest first (the kernel modules), so the last minutes are not one
+        # slow module running alone; each module's output is printed whole
+        # when it finishes, never interleaved with another's.
+        alone = [m for m in modules if m.stem in ALONE]
+        order = sorted((m for m in modules if m.stem not in ALONE),
+                       key=lambda m: (not m.stem.startswith("test_kernel"),
+                                      -m.stat().st_size))
+        print(f"Running {len(order)} modules, {jobs} at a time"
+              + (f", then {len(alone)} alone" if alone else "") + ".", flush=True)
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = {pool.submit(_run_module, m, env, True): m for m in order}
+            for future in as_completed(futures):
+                record(futures[future], *future.result())
+        for module in alone:
+            record(module, *_run_module(module, env, parallel=False))
+        results.sort(key=lambda r: r[0])
 
     print(f"\n{'━' * 70}\nSUMMARY\n{'━' * 70}")
     failed = total_checks = 0
@@ -156,7 +236,8 @@ def main(argv: list[str]) -> int:
             total_checks += int(count)
         print(f"  {label}  {name:<26} {count:>4} assertions")
     print(f"\n{len(results) - failed}/{len(results)} modules passed, "
-          f"{total_checks} assertions")
+          f"{total_checks} assertions, {time.monotonic() - began:.0f} s"
+          + (f" ({jobs} at a time)" if jobs > 1 else ""))
     return 1 if failed else 0
 
 

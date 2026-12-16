@@ -127,7 +127,7 @@ was run again on its own and passed. A second full run was not made.
 | `test_transient_retry` | `KeyError: 'httpx'`: openai 3.x (3.66 here) imports `httpx2`. Not a Linux difference: any fresh install gets openai 3.x. | The test takes whichever module `openai._exceptions` imports; 67 pass. |
 | `test_projects` | 36 assertions against a floor of 37: the read-only-folder check is skipped for root, and a cloud container runs as root. | As root the copy is made to raise the `PermissionError` a read-only folder gives; 37 pass. Floor unchanged. |
 | `test_kernel_parts_set_screws` | Stopped by hand after 30 min; it was not hung. Every script re-renders the whole design (more views each time) with the kernel's pure-Python rasteriser, and 21 sizes pile up in one design. About 1.5 ms per triangle on this 2.3 GHz Xeon; conda's numpy is no slower than pip's on the same work. | Passes run alone: 74 assertions in **29.6 min**. |
-| `test_kernel_stress` | **Two Lamé checks miss: a figure that differs on Linux's build. Left failing for the owner** (below). | 99 of 101 pass. |
+| `test_kernel_stress` | Two Lamé checks missed: a figure that differs on Linux's build (below). | The radial-stress tolerances were widened on 2026-12-15 (the owner's choice, so the release gate runs on Linux); not re-run on Linux since. |
 
 One SKIP, a section of `test_kernel_research_arms`: "build123d's environment
 is not installed" (`research_arms.B123D_PYTHON`, a venv of its own). The setup
@@ -149,9 +149,11 @@ at the nodes; ccx is 2.24 here and 2.23 on the Mac.
 | 1.5 mm | 28,413 | 28.91 MPa, −1.1 % | −0.4 % | −9.64, **−3.6 %** | 2 % / 2 % | **FAIL** |
 
 The hoop stress passes everywhere; the radial stress (a value at a loaded
-boundary node) misses its tolerance on the two finer meshes. The Mac's radial
-values are not recorded in the test. The tolerances were not touched: the
-owner decides whether they change, or whether `ccx` is pinned to 2.23.
+boundary node) missed its tolerance on the two finer meshes. On the Mac
+(ccx 2.23, 2026-12-15) the radial stress is −9.01, −9.00 and −9.88 MPa
+(−9.9 %, −10.0 %, −1.2 %): the 2 mm mesh met its 10 % by 0.03 %. On
+2026-12-15 the owner chose to run the release gate on Linux, so the radial
+tolerances became 12 % and 5 %; the hoop stress keeps 5 % and 2 %.
 
 ### Figures that agree with the Mac
 

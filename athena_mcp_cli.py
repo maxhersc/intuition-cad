@@ -347,7 +347,7 @@ def install_auto(workspace_dir: str | None, dev: bool, name: str, spec: str | No
         return 2
     found = detect(scope)
     if not found:
-        looked = ", ".join(mcp_clients.LABELS.values())
+        looked = ", ".join(mcp_clients.LABELS[c] for c in ("claude-code", *mcp_clients.FILE_CLIENTS))
         print(f"No MCP client was found on this machine (looked for {looked}). "
               "Name one with --client, or paste this into your client's MCP config:\n"
               + json.dumps({"mcpServers": {name: _entry(workspace_dir, dev, spec, tools)}}, indent=2))

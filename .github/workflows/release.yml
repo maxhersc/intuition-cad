@@ -1,0 +1,182 @@
+# Intuition CAD releases itself on every merge to main (RELEASING.md).
+#
+#   plan     reads only: did a file a user gets change since the last release?
+#            (tests, docs and tools alone release nothing; tools/release.py)
+#   test     lint and the FULL suite on Linux, with the real kernel, gmsh and
+#            ccx (tools/cloud_setup.sh), four modules at a time (the
+#            runner's four cores; one at a time it took about 160 minutes)
+#   tag      raises the version (a patch, or the `minor` / `major` label of a
+#            merged pull request), writes the notes from the pull requests'
+#            titles, and pushes one `Release` commit and its tag to main
+#   publish  builds the wheel and publishes the release on the public
+#            maxhersc/intuition-cad, with the latest release's appcast.xml
+#   then, only if each is set up: PyPI by trusted publishing (repository
+#   variable PUBLISH_PYPI = true) and the website's Vercel deploy hook
+#   (secret VERCEL_DEPLOY_HOOK).
+#
+# Needs the secret RELEASE_TOKEN: a fine-grained token with "Contents: read
+# and write" on maxhersc/intuition-cad only.
+#
+# Merges that land while a run is testing wait; GitHub keeps only the newest
+# waiting run, which releases everything merged so far.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release this version (e.g. 0.6.0) instead of the computed one"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Is there anything to release?
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: python3 tools/release.py --plan --github-output ${VERSION:+--version "$VERSION"}
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: The kernel, gmsh, ccx and Python 3.14 (tools/cloud_setup.sh)
+        run: |
+          bash tools/cloud_setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Lint
+        run: python3 -m ruff check . --select F,E9
+      - name: The full test suite
+        shell: bash
+        run: set -o pipefail; python3 tests/run_tests.py 2>&1 | tee suite.log
+      - name: Keep the suite's log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-log
+          path: suite.log
+
+  tag:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      release: ${{ steps.tag.outputs.release }}
+      version: ${{ steps.tag.outputs.version }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Raise the version, commit, tag and push
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 tools/release.py --auto ${VERSION:+--version "$VERSION"}
+
+  publish:
+    needs: tag
+    if: needs.tag.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+      REPO: maxhersc/intuition-cad
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
+      - name: Build the wheel
+        run: |
+          uv build --wheel
+          ls "dist/intuition_cad-$VERSION-py3-none-any.whl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/*.whl
+      - name: Publish the release on maxhersc/intuition-cad
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::secret RELEASE_TOKEN is not set (RELEASING.md, one-time setup)"; exit 1
+          fi
+          # The latest release's appcast.xml, unchanged: installed old apps read
+          # releases/latest/download/appcast.xml.
+          gh release download -R "$REPO" --pattern appcast.xml --dir .
+          python3 tools/release.py --body "$VERSION" > body.md
+          gh release create "v$VERSION" -R "$REPO" --target main \
+            --title "$VERSION" --notes-file body.md \
+            "dist/intuition_cad-$VERSION-py3-none-any.whl" appcast.xml
+          echo "Published https://github.com/$REPO/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+  pypi:
+    needs: [tag, publish]
+    if: vars.PUBLISH_PYPI == 'true' && needs.tag.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  website:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+    steps:
+      - name: Rebuild the website so it shows the new release
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "No VERCEL_DEPLOY_HOOK secret: the website is not rebuilt." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Asked Vercel to rebuild the website." >> "$GITHUB_STEP_SUMMARY"
