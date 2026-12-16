@@ -22,7 +22,7 @@ from __future__ import annotations
 import FreeCAD as App
 import Part
 
-from . import model, opcache
+from . import fillet_check, model, opcache
 
 V = App.Vector
 _AX = {"x": V(1, 0, 0), "y": V(0, 1, 0), "z": V(0, 0, 1)}
@@ -99,17 +99,57 @@ def _edges(shape, which):
                 or (abs(elo - hi) < tol and abs(ehi - hi) < tol))
             if on >= 2:
                 out.append(e)
-    if not out:
-        raise FinishError(f"no edge is {which!r} on this shape")
     return out
 
 
-def _check(result, shape, what):
+def _none_picked(shape, which, kind, size):
+    """The refusal when `which` picks no edge: what each other `which` picks
+    on this shape and whether those take the size (tried on a copy). Nothing
+    is widened by itself: "outside" on a disc picks nothing, and its rims are
+    `top` and `bottom` (5 benchmark calls, KERNEL_FAILURES.md)."""
+    counts = []
+    for other in WHICH:
+        if other == which:
+            continue
+        picked = _edges(shape, other)
+        if not picked:
+            counts.append(f"{other!r} 0")
+            continue
+        ok = fillet_check.takes(shape, kind, size, picked)
+        counts.append(f"{other!r} {len(picked)} ({'takes' if ok else 'does not take'} "
+                      f"{size:g} mm)")
+    why = (" `outside` is an edge lying along the part's bounding box on two "
+           "axes (a box's silhouette); a round part's rims touch the box on one "
+           "axis only, so it has none." if which == "outside" else "")
+    return FinishError(f"no edge is {which!r} on this shape, so nothing was "
+                       f"done.{why} Of its {len(shape.Edges)} edges, tried on a "
+                       f"copy: {', '.join(counts)}.")
+
+
+def _break(shape, kind, size, which, who, arg):
+    """`shape` with the `which` edges filleted or chamfered at `size`, or a
+    refusal that says what was measured on a copy (`fillet_check.diagnose`):
+    which edges fail alone, which pairs fail together, whether the solid was
+    valid before, and a size that takes them all. Nothing smaller or fewer is
+    applied in its place."""
+    edges = _edges(shape, which)
+    if not edges:
+        raise _none_picked(shape, which, kind, size)
+    what = f"{who} {arg}={size:g} on {len(edges)} {which} edges"
+    make = shape.makeFillet if kind == "fillet" else shape.makeChamfer
+    try:
+        result = opcache.memo(kind, opcache.keyed((shape, size, which)),
+                              lambda: make(size, edges))
+    except Exception as exc:
+        raise FinishError(f"{what} failed (OCC: {' '.join(str(exc).split())}). "
+                          + fillet_check.diagnose(shape, kind, size, edges)) from None
     if result.isNull() or not result.isValid() or not result.Solids:
-        raise FinishError(f"{what} did not give a valid solid: a radius or chamfer has "
-                          f"to be under half the thinnest wall it touches; try a smaller size")
+        raise FinishError(f"{what} did not give a valid solid. "
+                          + fillet_check.diagnose(shape, kind, size, edges))
     if abs(result.Volume - shape.Volume) > 0.5 * shape.Volume:
-        raise FinishError(f"{what} changed the volume by more than half; try a smaller size")
+        raise FinishError(f"{what} changed the volume by more than half "
+                          f"({shape.Volume:.1f} -> {result.Volume:.1f} mm3); "
+                          f"try a smaller size")
     return result
 
 
@@ -117,28 +157,13 @@ def round_edges(shape, r, which="outside"):
     """Fillet the `which` edges at radius `r` mm. Refused, with the reason,
     when the radius does not fit (the usual cause: r over half a wall)."""
     shape, r = _solid(shape, "round_edges"), _pos(r, "r")
-    edges = _edges(shape, which)
-    try:
-        result = opcache.memo("fillet", opcache.keyed((shape, r, which)),
-                              lambda: shape.makeFillet(r, edges))
-    except Exception as exc:
-        raise FinishError(f"round_edges r={r:g} on {len(edges)} {which} edges failed "
-                          f"({exc}); a radius has to be under half the thinnest wall "
-                          f"it rounds")
-    return _check(result, shape, f"round_edges r={r:g}")
+    return _break(shape, "fillet", r, which, "round_edges", "r")
 
 
 def chamfer_edges(shape, d, which="outside"):
     """Chamfer the `which` edges by `d` mm."""
     shape, d = _solid(shape, "chamfer_edges"), _pos(d, "d")
-    edges = _edges(shape, which)
-    try:
-        result = opcache.memo("chamfer", opcache.keyed((shape, d, which)),
-                              lambda: shape.makeChamfer(d, edges))
-    except Exception as exc:
-        raise FinishError(f"chamfer_edges d={d:g} on {len(edges)} {which} edges failed "
-                          f"({exc}); a chamfer has to be under half the thinnest wall")
-    return _check(result, shape, f"chamfer_edges d={d:g}")
+    return _break(shape, "chamfer", d, which, "chamfer_edges", "d")
 
 
 def boss(at, d, h, hole_d=None, axis="+Z"):

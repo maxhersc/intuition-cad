@@ -23,7 +23,7 @@ import re
 
 import Part
 
-from . import helpers, kinds, model, pick, surface
+from . import fillet_check, helpers, kinds, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
 from .core import (helix, primitive, scale_body,  # noqa: F401
@@ -563,12 +563,15 @@ def _finish(body_name, size, where, kind, edges=None):
                         f" Nor does any smaller {label} tried "
                         f"({', '.join(f'{t} mm' for t in tried)}): narrow "
                         f"`where`, or leave these edges sharp.")
+            # What was measured on copies (which edges fail alone, which pairs
+            # fail together, whether the solid was valid), in place of the
+            # cause this used to assert (KERNEL_FAILURES.md).
+            found = ("" if order else " " + fillet_check.diagnose(
+                shape, kind, float(size), picked, smaller=False))
             raise KernelError(
                 f"the kernel could not {word} {len(picked)} edges of "
-                f"{body_name!r} at {size} mm ({desc}): {str(exc)[:100]}.{order} "
-                f"Otherwise the {label} is too large for a face beside one of "
-                f"those edges — on a thin wall the two sides meet when it "
-                f"reaches half the wall.{fits} Otherwise use a smaller "
+                f"{body_name!r} at {size} mm ({desc}): {str(exc)[:100]}.{order}"
+                f"{found}{fits} Otherwise use a smaller "
                 f"{label}, or narrow `where` or the selector (outer_vertical and bottom are "
                 f"the safest on a shelled body). Resending it at {size} mm "
                 f"cannot succeed") from None
