@@ -125,7 +125,20 @@ def _short_error():
                 lines.append(f"    {frame.line.strip()}")
     name = "ValueError" if isinstance(value, model.KernelError) else kind.__name__
     lines.append(f"{name}: {value}")
+    if str(value).strip() == "Null input shape":
+        lines.append(NULL_INPUT)
     return "\n".join(lines)
+
+
+#: What FreeCAD's bare "Null input shape" means, said under it. Checked on
+#: FreeCAD 1.1.4: `makeFillet(r, [])` and `makeChamfer(d, [])` raise exactly
+#: this, so in the benchmark it was an edge selection that matched nothing
+#: (4 calls, KERNEL_FAILURES.md); an empty `Part.Shape()` handed to an
+#: operation raises it too.
+NULL_INPUT = ("(FreeCAD raises \"Null input shape\" when an operation is given "
+              "nothing to work on: for makeFillet or makeChamfer, an edge list "
+              "that matched no edge; otherwise an empty Part.Shape(). Check "
+              "that the list on that line is not empty.)")
 
 
 def _state():
