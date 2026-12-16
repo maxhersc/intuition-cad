@@ -30,7 +30,8 @@ something a user gets is tested and published with no step from anyone
    `appcast.xml` (the retired Mac app's update feed) unchanged.
 5. **pypi** if the repository variable `PUBLISH_PYPI` is `true`, and
    **website** (Vercel's deploy hook) if the secret `VERCEL_DEPLOY_HOOK` is
-   set.
+   set, after the PyPI upload when that is on, so a page that shows the PyPI
+   command never rebuilds before the package is there.
 
 Installed servers notice the release within a day (`updates.py`): `project`
 and `doctor` name it with its install command, and `intuition-cad update`

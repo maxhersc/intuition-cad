@@ -170,6 +170,8 @@ check("it publishes the tagged commit", "ref: ${{ needs.tag.outputs.tag }}" in w
 check("it carries appcast.xml from the latest release", "--pattern appcast.xml" in wf
       and "appcast.xml" in wf.split("gh release create", 1)[1])
 check("it needs RELEASE_TOKEN", "secrets.RELEASE_TOKEN" in wf)
+check("the website rebuilds after PyPI, and still when PyPI is off",
+      re.search(r"website:\n(?:    #.*\n)*    needs: \[publish, pypi\]\n    if: always\(\) && needs\.publish\.result == 'success'", wf) is not None)
 check("it publishes to the public repository", "maxhersc/intuition-cad" in wf)
 check("PyPI waits for the repository variable", "vars.PUBLISH_PYPI == 'true'" in wf)
 check("PyPI uses trusted publishing (no token)", "id-token: write" in wf and "password" not in wf)
