@@ -210,7 +210,7 @@ try:
     check("counterbore: 3.4 through, 6.5 x 3.5 at the mouth", abs(vol["CB"] - cb) < 0.5,
           (vol["CB"], cb))
     for label, code, words in (
-            ("a radius over half the wall", 'add_body("A", round_edges(Part.makeBox(4, 4, 4), 3, "all"))', "half"),
+            ("a radius over half the wall", 'add_body("A", round_edges(Part.makeBox(4, 4, 4), 3, "all"))', "1.8 mm DOES take all"),
             ("an unknown edge class", 'add_body("A", round_edges(Part.makeBox(4, 4, 4), 1, "inner"))', "which must be"),
             ("a hole that misses", 'add_body("A", hole(Part.makeBox(4, 4, 4), (50, 50, 4), 1))', "misses"),
             ("a counterbore narrower than its hole",
