@@ -8,22 +8,28 @@ the workflow file is read as text. What it pins:
   * every tracked file that names the current release's wheel or version is
     either raised with it (`VERSION_FILES`) or a history file left as it is,
     so a new file that names the release cannot be forgotten;
-  * notes are refused while missing, empty or still a draft, and a draft
-    is what the script writes;
+  * a release is a patch unless a merged pull request is labelled minor or
+    major; only a change to a file the wheel carries (hatch_build's own list)
+    or the dependencies is released;
+  * pull requests are found from merge and squash subjects, and the notes are
+    their titles;
   * the release's text carries the notes and the install and try commands
     for exactly that version;
-  * a pushed tag must match the code's version and have notes;
-  * the workflow calls the script's own checks, carries appcast.xml, needs
-    RELEASE_TOKEN, and every test module it names exists.
+  * the workflow runs on every push to main, decides first, runs the FULL
+    suite only when there is something to release, tags only main after
+    the suite, publishes the tagged commit with appcast.xml and needs
+    RELEASE_TOKEN.
 """
 import importlib.util
 import re
 import subprocess
+import sys
 
 from _harness import ROOT, check, report, section
 
 spec = importlib.util.spec_from_file_location("release", ROOT / "tools" / "release.py")
 release = importlib.util.module_from_spec(spec)
+sys.modules["release"] = release  # a dataclass looks its module up
 spec.loader.exec_module(release)
 Stop = release.Stop
 
@@ -90,17 +96,41 @@ check("every file naming the current release is raised or is history",
       sorted(naming - set(release.VERSION_FILES) - HISTORY))
 
 
-section("notes")
-check("missing notes are refused", release.notes_problem(None) == "missing")
-check("empty notes are refused", release.notes_problem("  \n") == "empty")
-draft = release.draft_notes("0.6.0", [{"number": 545, "title": "Kernel failures"},
-                                      {"number": 544, "title": " Slicer figures "}])
-check("a draft is refused", "draft" in (release.notes_problem(draft) or ""))
-check("the draft lists each pull request, in order",
-      draft.index("Slicer figures (#544)") < draft.index("Kernel failures (#545)"), draft)
-check("with the draft line deleted the notes pass",
-      release.notes_problem(draft.replace(release.DRAFT, "")) is None)
-check("a draft with no pull requests says so", "(none found)" in release.draft_notes("0.6.0", []))
+section("what is released")
+check("a patch by default", release.level_of([]) == "patch" and release.level_of(["bug"]) == "patch")
+check("a minor label makes a minor release", release.level_of(["docs", "minor"]) == "minor")
+check("release:minor works too", release.level_of(["release:minor"]) == "minor")
+check("major wins over minor", release.level_of(["minor", "Major"]) == "major")
+check("0.5.0 patch is 0.5.1", release.next_version("0.5.0", "patch") == "0.5.1")
+check("0.5.3 minor is 0.6.0", release.next_version("0.5.3", "minor") == "0.6.0")
+check("0.5.3 major is 1.0.0", release.next_version("0.5.3", "major") == "1.0.0")
+for path, want in (("athena_mcp.py", True), ("kernel/athena_kernel/ops.py", True),
+                   ("parts/fasteners/iso-4762-m3.json", True), ("intuition_cad/cli.py", True),
+                   ("pyproject.toml", True), ("requirements.txt", True),
+                   ("tests/test_kernel.py", False), ("docs/LINUX.md", False),
+                   ("CLAUDE.md", False), ("tools/release.py", False),
+                   ("hatch_build.py", False), ("one_agent 2.py", False),
+                   ("kernel/athena_kernel/__pycache__/ops.cpython-314.pyc", False),
+                   ("release-notes/0.6.0.md", False), (".github/workflows/release.yml", False)):
+    check(f"{path} {'is' if want else 'is not'} a change a user gets", release.shipped(path) is want)
+carried = [rel for _src, rel in release._HB.product_files(ROOT)]
+check("the wheel's own list is read (not vacuous)", len(carried) > 100, len(carried))
+check("every file the wheel carries counts as shipped",
+      all(release.shipped(rel) for rel in carried),
+      [rel for rel in carried if not release.shipped(rel)][:5])
+check("pull requests are read from merge and squash subjects",
+      release.pr_numbers(["Merge pull request #545 from maxhersc/x", "Fix (#540)",
+                          "Release 0.5.1 [skip ci]", "Merge pull request #545 from y",
+                          "a (#12) in the middle"]) == [545, 540])
+notes = release.notes_for("0.6.0", ["Slicer figures ", "Kernel failures"])
+check("the notes list each title", notes == "Changes in 0.6.0:\n\n- Slicer figures\n- Kernel failures\n", notes)
+check("no pull request at all still gives notes", "Maintenance" in release.notes_for("0.5.1", []))
+plan = release.Plan(old="0.5.0", since="v0.5.0")
+check("nothing shipped changed since a release tag: no release", plan.release is False
+      and "No release" in plan.say())
+plan.changed = ["kernel/athena_kernel/ops.py"]
+check("a shipped change since the tag is released", plan.release is True)
+check("with no release tag yet it releases", release.Plan(old="0.5.0", since=None).release is True)
 
 
 section("the release's text")
@@ -113,49 +143,31 @@ check("appcast.xml is explained", "appcast.xml" in body)
 check("no other version is named", "0.5.0" not in body)
 import intuition_cad  # noqa: E402
 check("the URL agrees with the package's own", release.wheel_url(cur) == intuition_cad.wheel_url(cur))
-
-
-section("the pushed tag")
-check("a tag without v is refused", "start with v" in stops(release.check_tag, "0.6.0", "0.6.0", "n"))
-check("a tag that is not the code's version is refused",
-      "says 0.5.0" in stops(release.check_tag, "v0.6.0", "0.5.0", "n"))
-check("a tag whose notes are a draft is refused",
-      "draft" in stops(release.check_tag, "v0.6.0", "0.6.0", draft))
-check("a tag with no notes is refused", "missing" in stops(release.check_tag, "v0.6.0", "0.6.0", None))
-check("a good tag gives its version", release.check_tag("v0.6.0", "0.6.0", "Notes") == "0.6.0")
-
-
-def _release_old() -> str:
-    try:
-        release.release("0.0.1", dry_run=True, skip_suite=True)
-    except Stop as why:
-        return str(why)
-    return ""
-
-
-check("a release that is not newer stops before git or GitHub", "not newer" in _release_old())
-check("the command line says a bad tag and exits 1",
-      release.main(["--check-tag", "v99.0.0"]) == 1)
 check("the command line refuses a body with no notes", release.main(["--body", "99.0.0"]) == 1)
+check("the command line refuses a bad version", release.main(["--plan", "--version", "6"]) == 1)
 
 
 section("the workflow")
 wf = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-check("it runs on a pushed v tag", 'tags: ["v*"]' in wf)
-check("it checks the tag with the script", "tools/release.py --check-tag" in wf)
+check("it runs on every push to main", re.search(r"branches: \[main", wf) is not None)
+check("it decides with the script first", "tools/release.py --plan --github-output" in wf)
+check("the suite runs only when there is something to release",
+      "needs.plan.outputs.release == 'true'" in wf)
+check("it runs the FULL suite, with the kernel set up",
+      "tools/cloud_setup.sh" in wf and re.search(r"tests/run_tests.py(\s|$)", wf) is not None
+      and not re.search(r"tests/run_tests.py [a-z]", wf))
+check("only main is ever tagged", "if: github.ref == 'refs/heads/main'" in wf)
+check("the tag waits for the suite", re.search(r"tag:\n    needs: test", wf) is not None)
+check("it tags with the script", "tools/release.py --auto" in wf)
 check("it writes the text with the script", "tools/release.py --body" in wf)
+check("it publishes the tagged commit", "ref: ${{ needs.tag.outputs.tag }}" in wf)
 check("it carries appcast.xml from the latest release", "--pattern appcast.xml" in wf
       and "appcast.xml" in wf.split("gh release create", 1)[1])
 check("it needs RELEASE_TOKEN", "secrets.RELEASE_TOKEN" in wf)
 check("it publishes to the public repository", "maxhersc/intuition-cad" in wf)
 check("PyPI waits for the repository variable", "vars.PUBLISH_PYPI == 'true'" in wf)
-check("PyPI uses trusted publishing (no token)", "id-token: write" in wf
-      and "password" not in wf)
-m = re.search(r"tests/run_tests.py ([^\n]+)", wf)
-names = m.group(1).split() if m else []
-check("it runs some test modules", len(names) >= 3, names)
-for name in names:
-    check(f"{name} is a test module", (ROOT / "tests" / f"{name}.py").is_file())
+check("PyPI uses trusted publishing (no token)", "id-token: write" in wf and "password" not in wf)
+check("runs never cancel one that is testing", "cancel-in-progress: false" in wf)
 check("the release-notes folder exists", release.NOTES_DIR.is_dir())
 
 raise SystemExit(report(min_checks=50))

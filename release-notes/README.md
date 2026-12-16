@@ -1,8 +1,8 @@
 # Release notes
 
-One file per release, `<version>.md`: what a user of that version gains,
-written for them (not a list of pull requests). `python3 tools/release.py
-<version>` writes a draft here when the file is missing and refuses to
-release while the draft line is still at the top. The release workflow
-publishes the file, followed by the install and try commands for that
-version, as the release's text on maxhersc/intuition-cad. See RELEASING.md.
+One file per release, `<version>.md`, written by the release workflow from
+the titles of the pull requests merged since the last release and committed
+with the release. The workflow publishes it, followed by the install and try
+commands for that version, as the release's text on maxhersc/intuition-cad.
+A title is what users read, so a pull request's title should say what a user
+gains. See RELEASING.md.
