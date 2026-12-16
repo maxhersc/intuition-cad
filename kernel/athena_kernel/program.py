@@ -31,7 +31,7 @@ import types
 import FreeCAD as App
 import Part
 
-from . import finish, geom, kinds, manufacture, model, parts, plus, sandbox
+from . import finish, geom, kinds, manufacture, model, opcache, parts, plus, sandbox
 
 
 class ProgramError(model.KernelError):
@@ -205,6 +205,7 @@ def _stamping_add(made, specs=None):
                 # the harness resolves it and runs again, as for `library_part`
                 raise ProgramError(STANDIN_NEEDED + json.dumps([ref_id, length_mm]))
         obj = model.add_body(name, shape)
+        _note_invalid(name, shape)
         if made_by is not None:
             model.stamp(obj, "process", made_by)
         seen = made.get(id(shape))
@@ -243,6 +244,29 @@ def _stamping_add(made, specs=None):
             raise ProgramError(str(exc)) from None
         return obj
     return add_body
+
+
+def _note_invalid(name, shape):
+    """Say, after the program, that a body went in as an invalid solid. Not a
+    refusal: the body is kept as given. exp6's gearbox put two invalid shafts
+    in and heard of it only from `check`, two calls later (KERNEL_FAILURES.md);
+    a fillet or a boolean on such a solid can fail at any size."""
+    try:
+        valid = opcache.memo("is_valid", opcache.keyed((shape,)), shape.isValid)
+    except Exception:
+        return
+    if valid:
+        return
+    try:
+        volume = f"volume {shape.Volume:.1f} mm3"
+    except Exception:
+        volume = "volume unreadable"
+    sandbox.NOTES.append(
+        f"note: body {name!r} was added as an INVALID solid (isValid() is False, "
+        f"{volume}); it is kept as given. Its faces may point the wrong way or "
+        f"not close, and measurements, fillets and booleans on it can fail or "
+        f"read wrong. A negative volume is a solid inside out (`.reversed()`); "
+        f"`shape.fix(1e-7, 1e-7, 1e-7)` mends some.")
 
 
 #: What a program's `use(...)` of a design that was not given it raises: the
