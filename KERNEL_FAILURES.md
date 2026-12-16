@@ -66,7 +66,7 @@ tangent edges.
 |---|---|---|---|---|---|
 | `exp4/gearbox/program-held/r4` 2 | 2 mm | 14 (6 seams, 8 corners) | all 8 succeed; all 8 together fail | 1.5, 1.0, 0.5 succeed | Fails only in combination. The best candidate for a same-result retry |
 | `exp3/gearbox/program-review/r3` 3 | 2 mm | 29 (9 seams, 20 corners) | 16 succeed, 4 fail; the 16 succeed together | 0.5 succeeds; 1.0, 1.5 fail | Four nameable edges block the call. The error could name them |
-| `exp7/gearbox/program-held/r4` 6 | 1.5 mm | 33 (7 seams, 2 tangent, 24 corners) | 16 succeed, 8 fail; the 16 succeed together | 0.375 succeeds; 0.75, 1.125 fail | **The solid was already invalid before the fillet** (`isValid()` False), and the error blamed the radius |
+| `exp7/gearbox/program-held/r4` 6 | 1.5 mm | 33 (7 seams, 2 tangent, 24 corners) | 16 succeed, 8 fail; the 16 succeed together | 0.375 succeeds; 0.75, 1.125 fail | Eight nameable edges block the call. (Stage 1 said the solid was invalid before the fillet; that came from a rebuild with stubbed helpers. On the real kernel the solid is valid: see Stage 2) |
 | `exp4/arm-payload/program-held/r1` 5 | 3 mm | 4 corners | all 4 succeed; together they fail | 1.5, 0.75 succeed; 2.25 fails | Fails in combination; may be two rounds that do not fit across one narrow end, which would be a real limit |
 
 Three things this rules out or establishes:
@@ -76,20 +76,23 @@ Three things this rules out or establishes:
   `makeFillet` tolerates a bore's seam in the list.
 - **`removeSplitter()` before the fillet fixes none of the four.**
 - **The hint `round_edges` prints today** ("a radius has to be under half the
-  thinnest wall it rounds") is asserted, not measured. In the third case it is
-  the wrong cause, and in the first every edge takes the radius on its own.
+  thinnest wall it rounds") is asserted, not measured. It is the wrong cause
+  in the first and fourth, where every edge takes the radius
+  on its own.
 
 ## Weakness or impossible request
 
-- **OCCT weakness, likely:** several fillets that each succeed alone and fail in
-  one call (case 1 above), and `makeThickness` failing where another method
-  shells the same solid. Not yet shown to be a bug rather than a limit: no
-  valid solid with the asked rounds has been produced for case 1.
+- **Not an OCCT weakness after all (stage 2):** the fillets that each succeed
+  alone and fail in one call (cases 1 and 4) are pairs of edges 4 mm apart at
+  a 2 mm and a 3 mm radius: rounds that meet exactly, or cross. That is a
+  limit of the request, not a bug. `makeThickness` failing where another
+  method shells the same solid is still an OCCT weakness, already worked
+  around.
 - **Impossible or nearly so:** the oversize radii (the `ops.fillet_edges` case,
   probably case 4), disjoint pieces refused as one body, the empty intersection.
 - **Ours:** "no edge is 'outside'" on round parts, `Null input shape` passed
-  through for an empty selection, an invalid solid going into `add_body` or
-  `round_edges` without being named, and every fillet error that states a cause
+  through for an empty selection, an invalid solid going into `add_body`
+  without being named (exp6), and every fillet error that states a cause
   nobody measured.
 - **Performance, not correctness:** the eight timeouts.
 
@@ -117,16 +120,70 @@ Not worth stage-2 time on this evidence: fuzzy booleans (no failure here was
 shown to need one), more shell methods (3 failures, one old run), the crash
 (already fenced off). Timeouts are real but are a performance task of their own.
 
+## Stage 2: what was changed (2026-12-15)
+
+**1. A failed fillet or chamfer says what was measured** (`kernel/athena_kernel/fillet_check.py`).
+`round_edges`, `chamfer_edges` and the typed `fillet_edges` / `chamfer_edges`
+hand a refused call to `diagnose`, which tries the asked size on copies within
+one 8 s limit (`BUDGET_S`) and at most 40 edges one by one: whether the solid was
+valid before (and whether a `shape.fix()` copy is, and takes it), which edges
+fail alone and where, whether the rest take it together, which pairs within
+twice the size take it alone and not together, and the largest of 0.8, 0.6,
+0.45, 0.3, 0.15 x the size that takes every edge. Seams and edges where two
+faces already meet smoothly are left out of the one-by-one trials and counted.
+Nothing is applied. The four benchmark failures, rerun on the new code:
+
+| Run and call | Before | After | Diagnosis time |
+|---|---|---|---:|
+| `exp4/gearbox/program-held/r4` 2 | "round_edges r=2 on 14 vertical edges failed (... command not done); a radius has to be under half the thinnest wall it rounds" | every edge takes 2 mm alone; the pairs at (149.0, ±45.0) and (149.0, ±41.0), 4.00 mm apart, do not; 1.6 mm takes all 14 | 0.4 s |
+| `exp3/gearbox/program-review/r3` 3 | same sentence, r=2, 29 edges | 4 edges fail alone, at (136.1, ±37.1) and (-12.0, ±37.1); the other 16 take it together; 0.6 mm takes all 29 | 0.3 s |
+| `exp7/gearbox/program-held/r4` 6 | same sentence, r=1.5, 33 edges | 8 edges fail alone (6 named, "and 2 more"); the other 16 take it together; 0.45 mm takes all 33 | 0.9 s |
+| `exp4/arm-payload/program-held/r1` 5 | same sentence, r=3, 4 edges | every edge takes 3 mm alone; the two pairs 4.00 mm apart do not (within twice the radius, 6 mm); 1.8 mm takes all 4 | 0.1 s |
+
+In the first and fourth the agent could not have learned the cause from the
+old sentence: no wall there is under twice the radius. Whether an agent acts
+better on the new text is not measured.
+
+**2. The same-result retry was measured and DROPPED.** On cases 1 and 4, the
+asked edges at the asked radius were tried one at a time on the growing
+result, in two halves, and in reverse order: all three fail at the asked size
+in both cases. Since the failing pairs are rounds that meet (above), no order
+can build them. Nothing was kept from it.
+
+**3. "no edge is 'outside'" says what would work.** Still refused (never
+widened), now with what `outside` means, why a round part has none, and for
+each other `which` how many edges it picks and whether they take the size,
+tried on a copy: on a disc, "'vertical' 1 (does not take 1.5 mm), 'top' 1
+(takes 1.5 mm), 'bottom' 1 (takes 1.5 mm), 'all' 3 (takes 1.5 mm)".
+
+**4. FreeCAD's bare `Null input shape` is explained** under the error
+(`server.NULL_INPUT`): an operation was given nothing, for `makeFillet` or
+`makeChamfer` an edge list that matched no edge.
+
+**5. `add_body` of an invalid solid is kept and said** in the program's notes,
+with its volume and what a negative volume and `shape.fix()` mean. Not a
+refusal. Validity is read once per shape (`opcache`).
+
+The three guards for the measured silent failures (an impossible shell, an
+oversize fillet's invalid solid, the loose bounding box) are unchanged; the
+second is now also explained by `diagnose`.
+
+`tests/test_kernel_robust.py` (29 checks) builds a stand-in for each case. Run
+against a copy of main before the change, 20 of the 29 fail: every check that
+reads a new phrase.
+
 ## Stage 3
 
-Not yet warranted. No OCCT bug has been isolated to a minimal reproducer. Case 1
-is the candidate if stage 2 produces the asked result by another route, which
-would show that the single call is wrong to fail.
+Not warranted. The one candidate, fillets that take a radius alone and not
+together, turned out to be rounds that meet (stage 2). No repeated OCCT
+failure in these runs has been isolated as a bug.
 
 ## Not verified
 
 - The full set of benchmark programs was not replayed on the current kernel;
-  only the four `round_edges` failures were. Counts are of what agents were told
+  only the four `round_edges` failures were (before and after stage 2).
+- No agent has read the new messages. Whether they save calls or keep
+  rounds that agents used to drop is not measured. Counts are of what agents were told
   at the time, on the kernel of that day.
 - Failures an agent caught and did not print.
 - Silent wrong results (a boolean or fillet that returned a valid but wrong
