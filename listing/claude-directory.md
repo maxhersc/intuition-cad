@@ -66,7 +66,7 @@ Requires `uv` (https://docs.astral.sh/uv/) on macOS (Apple silicon or Intel) or
 Linux (x86_64 or aarch64).
 
 ```bash
-uvx --from https://github.com/maxhersc/intuition-cad/releases/download/v0.6.0/intuition_cad-0.6.0-py3-none-any.whl intuition-cad install
+uvx intuition-cad@0.6.0 install
 ```
 
 `install` downloads the CAD kernel once and registers the server with Claude

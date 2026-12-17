@@ -25,9 +25,9 @@ something a user gets is tested and published with no step from anyone
    `Release <version>` commit and its tag `v<version>` are pushed to `main`
    together.
 4. **publish**: the wheel is built from that tag and published as release
-   `v<version>` on the public `maxhersc/intuition-cad`, with the notes, the
-   install and try commands for that version, and the latest release's
-   `appcast.xml` (the retired Mac app's update feed) unchanged.
+   `v<version>` on this repository (`maxhersc/intuition-cad`, public since
+   2026-12-16), with the notes and the install and try commands for that
+   version, using the workflow's own token.
 5. **pypi** if the repository variable `PUBLISH_PYPI` is `true`, and
    **website** (Vercel's deploy hook) if the secret `VERCEL_DEPLOY_HOOK` is
    set, after the PyPI upload when that is on, so a page that shows the PyPI
@@ -38,7 +38,7 @@ something a user gets is tested and published with no step from anyone
 PyPI as it is and rebuilds the website; it releases nothing and runs no suite
 (the release passed it when it was made). PyPI never takes a version twice.
 
-Installed servers notice the release within a day (`updates.py`): `project`
+Installed servers notice the new version on PyPI within a day (`updates.py`): `project`
 and `doctor` name it with its install command, and `intuition-cad update`
 installs it. Nothing updates a person's install by itself.
 
@@ -52,31 +52,28 @@ it. To see what the next release would be: `python3 tools/release.py --plan`.
 
 ## One-time setup
 
-1. **`RELEASE_TOKEN`** (required). On GitHub: Settings → Developer settings →
-   Fine-grained tokens → Generate. Repository access: only
-   `maxhersc/intuition-cad`. Permissions: Contents, read and write. Store it
-   in `maxhersc/intuition_cad`: Settings → Secrets and variables → Actions →
-   New repository secret, name `RELEASE_TOKEN`; or
-   `gh secret set RELEASE_TOKEN -R maxhersc/intuition_cad`, which asks for the
-   value so it never lands in your shell history. The token expires; when it
-   does, a release fails at "Publish the release" saying so.
+1. **No release token.** Until 2026-12-16 releases went to a separate public
+   repository and needed a `RELEASE_TOKEN` secret; the source repository is
+   public now (renamed from `intuition_cad` to `intuition-cad`) and carries its
+   own releases, so the workflow's own token does it.
 2. **`VERCEL_DEPLOY_HOOK`** (optional). In Vercel: the website project →
    Settings → Git → Deploy Hooks → create one for `main`, and store its URL as
    that secret. It helps once the website reads the latest release when it
    builds instead of a fixed `WHEEL_URL`.
 3. **PyPI** (optional). On pypi.org, add a trusted publisher for
    `intuition-cad` (a pending one before the first upload): owner `maxhersc`,
-   repository `intuition_cad`, workflow `release.yml`, environment `pypi`.
-   In `maxhersc/intuition_cad` create the environment `pypi` (Settings →
+   repository `intuition-cad` (it was `intuition_cad` before the rename of
+   2026-12-16: a publisher still naming the old repository refuses the
+   upload), workflow `release.yml`, environment `pypi`.
+   In `maxhersc/intuition-cad` create the environment `pypi` (Settings →
    Environments) and the repository variable `PUBLISH_PYPI` = `true`. No PyPI
    token exists anywhere.
 
 ## Cost
 
-The repository is private, so the suite uses Actions minutes: one run took
-3 h 23 min of the test job on 2026-12-16, about 205 minutes with the other
-jobs, so GitHub Free's 2,000 minutes a month hold about nine releases. A
-merge that changes only tests, docs or tools uses about one minute.
+The repository is public (2026-12-16), so Actions minutes are free. One run
+takes about 3 h 20 min, most of it the test job. A merge that changes only
+tests, docs or tools skips the suite.
 
 Running modules at once does not help there. A private repository's
 standard runner has 2 cores; four at a time (`-j 4`) took 2 h 28 min and

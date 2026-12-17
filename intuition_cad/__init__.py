@@ -12,19 +12,19 @@ from pathlib import Path
 
 __version__ = "0.6.0"
 
-#: Where a version's wheel is published: an asset of a GitHub release of the
-#: public `maxhersc/intuition-cad` repository (no PyPI yet, the owner's choice
-#: of 2026-12-09). `uvx --from <url>` installs from it.
-RELEASES = "https://github.com/maxhersc/intuition-cad/releases/download"
+#: The package on PyPI, where every version is installed from since
+#: 2026-12-16 (the GitHub release repository was folded into the source one,
+#: `maxhersc/intuition-cad`, which also carries each release's wheel).
+PACKAGE = "intuition-cad"
 
 
 def wheel_name(version: str = __version__) -> str:
     return f"intuition_cad-{version}-py3-none-any.whl"
 
 
-def wheel_url(version: str = __version__) -> str:
-    """The wheel of `version` as a release asset (tag `v<version>`)."""
-    return f"{RELEASES}/v{version}/{wheel_name(version)}"
+def pinned(version: str = __version__) -> str:
+    """The requirement that installs exactly `version` from PyPI."""
+    return f"{PACKAGE}=={version}"
 
 #: The tree inside an installed wheel.
 APP = Path(__file__).resolve().parent / "app"
@@ -38,8 +38,7 @@ def source_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def command(sub: str, version: str = __version__) -> str:
-    """The shell command that runs `intuition-cad <sub>` from this version's
-    release wheel. With no PyPI package, a bare `uvx intuition-cad` finds
-    nothing, so every command a person is told carries `--from <url>`."""
-    return f"uvx --from {wheel_url(version)} intuition-cad {sub}"
+def command(sub: str, version: str | None = None) -> str:
+    """The shell command that runs `intuition-cad <sub>` from PyPI: the
+    latest version, or exactly `version` when one is given."""
+    return f"uvx {PACKAGE}@{version} {sub}" if version else f"uvx {PACKAGE} {sub}"

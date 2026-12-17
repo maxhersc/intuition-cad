@@ -1,8 +1,8 @@
 """Whether a newer Intuition CAD has been released (PACKAGING.md, Updates).
 
-An installed copy (`paths.is_installed`) asks GitHub, AT MOST ONCE A DAY, for
-the latest release of the public `maxhersc/intuition-cad` repository: one
-anonymous HTTPS GET of `releases/latest`, carrying nothing about the person,
+An installed copy (`paths.is_installed`) asks PyPI, AT MOST ONCE A DAY, for
+the latest version of the `intuition-cad` package: one anonymous HTTPS GET of
+`pypi.org/pypi/intuition-cad/json`, carrying nothing about the person,
 the project or a design. The answer is kept in the support folder
 (`run/update-check.json`). When that release is newer than the running
 version and carries this package's wheel, the `project` tool's answer and
@@ -13,7 +13,7 @@ UPDATED WITHOUT THE PERSON: the server is pinned to its version on purpose.
     AI_CAD_RELEASES_API     another URL to ask (the tests)
 
 A checkout never asks: a developer updates with git. A check that fails (no
-network, GitHub down, rate-limited) is silent in `project` and said in
+network, PyPI down) is silent in `project` and said in
 `doctor`; the last answer kept is used meanwhile.
 
 `update` (the command) asks now and runs the newer version's own `install`
@@ -31,7 +31,7 @@ from pathlib import Path
 
 import paths
 
-API = "https://api.github.com/repos/maxhersc/intuition-cad/releases/latest"
+API = "https://pypi.org/pypi/intuition-cad/json"
 #: Seconds between two asks.
 EVERY_S = 24 * 3600
 TIMEOUT_S = 4.0
@@ -78,26 +78,23 @@ def _fetch(opener=None) -> dict:
         except Exception:   # noqa: BLE001 — the system's own store then
             ctx = None
         request = urllib.request.Request(url, headers={
-            "Accept": "application/vnd.github+json", "User-Agent": "intuition-cad"})
+            "Accept": "application/json", "User-Agent": "intuition-cad"})
         opener = lambda: urllib.request.urlopen(request, timeout=TIMEOUT_S, context=ctx)  # noqa: E731
     with opener() as response:
         return json.loads(response.read().decode("utf-8"))
 
 
 def _from_release(release: dict) -> dict:
-    """The fields kept from GitHub's release record: the version, the wheel
-    this package installs from (None when the release carries none), and the
-    first lines of its notes."""
+    """The fields kept from PyPI's record of the package: the latest version,
+    its wheel (None when PyPI lists none for it), and its page. PyPI holds no
+    release notes; the page links to the source repository's releases."""
     import intuition_cad
-    tag = str(release.get("tag_name") or "")
-    version = tag[1:] if tag.startswith("v") else tag
+    version = str((release.get("info") or {}).get("version") or "")
     wanted = intuition_cad.wheel_name(version)
-    url = next((a.get("browser_download_url") for a in release.get("assets") or []
-                if a.get("name") == wanted), None)
-    notes = [line.strip() for line in str(release.get("body") or "").splitlines()
-             if line.strip()][:3]
-    return {"version": version, "url": url, "notes": notes,
-            "page": release.get("html_url")}
+    url = next((f.get("url") for f in release.get("urls") or []
+                if f.get("filename") == wanted), None)
+    return {"version": version, "url": url, "notes": [],
+            "page": f"https://pypi.org/project/{intuition_cad.PACKAGE}/{version}/"}
 
 
 def latest(force: bool = False, opener=None, now: float | None = None) -> dict | None:
@@ -127,14 +124,15 @@ def newer(info: dict | None, current: str) -> bool:
 
 
 def install_command(info: dict) -> str:
-    return f"uvx --from {info['url']} intuition-cad install"
+    import intuition_cad
+    return intuition_cad.command("install", info["version"])
 
 
 def update_command() -> str:
     """`update` from the RUNNING version's wheel: it asks, then runs the
     newer one's install."""
     import intuition_cad
-    return intuition_cad.command("update")
+    return intuition_cad.command("update", intuition_cad.__version__)
 
 
 def notice(current: str | None = None) -> str:

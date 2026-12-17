@@ -41,8 +41,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 INIT = ROOT / "intuition_cad" / "__init__.py"
 NOTES_DIR = ROOT / "release-notes"
-PRODUCT_REPO = "maxhersc/intuition_cad"
-RELEASE_REPO = "maxhersc/intuition-cad"
+#: The source repository, which also carries the releases since 2026-12-16.
+PRODUCT_REPO = RELEASE_REPO = "maxhersc/intuition-cad"
 #: Files that name the current release and are raised with it. Every
 #: occurrence of the old version in them is the current release (pinned by
 #: tests/test_release.py). History files (listing/CHECKLIST.md) are left.
@@ -172,20 +172,13 @@ def notes_path(version: str) -> Path:
     return NOTES_DIR / f"{version}.md"
 
 
-def wheel_url(version: str) -> str:
-    return (f"https://github.com/{RELEASE_REPO}/releases/download/"
-            f"v{version}/intuition_cad-{version}-py3-none-any.whl")
-
-
 def release_body(version: str, notes: str) -> str:
     """The release's text: the notes, then the commands for this version."""
-    url = wheel_url(version)
     return (notes.rstrip() + "\n\n"
             "Install, or update from an earlier version:\n\n"
-            f"```\nuvx --from {url} intuition-cad install\n```\n\n"
+            f"```\nuvx intuition-cad@{version} install\n```\n\n"
             "Then:\n\n"
-            f"```\nuvx --from {url} intuition-cad try\n```\n\n"
-            "`appcast.xml` keeps the retired Mac app's update feed readable.\n")
+            f"```\nuvx intuition-cad@{version} try\n```\n")
 
 
 # --- the plan, read from git and GitHub -------------------------------------
