@@ -489,9 +489,15 @@ identifier `com.athena.app`. `CLAUDE.md` lists them all.
 
 ## Licence
 
-Intuition CAD is closed source, with no open-source licence. The FreeCAD
-kernel it bundles keeps its own licence (LGPL-2.1-or-later) and runs as a
-separate process; `CAD_BACKEND.md` §2b says how the two are kept apart.
+Intuition CAD is source-available under the
+[PolyForm Shield License 1.0.0](LICENSE.md) (since 2026-12-16): anyone may use,
+study, change and share it, at home or at work, but not to provide a product
+that competes with it. It is not an OSI open-source licence.
+
+FreeCAD (LGPL-2.1-or-later), gmsh and CalculiX (GPL) are not part of this
+repository: Intuition CAD downloads FreeCAD from FreeCAD's own release and runs
+all three as separate programs, each under its own licence
+(`CAD_BACKEND.md` §2b).
 
 ---
 

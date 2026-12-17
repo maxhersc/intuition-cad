@@ -1,5 +1,7 @@
 # Packaging: `uvx intuition-cad install`
 
+> **2026-12-16: the licence changed.** The owner made the repository public under the PolyForm Shield License 1.0.0 (`LICENSE.md`, `LicenseRef-PolyForm-Shield-1.0.0` in `pyproject.toml`). Every "proprietary" or "all rights reserved" below is the earlier plan, kept as history; `docs/LICENSE-DRAFT.md` was deleted.
+
 Status: **steps 1 to 4 built** (2026-12-09), on `claude/output-quality-research-b92973`. Nothing is published: steps 5 and 6 (the licence text, PyPI) wait for the owner's answers in section 9.
 
 ## 1. The decision this carries out
