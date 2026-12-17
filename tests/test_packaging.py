@@ -142,9 +142,8 @@ def files_in(folder: Path) -> set:
 
 
 before = files_in(SITE_APP)
-check("the installed tree carries the `view` page's template, viewer and vendored three.js",
-      {"view_page.py", "viewer/page.html", "viewer/viewer.js", "viewer/three-viewer.min.js",
-       "viewer/LICENSE-three.txt"} <= before,
+check("the installed tree carries no browser viewer (removed 2026-12-16)",
+      not any(p.startswith("viewer/") or p == "view_page.py" for p in before),
       sorted(p for p in before if p.startswith("viewer") or p == "view_page.py"))
 
 

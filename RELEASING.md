@@ -10,7 +10,7 @@ something a user gets is tested and published with no step from anyone
 
 1. **plan** (seconds, reads only): did a file a user gets change since the
    last release? That is a file the wheel carries (`hatch_build.py`'s own
-   list: the top-level modules, `kernel/`, `parts/`, `agents/`, `viewer/`,
+   list: the top-level modules, `kernel/`, `parts/`, `agents/`,
    `intuition_cad/`) or `pyproject.toml` / `requirements.txt`. A merge of
    tests, docs or tools alone releases nothing and costs no test run.
 2. **test**: lint and the **full suite** on GitHub's Linux, with the real

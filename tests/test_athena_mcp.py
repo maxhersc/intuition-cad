@@ -48,10 +48,10 @@ check("every one-agent tool is offered but ask_user, look (it is `render`), the 
       set(agent) - set(offered) == GONE, set(agent) - set(offered))
 check("the only additions are the project tools `project`, `init`, `build`, `import`, the contract's "
       "`contract`, `interfaces`, `envelope`, `integrate`, `bom`, the electrical record's `electrical_show`, "
-      "`electrical`, `power`, `harness`, `render`, `export`, `view` and `review`; `begin` (the run ceremony) is gone",
+      "`electrical`, `power`, `harness`, `render`, `export` and `review`; `begin` (the run ceremony) is gone",
       set(offered) - set(agent) == {"project", "init", "build", "import", "contract", "interfaces", "envelope",
                                     "integrate", "bom", "electrical_show", "electrical", "power",
-                                    "harness", "render", "export", "view", "review"}
+                                    "harness", "render", "export", "review"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -140,11 +140,11 @@ check("build takes no required argument: `design` names the file",
       "required" not in offered["build"]["inputSchema"] or not offered["build"]["inputSchema"]["required"])
 listed = rpc("tools/list")["result"]["tools"]
 check("tools/list serves the project tools first, then the one agent's tools in its order, then "
-      "render, export, view and review",
+      "render, export and review",
       [t["name"] for t in listed] == ["project", "init", "build", "import", "contract", "interfaces", "envelope",
                                       "integrate", "bom", "electrical_show", "electrical", "power",
                                       "harness"] + [n for n in agent if n not in GONE]
-      + ["render", "export", "view", "review"], [t["name"] for t in listed][:12])
+      + ["render", "export", "review"], [t["name"] for t in listed][:12])
 
 section("Every tool says whether it only reads (annotations)")
 everything = athena_mcp.mcp_tools(dev=True)
@@ -465,9 +465,9 @@ os.environ["ATHENA_RUN_DIR"] = str(proj / "run")
 runner = athena_mcp.AthenaServer(session_id="mcp-runner")
 os.environ.pop("ATHENA_RUN_DIR")
 check("a runner's server (`--run-dir`, as benchmark_launch starts it) lists exactly today's tools "
-      "(all, without `export`, `view` and `import`, which a run is measured without) and instructions",
+      "(all, without `export` and `import`, which a run is measured without) and instructions",
       runner.tools == ALL and runner.tool_list() == [t for t in all_list
-                                                     if t["name"] not in ("export", "view", "import")]
+                                                     if t["name"] not in ("export", "import")]
       and runner.INSTRUCTIONS == athena_mcp.instructions())
 launch_args = benchmark_launch.mcp_config(proj / "run", model_id="m")["mcpServers"]
 launch_args = next(iter(launch_args.values()))["args"]
@@ -614,37 +614,19 @@ finally:
     llm.measure = was
     runtime.use_project(was_project)
 
-section("`view`: one interactive page, offline, opened only when asked")
-view_tool = {t["name"]: t for t in athena_mcp.mcp_tools()}["view"]
-check("`view` is read-only with a reason in ANNOTATIONS (it writes a page as `render` writes a picture)",
-      view_tool["annotations"].get("readOnlyHint") is True
-      and "destructiveHint" not in view_tool["annotations"])
-check("  ...its description says where the page goes, that it needs no network, and how to refresh it",
-      all(w in view_tool["description"] for w in ("build/view/", "self-contained", "no network",
-                                                    "`build` again, then `view` again",
-                                                    "changes nothing in the design")),
-      view_tool["description"])
-check("  ...and that a browser opens only with `open: true`",
-      "`open: true`" in view_tool["description"]
-      and view_tool["inputSchema"]["properties"]["open"]["type"] == "boolean")
-import view_page  # noqa: E402
-page = view_page.page(view_page.payload(
-    {"deflection_mm": 0.1, "bodies": [{"name": "A</script><b>", "colour": [1, 2, 3],
-                                        "vertices": [0, 0, 0, 1, 0, 0, 0, 1, 0],
-                                        "normals": [0, 0, 1] * 3, "triangles": [0, 1, 2],
-                                        "edges": [[0, 0, 0, 1, 0, 0]]}]},
-    {"bodies": [{"name": "A</script><b>", "kind": "bought"}]},
-    [{"name": "j", "axis": "-x", "origin_mm": [0, 0, 0]}], design="d", stale="(stale <x>)"))
-check("the page builder never lets a body name end its script, and reads the triangle back",
-      page.count("</script>") == 3 and view_page.triangles(page) == {"A</script><b>": 1})
-check("  ...escapes the stale note at the top, and turns a named joint axis into a vector",
-      "(stale &lt;x&gt;)" in page and '"axis":[-1,0,0]' in page)
-check("  ...and loads no script from anywhere",
-      not re.search(r"<script[^>]*\bsrc=", page, flags=re.I) and "<link" not in page)
-check("three.js is vendored next to the viewer under its MIT licence",
-      (ROOT / "viewer" / "LICENSE-three.txt").read_text().startswith("The MIT License")
-      and (ROOT / "viewer" / "three-viewer.min.js").read_text()[:200].count("MIT License") == 1)
-check("the wheel carries the viewer folder (hatch_build.FOLDERS)",
-      "viewer" in (ROOT / "hatch_build.py").read_text().split("FOLDERS =")[1].splitlines()[0])
+section("No browser page: the server never opens a browser (removed 2026-12-16)")
+check("no tool is called `view`, in the core set or in all",
+      "view" not in {t["name"] for t in athena_mcp.mcp_tools()}
+      and "view" not in {t["name"] for t in athena_mcp.mcp_tools(dev=True)}
+      and "view" not in athena_mcp.ANNOTATIONS and "view" not in athena_mcp.TOOL_TIER)
+product_py = [f for f in ROOT.glob("*.py") if " " not in f.name] + list((ROOT / "kernel").rglob("*.py"))
+check("  ...no product module imports webbrowser, and the viewer's files are gone",
+      not [f.name for f in product_py if "webbrowser" in f.read_text(encoding="utf-8")]
+      and not (ROOT / "viewer").exists() and not (ROOT / "view_page.py").exists(),
+      [f.name for f in product_py if "webbrowser" in f.read_text(encoding="utf-8")])
+check("  ...and no tool description or the instructions offer a page or a browser",
+      not [t["name"] for t in athena_mcp.mcp_tools(dev=True)
+           if "browser" in t["description"].lower() or "build/view/" in t["description"]]
+      and "browser" not in athena_mcp.instructions().lower())
 
 raise SystemExit(report(min_checks=105))
