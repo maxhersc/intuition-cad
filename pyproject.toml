@@ -3,7 +3,7 @@
 # Build the wheel with `uv build --wheel`; `hatch_build.py` carries the tree.
 
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -11,6 +11,8 @@ name = "intuition-cad"
 dynamic = ["version"]
 description = "A CAD kernel, measurements and simulation for Claude Code, as a local MCP server."
 requires-python = ">=3.14"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+license-files = ["LICENSE.md"]
 dependencies = [
     "python-dotenv",
     "rich",
