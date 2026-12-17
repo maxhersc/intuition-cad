@@ -80,11 +80,10 @@ if not check("uv builds one wheel", built.returncode == 0 and len(wheels) == 1,
 WHEEL = wheels[0]
 names = zipfile.ZipFile(WHEEL).namelist()
 app = {n[len("intuition_cad/app/"):] for n in names if n.startswith("intuition_cad/app/")}
-check(f"it is named for this version ({intuition_cad.__version__}), as the release URL expects",
+check(f"it is named for this version ({intuition_cad.__version__}), as PyPI and the release expect",
       WHEEL.name == intuition_cad.wheel_name(), WHEEL.name)
-check("the release URL is the public repository's tag for this version",
-      intuition_cad.wheel_url() == "https://github.com/maxhersc/intuition-cad/releases/download/"
-      f"v{intuition_cad.__version__}/{WHEEL.name}", intuition_cad.wheel_url())
+check("an installed server is pinned to this version on PyPI",
+      intuition_cad.pinned() == f"intuition-cad=={intuition_cad.__version__}", intuition_cad.pinned())
 for must in ("athena_mcp.py", "athena_mcp_cli.py", "kernel_fetch.py", "INSTALLED",
              "kernel/main.py", "kernel/athena_kernel/ops.py",
              "kernel/athena_kernel/dyn_engine.py", "parts/sources.json",
@@ -193,9 +192,9 @@ entry = json.loads(out)["mcpServers"].get("intuition-cad") if code == 0 else Non
 check("it registers as intuition-cad, not athena", entry is not None, out[-400:])
 uvx_on_path = shutil.which("uvx", path=ENV["PATH"])
 if uvx_on_path:
-    check("  ...run by uvx, pinned to this version's wheel on its GitHub release",
+    check("  ...run by uvx, pinned to this version on PyPI",
           entry and entry["command"] == "uvx" and entry["args"][:4]
-          == ["--from", intuition_cad.wheel_url(), "intuition-cad", "serve"],
+          == ["--from", intuition_cad.pinned(), "intuition-cad", "serve"],
           entry)
 else:
     check("  ...run by this environment's Python when uvx is not on PATH",
@@ -213,7 +212,7 @@ check("with Claude Code it removes any old entry and adds intuition-cad",
 check("  ...and says a checkout's athena registration is still there, without removing it",
       "claude mcp remove athena -s user" in out
       and not any(c.startswith("mcp remove athena") for c in calls), out[-500:])
-check("  ...and how to check the machine, from the release wheel (there is no PyPI package)",
+check("  ...and how to check the machine, from PyPI",
       intuition_cad.command("doctor") in out, out[-300:])
 CALLS.write_text("")
 code, out, _ = run("uninstall")
@@ -226,12 +225,11 @@ section("updates")
 NEWER = "99.0.0"
 newer_wheel = intuition_cad.wheel_name(NEWER)
 RELEASE_JSON.write_text(json.dumps({
-    "tag_name": f"v{NEWER}", "body": "A newer release for the test.\n", "html_url": "",
-    "assets": [{"name": "appcast.xml", "browser_download_url": "https://x/appcast.xml"},
-               {"name": newer_wheel, "browser_download_url": str(WHEEL)}]}))
+    "info": {"version": NEWER},
+    "urls": [{"filename": newer_wheel, "url": str(WHEEL)}]}))
 code, out, _ = run("doctor")
-check("doctor asks for the latest release and names the newer one with its command",
-      f"{NEWER} is released" in out and f"uvx --from {WHEEL} intuition-cad install" in out,
+check("doctor asks PyPI for the latest version and names the newer one with its command",
+      f"{NEWER} is released" in out and f"uvx intuition-cad@{NEWER} install" in out,
       out[-600:])
 cached = HOME / ("Library/Application Support/Athena/run" if sys.platform == "darwin"
                  else ".local/share/Athena/run") / "update-check.json"

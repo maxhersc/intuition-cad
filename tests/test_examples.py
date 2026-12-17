@@ -72,7 +72,7 @@ for name in NAMES:
           0 < width <= 640 and len(png) < 150_000, (width, height, len(png)))
 
 section("the listing files")
-version, wheel = intuition_cad.__version__, intuition_cad.wheel_url()
+version = intuition_cad.__version__
 server = json.loads((LISTING / "mcp-registry" / "server.json").read_text())
 pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
 check("server.json names the 2025-12-11 schema and a GitHub-auth name",
@@ -94,8 +94,9 @@ check("every string in it is under the registry's 4096 bytes, the file under 131
       and all(len(s.encode()) < 4096 for s in re.findall(r'"([^"]*)"', json.dumps(pkg))))
 for f in ("smithery/smithery.yaml", "claude-directory.md"):
     text = (LISTING / f).read_text()
-    check(f"{f} carries this release's wheel URL and no other",
-          wheel in text and set(re.findall(r"https://github\.com/\S+?\.whl", text)) == {wheel})
+    check(f"{f} installs this release from PyPI, with no GitHub download link",
+          (f"intuition-cad@{version}" in text or f"intuition-cad=={version}" in text)
+          and not re.findall(r"https://github\.com/\S+?\.whl", text))
 check("claude-directory.md's one line is server.json's description",
       server["description"] in (LISTING / "claude-directory.md").read_text())
 pitch = (LISTING / "pitch.md").read_text()

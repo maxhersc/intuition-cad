@@ -32,13 +32,14 @@ REAL_INSTALLED = paths.is_installed
 paths.is_installed = lambda root=None: True
 
 
-def release(tag, with_wheel=True, body="Fixes the held check.\n\nMore below."):
+def release(tag, with_wheel=True):
+    """PyPI's JSON record of the package at version `tag` (v stripped)."""
     version = tag[1:]
-    assets = [{"name": "appcast.xml", "browser_download_url": "https://x/appcast.xml"}]
+    urls = [{"filename": f"intuition_cad-{version}.tar.gz", "url": "https://x/sdist"}]
     if with_wheel:
-        assets.append({"name": intuition_cad.wheel_name(version),
-                       "browser_download_url": f"https://x/{tag}/{intuition_cad.wheel_name(version)}"})
-    return {"tag_name": tag, "assets": assets, "body": body, "html_url": f"https://x/{tag}"}
+        urls.append({"filename": intuition_cad.wheel_name(version),
+                      "url": f"https://x/{tag}/{intuition_cad.wheel_name(version)}"})
+    return {"info": {"version": version}, "urls": urls}
 
 
 asked = []
@@ -66,9 +67,9 @@ check("this package's own version reads", updates.version_tuple(intuition_cad.__
 
 section("asking at most once a day")
 info = updates.latest(opener=opener_for(release("v9.9.9")), now=1000.0)
-check("the first ask reads the version, the wheel's URL and the notes' first lines",
+check("the first ask reads the version, the wheel's URL and the PyPI page",
       info["version"] == "9.9.9" and info["url"].endswith(intuition_cad.wheel_name("9.9.9"))
-      and info["notes"] == ["Fixes the held check.", "More below."], info)
+      and info["page"] == "https://pypi.org/project/intuition-cad/9.9.9/", info)
 check("  ...and keeps it in the support folder", updates.cache_path().is_file()
       and str(updates.cache_path()).startswith(str(TMP)), updates.cache_path())
 again = updates.latest(opener=never, now=1000.0 + updates.EVERY_S - 1)
@@ -105,9 +106,11 @@ updates.latest(force=True, opener=opener_for(release("v99.0.0")))
 line = updates.notice()
 check("with a newer release kept, one line naming both versions and the command",
       "99.0.0" in line and current in line
-      and f"uvx --from https://x/v99.0.0/{intuition_cad.wheel_name('99.0.0')} intuition-cad install"
-      in line and "nothing updates by itself" in line, line)
-check("  ...with the notes' first line", "Fixes the held check." in line, line)
+      and "uvx intuition-cad@99.0.0 install" in line and "--from" not in line
+      and "nothing updates by itself" in line, line)
+check("  ...and `update` runs from the running version on PyPI, never a GitHub download",
+      updates.update_command() == f"uvx intuition-cad@{intuition_cad.__version__} update",
+      updates.update_command())
 updates.latest(force=True, opener=opener_for(release(f"v{current}")))
 check("with the latest installed, nothing is said", updates.notice() == "")
 updates.latest(force=True, opener=opener_for(release("v99.0.0")))

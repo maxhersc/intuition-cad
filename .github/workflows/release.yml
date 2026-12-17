@@ -8,8 +8,8 @@
 #   tag      raises the version (a patch, or the `minor` / `major` label of a
 #            merged pull request), writes the notes from the pull requests'
 #            titles, and pushes one `Release` commit and its tag to main
-#   publish  builds the wheel and publishes the release on the public
-#            maxhersc/intuition-cad, with the latest release's appcast.xml
+#   publish  builds the wheel and publishes the release on this repository
+#            (maxhersc/intuition-cad, public since 2026-12-16)
 #   then, only if each is set up: PyPI by trusted publishing (repository
 #   variable PUBLISH_PYPI = true) and the website's Vercel deploy hook
 #   (secret VERCEL_DEPLOY_HOOK).
@@ -18,8 +18,8 @@
 # that already published (and already tested) release's wheel on PyPI and
 # rebuilds the website (job pypi-existing).
 #
-# Needs the secret RELEASE_TOKEN: a fine-grained token with "Contents: read
-# and write" on maxhersc/intuition-cad only.
+# Needs no token of its own: the release is published here with the
+# workflow's own GITHUB_TOKEN (the separate release repository is gone).
 #
 # Merges that land while a run is testing wait; GitHub keeps only the newest
 # waiting run, which releases everything merged so far.
@@ -127,8 +127,10 @@ jobs:
     timeout-minutes: 20
     env:
       VERSION: ${{ needs.tag.outputs.version }}
-      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-      REPO: maxhersc/intuition-cad
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -145,18 +147,12 @@ jobs:
         with:
           name: wheel
           path: dist/*.whl
-      - name: Publish the release on maxhersc/intuition-cad
+      - name: Publish the release
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::secret RELEASE_TOKEN is not set (RELEASING.md, one-time setup)"; exit 1
-          fi
-          # The latest release's appcast.xml, unchanged: installed old apps read
-          # releases/latest/download/appcast.xml.
-          gh release download -R "$REPO" --pattern appcast.xml --dir .
           python3 tools/release.py --body "$VERSION" > body.md
-          gh release create "v$VERSION" -R "$REPO" --target main \
+          gh release create "v$VERSION" -R "$REPO" --verify-tag \
             --title "$VERSION" --notes-file body.md \
-            "dist/intuition_cad-$VERSION-py3-none-any.whl" appcast.xml
+            "dist/intuition_cad-$VERSION-py3-none-any.whl"
           echo "Published https://github.com/$REPO/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   pypi:
@@ -193,7 +189,7 @@ jobs:
           echo "Asked Vercel to rebuild the website." >> "$GITHUB_STEP_SUMMARY"
 
   pypi-existing:
-    # A release already on maxhersc/intuition-cad, which passed the suite when
+    # A release already published here, which passed the suite when
     # it was released, put on PyPI as it is; then the website rebuilt.
     if: inputs.pypi_existing != ''
     runs-on: ubuntu-latest
@@ -208,7 +204,7 @@ jobs:
           TAG: ${{ inputs.pypi_existing }}
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "pypi_existing must be a tag like v0.6.0, not '$TAG'"; exit 1; }
-          gh release download "$TAG" -R maxhersc/intuition-cad -p '*.whl' -D dist
+          gh release download "$TAG" -R "${{ github.repository }}" -p '*.whl' -D dist
           ls dist/*.whl
       - uses: pypa/gh-action-pypi-publish@release/v1
       - name: Rebuild the website so it shows the PyPI command

@@ -181,8 +181,8 @@ def _entry(workspace_dir: str | None, dev: bool, spec: str | None = None,
            tools: str | None = None) -> dict:
     """The command a client runs. A checkout: this Python on this checkout's
     `athena_mcp.py`. An installed copy: `uvx --from <spec> intuition-cad serve`,
-    pinned to this version's wheel on its GitHub release unless `spec` says
-    otherwise (a wheel's path, for a test), so the server never changes under a
+    pinned to this version on PyPI (`intuition-cad==<version>`) unless `spec`
+    says otherwise (a wheel's path, for a test), so the server never changes under a
     project unasked; without `uvx`
     on PATH, this environment's Python with `-m intuition_cad`. *tools* (`core`
     or `all`, TOOL_SURFACE.md) is passed on as `--tools` when given; left out,
@@ -192,7 +192,7 @@ def _entry(workspace_dir: str | None, dev: bool, spec: str | None = None,
         import intuition_cad
         uvx = shutil.which("uvx")
         if uvx:
-            args = ["--from", spec or intuition_cad.wheel_url(),
+            args = ["--from", spec or intuition_cad.pinned(),
                     "intuition-cad", "serve"]
             command = "uvx"
         else:

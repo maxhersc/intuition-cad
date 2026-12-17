@@ -74,7 +74,7 @@ What holds it together:
    ```
 
 No API key is needed. From the packaged release the same commands are
-`intuition-cad install`, `intuition-cad try` (run through `uvx --from <wheel URL>`,
+`uvx intuition-cad install`, `uvx intuition-cad try` (from PyPI,
 `PACKAGING.md`), and `install` downloads the kernel first when there is none.
 
 **Which clients.** `install` with no `--client` (or `--client auto`) looks for each
@@ -470,10 +470,10 @@ identifier `com.athena.app`. `CLAUDE.md` lists them all.
 
 ## Where to find it
 
-- **The release**: the wheel `intuition-cad` on the GitHub releases of
-  [`maxhersc/intuition-cad`](https://github.com/maxhersc/intuition-cad/releases),
-  installed with `uvx --from <wheel URL> intuition-cad install`. There is no
-  PyPI package yet.
+- **The release**: the package
+  [`intuition-cad` on PyPI](https://pypi.org/project/intuition-cad/), installed
+  with `uvx intuition-cad install`; each version's wheel is also attached to
+  this repository's [GitHub release](https://github.com/maxhersc/intuition-cad/releases).
 - **Directories**: not listed anywhere yet. The files for each (the MCP
   Registry's `server.json`, a Smithery draft, a connectors-directory
   description and a pitch for the awesome lists) are in [`listing/`](listing/),

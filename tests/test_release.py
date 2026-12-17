@@ -17,8 +17,8 @@ the workflow file is read as text. What it pins:
     for exactly that version;
   * the workflow runs on every push to main, decides first, runs the FULL
     suite only when there is something to release, tags only main after
-    the suite, publishes the tagged commit with appcast.xml and needs
-    RELEASE_TOKEN.
+    the suite, publishes the tagged commit on this repository with the
+    workflow's own token.
 """
 import importlib.util
 import os
@@ -79,7 +79,7 @@ HISTORY = {"listing/CHECKLIST.md"}
 tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True,
                          text=True).stdout.split()
 naming = set()
-needles = (f"releases/download/v{cur}", f'"{cur}"', f"version {cur}")
+needles = (f"releases/download/v{cur}", f'"{cur}"', f"version {cur}", f"intuition-cad@{cur}", f"intuition-cad=={cur}")
 for rel in tracked:
     path = ROOT / rel
     if rel.startswith(("research/", "tests/")) or not path.is_file():
@@ -136,14 +136,14 @@ check("with no release tag yet it releases", release.Plan(old="0.5.0", since=Non
 
 section("the release's text")
 body = release.release_body("0.6.0", "Faster.\n\n")
-url = "https://github.com/maxhersc/intuition-cad/releases/download/v0.6.0/intuition_cad-0.6.0-py3-none-any.whl"
 check("the notes come first", body.startswith("Faster.\n\nInstall"), body[:40])
-check("the install command names this version's wheel", f"uvx --from {url} intuition-cad install" in body)
-check("so does the try command", f"uvx --from {url} intuition-cad try" in body)
-check("appcast.xml is explained", "appcast.xml" in body)
+check("the install command names this version on PyPI", "uvx intuition-cad@0.6.0 install" in body)
+check("so does the try command", "uvx intuition-cad@0.6.0 try" in body)
+check("no GitHub download link and no appcast", "--from" not in body and "appcast" not in body)
 check("no other version is named", "0.5.0" not in body)
 import intuition_cad  # noqa: E402
-check("the URL agrees with the package's own", release.wheel_url(cur) == intuition_cad.wheel_url(cur))
+check("the commands agree with the package's own",
+      intuition_cad.command("install", "0.6.0") in body)
 check("the command line refuses a body with no notes", release.main(["--body", "99.0.0"]) == 1)
 check("the command line refuses a bad version", release.main(["--plan", "--version", "6"]) == 1)
 
@@ -167,17 +167,18 @@ check("the tag waits for the suite", re.search(r"tag:\n    needs: test", wf) is 
 check("it tags with the script", "tools/release.py --auto" in wf)
 check("it writes the text with the script", "tools/release.py --body" in wf)
 check("it publishes the tagged commit", "ref: ${{ needs.tag.outputs.tag }}" in wf)
-check("it carries appcast.xml from the latest release", "--pattern appcast.xml" in wf
-      and "appcast.xml" in wf.split("gh release create", 1)[1])
-check("it needs RELEASE_TOKEN", "secrets.RELEASE_TOKEN" in wf)
+check("it carries no appcast.xml", "appcast" not in wf)
+check("it publishes with the workflow's own token, which may write releases",
+      "secrets.RELEASE_TOKEN" not in wf and "GH_TOKEN: ${{ github.token }}" in wf
+      and "contents: write" in wf.split("  publish:", 1)[1].split("  pypi:", 1)[0])
 check("pypi_existing releases nothing: plan is skipped",
       re.search(r"  plan:\n    if: inputs\.pypi_existing == ''", wf) is not None)
 check("pypi_existing puts a published release on PyPI by trusted publishing",
       re.search(r"  pypi-existing:\n(?:    #.*\n)*    if: inputs\.pypi_existing != ''\n(?:.*\n)*?    environment: pypi\n    permissions:\n      id-token: write", wf) is not None
-      and "gh release download \"$TAG\" -R maxhersc/intuition-cad" in wf)
+      and "gh release download \"$TAG\" -R \"${{ github.repository }}\"" in wf)
 check("the website rebuilds after PyPI, and still when PyPI is off",
       re.search(r"website:\n(?:    #.*\n)*    needs: \[publish, pypi\]\n    if: always\(\) && needs\.publish\.result == 'success'", wf) is not None)
-check("it publishes to the public repository", "maxhersc/intuition-cad" in wf)
+check("it publishes on this repository", "REPO: ${{ github.repository }}" in wf)
 check("PyPI waits for the repository variable", "vars.PUBLISH_PYPI == 'true'" in wf)
 check("PyPI uses trusted publishing (no token)", "id-token: write" in wf and "password" not in wf)
 check("runs never cancel one that is testing", "cancel-in-progress: false" in wf)
