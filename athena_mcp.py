@@ -182,7 +182,6 @@ import research_arms  # noqa: E402
 import acceptance  # noqa: E402
 import updates  # noqa: E402
 import exports  # noqa: E402
-import view_page  # noqa: E402
 import assembly_files  # noqa: E402
 import import_files  # noqa: E402
 import bom as bom_lines  # noqa: E402
@@ -507,31 +506,6 @@ EXPORT = {
                                   "but a placed reference."}}},
 }
 
-
-VIEW = {
-    "name": "view",
-    "description": (
-        "Write the design as it stands to ONE interactive 3D page a person opens in their "
-        "browser to turn, zoom and inspect it: `build/view/<design>.html` in the project "
-        "(e.g. `build/view/parts-bracket.html`), self-contained (three.js is inside it, so it "
-        "needs no network and no server and can be sent as one file). The page draws every "
-        "body with its edges and lists each with its kind (made, bought, hardware, stock, "
-        "reference), material, part and size; a body can be hidden, shown alone or selected "
-        "(highlighted, with its facts); a section plane cuts the design along X, Y or Z; a "
-        "measure tool gives the straight distance in mm between two clicked points (a point "
-        "near an edge snaps to the exact edge; elsewhere it is on the drawn triangles, within "
-        "the stated tessellation tolerance of the exact solid); each joint's axis is drawn. "
-        "The answer gives the path, a `file://` URL, the bodies and the triangle count. It "
-        "changes nothing in the design and calls no model. `open: true` also opens the page "
-        "in the default browser of the machine this server runs on; otherwise nothing is "
-        "opened. A file that has changed since its last `build` is shown as last built, and "
-        "both the answer and the top of the page say so. The page does not follow the file: "
-        "`build` again, then `view` again, to refresh it. `render` gives still pictures to "
-        "look at yourself; this page is for the person."),
-    "inputSchema": {"type": "object", "properties": {
-        "open": {"type": "boolean",
-                 "description": "Open the page in the default browser (default false)."}}},
-}
 
 
 ELECTRICAL_SHOW = {
@@ -1049,9 +1023,6 @@ ANNOTATIONS = {
     # writes a file under build/export/ and changes nothing in the design, as
     # `render` writes its picture
     "export": {"readOnlyHint": True},
-    # writes one page under build/view/ (and may open a browser) and changes
-    # nothing in the design, as `render` writes its picture
-    "view": {"readOnlyHint": True},
     "part": {"readOnlyHint": True},
     "catalog": {"readOnlyHint": True},
     "recipe": {"readOnlyHint": True},
@@ -1128,7 +1099,6 @@ TOOL_TIER = {
     "catalog": "core",          # gears, hinges, threads as `ops.<id>()` in a program
     "bom": "core",              # what to make and buy, and the mass
     "export": "core",           # the part as STEP, STL or 3MF: how it leaves for a slicer or CAD
-    "view": "core",             # the design as a page to turn and section: how a person sees it
     "review": "core",           # a packet for a reader that did not build it
     "intent": "core",           # AI_CAD_DESIGN_REVIEW=1 only: listed when asked for
     "critique": "core",
@@ -1244,7 +1214,7 @@ def _all_tools(dev: bool) -> list[dict]:
                       "inputSchema": schema})
     tools.append(RENDER)
     if not arm:
-        tools += [EXPORT, VIEW]
+        tools.append(EXPORT)
     if review_listed():
         tools.append(REVIEW)
     if arm:
@@ -1617,7 +1587,7 @@ class AthenaServer(StdioServer):
             # a benchmark run (`--run-dir`) is measured as it was, with no
             # tool that writes a part file: the run folder's own `part.step`
             # is written when the run ends, through no tool
-            tools = [t for t in tools if t["name"] not in ("export", "view", "import")]
+            tools = [t for t in tools if t["name"] not in ("export", "import")]
         return tools
 
     def _known(self, name) -> bool:
@@ -1861,8 +1831,6 @@ class AthenaServer(StdioServer):
             return self._bom(slot)
         if name == "export" and self.run_dir is None:
             return self._export(slot, arguments or {})
-        if name == "view" and self.run_dir is None:
-            return self._view(slot, arguments or {})
         if name == "review" and review_listed():
             return self._review(slot, arguments)
         if name == "begin":
@@ -2782,72 +2750,6 @@ class AthenaServer(StdioServer):
             lines.append("(No project folder, so the files are in this server's scratch "
                          "folder above.)")
         return [text_block("\n".join(lines))], bad
-
-    def _view(self, slot: _Slot, arguments: dict):
-        """`view`: the design as one interactive HTML page under `build/view/`.
-        Changes nothing in the design."""
-        if slot.state is None:
-            self._open("(no request given; opened by a tool call)")
-        state = (llm.get_fusion_state().get("state") or {})
-        if not state.get("bodies"):
-            return [text_block("no page: the design has no bodies yet (`build` it first).")], True
-        root = project_files.project_root(self._project_folder())
-        if slot.file is not None and root is not None:
-            folder = project_files.build_dir(root) / "view"
-            stem = slot.file.ref.rel.removesuffix(".py").replace("/", "-")
-            name = slot.file.ref.rel
-        else:
-            folder, stem, name = slot.tmp / "view", slot.label, slot.label
-        folder.mkdir(parents=True, exist_ok=True)
-        stale = self._staleness(slot.file) if slot.file is not None else ""
-        mesh_file = folder / f".{stem}.mesh.json"
-        try:
-            reply = llm.send_request_to_fusion("mesh", path=str(mesh_file), timeout=180)
-            if reply.get("status") != "success" or not mesh_file.exists():
-                why = str(reply.get("error") or "the kernel wrote no mesh").strip()
-                return [text_block(f"no page: {why.splitlines()[-1] if why else why}")], True
-            mesh = json.loads(mesh_file.read_text(encoding="utf-8"))
-        finally:
-            with contextlib.suppress(OSError):
-                mesh_file.unlink()
-        joints, joint_note = [], ""
-        if state.get("joints"):
-            try:
-                joints = llm.measure("joint_records").get("joints") or []
-            except llm.PipelineError as exc:
-                joint_note = f"Joint axes not drawn: {exc}"
-        data = view_page.payload(mesh, state, joints, design=name, stale=stale,
-                                 generated=project_files.now_text())
-        path = folder / f"{stem}.html"
-        project_files.write_atomic(path, view_page.page(data))
-        url = path.resolve().as_uri()
-        shown = path.relative_to(root) if root is not None and path.is_relative_to(root) else path
-        tris = sum(b["triangle_count"] for b in data["bodies"])
-        lines = [stale] if stale else []
-        lines += [f"Page: {shown} ({path.stat().st_size:,} bytes)", f"Open: {url}",
-                  f"{len(data['bodies'])} bodies, {tris:,} triangles (within "
-                  f"{data['deflection_mm']:g} mm of the exact solids)"
-                  + (f", {len(data['joints'])} joints" if data["joints"] else "") + ":"]
-        lines += [f"  {b['name']}  {b['kind']}" + (f"  {b['material']}" if b["material"] else "")
-                  + (f"  {' x '.join(f'{v:g}' for v in b['size_mm'])} mm" if b["size_mm"] else "")
-                  for b in data["bodies"][:40]]
-        if len(data["bodies"]) > 40:
-            lines.append(f"  ... and {len(data['bodies']) - 40} more (the page lists them all)")
-        if joint_note:
-            lines.append(joint_note)
-        if arguments.get("open") is True:
-            try:
-                import webbrowser
-                opened = webbrowser.open(url)
-            except Exception:   # noqa: BLE001 - said, not raised
-                opened = False
-            lines.append("Opened in the default browser." if opened else
-                         "Could not open a browser from this server; open the URL above.")
-        lines.append("The page does not follow the file: `build` again, then `view` again, "
-                     "to refresh it.")
-        if root is None:
-            lines.append("(No project folder, so the page is in this server's scratch folder.)")
-        return [text_block("\n".join(lines))], False
 
     def _bom(self, slot: _Slot):
         """`bom`: the bill of materials of a built assembly. Reads; writes only

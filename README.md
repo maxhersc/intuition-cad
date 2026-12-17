@@ -192,9 +192,9 @@ its subagents, its own file tools and git) decides the order.
 - `serve --workspace DIR` gives a server its own kernel settings, logs and
   renders, for running many at once; `swarm --root DIR --count N` writes one
   config per worker. See `SWARM.md`.
-- **The core set by default.** A server lists 16 tools: `project`, `build`, `import`,
+- **The core set by default.** A server lists 15 tools: `project`, `build`, `import`,
   `state`, `render`, `measure`, `simulate`, `accept`,
-  `check`, `done`, `part`, `catalog`, `bom`, `review`, `export` and `view`. `serve --tools all` (or
+  `check`, `done`, `part`, `catalog`, `bom`, `review` and `export`. `serve --tools all` (or
   `AI_CAD_TOOLS=all`, or `install --tools all`) also lists the contract between parts
   (`contract`, `interfaces`, `envelope`, `integrate`), the electrical record
   (`electrical`, `electrical_show`, `power`, `harness`), `study`, `rewind`, `undo`,
@@ -248,13 +248,9 @@ builds each one through the real server).
 - **Export**: the `export` tool writes the design as STEP, STL or 3MF under
   `build/export/` (since 0.3.1); a benchmark run folder also gets `part.step`
   (`serve --run-dir`).
-- **View in 3D**: the `view` tool writes `build/view/<design>.html`, one
-  self-contained page (three.js inside it, no network) to turn, zoom and pan
-  the design, hide or select bodies (each with its kind, material, part and
-  size), cut it with a section plane along X, Y or Z, measure between two
-  points in mm, and see the edges and joint axes. `open: true` opens it in
-  your browser. It shows the design as last built: `build`, then `view` again,
-  to refresh it.
+- **No browser viewer** (removed 2026-12-16): the agent sees the design
+  through `render`'s pictures, shown in the conversation, and a person opens
+  the exported STEP, STL or 3MF in their own CAD or slicer.
 - **Bring your own CAD.** Copy a STEP from Onshape, SolidWorks, Fusion or any
   other CAD into the project (e.g. `imports/motor.step`) and call
   `import {file}`: it writes `parts/motor.py` (one `import_step(...)` line) and
