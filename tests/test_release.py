@@ -154,14 +154,14 @@ check("it runs on every push to main", re.search(r"branches: \[main", wf) is not
 check("it decides with the script first", "tools/release.py --plan --github-output" in wf)
 check("the suite runs only when there is something to release",
       "needs.plan.outputs.release == 'true'" in wf)
+suite = (ROOT / ".github" / "workflows" / "suite.yml").read_text()
+check("the release runs the suite workflow", "uses: ./.github/workflows/suite.yml" in wf)
 check("it runs the FULL suite, with the kernel set up",
-      "tools/cloud_setup.sh" in wf and re.search(r"tests/run_tests.py(\s|$)", wf) is not None
-      and not re.search(r"tests/run_tests.py [a-z]", wf))
-check("the suite runs one module at a time (the private runner has 2 cores)",
-      "tests/run_tests.py 2>&1" in wf and "run_tests.py -j" not in wf)
+      "tools/cloud_setup.sh" in suite and "tests/run_tests.py --shard" in suite
+      and not re.search(r"tests/run_tests.py [a-z]", suite))
+check("over shares that each run one module at a time",
+      "run_tests.py -j" not in suite and "--jobs" not in suite)
 check("only main triggers it", re.search(r"branches: \[main\]", wf) is not None)
-check("a failing suite fails the step through the tee (pipefail)", "pipefail" in wf
-      and "shell: bash" in wf.split("The full test suite", 1)[1][:80])
 check("only main is ever tagged", "if: github.ref == 'refs/heads/main'" in wf)
 check("the tag waits for the suite", re.search(r"tag:\n    needs: test", wf) is not None)
 check("it tags with the script", "tools/release.py --auto" in wf)

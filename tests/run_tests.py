@@ -4,6 +4,8 @@
     python tests/run_tests.py          # all
     python tests/run_tests.py preflight gate    # only modules matching these
     python tests/run_tests.py -j 4     # four modules at once (output per module)
+    python tests/run_tests.py --shard 2/16 --report shard-2.json
+                                       # one machine's share (_shards.py)
 
 Each test_*.py is a standalone script exiting 0 (pass) or 1 (fail); they run
 as subprocesses so one crash cannot take the rest down. No pytest — the
@@ -20,6 +22,8 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+
+import _shards as shards
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -95,6 +99,16 @@ def _jobs(argv: list[str]) -> tuple[int, list[str]]:
     return max(1, jobs), rest
 
 
+def _option(argv: list[str], name: str) -> tuple[str | None, list[str]]:
+    """`name VALUE` out of argv."""
+    if name not in argv:
+        return None, argv
+    i = argv.index(name)
+    if i + 1 >= len(argv):
+        raise SystemExit(f"{name} wants a value")
+    return argv[i + 1], argv[:i] + argv[i + 2:]
+
+
 def _run_module(module: Path, env: dict, parallel: bool) -> tuple[str, int, float]:
     """Run one module; its whole output, exit code and seconds.
 
@@ -126,7 +140,20 @@ def _run_module(module: Path, env: dict, parallel: bool) -> tuple[str, int, floa
 
 def main(argv: list[str]) -> int:
     jobs, argv = _jobs(argv)
+    shard_text, argv = _option(argv, "--shard")
+    report_path, argv = _option(argv, "--report")
+    if report_path and not shard_text:
+        print("--report goes with --shard")
+        return 2
     modules = sorted(HERE.glob("test_*.py"))
+    shard = None
+    if shard_text:
+        shard = shards.parse_shard(shard_text)
+        mine = shards.split([m.stem for m in modules], shard[1],
+                            shards.recorded_times())[shard[0] - 1]
+        modules = [m for m in modules if m.stem in mine]
+        print(f"Shard {shard[0]}/{shard[1]}: {len(modules)} modules: "
+              + " ".join(mine), flush=True)
     if argv:
         modules = [m for m in modules if any(a in m.stem for a in argv)]
         if not modules:
@@ -238,6 +265,12 @@ def main(argv: list[str]) -> int:
     print(f"\n{len(results) - failed}/{len(results)} modules passed, "
           f"{total_checks} assertions, {time.monotonic() - began:.0f} s"
           + (f" ({jobs} at a time)" if jobs > 1 else ""))
+    if report_path:
+        shards.write_report(Path(report_path), shard, [
+            {"module": name, "code": code, "skip": note == "SKIP",
+             "assertions": int(count) if count.isdigit() else None,
+             "seconds": round(seconds[name], 1)}
+            for name, code, note, count in results])
     return 1 if failed else 0
 
 

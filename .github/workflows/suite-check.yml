@@ -1,0 +1,30 @@
+# The suite as the release runs it, with no way to publish: read-only
+# permissions and no job that tags, uploads or calls anything outside. Runs on
+# a pull request that changes how the suite is run.
+name: suite-check
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/suite.yml
+      - .github/workflows/suite-check.yml
+      - tests/run_tests.py
+      - tests/_shards.py
+      - tools/cloud_setup.sh
+  push:
+    branches: [claude/fast-release-08fb75]   # temporary, removed before merging
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/suite.yml
+
+  # Stands where release.yml's `tag` job stands: runs only if the suite passed.
+  gate:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "The suite passed; a release would be tagged here."
