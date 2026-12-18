@@ -208,7 +208,9 @@ check("and the two batches differ, so the test could have caught a stale answer"
 check("the checks are not errors", "<no reply>" not in " ".join(on.values()))
 
 section("reads together reach more than one kernel")
-off_rows, on_rows = rows(off_log), rows(on_log)
+# A head start still drawing when the server is told to quit loses its kernel and
+# is logged with no process: it answered nobody, and is not a second process.
+off_rows, on_rows = ([r for r in rows(p) if r["pid"] is not None] for p in (off_log, on_log))
 check("with the speed-ups off, one kernel process answered every request on the design",
       len({r["pid"] for r in off_rows if r["kind"] in ("measure", "render", "get_state")}) == 1,
       {r["pid"] for r in off_rows})

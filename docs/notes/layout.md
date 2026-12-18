@@ -310,13 +310,31 @@ body and `region` for the part of it.
 **Sizes are exact.** `model.bbox` (`optimalBoundingBox`) for every box, never
 `Shape.BoundBox`; areas, volumes and distances are the B-rep's own.
 
+**Boxes only decide what is not worth asking (2026-12-18).** A face's or a
+body's `BoundBox`, read from a copy with no tessellation (which holds it; a
+mesh's box can fall 0.025 mm inside a curved face) and grown by
+`BOX_SLACK_MM`, is used only to skip work whose answer it already knows: a
+wall ray is not crossed with a face whose box it misses, `clearance` with one
+body stops measuring once a body's box is farther than the fifth nearest
+body, and `section` does not slice a body whose box lies wholly on one side of
+the plane. `interference` keeps what two exact solids share by both BREP
+hashes (which carry where each sits), in the process and in `diskcache`, so
+a `check` on an unchanged design intersects nothing again. Every answer is the
+same as before; `test_kernel_measure_speed` runs the old code beside the new.
+
 **`wall_thickness` is a sample, and the answer says so** (`sampled`,
 `rays_cast`, `complete`). A wall is the material between a face and whatever
 the ray along its inward normal meets next. Rays leave a grid of points on
 every face (7 x 7, fewer when the body has many faces, to stay near 2,400
-rays), each cast EXACTLY against the solid (`Shape.section` with a line, about
-0.3 ms a ray on a small part), the stretch measured is checked to be material
-(`isInside` at its middle, so a ray that grazed a face is dropped), and the
+rays), each cast EXACTLY against the solid's faces (`Face.section` with a line,
+one face at a time, nearest box first, stopping at the first box that begins
+past the nearest crossing found: the same crossing, to the last bit, as
+`Shape.section` of the whole solid, which it was until 2026-12-18, at a tenth
+of the time or less on a gear; `test_kernel_measure_speed` runs the old code
+beside the new), the stretch measured is checked to be material
+(`isInside` at its middle, so a ray that grazed a face is dropped; that check
+and the corner check are made only for a crossing that would be the thinnest
+so far on its face, since no other can change the answer), and the
 eight thinnest faces' best points are walked downhill in the face's own (u, v)
 until no neighbour is thinner. The walk is what finds a ligament between a hole
 and an edge that no grid point pointed at: in the test, a hole whose ligament

@@ -107,8 +107,10 @@ check("a computed id or length is left to `run`, not refused (5 of 39 exp5 progr
       pr.library_calls("n = 'a'\nlibrary_part(n)\nlibrary_part('x', length_mm=L)\n") == [])
 
 section("parts the program computes are resolved when the kernel reaches them")
-COMPUTED = 'P = {"screw": 12}\ns = library_part("iso-4762-m3", length_mm=P["screw"])\n'
+# `round(...)` is not read off the text (`guessed_refs`), so the kernel has to ask
+COMPUTED = 'P = {"screw": 12}\ns = library_part("iso-4762-m3", length_mm=round(P["screw"]))\n'
 calls = []
+pr._NEEDED_BEFORE.clear()
 
 
 def kernel_like(script):
@@ -122,6 +124,33 @@ def kernel_like(script):
 got = pr.run(COMPUTED, kernel_like)
 check("the program runs: the kernel named the part, the harness resolved it, the program ran again",
       got["status"] == "success" and len(calls) == 2 and "iso-4762-m3@12" in calls[1], calls)
+check("guessed_refs reads a computed length off the text: P, a helper's parameter at its "
+      "call sites, a constant, a for over literals, arithmetic",
+      pr.guessed_refs('P = {"s": 12}\nlibrary_part("iso-4762-m3", length_mm=P["s"])\n')
+      == [("iso-4762-m3", 12.0)]
+      and pr.guessed_refs('def screw(n, L):\n    library_part("iso-4762-m2", length_mm=L)\n'
+                          'screw("a", 8)\nscrew("b", 5)\n') == [("iso-4762-m2", 5.0), ("iso-4762-m2", 8.0)]
+      and pr.guessed_refs('SL = 6\nfor k in (1, 2):\n    library_part("iso-4762-m2", length_mm=SL + k)\n')
+      == [("iso-4762-m2", 7.0), ("iso-4762-m2", 8.0)]
+      and pr.guessed_refs('size = "m3"\nlibrary_part("iso-4762-" + size, length_mm=8)\n')
+      == [("iso-4762-m3", 8.0)],
+      pr.guessed_refs('def screw(n, L):\n    library_part("iso-4762-m2", length_mm=L)\n'
+                      'screw("a", 8)\nscrew("b", 5)\n'))
+check("  ...and nothing for a program with a `try` (it could catch the kernel's request)",
+      pr.guessed_refs('P = {"s": 12}\ntry:\n    library_part("iso-4762-m3", length_mm=P["s"])\n'
+                      'except Exception:\n    pass\n') == [])
+once = []
+GUESSABLE = 'P = {"screw": 12}\ns = library_part("iso-4762-m3", length_mm=P["screw"])\n'
+got = pr.run(GUESSABLE, lambda s: (once.append(s), kernel_like(s))[1])
+check("a part the text gives is resolved before the run: one run, the guess named with its "
+      "exact length", got["status"] == "success" and len(once) == 1
+      and "guessed={'iso-4762-m3@12': 12.0}" in once[0], once)
+again = []
+pr.run(COMPUTED, lambda s: (again.append(s), kernel_like(s))[1])
+check("a part a run of this process needed is remembered: the next build runs once",
+      len(again) == 1, len(again))
+check("a build draws no picture unless AI_CAD_BUILD_RENDER=1",
+      type(pr._no_build_render()).__name__ == "no_render")
 check("needed() reads the part from the kernel's error",
       pr.needed({"status": "failure", "error": 'x library part needed: ["a", null] y'}) == ("a", None))
 check("  ...and nothing from a success or another error",
@@ -130,6 +159,7 @@ check("a computed id the library does not have is refused, pointing at `part`",
       "`part`" in refusal(pr.run, "library_part(n)\n",
                           lambda s: {"status": "failure", "error": 'library part needed: ["no-such", null]'}))
 asked = []
+pr._NEEDED_BEFORE.clear()
 endless = pr.run("x\n", lambda s: (asked.append(s), {"status": "failure", "error":
                  f'library part needed: ["iso-4762-m3", {len(asked) + 1}]'})[1])
 check("a program that keeps asking for new parts stops after MAX_PASSES runs",
@@ -182,4 +212,4 @@ check("a research arm still gets the typed list it was measured with",
       "extrude_rectangle" in arm and "program" not in arm, arm[:12])
 os.environ.pop("ATHENA_ARM", None)
 
-raise SystemExit(report(min_checks=44))
+raise SystemExit(report(min_checks=49))
