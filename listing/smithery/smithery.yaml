@@ -16,7 +16,7 @@ startCommand:
       command: "uvx",
       args: [
         "--from",
-        "intuition-cad==0.6.1",
+        "intuition-cad==0.6.2",
         "intuition-cad",
         "serve"
       ]
