@@ -1,7 +1,7 @@
 """Splitting the suite over several machines, and proving nothing was lost.
 
 `run_tests.py --shard K/N --report FILE` runs one share of the modules and
-writes what happened; `python3 tests/__shards.py collect DIR --shards N` reads
+writes what happened; `python3 tests/_shards.py collect DIR --shards N` reads
 every share's report and passes only when all N arrived and together they ran
 every `test_*.py` in this checkout exactly once, each with a passing verdict
 (`.github/workflows/suite.yml`).

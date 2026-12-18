@@ -74,7 +74,7 @@ jobs:
           merge-multiple: true
       - name: Every module ran once and passed
         if: always()
-        run: python3 tests/__shards.py collect reports --shards "$SHARDS" --summary "$GITHUB_STEP_SUMMARY"
+        run: python3 tests/_shards.py collect reports --shards "$SHARDS" --summary "$GITHUB_STEP_SUMMARY"
       - name: No share failed, was cancelled or was skipped
         if: always()
         env:

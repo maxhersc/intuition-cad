@@ -104,6 +104,9 @@ check("one failure does not cancel the others", "fail-fast: false" in wf)
 check("the last job always runs and collects",
       re.search(r"  all:\n    needs: shard\n    if: always\(\)", wf) is not None
       and '_shards.py collect reports --shards "$SHARDS"' in wf)
+scripts = re.findall(r"python3 (\S+\.py)", wf)
+check("every script the workflow runs is there",
+      len(scripts) >= 2 and all((ROOT / s).is_file() for s in scripts), scripts)
 check("it can only read", "permissions:\n  contents: read\n" in wf and not re.search(r": write\b", wf)
       and "secrets" not in wf)
 checking = code("suite-check.yml")
@@ -112,4 +115,4 @@ check("the test-only workflow cannot publish",
       and "secrets" not in checking and "release.py" not in checking
       and "release.yml" not in checking)
 
-raise SystemExit(report(min_checks=34))
+raise SystemExit(report(min_checks=35))

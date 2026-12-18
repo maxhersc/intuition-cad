@@ -13,11 +13,14 @@ something a user gets is tested and published with no step from anyone
    list: the top-level modules, `kernel/`, `parts/`, `agents/`,
    `intuition_cad/`) or `pyproject.toml` / `requirements.txt`. A merge of
    tests, docs or tools alone releases nothing and costs no test run.
-2. **test**: lint and the **full suite** on GitHub's Linux, with the real
-   kernel, gmsh and ccx (`tools/cloud_setup.sh`), one module at a time
-   (about 3 h 20 min on 2026-12-16). A
-   failing module stops the release; its log is kept as the run's
-   `suite-log` artifact.
+2. **test** (`.github/workflows/suite.yml`): lint and the **full suite** on
+   GitHub's Linux, with the real kernel, gmsh and ccx (`tools/cloud_setup.sh`),
+   split over 16 jobs that run at once, one module at a time in each. The last
+   job passes only when all 16 reported and together they ran every
+   `tests/test_*.py` exactly once with a passing verdict; its run summary names
+   each module, its shard and what failed, and the logs are the run's
+   `suite-log` artifact. A failed, cancelled or missing shard stops the
+   release.
 3. **tag**: the version is raised (a patch, 0.5.0 → 0.5.1; a merged pull
    request labelled `minor` makes it 0.6.0, `major` 1.0.0), in every file a
    user reads it in (`VERSION_FILES`). The notes are the merged pull
@@ -69,21 +72,22 @@ it. To see what the next release would be: `python3 tools/release.py --plan`.
    Environments) and the repository variable `PUBLISH_PYPI` = `true`. No PyPI
    token exists anywhere.
 
-## Cost
+## Cost and time
 
-The repository is public (2026-12-16), so Actions minutes are free. One run
-takes about 3 h 20 min, most of it the test job. A merge that changes only
-tests, docs or tools skips the suite.
+The repository is public (2026-12-16), so standard runners are free and have 4
+cores; an account on the Free plan runs at most 20 jobs at once. A release took
+about 2 h 40 min with the suite in one job (2026-12-17) and about 14 min split
+over 16 (2026-12-18). A merge that changes only tests, docs or tools skips the
+suite.
 
-Running modules at once does not help there. A private repository's
-standard runner has 2 cores; four at a time (`-j 4`) took 2 h 28 min and
-failed 15 modules that pass alone (kernel operations and gmsh/ccx past
-their time limits, a file-lock race past its wait), because every module
-ran about three times slower. On the owner's Mac (more cores) `-j 4` runs
-the whole suite in 37 minutes with every module passing. A faster gate
-means a bigger machine: a self-hosted runner (the Mac, or a Linux server),
-a paid larger GitHub runner, or a public repository (4 cores, no minutes
-counted).
+The shards are balanced by `tests/module_times.json`. A module with no recorded
+time still runs. To refresh the times from a green run, download its
+`suite-log` artifact into a folder and run
+`python3 tests/_shards.py times <folder> --shards 16`.
+
+`tools/cloud_setup.sh` takes about 40 s on a runner, so it is not cached.
+`.github/workflows/suite-check.yml` runs the same suite, with no way to
+publish, on a pull request that changes how the suite is run.
 
 ## When it goes wrong
 
@@ -94,7 +98,3 @@ counted).
   the notes are already on `main`.
 - **A run was cancelled:** the next merge's run releases everything since
   the last release; or use Run workflow.
-
-Not verified: no release has been published by the workflow yet; the full
-suite's first run on GitHub's runners was made on this branch before merging
-(see the pull request).
