@@ -41,6 +41,7 @@ import threading
 import time
 from pathlib import Path
 
+import timing
 from kernel_client import KernelError
 
 #: Requests that read a design and may be answered by a copy of it.
@@ -233,11 +234,13 @@ class Reads:
             hit = self._lookup(d, key, epoch, fields)
             if hit is not None:
                 self.stats["cache_hit"] += 1
+                timing.note("cache_hit")
                 return hit
             flight = self._join(d, key, epoch, poll)
             if flight is not None:
                 if isinstance(flight, dict):
                     self.stats["flight_joined"] += 1
+                    timing.note("flight_joined")
                     return self._rehome(kind, flight, fields)
             # else: this thread computes it (it owns the flight)
         try:
@@ -296,13 +299,14 @@ class Reads:
             raise
         pool.give_back(member)
         self.stats["copy"] += 1
+        timing.note("copy")
         return reply
 
     def _snapshot(self, home, d, design: str, epoch: int, poll) -> Path:
         """The design as it stands at *epoch*, saved once. Taken on the home
         kernel (it queues behind whatever that is doing), and kept only if the
         design did not move while it was being taken."""
-        with d.snap_lock:
+        with timing.held(d.snap_lock, "lock"):
             if d.snap is not None and d.snap[0] == epoch and Path(d.snap[1]).exists():
                 return Path(d.snap[1])
             if d.epoch != epoch:
@@ -379,9 +383,10 @@ class Reads:
                 if flight is None:
                     d.inflight[(key, epoch)] = _Flight()
                     return None
-            while not flight.done.wait(0.25):
-                if poll is not None:
-                    poll()
+            with timing.waiting("flight"):
+                while not flight.done.wait(0.25):
+                    if poll is not None:
+                        poll()
             if isinstance(flight.value, dict):
                 return flight.value
             # the other one failed or its answer is not to be kept: ask again

@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 import kernel_client
+import timing
 from kernel_client import Kernel, KernelError
 
 DEFAULT_SIZE = 3
@@ -151,7 +152,8 @@ class KernelPool:
                 if left <= 0:
                     raise PoolFull(f"all {self.size} pool kernels are in use "
                                    f"(AI_CAD_KERNEL_POOL raises the cap)")
-                self._cond.wait(left)
+                with timing.waiting("free_kernel"):
+                    self._cond.wait(left)
 
     def release(self, member: Member) -> None:
         """Give *member* back. Its forked designs are closed so the next fork
@@ -206,7 +208,7 @@ class KernelPool:
                     member = min(self._members, key=lambda m: len(m.designs))
                 member.designs.add(design)
                 self._homes[design] = member
-        with member._lock:                 # two designs sharing a member start it once
+        with timing.held(member._lock, "kernel"):  # sharing designs start it once
             member.start()
         self._start_spare()
         return member
@@ -232,7 +234,8 @@ class KernelPool:
             member = None
             try:
                 member = Member(folder, self.executable)
-                member.start()
+                with timing.background("spare"), timing.kernel_start():
+                    member.start()
             except Exception:    # noqa: BLE001 — a spare that fails is just not there
                 member = None
             with self._cond:
@@ -295,7 +298,8 @@ class KernelPool:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     raise PoolFull(f"all {self.size} read kernels are in use")
-                self._cond.wait(left)
+                with timing.waiting("free_kernel"):
+                    self._cond.wait(left)
         try:
             member.start()
             for old in list(member.designs):
@@ -345,7 +349,8 @@ class KernelPool:
         caller may hold `_cond`)."""
         def start_one(member):
             try:
-                member.start()
+                with timing.background("warm"), timing.kernel_start():
+                    member.start()
             except Exception:    # noqa: BLE001 — a member that will not start is just not warm
                 pass
             self.give_back(member)
