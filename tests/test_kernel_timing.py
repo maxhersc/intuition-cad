@@ -6,7 +6,6 @@ sent at once, and holds no design, body, path or program text.
 SKIPS when no kernel is installed.
 """
 import importlib.util
-import json
 import os
 import shutil
 import tempfile

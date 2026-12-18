@@ -11,7 +11,6 @@ import os
 import re
 import struct
 import base64
-import sys
 import tempfile
 import time
 from pathlib import Path
