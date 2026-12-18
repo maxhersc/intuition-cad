@@ -19,6 +19,13 @@ does three things, none of which changes an answer:
   * **A cache of finished reads**, with the requests of one epoch that are
     identical answered once (a second asker waits for the first). `render`
     caches the pictures and writes them where the second asker wanted them.
+  * **The state, once per epoch** (2026-12-18, `SPEED.md`, "The state"): a
+    `get_state` answered by the home kernel is kept for its epoch, and a script
+    that succeeded leaves the state its own reply carried as the next epoch's
+    (the kernel builds both with the same `state.export()` on the same
+    document). `state`, `accept`, `check` and `done` each refreshed the state
+    and each paid for a fresh export (2.2 to 3.7 s on the gearbox) of a design
+    that had not changed.
 
 `precompute` threads (`athena_mcp`) use the same path with mode `copy`: they
 never touch the home kernel, and a request that is not a read is refused there.
@@ -45,9 +52,13 @@ from kernel_client import KernelError
 
 #: Requests that read a design and may be answered by a copy of it.
 ROUTED = frozenset({"measure", "mesh", "part_mesh", "get_state", "render"})
-#: Requests whose answer is kept for the epoch (a mesh and a state are large
-#: or cheap, and neither is worth keeping).
-CACHED = frozenset({"measure", "render"})
+#: Requests whose answer is kept for the epoch (a mesh is large and cheap, and
+#: is not worth keeping). A state is kept only when the HOME kernel gave it
+#: (`_compute`), or a script's own reply did (`_seed_state`).
+CACHED = frozenset({"measure", "render", "get_state"})
+#: Writes whose successful reply carries the state of the design as they left
+#: it, which is kept as the answer to the next `get_state` (`_seed_state`).
+SEEDS_STATE = frozenset({"execute_script"})
 #: Requests that change nothing in the design, so do not move the epoch. Every
 #: other request (a script, a revert, an open or close, anything unknown) does.
 READS = ROUTED | frozenset({"save_document", "export", "export_bodies",
@@ -63,6 +74,8 @@ READS = ROUTED | frozenset({"save_document", "export", "export_bodies",
 STATEFUL_QUERIES = frozenset({"wall_thickness"})
 
 CACHE_ENTRIES = 256
+#: How often a balanced read looks again for a free kernel (home or a copy)
+WAIT_STEP_S = 0.05
 DEFAULT_COPIES = 2
 
 
@@ -123,6 +136,9 @@ class _Design:
         self.label: tuple | None = None       # (epoch, the design's label, from a get_state)
         self.snap_lock = threading.Lock()
         self.guard = threading.Lock()
+        #: held by the balanced read that is asking the home kernel, so two of
+        #: them never both see it idle and queue there one behind the other
+        self.home_claim = threading.Lock()
 
 
 class _Flight:
@@ -219,11 +235,16 @@ class Reads:
             if not routed or not parallel_reads_on():
                 raise Unavailable(f"{kind} is not a read a copy can answer")
         elif not routed:
+            after = None
             if kind not in READS:
                 self.bump(design)
+                if design and kind in SEEDS_STATE:
+                    after = self.epoch(design)
             reply = home().request(kind, timeout=timeout, poll=poll, **fields)
             if kind == "get_state" and design:
                 self._note_label(design, reply)
+            if after is not None:
+                self._seed_state(design, after, reply)
             return reply
         d = self.design(design)
         epoch = bound if bound is not None else d.epoch
@@ -240,6 +261,7 @@ class Reads:
                     self.stats["flight_joined"] += 1
                     return self._rehome(kind, flight, fields)
             # else: this thread computes it (it owns the flight)
+        self._local.on_copy = False
         try:
             reply = self._compute(home, d, mode, kind, fields, timeout, poll, epoch)
         except BaseException:
@@ -247,7 +269,10 @@ class Reads:
                 self._finish(d, key, epoch, None)
             raise
         if use_cache:
-            self._finish(d, key, epoch, reply, kind, fields)
+            # a state a copy gave is used and not kept: the copy is the same
+            # document, but the one kept is the home's own, byte for byte
+            keep = not (kind == "get_state" and self._local.on_copy)
+            self._finish(d, key, epoch, reply if keep else None, kind, fields)
         return reply
 
     def _note_label(self, design: str, reply) -> None:
@@ -264,20 +289,43 @@ class Reads:
             return self._on_copy(home, d, kind, fields, timeout, poll, epoch, wait=10.0)
         if mode == "balance" and parallel_reads_on():
             kernel = home()
-            if kernel.busy():
-                try:
-                    return self._on_copy(home, d, kind, fields, timeout, poll, epoch,
-                                         wait=0.0)
-                except Unavailable:
-                    pass
-            self.stats["home"] += 1
-            reply = kernel.request(kind, timeout=timeout, poll=poll, **fields)
+            claimed = False
+            try:
+                while True:
+                    if not kernel.busy() and d.home_claim.acquire(blocking=False):
+                        claimed = True
+                        break
+                    try:
+                        return self._on_copy(home, d, kind, fields, timeout, poll, epoch,
+                                             wait=0.0)
+                    except Unavailable:
+                        pass
+                    if not self._snapped(d, epoch):
+                        # no copy can be made without a snapshot, which waits for
+                        # the home kernel anyway: wait for it, as before
+                        break
+                    # Home and every copy are busy: wait for whichever is free
+                    # first, rather than queue behind the home kernel's request
+                    # (a 20 s wall sample) while a copy finishes in one second.
+                    if poll is not None:
+                        poll()
+                    time.sleep(WAIT_STEP_S)
+                self.stats["home"] += 1
+                reply = kernel.request(kind, timeout=timeout, poll=poll, **fields)
+            finally:
+                if claimed:
+                    d.home_claim.release()
         else:
             self.stats["home"] += 1
             reply = home().request(kind, timeout=timeout, poll=poll, **fields)
         if kind == "get_state":
             self._note_label(fields["design"], reply)
         return reply
+
+    @staticmethod
+    def _snapped(d, epoch: int) -> bool:
+        snap = d.snap
+        return snap is not None and snap[0] == epoch and Path(snap[1]).exists()
 
     def _on_copy(self, home, d, kind, fields, timeout, poll, epoch, wait):
         design = fields["design"]
@@ -296,6 +344,7 @@ class Reads:
             raise
         pool.give_back(member)
         self.stats["copy"] += 1
+        self._local.on_copy = True
         return reply
 
     def _snapshot(self, home, d, design: str, epoch: int, poll) -> Path:
@@ -430,6 +479,29 @@ class Reads:
             Path(new).parent.mkdir(parents=True, exist_ok=True)
             Path(new).write_bytes(data)
         return json.loads(text)
+
+    def _seed_state(self, design: str, epoch: int, reply) -> None:
+        """A script that succeeded at *epoch*: its reply's state is the
+        design's state at that epoch (the kernel exports it after the
+        transaction is committed, as `get_state` would), so it is kept as the
+        answer to the next `get_state`. Nothing is kept when another write
+        moved the epoch meanwhile, or the reply is not a whole state."""
+        if not cache_on() or not isinstance(reply, dict) or reply.get("status") != "success":
+            return
+        state = reply.get("state")
+        if not isinstance(state, dict) or not state or "error" in state:
+            return
+        answer = {"status": "success", "stdout": "", "error": None,
+                  "state": json.loads(json.dumps(state)), "render_updated": False}
+        d = self.design(design)
+        with d.guard:
+            if d.epoch != epoch:
+                return
+            d.cache[self._key("get_state", {"design": design})] = {"reply": answer}
+            while len(d.cache) > CACHE_ENTRIES:
+                d.cache.popitem(last=False)
+        self.stats["state_seeded"] += 1
+        self._note_label(design, answer)
 
     # ── a precompute's own request, for a path the model will take ──────────
 
