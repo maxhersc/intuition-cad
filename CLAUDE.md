@@ -218,7 +218,11 @@ What is different underneath, and each of these is load-bearing:
   step, and they are about no kind of part: a target is a body, a face of one
   or a point. `wall_thickness` is a SAMPLE (rays inward from points on every
   face, the thinnest walked to their minimum) and says so; it reads a wall
-  thicker than it is when it cannot find it, never thinner. A body's finished
+  thicker than it is when it cannot find it, never thinner. Since 2026-12-18
+  a ray is crossed with one face at a time, nearest box first, and a crossing
+  is checked for being material only on the faces thin enough to reach the
+  answer: the same answer to the last bit, several times faster
+  (`tests/test_kernel_measure_speed.py` runs the old code beside it). A body's finished
   wall is kept by a hash of its exact BREP and the region (`measure._WALLS`),
   so a rebuilt design re-samples only what changed; with no body named, the
   bodies are measured fewest faces first under the one 20 s limit
