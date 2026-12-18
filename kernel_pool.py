@@ -206,8 +206,14 @@ class KernelPool:
                     member = min(self._members, key=lambda m: len(m.designs))
                 member.designs.add(design)
                 self._homes[design] = member
-        with member._lock:                 # two designs sharing a member start it once
-            member.start()
+        # Two designs sharing a member start it once. The request lock is taken
+        # only when the member is not running: it is held for the whole of a
+        # request, so taking it on every call made each caller wait for the
+        # request in flight (a 20 s wall sample) BEFORE it could see the kernel
+        # was busy and read from a copy (2026-12-18, SPEED.md, "home()").
+        if not member.running():
+            with member._lock:
+                member.start()
         self._start_spare()
         return member
 

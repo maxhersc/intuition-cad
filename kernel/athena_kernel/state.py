@@ -10,14 +10,38 @@ Two rules carried over unchanged, because both were paid for:
     failed must not read as a part with no base, no opening or no blends.
   * Every size is read from the exact bounding box (`model.bbox`).
 """
+import contextlib
 import math
+import threading
 
 import Part
 
-from . import kinds, model, parts
+from . import kinds, model, opcache, parts
 
 #: Coplanarity slack in mm, the same 0.1 mm the Fusion export used.
 _TOL = 0.1
+
+
+_BOXES = threading.local()
+
+
+@contextlib.contextmanager
+def _one_box(shape, box):
+    """Inside the block `_bbox(shape)` is *box*, already read: the exact box
+    of a body was read six times per body, 0.2 s each on a 149-face phone."""
+    before = getattr(_BOXES, "known", None)
+    _BOXES.known = (shape, box)
+    try:
+        yield
+    finally:
+        _BOXES.known = before
+
+
+def _bbox(shape):
+    known = getattr(_BOXES, "known", None)
+    if known is not None and known[0] is shape:
+        return known[1]
+    return model.bbox(shape)
 
 
 def _planar_faces(shape):
@@ -41,7 +65,7 @@ def base_footprint_mm2(shape, planar=None):
         planar = _planar_faces(shape) if planar is None else planar
         if _undetectable(shape, planar):
             return None
-        bottom = model.bbox(shape).ZMin
+        bottom = _bbox(shape).ZMin
         return round(sum(f.Area for f in planar if _flat_at(f, bottom)), 2)
     except Exception:
         return None
@@ -53,7 +77,7 @@ def base_span_mm(shape, planar=None):
         planar = _planar_faces(shape) if planar is None else planar
         if _undetectable(shape, planar):
             return None
-        bottom = model.bbox(shape).ZMin
+        bottom = _bbox(shape).ZMin
         boxes = [model.bbox(f) for f in planar if _flat_at(f, bottom)]
         if not boxes:
             return 0.0
@@ -71,7 +95,7 @@ def top_opening_mm2(shape, planar=None):
     estimate it from an ellipse in the outer loop's box.
     """
     try:
-        top = model.bbox(shape).ZMax
+        top = _bbox(shape).ZMax
         best = None
         for face in (_planar_faces(shape) if planar is None else planar):
             if not _flat_at(face, top):
@@ -137,7 +161,7 @@ def tangent_edges(shape):
 def max_overhang_deg(shape, planar=None):
     """Steepest down-facing PLANAR face, in degrees from vertical."""
     try:
-        bottom = model.bbox(shape).ZMin
+        bottom = _bbox(shape).ZMin
         worst = None
         for face in (_planar_faces(shape) if planar is None else planar):
             if abs(model.bbox(face).ZMax - bottom) <= _TOL:
@@ -161,39 +185,118 @@ def lump_count(shape):
         return None
 
 
-def body_info(obj):
-    shape = model.shape_of(obj)
+#: Bodies with at least this many faces have their measurements remembered by
+#: the exact BREP (`_geometry`); below it, reading them is cheaper than the hash.
+GEOMETRY_MEMO_FACES = 40
+
+
+def _measure_geometry(shape, valid=None):
+    """Everything `body_info` reads off the solid alone: a pure function of
+    the world-placed shape, so `_geometry` may remember it by its exact BREP.
+    *valid* computes `isValid` (a remembered one, see `_geometry`)."""
     bb = model.bbox(shape)
     dims = (bb.XLength, bb.YLength, bb.ZLength)
     box_volume = dims[0] * dims[1] * dims[2]
-    part = model.part_of(obj)
-    material = model.stamp_of(obj, "material") or {}
-    placed = parts.placed(obj)
+    volume = shape.Volume
     try:
         planar = _planar_faces(shape)        # read once, used four times
     except Exception:
         planar = None
+    with _one_box(shape, bb):
+        return {
+            "volume": volume,
+            "dims": dims,
+            "is_solid": bool(shape.Solids) and (valid or shape.isValid)(),
+            "face_count": len(shape.Faces),
+            "edge_count": len([e for e in shape.Edges if not e.Degenerated]),
+            "bbox_fill": (round(volume / box_volume, 3)
+                          if box_volume > 1e-6 else None),
+            "base_footprint_mm2": base_footprint_mm2(shape, planar),
+            "base_span_mm": base_span_mm(shape, planar),
+            "tangent_edges": tangent_edges(shape),
+            "top_opening_mm2": top_opening_mm2(shape, planar),
+            "through_holes": model.genus(shape),
+            "disjoint_lumps": lump_count(shape),
+            "max_overhang_deg": max_overhang_deg(shape, planar),
+            "bounding_box_mm": {
+                "min": [round(bb.XMin, 3), round(bb.YMin, 3), round(bb.ZMin, 3)],
+                "max": [round(bb.XMax, 3), round(bb.YMax, 3), round(bb.ZMax, 3)],
+            },
+        }
+
+
+def _same_matrix(a, b):
+    try:
+        return tuple(a.toMatrix().A) == tuple(b.toMatrix().A)
+    except Exception:
+        return False
+
+
+def _geometry(obj):
+    """`_measure_geometry` of the body's world-placed solid, remembered for a
+    body with many faces (`opcache`) by the exact BREP of its solid and where
+    it sits: a rebuild that makes the same solid again, or a state read of a
+    design that did not change, reads it once and copies no solid. A body that
+    sits where its own solid says (in no part, or a part that was not moved)
+    is keyed by that solid's BREP, the very key the program's `add_body`
+    remembered its validity under (`program._note_invalid`), so a body new in
+    this build is checked for validity once, not twice. A copy is returned, so
+    a caller cannot change what is kept. Returns (geometry, world shape or
+    None when it was not needed)."""
+    try:
+        local = obj.Shape
+        many = len(local.Faces) >= GEOMETRY_MEMO_FACES
+    except Exception:
+        many = False
+    if not many:
+        shape = model.shape_of(obj)
+        return _measure_geometry(shape), shape
+    world = obj.getGlobalPlacement()
+    if _same_matrix(local.Placement, world):
+        brep = opcache.shape_key(local)
+        key = ("as built", brep)
+    else:
+        brep = None
+        key = ("moved", opcache.shape_key(local), tuple(world.toMatrix().A))
+    made = []
+
+    def compute():
+        shape = model.shape_of(obj)
+        made.append(shape)
+        valid = None
+        if brep is not None:
+            valid = lambda: opcache.memo("is_valid", (brep,), shape.isValid)  # noqa: E731
+        return _measure_geometry(shape, valid)
+
+    got = opcache.memo("state_geometry", key, compute, weight=lambda _r: 1)
+    return ({**got, "dims": tuple(got["dims"]),
+             "bounding_box_mm": {"min": list(got["bounding_box_mm"]["min"]),
+                                 "max": list(got["bounding_box_mm"]["max"])}},
+            made[0] if made else None)
+
+
+def body_info(obj):
+    geo, shape = _geometry(obj)
+    part = model.part_of(obj)
+    material = model.stamp_of(obj, "material") or {}
+    placed = parts.placed(obj)
     return {
         "name": obj.Label,
         "material": material.get("name"),
-        "mass_g": _mass_g(obj, shape, material),
-        "volume_cm3": round(shape.Volume / 1000.0, 4),
-        "is_solid": bool(shape.Solids) and shape.isValid(),
-        "face_count": len(shape.Faces),
-        "edge_count": len([e for e in shape.Edges if not e.Degenerated]),
-        "bbox_fill": (round(shape.Volume / box_volume, 3)
-                      if box_volume > 1e-6 else None),
-        "base_footprint_mm2": base_footprint_mm2(shape, planar),
-        "base_span_mm": base_span_mm(shape, planar),
-        "tangent_edges": tangent_edges(shape),
-        "top_opening_mm2": top_opening_mm2(shape, planar),
-        "through_holes": model.genus(shape),
-        "disjoint_lumps": lump_count(shape),
-        "max_overhang_deg": max_overhang_deg(shape, planar),
-        "bounding_box_mm": {
-            "min": [round(bb.XMin, 3), round(bb.YMin, 3), round(bb.ZMin, 3)],
-            "max": [round(bb.XMax, 3), round(bb.YMax, 3), round(bb.ZMax, 3)],
-        },
+        "mass_g": _mass_g(obj, geo["volume"], material),
+        "volume_cm3": round(geo["volume"] / 1000.0, 4),
+        "is_solid": geo["is_solid"],
+        "face_count": geo["face_count"],
+        "edge_count": geo["edge_count"],
+        "bbox_fill": geo["bbox_fill"],
+        "base_footprint_mm2": geo["base_footprint_mm2"],
+        "base_span_mm": geo["base_span_mm"],
+        "tangent_edges": geo["tangent_edges"],
+        "top_opening_mm2": geo["top_opening_mm2"],
+        "through_holes": geo["through_holes"],
+        "disjoint_lumps": geo["disjoint_lumps"],
+        "max_overhang_deg": geo["max_overhang_deg"],
+        "bounding_box_mm": geo["bounding_box_mm"],
         "component": part.Label if part is not None else None,
         **({"placed": {k: placed[k] for k in ("id", "revision", "role")}}
            if placed else {}),
@@ -203,20 +306,20 @@ def body_info(obj):
         # file, its hash and the solid; `mesh` when it is a faceted mesh body
         **({"imported": imported} if (imported := model.stamp_of(obj, "imported"))
            else {}),
-        **kind_fields(obj, shape),
+        **kind_fields(obj, shape, geo["dims"], geo["volume"]),
     }
 
 
-def _mass_g(obj, shape, material):
+def _mass_g(obj, volume, material):
     """The body's mass by its kind (`kinds.mass_of`): a made body's is its
-    material's density times its volume; a bought body's is the one stated
-    for it or its library entry's, else None (never the density table)."""
+    material's density times its *volume* (mm3); a bought body's is the one
+    stated for it or its library entry's, else None (never the density table)."""
     kind, _ = kinds.kind_of(obj)
-    grams = kinds.mass_of(kind, kinds.record_of(obj), material, shape.Volume)[0]
+    grams = kinds.mass_of(kind, kinds.record_of(obj), material, volume)[0]
     return None if grams is None else round(grams, 2)
 
 
-def kind_fields(obj, shape):
+def kind_fields(obj, shape, dims=None, volume=None):
     """What a body IS (`kinds.py`): `kind` (made, bought, hardware, stock or
     reference; `made` when nothing says), `kind_stated` (false for the
     default, so a person can see what was assumed) and, when a kind was
@@ -233,10 +336,12 @@ def kind_fields(obj, shape):
                                        "mass_g", "mass_tag", "mass_source")
                 if record.get(k) is not None}
         if record.get("reference"):
-            box = model.bbox(shape)
+            if dims is None:
+                box = model.bbox(shape)
+                dims = (box.XLength, box.YLength, box.ZLength)
             name = obj.Label
-            drift = kinds.drift(record["reference"],
-                                (box.XLength, box.YLength, box.ZLength), shape.Volume,
+            drift = kinds.drift(record["reference"], tuple(dims),
+                                shape.Volume if volume is None else volume,
                                 name=name, entry=f"the library part {record.get('stands_for')}")
             if drift is not None:
                 info["shape_drift"] = drift

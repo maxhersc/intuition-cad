@@ -63,3 +63,81 @@ a size, one body: PNG files byte-equal to the reference rasteriser's).
   different internal ordering would be a miss, not a wrong hit.
 - Timings are from one noisy machine; no Windows or Linux run.
 - Memory use of the cache at its bounds was not measured.
+
+# Faster builds, second part (2026-12-18)
+
+What `build`, `program`, `program_edit`, `undo` and `rewind` do: `program_recipe.run`, the
+kernel's `program_run`, the transaction, the autosave and the state read. Profiled with
+`AI_CAD_KERNEL_PROFILE` on the benchmark's 7 gearboxes and 7 robot arms
+(`/Users/Shared/athena-bench/ab-2026-12-04b/after/*/program-held/r*/cwd/parts/*.py`) and an
+iPhone dummy (149 faces).
+
+## Where a build's time went (before)
+
+- **The picture after every successful build: 50-80 % of it.** Four views drawn after the
+  program (gearbox 8-10 s of 16 s under the profiler, phone 5 of 8 s, arm 2.5 of 4 s). Nothing
+  over MCP reads it: only the run log copied it as `render.png`; `render` draws its own and
+  `precompute.py` draws the plain views after a build anyway.
+- **Extra runs for computed library parts.** `library_part("iso-4762-m3",
+  length_mm=P["screw_len"])` at the end of a gearbox: the first run built every gear and then
+  failed (5-7 s, plus a state read of the failure); an arm whose `screw(name, 8, ...)` helper
+  passes the length ran 3 to 6 times. 12 of the 14 benchmark designs ran more than once.
+- **The state read**: `isValid` per body (145 ms on a gear), the exact box read six times per
+  body (0.2 s each on the phone), on every build even when nothing changed.
+- The sandbox's syntax check, the transaction and the autosave (`saveCopy`, 0.02-0.2 s) were
+  small; not changed.
+
+## What changed
+
+1. **Deliberate behaviour change: a build draws no picture.** `program_recipe.run` runs inside
+   `llm.no_render()`; `AI_CAD_BUILD_RENDER=1` restores the picture. The run log no longer gets a
+   `render.png` per build step. Nothing the agent reads changes.
+2. **Computed parts are guessed before the first run** (`program_recipe.guessed_refs`,
+   `_guess_specs`): values read off the text (`P["x"]`, top-level constants, a helper's
+   parameter at its call sites, `for` over literals, `+ - * /`, `int`/`float`), plus the parts a
+   run of this process needed (`NEEDED_KEPT` 64). Each guess goes to the kernel as
+   `program_run(guessed={key: exact length})`; the kernel uses it only if the FIRST use of that
+   key asks for exactly that length (`program._first_use`), otherwise it asks as before. A
+   program with `try` or `with` gets no guesses (it could catch the request and build a
+   fallback, which is what it built before).
+3. **The state read** (`state.py`): the exact box is read once per body; a body of 40 faces or
+   more has its measurements remembered (`opcache`) by the BREP of its solid and where it sits,
+   and a body in no moved part shares the validity `add_body` already checked.
+
+## Before / after (seconds, this Mac, other sessions' kernels running: noisy)
+
+Quietest back-to-back run (load ~6), main vs this branch:
+
+| design | build | before | after |
+|---|---|---:|---:|
+| iPhone dummy | first | 6.0 | 1.1 |
+| | same text again | 5.7 | 0.5 |
+| | one number of P changed | 7.4 | 0.7 |
+| gearbox r3 (9 bodies, 2,791 faces) | first | 22.9 (2 runs) | 7.5 (1) |
+| | same text again | 16.5 | 3.1 |
+| | one number of P changed | 18.5 | 6.8 |
+| robot arm r3 (19 bodies) | first | 7.6 (3 runs) | 0.7 (1) |
+| | same text again | 3.2 | 0.5 |
+| | one number of P changed | 3.1 | 0.5 |
+
+All 14 benchmark designs (first, same, edit; a heavier load, so "before" is inflated): gearboxes
+20-63 s before, 2.8-10.2 s after; arms 3.4-8.8 s before, 0.4-0.9 s after; every design ran once.
+With `AI_CAD_BUILD_RENDER=1` (the identical-results changes alone, load ~9): arm first build
+12.1 -> 4.4 s, gearbox edit 32.4 -> 27.0 s; the picture is most of what is left.
+
+## Identity
+
+Every build of the 14 benchmark designs and the phone (first, same, edit, back: 54 builds) was
+compared with main field by field: status, error, stdout, notes and the whole state. All
+identical. `tests/test_kernel_program.py` (a guess used, a wrong guess refused, a guess whose key
+matches but whose length does not refused at first use, a `try` program gets none and builds its
+fallback, a remembered part) and `tests/test_program_recipe.py`.
+
+## Not verified
+
+- A live MCP session; nothing timed over the server itself (`athena_mcp` adds its own state and
+  check work around a build).
+- The guesser on programs outside the benchmark; what it cannot read costs the old extra run.
+- The `opcache` is now shared with state measurements (weight 1 each, 256 entries): on a design
+  of hundreds of bodies it can push remembered gear solids out sooner. Not measured.
+- Windows and Linux.
