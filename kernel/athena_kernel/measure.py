@@ -49,6 +49,11 @@ import Part
 
 from . import diskcache, kinds, model
 
+try:
+    import numpy as _np
+except ImportError:         # a kernel without numpy tests the boxes one by one
+    _np = None
+
 V = App.Vector
 
 #: Closer than this, two things touch. Millimetres.
@@ -58,6 +63,9 @@ OVERLAP_MM3 = 1e-6
 #: How far inside the material a wall ray starts, so it does not begin ON the
 #: face it left. Millimetres.
 RAY_START_MM = 1e-4
+#: How much a face's box is grown before a ray is tested against it, so a ray
+#: that only grazes a face is still crossed with it. Millimetres.
+BOX_SLACK_MM = 1e-3
 #: The longest a wall measurement may run before it returns what it has.
 WALL_SECONDS = 20.0
 #: Most wall rays cast in the first, coarse pass.
@@ -68,6 +76,11 @@ WALL_RAYS = 2400
 #: re-sampled every body for its full 20 s). A cut-short result is never kept.
 _WALLS: dict = {}
 MAX_WALLS_KEPT = 5000
+#: What two bodies share (`interference`), kept by the hashes of both exact
+#: BREPs as they sit (2026-12-18): `check` measures every pair of the design
+#: each time it is called.
+_SHARED: dict = {}
+MAX_SHARED_KEPT = 20000
 
 _AXES = {"+x": (1, 0, 0), "-x": (-1, 0, 0), "+y": (0, 1, 0), "-y": (0, -1, 0),
          "+z": (0, 0, 1), "-z": (0, 0, -1), "top": (0, 0, 1),
@@ -296,17 +309,50 @@ def _distance_summary(ta, tb, out):
     return f"{ta.label} and {tb.label} touch"
 
 
-def _neighbours(name, limit=5):
-    """The other bodies, nearest first, as (gap, other's name)."""
+def _held_box(shape):
+    """A box that holds *shape*: its `BoundBox` read from a copy with no
+    tessellation (a mesh's box can fall inside a curved face), grown by
+    `BOX_SLACK_MM`."""
+    box = shape.copy(True, False).BoundBox
+    box.enlarge(BOX_SLACK_MM)
+    return box
+
+
+def _box_gap(x, y):
+    """The distance between two boxes: no two points of what they hold are
+    closer."""
+    dx = max(x.XMin - y.XMax, y.XMin - x.XMax, 0.0)
+    dy = max(x.YMin - y.YMax, y.YMin - x.YMax, 0.0)
+    dz = max(x.ZMin - y.ZMax, y.ZMin - x.ZMax, 0.0)
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
+def _neighbours(name, limit=5, measured=None):
+    """The other bodies, nearest first, as (gap, other's name).
+
+    The bodies are measured nearest box first, and once *limit* are found,
+    a body whose box is farther than the last of them cannot be among them
+    and is not measured (each box holds its body: `_held_box`). *measured*
+    gets each (distance, pairs) by name, so the caller does not measure the
+    nearest twice."""
     mine = target(name)
-    found = []
+    mine_box = _held_box(mine.shape)
+    others = []
     for obj in model.bodies():
         if obj.Label == name:
             continue
         other = target(obj.Label)
-        dist, _ = _nearest(mine, other)
-        found.append((dist, obj.Label))
-    found.sort()
+        others.append((_box_gap(mine_box, _held_box(other.shape)), obj.Label, other))
+    others.sort(key=lambda o: (o[0], o[1]))
+    found = []
+    for bound, label, other in others:
+        if len(found) >= limit and bound > found[limit - 1][0]:
+            break
+        dist, pairs = _nearest(mine, other)
+        if measured is not None:
+            measured[label] = (dist, pairs)
+        found.append((dist, label))
+        found.sort()
     return found[:limit]
 
 
@@ -320,20 +366,20 @@ def clearance(a, b=None, required_mm=None):
     """
     if required_mm is not None:
         required_mm = _number(required_mm, "required_mm")
-    neighbours = None
+    neighbours, measured = None, {}
     if b is None:
         if not isinstance(a, str):
             raise model.KernelError(
                 "clearance with one target needs a body name, to find what "
                 "it is nearest to")
-        neighbours = _neighbours(a)
+        neighbours = _neighbours(a, measured=measured)
         if not neighbours:
             raise model.KernelError(
                 f"{a!r} is the only body in the design: there is nothing "
                 f"to measure a clearance to")
         b = neighbours[0][1]
     ta, tb = target(a), target(b)
-    dist, pairs = _nearest(ta, tb)
+    dist, pairs = measured[b] if b in measured else _nearest(ta, tb)
     relation, extra = _relation(ta, tb, dist)
     verdict = {"apart": "clear", "touching": "touching",
                "overlapping": "interfering", "inside": "interfering"}[relation]
@@ -398,6 +444,52 @@ def _centroid(compound):
     return weighted * (1.0 / total) if total else V(0, 0, 0)
 
 
+def _brep_hash(shape):
+    """A hash of the solid's exact BREP as it sits in the world (the text
+    carries its placement), or None when it cannot be written."""
+    try:
+        return hashlib.sha1(shape.exportBrepToString().encode()).hexdigest()
+    except Exception:
+        return None
+
+
+def _shared(sa, sb):
+    """What two solids share, as `interference` lists it, or None when they
+    share no more than `OVERLAP_MM3`."""
+    common, volume = _shared_volume(sa, sb)
+    if volume <= OVERLAP_MM3:
+        return None
+    mine = min(abs(sa.Volume), abs(sb.Volume)) or 1.0
+    return {"volume_mm3": _r(volume, 3),
+            "fraction_of_smaller": _r(volume / mine, 5),
+            "bbox_mm": _box(common),
+            "centroid_mm": _pt(_centroid(common))}
+
+
+def _shared_kept(sa, ka, sb, kb):
+    """`_shared`, or the answer kept for the same two solids in the same
+    places (by their BREP hashes, which carry where each sits): `check` asks
+    for every pair of a design each time, and a design rebuilt with the same
+    bodies has the same answers. Kept in this process (`_SHARED`) and in the
+    files several kernels share (`diskcache.py`)."""
+    if ka is None or kb is None:
+        return _shared(sa, sb)
+    pair = (ka, kb)
+    if pair in _SHARED:
+        got = _SHARED[pair]
+        return None if got is None else dict(got)
+    hit, got = diskcache.get("shared", pair)
+    if not hit or not (got is None or isinstance(got, dict)):
+        started = time.monotonic()
+        got = _shared(sa, sb)
+        if time.monotonic() - started >= diskcache.MIN_SECONDS:
+            diskcache.put("shared", pair, got)
+    if len(_SHARED) >= MAX_SHARED_KEPT:
+        _SHARED.clear()
+    _SHARED[pair] = got
+    return None if got is None else dict(got)
+
+
 def interference(a=None, b=None):
     """The volume bodies share.
 
@@ -424,33 +516,35 @@ def interference(a=None, b=None):
                 if a is None and every.index(second) < i:
                     continue            # each pair of the design once
                 pairs.append((first, second))
-    shapes = {}
+    shapes, boxes, keys = {}, {}, {}
 
     def shape(name):
         if name not in shapes:
             shapes[name] = model.shape_of(name)
+            boxes[name] = model.bbox(shapes[name])
         return shapes[name]
+
+    def key(name):
+        if name not in keys:
+            keys[name] = _brep_hash(shape(name))
+        return keys[name]
 
     found, skipped = [], 0
     for first, second in pairs:
         sa, sb = shape(first), shape(second)
         if first == second:
             raise model.KernelError("interference needs two different bodies")
-        if not _boxes_meet(model.bbox(sa), model.bbox(sb), 1e-6):
+        if not _boxes_meet(boxes[first], boxes[second], 1e-6):
             skipped += 1
             continue
-        common, volume = _shared_volume(sa, sb)
-        if volume <= OVERLAP_MM3:
+        shared = _shared_kept(sa, key(first), sb, key(second))
+        if shared is None:
             continue
-        mine = min(abs(sa.Volume), abs(sb.Volume)) or 1.0
-        entry = {"a": first, "b": second, "volume_mm3": _r(volume, 3),
-                 "fraction_of_smaller": _r(volume / mine, 5),
-                 "bbox_mm": _box(common),
-                 "centroid_mm": _pt(_centroid(common))}
-        for key, name in (("a_component", first), ("b_component", second)):
+        entry = {"a": first, "b": second, **shared}
+        for k, name in (("a_component", first), ("b_component", second)):
             part = model.part_of(model.get_body(name))
             if part is not None:
-                entry[key] = part.Label
+                entry[k] = part.Label
         found.append(entry)
     found.sort(key=lambda e: -e["volume_mm3"])
     total = sum(e["volume_mm3"] for e in found)
@@ -509,39 +603,165 @@ def _inward(face, u, v):
     return p, n * -1.0
 
 
-def _cast(shape, p, d, length, beside=()):
+class _Faces:
+    """One solid's faces with their boxes, made once per wall measurement, so
+    a ray, an exit point or a place is tested only against the faces whose
+    box it can reach.
+
+    Each box is the face's `BoundBox` read from a copy with no tessellation
+    (so it is computed from the geometry and contains the face; a mesh's box
+    can fall 0.025 mm inside a curved face), grown by `BOX_SLACK_MM`. A face
+    whose box a segment misses cannot be crossed by it, so the crossings,
+    distances and faces found are the same as against every face, and only
+    the time differs (`tests/test_kernel_measure_speed.py` compares the two).
+    """
+
+    def __init__(self, shape):
+        self.faces = shape.Faces
+        plain = shape.copy(True, False).Faces
+        rows = []
+        for face in plain:
+            b = face.BoundBox
+            rows.append((b.XMin, b.YMin, b.ZMin, b.XMax, b.YMax, b.ZMax))
+        self.boxes = rows
+        if _np is not None and rows:
+            box = _np.array(rows, dtype=float)
+            self.lo = box[:, :3] - BOX_SLACK_MM
+            self.hi = box[:, 3:] + BOX_SLACK_MM
+
+    def crossed(self, start, end):
+        """(where along the segment, 0 to 1, it enters the box; the face's
+        index) for each face whose box the segment *start*-*end* meets,
+        nearest entry first."""
+        if not self.boxes:
+            return []
+        if _np is None:
+            found = [(_segment_meets(start, end, b, BOX_SLACK_MM), i)
+                     for i, b in enumerate(self.boxes)]
+            return sorted((t, i) for t, i in found if t is not None)
+        p = _np.array((start.x, start.y, start.z))
+        d = _np.array((end.x, end.y, end.z)) - p
+        t0 = _np.zeros(len(self.boxes))
+        t1 = _np.ones(len(self.boxes))
+        keep = _np.ones(len(self.boxes), dtype=bool)
+        for a in range(3):
+            lo, hi = self.lo[:, a], self.hi[:, a]
+            if abs(d[a]) < 1e-15:
+                keep &= (lo <= p[a]) & (p[a] <= hi)
+                continue
+            ta, tb = (lo - p[a]) / d[a], (hi - p[a]) / d[a]
+            t0 = _np.maximum(t0, _np.minimum(ta, tb))
+            t1 = _np.minimum(t1, _np.maximum(ta, tb))
+        keep &= t0 <= t1
+        index = _np.nonzero(keep)[0]
+        index = index[_np.argsort(t0[index], kind="stable")]
+        return [(float(t0[i]), int(i)) for i in index]
+
+    def near(self, index, point, distance):
+        """Whether *point* is within *distance* of face *index*'s box."""
+        b = self.boxes[index]
+        reach = distance + BOX_SLACK_MM
+        return (b[0] - reach <= point.x <= b[3] + reach
+                and b[1] - reach <= point.y <= b[4] + reach
+                and b[2] - reach <= point.z <= b[5] + reach)
+
+
+def _segment_meets(start, end, box, slack):
+    """Where along the segment (0 to 1) it enters *box* (xmin, ymin, zmin,
+    xmax, ymax, zmax) grown by *slack*, or None when it misses it (the slab
+    test, for a kernel without numpy)."""
+    t0, t1 = 0.0, 1.0
+    for a, p0, p1 in ((0, start.x, end.x), (1, start.y, end.y),
+                      (2, start.z, end.z)):
+        lo, hi, d = box[a] - slack, box[a + 3] + slack, p1 - p0
+        if abs(d) < 1e-15:
+            if p0 < lo or p0 > hi:
+                return None
+            continue
+        ta, tb = (lo - p0) / d, (hi - p0) / d
+        t0, t1 = max(t0, min(ta, tb)), min(t1, max(ta, tb))
+        if t0 > t1:
+            return None
+    return t0
+
+
+def _cast(shape, p, d, length, beside=(), faces=None, beat=None, check=True):
     """How far from *p* the ray along *d* runs inside *shape* before it
     leaves, with the point where it leaves; None when it is not a clean
     crossing.
 
-    *beside* are the faces that meet the one the ray left. A ray that comes
-    out through one of those has cut a CORNER, not crossed a wall: the rim of
-    a tapered mug, 0.07 mm below its top, points up and inward and leaves
-    through the rim 0.14 mm away, in a mug whose wall is 3.5. It is dropped.
+    *beside* are the indices of the faces that meet the one the ray left. A
+    ray that comes out through one of those has cut a CORNER, not crossed a
+    wall: the rim of a tapered mug, 0.07 mm below its top, points up and
+    inward and leaves through the rim 0.14 mm away, in a mug whose wall is
+    3.5. It is dropped.
+
+    *faces* is the solid's `_Faces` (made here when not given): the ray is
+    crossed with one face at a time, nearest box first, and stops at the
+    first box that begins beyond the nearest crossing found, which finds the
+    same crossing as crossing the whole solid at once (`shape.section`, until
+    2026-12-18) in a fraction of the time: 52 s against 0.5 s for 500 rays
+    into a 1,321-face gear shaft, the same to the last bit. *beat*: a
+    crossing no shorter than it cannot change what the caller keeps, so it
+    is not checked further and None is returned (the material check and the
+    corner check are most of a ray's cost, and most rays are not the
+    thinnest so far).
     """
+    faces = _Faces(shape) if faces is None else faces
     start = p + d * RAY_START_MM
-    try:
-        crossings = shape.section(Part.makeLine(start, p + d * length))
-    except Exception:
-        return None
+    end = p + d * length
+    span = length - RAY_START_MM
+    line = None
     best = None
-    for vertex in crossings.Vertexes:
-        t = (vertex.Point - p).dot(d)
-        if t >= RAY_START_MM * 0.999 and (best is None or t < best[0]):
-            best = (t, vertex.Point)
-    if best is None:
-        return None
-    # The stretch it measured has to be material, or the ray grazed a face.
-    if not shape.isInside(p + d * (best[0] * 0.5), 1e-7, False):
-        return None
-    exit_point = Part.Vertex(best[1])
-    for face in beside:
+    for entry, index in faces.crossed(start, end):
+        # every crossing of this face lies in its box, so no nearer than
+        # where the ray enters the box: past the nearest crossing found (or
+        # past *beat*), no face further along can be nearer
+        reach = RAY_START_MM + entry * span
+        if best is not None and reach > best[0]:
+            break
+        if beat is not None and reach >= beat:
+            break
+        if line is None:
+            line = Part.makeLine(start, end)
         try:
-            if face.distToShape(exit_point)[0] <= 1e-4:
-                return None
+            crossings = faces.faces[index].section(line)
+        except Exception:
+            return None
+        for vertex in crossings.Vertexes:
+            t = (vertex.Point - p).dot(d)
+            if t >= RAY_START_MM * 0.999 and (best is None or t < best[0]):
+                best = (t, vertex.Point)
+    if best is None or (beat is not None and best[0] >= beat):
+        return None
+    if not check:
+        return best
+    return best if _clean(shape, p, d, best, beside, faces) else None
+
+
+def _crossing(shape, p, d, length, faces):
+    """The nearest crossing of the ray, as `_cast` finds it, NOT yet checked
+    for being material or a corner (`_clean`); None when there is none."""
+    return _cast(shape, p, d, length, faces=faces, check=False)
+
+
+def _clean(shape, p, d, best, beside, faces):
+    """Whether the crossing *best* of the ray from *p* along *d* is a wall:
+    it does not leave through a face beside the one it started on (a
+    corner), and the stretch it measured is material."""
+    exit_point = None
+    for index in beside:
+        if not faces.near(index, best[1], 1e-4):
+            continue            # its box is farther than 1e-4: so is the face
+        if exit_point is None:
+            exit_point = Part.Vertex(best[1])
+        try:
+            if faces.faces[index].distToShape(exit_point)[0] <= 1e-4:
+                return False
         except Exception:
             continue
-    return best
+    # The stretch it measured has to be material, or the ray grazed a face.
+    return bool(shape.isInside(p + d * (best[0] * 0.5), 1e-7, False))
 
 
 def _samples(face, k):
@@ -599,7 +819,7 @@ def _beside(shape):
     return out
 
 
-def _walk_down(shape, face, start, length, deadline, beside=()):
+def _walk_down(shape, face, start, length, deadline, beside=(), faces=None):
     """Slide a sample over *face* to where the wall behind it is thinnest.
 
     A pattern search in the face's own (u, v): try the eight neighbours at a
@@ -616,7 +836,8 @@ def _walk_down(shape, face, start, length, deadline, beside=()):
             ray = _inward(face, u + du * su, v + dv * sv)
             if ray is None:
                 continue
-            hit = _cast(shape, ray[0], ray[1], length, beside)
+            hit = _cast(shape, ray[0], ray[1], length, beside, faces,
+                        beat=best[0] - 1e-9)
             if hit is not None and hit[0] < best[0] - 1e-9:
                 (u, v), best, moved = (u + du * su, v + dv * sv), hit, True
                 break
@@ -625,11 +846,14 @@ def _walk_down(shape, face, start, length, deadline, beside=()):
     return (u, v), best
 
 
-def _face_at(shape, point, tolerance=1e-3):
+def _face_at(shape, point, tolerance=1e-3, faces=None):
     """The index of the face *point* lies on, or None."""
+    faces = _Faces(shape) if faces is None else faces
     vertex = Part.Vertex(point)
     best = None
-    for index, face in enumerate(shape.Faces):
+    for index, face in enumerate(faces.faces):
+        if not faces.near(index, point, tolerance):
+            continue            # its box is farther than the tolerance
         try:
             d = face.distToShape(vertex)[0]
         except Exception:
@@ -668,6 +892,43 @@ def _wall_kept(name, region, deadline):
     return got
 
 
+#: How many faces' thinnest clean crossings are found before the rest can be
+#: left unasked: the 8 walked, 5 more for the places listed, and 8 more for
+#: walked faces whose place falls outside a region.
+_FACES_ASKED = 8 + 5 + 8
+
+
+def _thinnest_clean(shape, raw, near, boxed, deadline):
+    """{face: ((u, v), crossing)}: each face's thinnest CLEAN crossing, as the
+    grid pass found them (the first cast of equal crossings wins, faces in
+    the order of their index), for every face that can reach the answer.
+
+    Faces are taken thinnest raw crossing first. A face's clean crossing is
+    no thinner than its thinnest raw one, so once `_FACES_ASKED` faces are
+    known and the next face's raw crossing is thicker than the last of them
+    (and still thicker rounded as an answer is), no face left can be walked
+    or listed, and they are left out; the answer is the same as asking every
+    ray (`tests/test_kernel_measure_speed.py`). With whether the time limit
+    let it finish."""
+    found = {}
+    known = []                      # the clean thicknesses found, sorted
+    for index in sorted(raw, key=lambda i: (min(raw[i])[0], i)):
+        least = min(raw[index])[0]
+        if len(known) >= _FACES_ASKED:
+            last = known[_FACES_ASKED - 1]
+            if least > last and _r(least) > _r(last):
+                break
+        for t, _, uv, ray, hit in sorted(raw[index], key=lambda h: (h[0], h[1])):
+            if time.monotonic() > deadline:
+                return {i: found[i] for i in sorted(found)}, False
+            if _clean(shape, ray[0], ray[1], hit, near[index], boxed):
+                found[index] = (uv, hit)
+                known.append(t)
+                known.sort()
+                break
+    return {index: found[index] for index in sorted(found)}, True
+
+
 def _wall_of(name, region, deadline, shape=None):
     shape = model.shape_of(name) if shape is None else shape
     faces = shape.Faces
@@ -679,8 +940,14 @@ def _wall_of(name, region, deadline, shape=None):
     while k > 2 and len(faces) * (k * k + 1) > WALL_RAYS:
         k = {7: 5, 5: 3, 3: 2}[k]
     neighbours = _beside(shape)
-    near = {i: [faces[j] for j in sorted(js)] for i, js in neighbours.items()}
-    best_per_face = {}
+    near = {i: sorted(js) for i, js in neighbours.items()}
+    boxed = _Faces(shape)
+    # The grid: every ray's nearest crossing, kept per face. Whether a
+    # crossing is a wall (`_clean`: a corner? material?) is most of a ray's
+    # cost on a large solid (`isInside` is 26 ms on a 1,321-face gear shaft),
+    # and only the thinnest faces reach the answer, so it is asked below,
+    # thinnest crossing first, and only as far as the answer can reach.
+    raw = {}
     cast = 0
     complete = True
     for index, face in enumerate(faces):
@@ -691,15 +958,14 @@ def _wall_of(name, region, deadline, shape=None):
             ray = _inward(face, u, v)
             if ray is None or not _within(region, ray[0]):
                 continue
-            hit = _cast(shape, ray[0], ray[1], length, near[index])
+            hit = _crossing(shape, ray[0], ray[1], length, boxed)
             cast += 1
-            if hit is None:
-                continue
-            kept = best_per_face.get(index)
-            if kept is None or hit[0] < kept[1][0]:
-                best_per_face[index] = ((u, v), hit)
+            if hit is not None:
+                raw.setdefault(index, []).append((hit[0], cast, (u, v), ray, hit))
         if not complete:
             break
+    best_per_face, finished = _thinnest_clean(shape, raw, near, boxed, deadline)
+    complete = complete and finished
     # Walk the thinnest places on the thinnest faces to their true minimum.
     ranked = sorted(best_per_face.items(), key=lambda kv: kv[1][1][0])[:8]
     for index, start in ranked:
@@ -707,13 +973,13 @@ def _wall_of(name, region, deadline, shape=None):
             complete = False
             break
         best_per_face[index] = _walk_down(shape, faces[index], start, length,
-                                          deadline, near[index])
+                                          deadline, near[index], boxed)
     places = {}
     for index, ((u, v), (t, q)) in best_per_face.items():
         p = faces[index].valueAt(u, v)
         if not _within(region, p):
             continue
-        other = _face_at(shape, q) if index in dict(ranked) else None
+        other = _face_at(shape, q, faces=boxed) if index in dict(ranked) else None
         key = frozenset((index, other)) if other is not None else (index,)
         if key not in places or t < places[key]["thickness_mm"]:
             places[key] = {
@@ -883,6 +1149,14 @@ def _outline(wire, deflection):
     return [_pt(p) for p in pts]
 
 
+def _plane_meets(box, normal, along):
+    """Whether the plane {x : normal . x = along} meets *box*."""
+    sides = [normal.dot(V(x, y, z)) - along
+             for x in (box.XMin, box.XMax) for y in (box.YMin, box.YMax)
+             for z in (box.ZMin, box.ZMax)]
+    return min(sides) <= 0.0 <= max(sides)
+
+
 def section(plane, bodies=None, deflection_mm=0.1):
     """The cross-section of the bodies at a plane: area, centroid, outline.
 
@@ -903,7 +1177,11 @@ def section(plane, bodies=None, deflection_mm=0.1):
     for name in names:
         shape = model.shape_of(name)
         try:
-            wires = shape.slice(normal, distance_along)
+            # a body whose box lies wholly on one side of the plane is not
+            # cut, and slicing it (a gear of a thousand faces) only says so
+            wires = (shape.slice(normal, distance_along)
+                     if _plane_meets(_held_box(shape), normal, distance_along)
+                     else [])
         except Exception as exc:
             raise model.KernelError(
                 f"the kernel could not cut {name!r} at that plane ({exc})")

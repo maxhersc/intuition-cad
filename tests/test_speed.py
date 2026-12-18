@@ -403,4 +403,147 @@ with lock:
         again = True
 check("the exclusive lock is reentrant, as the RLock was", again)
 
+section("the state: kept for its epoch, and seeded by a script's own reply")
+
+
+class StateKernel(FakeKernel):
+    """A kernel whose script replies carry the state, as the real one's do."""
+
+    def __init__(self, name, delay=0.0):
+        super().__init__(name, delay)
+        self.n = 0
+
+    def request(self, kind, *, timeout=90.0, poll=None, **fields):
+        if kind not in ("get_state", "execute_script"):
+            return super().request(kind, timeout=timeout, poll=poll, **fields)
+        with self._busy:
+            self.log.append((kind, fields))
+            time.sleep(self.delay)
+            if kind == "get_state":
+                return {"status": "success", "stdout": "", "error": None,
+                        "state": {"design_name": "Athena", "bodies": [{"n": self.n}]},
+                        "render_updated": False}
+            if kind == "execute_script":
+                if fields.get("script") == "fails":
+                    return {"status": "failure", "error": "no",
+                            "state": {"design_name": "Athena", "bodies": [{"n": self.n}]}}
+                self.n += 1
+                return {"status": "success", "stdout": "", "error": None,
+                        "render_updated": True,
+                        "state": {"design_name": "Athena", "bodies": [{"n": self.n}]}}
+
+
+def states(kernel):
+    return sum(1 for k, _ in kernel.log if k == "get_state")
+
+
+reads, _, pool = fresh()
+home = StateKernel("home")
+one = reads.request(lambda: home, "get_state", design=D)
+two = reads.request(lambda: home, "get_state", design=D)
+check("a second state at the same epoch is not asked of the kernel", states(home) == 1)
+check("and is the same state", one == two)
+two["state"]["bodies"].append("mutated")
+check("a kept state is not shared by reference",
+      reads.request(lambda: home, "get_state", design=D)["state"]["bodies"] == [{"n": 0}])
+reads.request(lambda: home, "execute_script", design=D, script="x")
+after = reads.request(lambda: home, "get_state", design=D)
+check("after a script the state is its reply's, with no request",
+      states(home) == 1 and after["state"]["bodies"] == [{"n": 1}], (home.log, after))
+check("in the shape `get_state` answers",
+      after == {"status": "success", "stdout": "", "error": None,
+                "state": {"design_name": "Athena", "bodies": [{"n": 1}]},
+                "render_updated": False}, after)
+reads.request(lambda: home, "execute_script", design=D, script="fails")
+reads.request(lambda: home, "get_state", design=D)
+check("a script that failed seeds nothing: the state is asked again", states(home) == 2)
+reads.request(lambda: home, "revert", design=D)
+reads.request(lambda: home, "get_state", design=D)
+check("any other write drops the kept state", states(home) == 3)
+os.environ["AI_CAD_READ_CACHE"] = "0"
+try:
+    reads.request(lambda: home, "execute_script", design=D, script="x")
+    reads.request(lambda: home, "get_state", design=D)
+    reads.request(lambda: home, "get_state", design=D)
+    check("with the cache off every state is asked", states(home) == 5)
+finally:
+    os.environ.pop("AI_CAD_READ_CACHE")
+
+reads, _, pool = fresh()
+home = StateKernel("home", delay=0.4)
+pool.members = [StateKernel("copy0")]
+pool.free = list(pool.members)
+with reads.mode("balance", D):
+    reads.ensure_snapshot(lambda: home, D)
+    slow = threading.Thread(target=lambda: reads.request(
+        lambda: home, "measure", design=D, query="slow", args={}))
+    slow.start()
+    time.sleep(0.1)
+    on_copy = reads.request(lambda: home, "get_state", design=D)
+    slow.join()
+    before = states(home)
+    reads.request(lambda: home, "get_state", design=D)
+    reads.request(lambda: home, "get_state", design=D)
+check("with the home busy the state came from a copy", states(pool.members[0]) == 1
+      and on_copy["state"]["design_name"] == "Athena", pool.members[0].log)
+check("a state a copy gave is used but not kept: the home's own is asked, then kept",
+      states(home) == before + 1, home.log)
+
+section("a balanced read waits for the first free kernel, not for the home's queue")
+reads, home, pool = fresh(n=1, home_delay=1.2, copy_delay=0.2)
+with reads.mode("balance", D):
+    reads.ensure_snapshot(lambda: home, D)
+    got: dict = {}
+
+    def ask(q):
+        t = time.monotonic()
+        with reads.mode("balance", D):      # a thread of a shared call
+            reply = reads.request(lambda: home, "measure", design=D, query=q, args={})
+        got[q] = (reply["measurement"]["from"], time.monotonic() - t)
+
+    first = threading.Thread(target=ask, args=("long",))
+    first.start()
+    time.sleep(0.1)
+    rest = [threading.Thread(target=ask, args=(q,)) for q in ("a", "b", "c")]
+    [t.start() for t in rest]
+    [t.join() for t in rest]
+    first.join()
+check("the slow one went home", got["long"][0] == "home", got)
+check("the three behind it all went to the one copy as it came free",
+      all(got[q][0] == "copy0" for q in "abc"), got)
+check("and were done before the home was", max(got[q][1] for q in "abc") < 1.1, got)
+
+section("home(): a running member is not waited for")
+import kernel_pool  # noqa: E402
+
+
+class Running:
+    designs: set = set()
+    _lock = threading.Lock()
+
+    def running(self):
+        return True
+
+    def start(self):
+        raise AssertionError("not started again")
+
+
+kp = kernel_pool.KernelPool.__new__(kernel_pool.KernelPool)
+kp._cond, kp._closed, kp._members, kp._spare = threading.Condition(), False, [], None
+member = Running()
+member.designs = set()
+kp._homes = {D: member}
+kp.keep_spare = False
+kp._spare_starting = False
+kp.size = 1
+member._lock.acquire()          # a request in flight on it
+returned: list = []
+asker = threading.Thread(target=lambda: returned.append(kp.home(D)), daemon=True)
+asker.start()
+asker.join(0.5)
+check("home() returns a running member while a request holds its lock",
+      returned == [member])
+member._lock.release()
+asker.join(2)
+
 raise SystemExit(report(min_checks=40))

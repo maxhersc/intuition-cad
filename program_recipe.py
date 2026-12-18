@@ -246,7 +246,7 @@ def resolve_parts(code: str, lib=None) -> dict[str, dict]:
 
 
 def script(code: str, parts: dict | None = None, uses: dict | None = None,
-           imports: dict | None = None) -> str:
+           imports: dict | None = None, guessed: dict | None = None) -> str:
     """The kernel script that runs *code* as the whole design, with the
     library parts it names (and, for an assembly, the designs it places, and
     the other CAD's files it imports) already resolved into numbers and files."""
@@ -257,6 +257,8 @@ def script(code: str, parts: dict | None = None, uses: dict | None = None,
         extra += f", uses={uses!r}"
     if imports:
         extra += f", imports={imports!r}"
+    if guessed:
+        extra += f", guessed={guessed!r}"
     return f"program_run({code!r}{extra})"
 
 
@@ -428,6 +430,255 @@ def needed_import(response: dict) -> str | None:
         return None
 
 
+# ── guessing the parts a program computes, before it runs ──────────────────
+#
+# A part whose id or length the program computes is named by the kernel only
+# when the program reaches it, so each one cost a whole extra run: on the
+# benchmark gearbox (`library_part("iso-4762-m3", length_mm=P["screw_len"])`,
+# reached at the end of the program) the first run built every gear and then
+# failed, 7 s of a 23 s build; a robot arm whose `screw(name, 8, ...)` helper
+# passes the length on ran three times. So `run` GUESSES such parts first: the
+# values a computed argument can take are read off the text (`P["x"]`, a
+# top-level constant, a helper's parameter at its call sites, a `for` over
+# literals, arithmetic of those), and the parts a run of this process already
+# needed are remembered. Each guess the library can build is handed to the
+# kernel with the EXACT length guessed (`guessed`), and the kernel uses a
+# guessed part only when the program asks for that exact length at its first
+# use of the key (`program._library`); any other length is asked for as
+# before. So a guess can save a run and never changes what is built. A program
+# with a `try` gets no guesses: it could catch the kernel's request and carry
+# on with a fallback, which is what it built before.
+
+#: Values a computed argument may take, at most, and guessed parts per run.
+GUESS_VALUES = 24
+GUESS_PARTS = 48
+#: Parts a run of this process needed (`key` -> (id, length)), newest last.
+_NEEDED_BEFORE: dict = {}
+NEEDED_KEPT = 64
+
+
+def _scopes(tree):
+    """{node: enclosing FunctionDef or the module} for every node."""
+    owner = {}
+
+    def visit(node, scope):
+        for child in ast.iter_child_nodes(node):
+            owner[child] = scope
+            visit(child, child if isinstance(child, (ast.FunctionDef, ast.Lambda,
+                                                     ast.AsyncFunctionDef)) else scope)
+    owner[tree] = tree
+    visit(tree, tree)
+    return owner
+
+
+class _Guesser:
+    """The values an expression of the program can take, read off its text.
+    Best effort: what it cannot read adds nothing (a guess only saves a run)."""
+
+    def __init__(self, tree):
+        self.tree = tree
+        self.owner = _scopes(tree)
+        self.calls: dict[str, list] = {}
+        #: (id of a scope, name) -> the value nodes assigned to it there
+        self.assigns: dict[tuple, list] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                self.calls.setdefault(node.func.id, []).append(node)
+            where = id(self.owner.get(node, tree))
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        self.assigns.setdefault((where, t.id), []).append(node.value)
+            elif (isinstance(node, ast.For) and isinstance(node.target, ast.Name)
+                  and isinstance(node.iter, (ast.Tuple, ast.List))):
+                self.assigns.setdefault((where, node.target.id), []).extend(node.iter.elts)
+
+    def values(self, node, depth=0) -> set:
+        if depth > 6:
+            return set()
+        if isinstance(node, ast.Constant):
+            v = node.value
+            if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+                return set()
+            return {float(v) if isinstance(v, (int, float)) else v}
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            return {(-v if isinstance(node.op, ast.USub) else v)
+                    for v in self.values(node.operand, depth + 1) if isinstance(v, float)}
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult,
+                                                                 ast.Div)):
+            out = set()
+            for a in self.values(node.left, depth + 1):
+                for b in self.values(node.right, depth + 1):
+                    try:
+                        if isinstance(node.op, ast.Add):
+                            out.add(a + b)
+                        elif isinstance(node.op, ast.Sub):
+                            out.add(a - b)
+                        elif isinstance(node.op, ast.Mult):
+                            out.add(a * b)
+                        else:
+                            out.add(a / b)
+                    except Exception:
+                        continue
+                    if len(out) > GUESS_VALUES:
+                        return out
+            return out
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                and node.func.id in ("float", "int") and len(node.args) == 1:
+            got = self.values(node.args[0], depth + 1)
+            return {float(int(v)) if node.func.id == "int" else v
+                    for v in got if isinstance(v, float)}
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+            out = set()
+            for key in self.values(node.slice, depth + 1):
+                for d in self._assigned(node.value.id, self.owner.get(node, self.tree)):
+                    if isinstance(d, ast.Dict):
+                        for k, v in zip(d.keys, d.values):
+                            if isinstance(k, ast.Constant) and k.value == key:
+                                out |= self.values(v, depth + 1)
+            return out
+        if isinstance(node, ast.Name):
+            return self._name(node.id, self.owner.get(node, self.tree), depth)
+        return set()
+
+    def _assigned(self, name, scope):
+        """The value nodes assigned to *name* in *scope* (and, failing that, at
+        the top level), with `for name in <literal list>` items."""
+        return (self.assigns.get((id(scope), name))
+                or self.assigns.get((id(self.tree), name)) or [])
+
+    def _name(self, name, scope, depth):
+        out = set()
+        for value in self._assigned(name, scope):
+            out |= self.values(value, depth + 1)
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out |= self._parameter(scope, name, depth)
+        return out
+
+    def _parameter(self, fn, name, depth):
+        """The values a helper's parameter takes at the helper's call sites."""
+        args = fn.args.posonlyargs + fn.args.args
+        names = [a.arg for a in args]
+        out = set()
+        if name in names:
+            index = names.index(name)
+            defaults = fn.args.defaults
+            first_default = len(args) - len(defaults)
+            for call in self.calls.get(fn.name, []):
+                if index < len(call.args) and not any(isinstance(a, ast.Starred)
+                                                      for a in call.args[:index + 1]):
+                    out |= self.values(call.args[index], depth + 1)
+                else:
+                    kw = next((k for k in call.keywords if k.arg == name), None)
+                    if kw is not None:
+                        out |= self.values(kw.value, depth + 1)
+                    elif index >= first_default:
+                        out |= self.values(defaults[index - first_default], depth + 1)
+                if len(out) > GUESS_VALUES:
+                    break
+        elif name in [a.arg for a in fn.args.kwonlyargs]:
+            i = [a.arg for a in fn.args.kwonlyargs].index(name)
+            for call in self.calls.get(fn.name, []):
+                kw = next((k for k in call.keywords if k.arg == name), None)
+                if kw is not None:
+                    out |= self.values(kw.value, depth + 1)
+                elif fn.args.kw_defaults[i] is not None:
+                    out |= self.values(fn.args.kw_defaults[i], depth + 1)
+        return out
+
+
+def _catches(tree) -> bool:
+    """Whether the program has a `try` (or `with`, which can suppress) anywhere."""
+    kinds = (ast.Try, ast.With) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
+    return any(isinstance(n, kinds) for n in ast.walk(tree))
+
+
+def guessed_refs(code: str) -> list[tuple[str, float | None]]:
+    """(id, length) pairs a program's COMPUTED `library_part(...)` and
+    `add_body(library=...)` calls may ask for, read off the text, without
+    running it. [] for a program with a `try` (see above) or one that does not
+    parse."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    if _catches(tree):
+        return []
+    g = _Guesser(tree)
+    found: list[tuple[str, float | None]] = []
+
+    def add(ids, lengths):
+        for i in sorted(v for v in ids if isinstance(v, str)):
+            for length in lengths:
+                pair = (i.strip(), length)
+                if pair not in found and len(found) < GUESS_PARTS:
+                    found.append(pair)
+
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+            continue
+        if node.func.id == LIBRARY_CALL and node.args:
+            id_node, len_node = node.args[0], next(
+                (k.value for k in node.keywords if k.arg == "length_mm"),
+                node.args[1] if len(node.args) > 1 else None)
+        elif node.func.id == "add_body":
+            id_node = next((k.value for k in node.keywords if k.arg == "library"), None)
+            len_node = next((k.value for k in node.keywords if k.arg == "length_mm"), None)
+            if id_node is None:
+                continue
+        else:
+            continue
+        literal = (isinstance(id_node, ast.Constant)
+                   and (len_node is None or _number(len_node) is not None))
+        if literal:
+            continue                      # resolved before the run, as ever
+        ids = g.values(id_node)
+        if len_node is None:
+            lengths = [None]
+        else:
+            lengths = sorted(v for v in g.values(len_node) if isinstance(v, float))
+        add(ids, lengths[:GUESS_VALUES])
+    return found
+
+
+def _guess_specs(code: str, lib, parts: dict) -> dict[str, float | None]:
+    """Resolve the guessed parts the library can build into *parts*; returns
+    {key: the exact length guessed} for the kernel (`program_run(guessed=)`)."""
+    import parts_library
+    try:
+        if _catches(ast.parse(code)):
+            return {}
+    except SyntaxError:
+        return {}
+    pairs = guessed_refs(code)
+    for k, (part_id, length) in reversed(list(_NEEDED_BEFORE.items())):
+        if part_id in code and (part_id, length) not in pairs:
+            pairs.append((part_id, length))
+    guessed: dict[str, float | None] = {}
+    for part_id, length in pairs[:GUESS_PARTS]:
+        k = key(part_id, length)
+        if k in parts or k in guessed:
+            continue
+        entry = lib.entries.get(part_id)
+        if entry is None:
+            continue
+        try:
+            spec = parts_library.solid_spec(part_id, entry["revision"], length, lib=lib)
+        except Exception:
+            continue                       # the run asks, and says why, as before
+        parts[k] = spec
+        guessed[k] = length
+    return guessed
+
+
+def _remember_needed(part_id: str, length: float | None) -> None:
+    k = key(part_id, length)
+    _NEEDED_BEFORE.pop(k, None)
+    _NEEDED_BEFORE[k] = (part_id, length)
+    while len(_NEEDED_BEFORE) > NEEDED_KEPT:
+        _NEEDED_BEFORE.pop(next(iter(_NEEDED_BEFORE)))
+
+
 #: What the kernel's error starts with when a program reached a library part
 #: it was not given (`program._library`), followed by [id, length] as JSON.
 NEEDS = "library part needed: "
@@ -501,40 +752,65 @@ def run(code: str, runner, lib=None) -> dict:
     run fails and changes nothing, `program._library`); it is resolved here
     and the program runs again. A program is deterministic, so each pass
     gets further. 5 of 39 exp5 program calls were refused for a computed
-    `length_mm` before this (2026-11-28)."""
+    `length_mm` before this (2026-11-28). Since 2026-12-18 the computed parts
+    are GUESSED first (above), so most programs run once.
+
+    A build draws no picture (`AI_CAD_BUILD_RENDER=1` draws the four views
+    after it as before): nothing over MCP read the one drawn after every
+    successful build, which was half of a gearbox build, and `render` draws its
+    own."""
     import parts_library
     lib = lib or parts_library.library()
     parts = resolve_parts(code, lib)
     uses = resolve_uses(code)
     imports = resolve_imports(code)
+    guessed = _guess_specs(code, lib, parts)
     response = {}
-    for _ in range(MAX_PASSES):
-        response = runner(script(code, parts, uses, imports))
-        design = needed_design(response)
-        if design is not None and design not in uses:
-            uses[design] = _resolve_use(design)
-            continue
-        wanted = needed_import(response)
-        if wanted is not None and wanted not in imports:
-            imports[wanted] = _resolve_import(wanted)
-            continue
-        standin = needed_standin(response)
-        if standin is not None and key(*standin) not in parts:
-            # a stand-in for a library part the program computes: resolved, and
-            # a part the library cannot give is KEPT with why, never refused
-            parts[key(*standin)] = _standin_spec(lib, *standin)
-            continue
-        want = needed(response)
-        if want is None or key(*want) in parts:
-            return response
-        part_id, length = want
-        entry = lib.entries.get(part_id)
-        if entry is None:
-            raise ProgramError(f"the parts library has no {part_id!r}; look the part "
-                               f"up with `part` and use the id it gives")
-        try:
-            parts[key(part_id, length)] = parts_library.solid_spec(
-                part_id, entry["revision"], length, lib=lib)
-        except parts_library.PartError as exc:
-            raise ProgramError(str(exc))
+    with _no_build_render():
+        for _ in range(MAX_PASSES):
+            response = runner(script(code, parts, uses, imports, guessed))
+            design = needed_design(response)
+            if design is not None and design not in uses:
+                uses[design] = _resolve_use(design)
+                continue
+            wanted = needed_import(response)
+            if wanted is not None and wanted not in imports:
+                imports[wanted] = _resolve_import(wanted)
+                continue
+            standin = needed_standin(response)
+            if standin is not None and (key(*standin) not in parts
+                                        or key(*standin) in guessed):
+                # a stand-in for a library part the program computes: resolved, and
+                # a part the library cannot give is KEPT with why, never refused
+                guessed.pop(key(*standin), None)
+                _remember_needed(*standin)
+                parts[key(*standin)] = _standin_spec(lib, *standin)
+                continue
+            want = needed(response)
+            if want is None or (key(*want) in parts and key(*want) not in guessed):
+                return response
+            guessed.pop(key(*want), None)
+            part_id, length = want
+            entry = lib.entries.get(part_id)
+            if entry is None:
+                raise ProgramError(f"the parts library has no {part_id!r}; look the part "
+                                   f"up with `part` and use the id it gives")
+            try:
+                parts[key(part_id, length)] = parts_library.solid_spec(
+                    part_id, entry["revision"], length, lib=lib)
+            except parts_library.PartError as exc:
+                raise ProgramError(str(exc))
+            _remember_needed(part_id, length)
     return response
+
+
+def _no_build_render():
+    """`llm.no_render()` unless `AI_CAD_BUILD_RENDER=1` (see `run`)."""
+    import os
+    if os.environ.get("AI_CAD_BUILD_RENDER") == "1":
+        return contextlib.nullcontext()
+    try:
+        import llm
+    except Exception:
+        return contextlib.nullcontext()
+    return llm.no_render()
