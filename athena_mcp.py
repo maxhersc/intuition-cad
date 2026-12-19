@@ -181,6 +181,7 @@ import athena_research  # noqa: E402
 import research_arms  # noqa: E402
 import acceptance  # noqa: E402
 import updates  # noqa: E402
+import telemetry  # noqa: E402
 import exports  # noqa: E402
 import assembly_files  # noqa: E402
 import import_files  # noqa: E402
@@ -1400,6 +1401,23 @@ class AthenaServer(StdioServer):
         # An installed copy asks, at most once a day and in the background,
         # whether a newer release exists (`updates.py`); `project` says so.
         updates.warm()
+        #: Anonymous counts of the tools used (`telemetry.py`, PRIVACY.md).
+        self.usage = telemetry.Usage()
+
+    def handle(self, message: dict) -> dict | None:
+        if message.get("method") == "initialize":
+            self.usage.started((message.get("params") or {}).get("clientInfo"))
+        return super().handle(message)
+
+    def _call(self, params: dict) -> dict:
+        began, bad = time.monotonic(), True
+        try:
+            result = super()._call(params)
+            bad = bool(result["isError"])
+            return result
+        finally:
+            # `serve` and `handle` let only a listed tool's name get here.
+            self.usage.count(str(params.get("name")), bad, time.monotonic() - began)
 
     # The one session most callers have, as the attributes the server used to
     # have; the tests and `_open` read them. Per thread: calls run at once.
@@ -2970,6 +2988,7 @@ class AthenaServer(StdioServer):
         return None
 
     def close(self) -> None:
+        self.usage.close()
         for slot in list(self.slots.values()):
             if slot.stack is None:
                 continue

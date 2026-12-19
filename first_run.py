@@ -106,6 +106,7 @@ class _Client:
         env = {k: v for k, v in os.environ.items()
                if k not in ("ATHENA_ARM", "AI_CAD_AUTHORING", "ATHENA_BRIEF")}
         env["AI_CAD_UPDATE_CHECK"] = "0"   # no network call from a check of this machine
+        env["AI_CAD_TELEMETRY"] = "0"
         self._log = open(log, "w", encoding="utf-8")
         self.proc = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=self._log,

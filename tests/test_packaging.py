@@ -131,7 +131,7 @@ RELEASE_JSON = TMP / "latest-release.json"
 RELEASE_JSON.write_text(json.dumps({"tag_name": f"v{intuition_cad.__version__}", "assets": [],
                                     "body": "", "html_url": ""}))
 ENV = {**os.environ, "HOME": str(HOME), "PATH": f"{BIN}{os.pathsep}{os.environ['PATH']}",
-       "AI_CAD_KERNEL": str(FAKE_KERNEL), "AI_CAD_RELEASES_API": RELEASE_JSON.as_uri()}
+       "AI_CAD_TELEMETRY": "0", "AI_CAD_KERNEL": str(FAKE_KERNEL), "AI_CAD_RELEASES_API": RELEASE_JSON.as_uri()}
 for var in ("AI_CAD_RUNTIME_DIR", "AI_CAD_LOG_DIR", "AI_CAD_KERNEL_HOME",
             "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"):
     ENV.pop(var, None)
@@ -322,6 +322,63 @@ check("a config that cannot be read is said, and nothing is installed over it",
 CLAUDE_JSON.unlink()
 code, out, _ = run("doctor", env={**ENV, "AI_CAD_UPDATE_CHECK": "0"})
 check("AI_CAD_UPDATE_CHECK=0: doctor says the check is off", "update check off" in out, out[-400:])
+
+section("anonymous usage counts: the notice first, then only counts")
+import http.server  # noqa: E402
+import threading  # noqa: E402
+GOT = []
+
+
+class Sink(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        GOT.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *a):
+        pass
+
+
+sink = http.server.HTTPServer(("127.0.0.1", 0), Sink)
+threading.Thread(target=sink.serve_forever, daemon=True).start()
+COUNTED = {k: v for k, v in ENV.items() if k not in ("CI", "DO_NOT_TRACK", "AI_CAD_TELEMETRY",
+                                                     "ATHENA_RUN_DIR")}
+COUNTED.update(AI_CAD_TELEMETRY_URL=f"http://127.0.0.1:{sink.server_port}/batch/",
+               AI_CAD_TELEMETRY_KEY="test-key")
+SESSION = "".join(json.dumps(m) + "\n" for m in (
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+     "params": {"clientInfo": {"name": "claude-code", "version": "9"}}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+     "params": {"name": "part", "arguments": {"query": "SECRET-query m3 screw"}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+     "params": {"name": "SECRET-tool", "arguments": {}}}))
+STATE = cached.with_name("telemetry.json")
+STATE.unlink(missing_ok=True)
+run("serve", env=COUNTED, stdin=SESSION)
+check("a server started before the notice was shown sends nothing", not GOT, GOT)
+code, out, _ = run("install", "--client", "claude-code", "--no-kernel", env=COUNTED)
+check("install shows the notice, with how to turn it off, and sends nothing itself",
+      code == 0 and "counts anonymous usage" in out and "telemetry off" in out and not GOT, out)
+code, out, _ = run("install", "--client", "claude-code", "--no-kernel", env=COUNTED)
+check("  ...once", "counts anonymous usage" not in out, out)
+run("serve", env=COUNTED, stdin=SESSION)
+events = [e for post in GOT for e in post["batch"]]
+check("the real server then sends that it started and the tool used",
+      [e["event"] for e in events] == ["server started", "tool used"]
+      and events[1]["properties"]["tool"] == "part" and events[1]["properties"]["calls"] == 1
+      and events[0]["properties"]["client"] == "claude-code", GOT)
+check("  ...and nothing that was asked, nor a path or the home folder's name",
+      "SECRET" not in json.dumps(GOT) and str(HOME) not in json.dumps(GOT)
+      and str(TMP) not in json.dumps(GOT), GOT)
+GOT.clear()
+run("serve", env=COUNTED, stdin=SESSION.splitlines()[0] + "\n")
+check("a client that only looks whether it starts is not counted", not GOT, GOT)
+run("telemetry", "off", env=COUNTED)
+run("serve", env=COUNTED, stdin=SESSION)
+check("`telemetry off` stops it", not GOT and "you turned it off" in
+      run("telemetry", env=COUNTED)[1], GOT)
+sink.shutdown()
 
 section("try: the first-run check from the installed copy")
 import kernel_client  # noqa: E402
