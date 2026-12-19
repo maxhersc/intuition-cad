@@ -87,8 +87,10 @@ check("its package is the pyproject's name, run by uvx with `serve`",
       pkg["identifier"] == pyproject["project"]["name"] and pkg["runtimeHint"] == "uvx"
       and pkg["packageArguments"] == [{"type": "positional", "value": "serve"}]
       and pkg["transport"] == {"type": "stdio"})
-check("the environment variable it names is one the code reads",
-      all(v["name"] in (ROOT / "updates.py").read_text() for v in pkg.get("environmentVariables", [])))
+modules = "".join(p.read_text(encoding="utf-8") for p in ROOT.glob("*.py"))
+unread = [v["name"] for v in pkg.get("environmentVariables", [])
+          if f'os.environ.get("{v["name"]}"' not in modules]
+check("each environment variable it names is one the code reads", not unread, unread)
 check("every string in it is under the registry's 4096 bytes, the file under 131072",
       len(json.dumps(server).encode()) < 131072
       and all(len(s.encode()) < 4096 for s in re.findall(r'"([^"]*)"', json.dumps(pkg))))
