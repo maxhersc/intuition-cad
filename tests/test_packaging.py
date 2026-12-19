@@ -51,6 +51,7 @@ CALLS = TMP / "claude-calls.txt"
 (BIN / "claude").write_text(
     "#!/bin/sh\n"
     f"echo \"$@\" >> '{CALLS}'\n"
+    "if [ \"$2 $REFUSE\" = 'add-json 1' ]; then exit 1; fi\n"
     "if [ \"$1 $2 $3\" = 'mcp get athena' ]; then echo 'athena: ...'; exit 0; fi\n"
     "exit 0\n")
 (BIN / "claude").chmod(0o755)
@@ -131,7 +132,8 @@ RELEASE_JSON.write_text(json.dumps({"tag_name": f"v{intuition_cad.__version__}",
                                     "body": "", "html_url": ""}))
 ENV = {**os.environ, "HOME": str(HOME), "PATH": f"{BIN}{os.pathsep}{os.environ['PATH']}",
        "AI_CAD_KERNEL": str(FAKE_KERNEL), "AI_CAD_RELEASES_API": RELEASE_JSON.as_uri()}
-for var in ("AI_CAD_RUNTIME_DIR", "AI_CAD_LOG_DIR", "AI_CAD_KERNEL_HOME"):
+for var in ("AI_CAD_RUNTIME_DIR", "AI_CAD_LOG_DIR", "AI_CAD_KERNEL_HOME",
+            "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"):
     ENV.pop(var, None)
 
 
@@ -251,9 +253,73 @@ if uvx_on_path:
           (code, out[-600:], calls))
 RELEASE_JSON.write_text(json.dumps({"tag_name": f"v{intuition_cad.__version__}", "assets": [
     {"name": WHEEL.name, "browser_download_url": str(WHEEL)}], "body": "", "html_url": ""}))
-code, out, _ = run("update")
-check("with this version the latest, `update` says so and installs nothing",
-      code == 0 and "is the latest release" in out, out)
+# `uvx intuition-cad@latest update` runs the newest wheel whatever the clients are
+# set up to run: it said "is the latest release" and stopped with nothing
+# registered at all (2026-12-19).
+HERE = intuition_cad.__version__
+CLAUDE_JSON = HOME / ".claude.json"
+CODEX = HOME / ".codex" / "config.toml"
+for left in (CLAUDE_JSON, HOME / ".cursor", HOME / ".copilot", HOME / ".codeium", HOME / ".codex"):
+    shutil.rmtree(left) if left.is_dir() else left.unlink(missing_ok=True)
+
+
+def update_calls(**kw):
+    CALLS.write_text("")
+    code, out, err = run("update", **kw)
+    return code, out + err, CALLS.read_text().splitlines()
+
+
+def claude_has(*args, **more):
+    CLAUDE_JSON.write_text(json.dumps({"mcpServers": {"intuition-cad": {
+        "type": "stdio", "command": "uvx", "args": list(args), **more}}}))
+
+
+code, out, calls = update_calls()
+check("latest, and no client set up: `update` says so and installs",
+      code == 0 and "no MCP client is set up" in out
+      and any(c.startswith("mcp add -s user intuition-cad -- ") for c in calls), (code, out, calls))
+claude_has("--from", f"intuition-cad=={HERE}", "intuition-cad", "serve")
+for left in (HOME / ".cursor", HOME / ".copilot", HOME / ".codeium", HOME / ".codex"):
+    shutil.rmtree(left, ignore_errors=True)
+code, out, calls = update_calls()
+check("latest, and Claude Code runs it: says so and changes nothing",
+      code == 0 and "is the latest release" in out and f"set up to run {HERE}" in out
+      and not calls, (code, out, calls))
+claude_has("--from", "intuition-cad==0.0.1", "intuition-cad", "serve", "--tools", "all",
+           env={"AI_CAD_SLICER": "/x"})
+CODEX.parent.mkdir()
+CODEX.write_text('# mine\n[mcp_servers.intuition-cad]\ncommand = "uvx"\nstartup_timeout_sec = 40\n'
+                 'args = ["--from", "https://x/intuition_cad-0.0.1-py3-none-any.whl", '
+                 '"intuition-cad", "serve"]\n')
+code, out, calls = update_calls()
+ADDED = "mcp add-json -s user intuition-cad "
+sent = next((json.loads(c[len(ADDED):]) for c in calls if c.startswith(ADDED)), {})
+check("latest, but Claude Code runs an older one: it is moved to this one",
+      code == 0 and "was set up to run 0.0.1; it now runs " + HERE in out
+      and f"intuition-cad=={HERE}" in sent.get("args", []), (code, out, calls))
+check("  ...with the person's own options kept",
+      sent.get("args", [])[-2:] == ["--tools", "all"]
+      and sent.get("env") == {"AI_CAD_SLICER": "/x"}, sent)
+codex = CODEX.read_text()
+check("  ...and so is Codex, an old wheel URL, its other settings and comments kept",
+      f'"intuition-cad=={HERE}"' in codex and "0.0.1" not in codex
+      and '"startup_timeout_sec" = 40' in codex and "# mine" in codex, codex)
+CODEX.unlink()
+code, out, calls = update_calls(env={**ENV, "REFUSE": "1"})
+check("a Claude Code that refuses the new entry gets its old one back, and it is said",
+      code == 1 and "old entry was put back" in out
+      and calls[-1].startswith("mcp add -s user intuition-cad -- uvx --from intuition-cad==0.0.1"),
+      (code, out, calls))
+claude_has("--from", "/my/own/copy", "intuition-cad", "serve")
+code, out, calls = update_calls()
+check("an entry that names no version is said and left",
+      code == 0 and "names no version" in out and not calls, (code, out, calls))
+CLAUDE_JSON.write_text("{ not json")
+code, out, calls = update_calls()
+check("a config that cannot be read is said, and nothing is installed over it",
+      code == 1 and "not valid JSON" in out and not calls
+      and CLAUDE_JSON.read_text() == "{ not json", (code, out, calls))
+CLAUDE_JSON.unlink()
 code, out, _ = run("doctor", env={**ENV, "AI_CAD_UPDATE_CHECK": "0"})
 check("AI_CAD_UPDATE_CHECK=0: doctor says the check is off", "update check off" in out, out[-400:])
 

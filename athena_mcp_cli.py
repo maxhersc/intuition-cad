@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -427,10 +428,137 @@ def _command(sub: str) -> str:
     return intuition_cad.command(sub)
 
 
+def _claude_user_entry() -> dict | None:
+    """What Claude Code has for `NAME` at user scope, read from its own file
+    (`claude mcp get` starts the server to check it). Never written here."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    path = (Path(folder).expanduser() if folder else Path.home()) / ".claude.json"
+    return mcp_clients.read_entry(
+        mcp_clients.Target("claude-code", path, "json", "mcpServers", True), NAME)
+
+
+def registrations() -> tuple[list[tuple[str, object, dict]], list[str]]:
+    """([(where in words, its file's target or None for Claude Code, entry)],
+    the files that could not be read): each place `NAME` is registered, at user
+    scope and in the current folder's own files."""
+    found, unread, seen = [], [], set()
+    try:
+        entry = _claude_user_entry()
+        if entry:
+            found.append((mcp_clients.LABELS["claude-code"], None, entry))
+    except (mcp_clients.ConfigError, OSError) as exc:
+        unread.append(str(exc))
+    for scope in ("user", "project"):
+        for client in mcp_clients.FILE_CLIENTS:
+            t = mcp_clients.target(client, scope)
+            if t is None or t.path in seen:
+                continue
+            seen.add(t.path)
+            try:
+                entry = mcp_clients.read_entry(t, NAME)
+            except (mcp_clients.ConfigError, OSError) as exc:
+                unread.append(str(exc))
+                continue
+            if entry:
+                found.append((mcp_clients.LABELS[client] if scope == "user" else str(t.path),
+                              t, entry))
+    return found, unread
+
+
+#: How an entry names the version it runs: a requirement, `uvx`'s `@`, or a wheel.
+_PINNED = re.compile(r"intuition-cad(?:==|@)(\d+\.\d+\.\d+)$"
+                     r"|.*intuition_cad-(\d+\.\d+\.\d+)-py3-none-any\.whl$")
+
+
+def entry_version(entry: dict) -> tuple[int, str] | None:
+    """(which of the entry's `args` names its version, that version), or None."""
+    for i, arg in enumerate(entry.get("args") or []):
+        m = _PINNED.match(str(arg))
+        if m:
+            return i, m.group(1) or m.group(2)
+    return None
+
+
+def _move_to_this_version(t, entry: dict, at: int) -> int:
+    """Register *entry* again with only its version changed, so the person's
+    own options (`--tools`, `--workspace`, `env`) stay."""
+    import intuition_cad
+    args = list(entry["args"])
+    args[at] = (f"{intuition_cad.PACKAGE}@{intuition_cad.__version__}"
+                if args[at].startswith(intuition_cad.PACKAGE + "@") else intuition_cad.pinned())
+    new = {**entry, "args": args}
+    if t is not None:
+        try:
+            print(mcp_clients.register(t, NAME, new))
+        except (mcp_clients.ConfigError, OSError) as exc:
+            print(exc)
+            return 1
+        return 0
+    claude = shutil.which("claude")
+    if not claude:
+        print("Claude Code (`claude`) is not on PATH, so its entry was not changed.")
+        return 1
+
+    def add(what: dict) -> subprocess.CompletedProcess:
+        # As an argument, not on stdin, which Claude Code refuses inside a session.
+        return subprocess.run([claude, "mcp", "add-json", "-s", "user", NAME, json.dumps(what)],
+                              capture_output=True, text=True)
+    subprocess.run([claude, "mcp", "remove", NAME, "-s", "user"], capture_output=True)
+    done = add(new)
+    if done.returncode == 0:
+        return 0
+    # An older Claude Code may not have `add-json`; `add` puts the command back.
+    back = add(entry).returncode == 0 or subprocess.run(
+        [claude, "mcp", "add", "-s", "user", NAME, "--", str(entry.get("command")),
+         *map(str, entry["args"])], capture_output=True).returncode == 0
+    print(f"Claude Code did not take the new entry: {(done.stderr or done.stdout).strip()}\n"
+          + ("Its old entry was put back. " if back else "Its old entry is gone. ")
+          + f"Run: {_command('install --client claude-code')}")
+    return 1
+
+
+def _update_registrations() -> int:
+    """This IS the latest release: make what the clients run match it. `uvx
+    intuition-cad@latest update` runs the newest wheel whatever is registered,
+    so this process's own version says nothing about the server they start."""
+    import intuition_cad
+    import updates
+    have = intuition_cad.__version__
+    found, unread = registrations()
+    for said in unread:
+        print(said)
+    if not found:
+        if unread:
+            print(f"Intuition CAD {have} is the latest release; whether a client is set up "
+                  f"to run it could not be read (above). To set it up: {_command('install')}")
+            return 1
+        print(f"Intuition CAD {have} is the latest release, and no MCP client is set up to "
+              "run it yet. Installing it:")
+        return install("auto", None, False)
+    print(f"Intuition CAD {have} is the latest release.")
+    code, moved = 1 if unread else 0, False
+    for where, t, entry in found:
+        pin = entry_version(entry)
+        if pin is None:
+            print(f"{where}: its `{NAME}` entry names no version, so it was left as it is.")
+        elif updates.version_tuple(pin[1]) >= updates.version_tuple(have):
+            print(f"{where} is set up to run {pin[1]}.")
+        elif not moved and _kernel_first(False):
+            return 1
+        else:
+            failed = _move_to_this_version(t, entry, pin[0])
+            code = max(code, failed)
+            moved = True
+            if not failed:
+                print(f"{where} was set up to run {pin[1]}; it now runs {have}. Restart it.")
+    return code
+
+
 def update() -> int:
     """Ask for the latest release now and, when it is newer, run ITS install
     through uvx, so the new version registers itself and does whatever else
-    its install needs. Says when this is already the latest."""
+    its install needs. When this is already the latest, bring what the clients
+    are set up to run to it (`_update_registrations`)."""
     if not INSTALLED:
         print("This is a checkout: update it with git.")
         return 2
@@ -442,8 +570,7 @@ def update() -> int:
               f"{(info or {}).get('error', 'the check is off (AI_CAD_UPDATE_CHECK=0)')}")
         return 1
     if not updates.newer(info, intuition_cad.__version__):
-        print(f"Intuition CAD {intuition_cad.__version__} is the latest release.")
-        return 0
+        return _update_registrations()
     uvx = shutil.which("uvx")
     if not uvx:
         print(f"Intuition CAD {info['version']} is released. uvx is not on PATH; run:\n  "
@@ -541,7 +668,7 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     ker = sub.add_parser("kernel", help="download FreeCAD, Intuition CAD's CAD kernel")
     ker.add_argument("--replace", action="store_true",
                      help="download it again even if it is installed")
-    sub.add_parser("update", help="install the latest release, if it is newer")
+    sub.add_parser("update", help="bring every client set up here to the latest release (and set one up if none is)")
     tr = sub.add_parser("try", help="build a sample part through the real server, "
                                     "as a client would, and say what happened")
     tr.add_argument("--project", help="the folder to build it in (default: a new one "
