@@ -3,7 +3,7 @@
 Written for Anthropic's connectors directory and any directory that asks for
 the same things (a name, a one-line summary, a description, what it does with
 data, how to set it up, example prompts). Every claim here is true of
-version 0.6.2; `listing/CHECKLIST.md` says what the owner must still decide.
+version 0.6.3; `listing/CHECKLIST.md` says what the owner must still decide.
 
 ## Name
 
@@ -66,7 +66,7 @@ Requires `uv` (https://docs.astral.sh/uv/) on macOS (Apple silicon or Intel) or
 Linux (x86_64 or aarch64).
 
 ```bash
-uvx intuition-cad@0.6.2 install
+uvx intuition-cad@0.6.3 install
 ```
 
 `install` downloads the CAD kernel once and registers the server with Claude
