@@ -76,8 +76,8 @@ it. To see what the next release would be: `python3 tools/release.py --plan`.
 
 The repository is public (2026-12-16), so standard runners are free and have 4
 cores; an account on the Free plan runs at most 20 jobs at once. A release took
-about 2 h 40 min with the suite in one job (2026-12-17) and about 14 min split
-over 16 (2026-12-18). A merge that changes only tests, docs or tools skips the
+about 1 h 35 min to 2 h 40 min with the suite in one job (2026-12-17 and 18);
+the suite split over 16 takes 12 to 14 min (2026-12-18). A merge that changes only tests, docs or tools skips the
 suite.
 
 The shards are balanced by `tests/module_times.json`. A module with no recorded

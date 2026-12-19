@@ -11,8 +11,6 @@ on:
       - tests/run_tests.py
       - tests/_shards.py
       - tools/cloud_setup.sh
-  push:
-    branches: [claude/fast-release-08fb75]   # temporary, removed before merging
 
 permissions:
   contents: read
