@@ -13,15 +13,17 @@ from . import helpers, model
 def deflection_for(shapes):
     """A chord tolerance that suits the overall size: fine enough to read
     as smooth, coarse enough to stay a few thousand triangles."""
-    lo = [float("inf")] * 3
-    hi = [float("-inf")] * 3
-    for shape in shapes:
-        b = model.bbox(shape)
-        lo = [min(lo[0], b.XMin), min(lo[1], b.YMin), min(lo[2], b.ZMin)]
-        hi = [max(hi[0], b.XMax), max(hi[1], b.YMax), max(hi[2], b.ZMax)]
-    if lo[0] == float("inf"):
+    boxes = [model.bbox(shape) for shape in shapes]
+    return deflection_of([(b.XMin, b.YMin, b.ZMin, b.XMax, b.YMax, b.ZMax) for b in boxes])
+
+
+def deflection_of(boxes):
+    """`deflection_for` of shapes whose boxes (xmin, ymin, zmin, xmax, ymax,
+    zmax) are known."""
+    if not boxes:
         return 0.1
-    diagonal = math.dist(lo, hi)
+    diagonal = math.dist([min(b[i] for b in boxes) for i in range(3)],
+                         [max(b[i + 3] for b in boxes) for i in range(3)])
     return max(0.02, min(0.5, diagonal * 0.0015))
 
 
@@ -177,6 +179,14 @@ def body_mesh(obj, deflection, faces=None, edge_infos=None):
 def shape_mesh(shape, deflection, faces=None, edge_infos=None):
     """`body_mesh` of a bare shape, one that belongs to no document: a
     library part shown on its own (`part_scene`)."""
+    flat = flat_faces(shape)
+    return (*surface_mesh(shape, deflection, faces, flat),
+            edge_lines(shape, deflection, edge_infos, flat))
+
+
+def surface_mesh(shape, deflection, faces=None, flat=None):
+    """(vertices, normals, triangles) of a shape, without its edges. *flat* is
+    `flat_faces(shape)`."""
     vertices, normals, triangles = [], [], []
     for face in shape.Faces:
         try:
@@ -191,10 +201,16 @@ def shape_mesh(shape, deflection, faces=None, edge_infos=None):
         vertices.extend(pts)
         normals.extend(_face_normals(pts, tris))
         triangles.extend((a + base, b + base, c + base) for a, b, c in tris)
-    if model.is_faceted(shape):
+    if flat is not None:
         normals = _facet_normals(vertices, normals)
+    return vertices, normals, triangles
+
+
+def edge_lines(shape, deflection, edge_infos=None, flat=None):
+    """The polylines of a shape's real edges, without a triangle. *flat* is
+    `flat_faces(shape)`."""
     lines = []
-    soft = _soft_facet_edge(shape)
+    soft = _soft_facet_edge(shape, flat)
     for edge in helpers._real_edges(shape):
         if soft is not None and soft(edge):
             continue
@@ -208,7 +224,7 @@ def shape_mesh(shape, deflection, faces=None, edge_infos=None):
             lines.append([(p.x, p.y, p.z) for p in pts])
             if edge_infos is not None:
                 edge_infos.append(edge_info(edge))
-    return vertices, normals, triangles, lines
+    return lines
 
 
 #: On a FACETED body (`model.is_faceted`: a mesh read as a solid, a topology result)
@@ -238,28 +254,45 @@ def _facet_normals(vertices, normals):
     return [tuple(r) for r in out]
 
 
-def _soft_facet_edge(shape):
+def flat_faces(shape):
+    """The flat faces of a faceted body (`model.is_faceted`) by hash code, else
+    None. Asked once for the whole shape: reading a face's surface copies it,
+    and asking again at every edge was half of a gearbox's meshing."""
+    faces = shape.Faces
+    if len(faces) < model.FACETED_FACES:
+        return None
+    flat = [f for f in faces if model.is_planar(f)]
+    if len(flat) < 0.9 * len(faces):
+        return None
+    by_code = {}
+    for face in flat:
+        by_code.setdefault(face.hashCode(), []).append([face, None])
+    return by_code
+
+
+def _soft_facet_edge(shape, flat):
     """A test for the edges of a faceted body not to draw, else None."""
-    if not model.is_faceted(shape):
+    if flat is None:
         return None
     faces_of = helpers.edge_faces(shape)
-    normals = {}
 
     def normal(face):
-        key = face.hashCode()
-        for held, n in normals.get(key, ()):
-            if held.isSame(face):
-                return n
-        n = model.outward(face)
-        normals.setdefault(key, []).append((face, n))
-        return n
+        """The outward normal of a flat face, None of any other."""
+        for held in flat.get(face.hashCode(), ()):
+            if held[0].isSame(face):
+                if held[1] is None:
+                    held[1] = model.outward(face)
+                return held[1]
+        return None
     limit = math.cos(math.radians(FACET_CREASE_DEG))
 
     def soft(edge):
         pair = faces_of(edge)
-        if len(pair) != 2 or not (model.is_planar(pair[0]) and model.is_planar(pair[1])):
+        if len(pair) != 2:
             return False
         a, b = normal(pair[0]), normal(pair[1])
+        if a is None or b is None:
+            return False
         return (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) > limit
     return soft
 

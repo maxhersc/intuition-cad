@@ -49,7 +49,8 @@ work (~47M fragments), which batching cannot remove.
 Identity: `tests/test_kernel_opcache.py` (cache off, on, and built from the cache: same bodies,
 volumes, boxes and BREP file hashes; a changed code version forgets; bounded; raises not
 remembered) and `tests/test_kernel_render_speed.py` (every view, a section, a pose, labels,
-a size, one body: PNG files byte-equal to the reference rasteriser's).
+a size, one body: PNG files byte-equal to the reference rasteriser's; since 2026-12-18 within the
+tolerance that file states, see the last section).
 
 ## Not verified / not done
 
@@ -141,3 +142,34 @@ fallback, a remembered part) and `tests/test_program_recipe.py`.
 - The `opcache` is now shared with state measurements (weight 1 each, 256 entries): on a design
   of hundreds of bodies it can push remembered gear solids out sooner. Not measured.
 - Windows and Linux.
+
+# The renderer (2026-12-18)
+
+Batching had left drawing at about 2.7 s a view. Profiled on two real designs (a 149-face phone,
+20,000 triangles; a 2,791-face gearbox, 24,700), the triangle fill was 98% of it; the outline was
+0.03 s and the edge lines 0.01 to 0.1 s. `_draw` was rewritten, in numpy as before, on one thread
+a view:
+
+- **Only pixels inside a triangle are made.** Each row of a triangle is solved for its two ends;
+  before, every pixel of every triangle's box was tested, most of them outside.
+- **Small pieces.** 65,536 pixels at a time keeps every temporary in the processor's cache;
+  2,000,000 at a time did not.
+- **One maximum settles a pixel.** Depth and triangle number are one 64-bit integer, so
+  `np.maximum.at` replaces the sort; brightness and colour are then worked out once per pixel
+  SEEN.
+- **Backs are left out** of a body whose mesh is PROVED closed and outward (`_is_closed`). An open
+  shell, or a body with a hollow inside, is drawn from both sides as before.
+- Only the part's own rectangle of the canvas is drawn; up to four views at once (numpy and Pillow
+  release Python's lock; splitting ONE view between threads was slower and is not done).
+- **A finished picture is kept** (64, by exact shapes, colours, view and options), and an unchanged
+  body is recognised by the kernel's own identity, so asking again costs milliseconds.
+- `mesh.py`: whether a face is flat is asked once, not once per edge it bounds, and a section no
+  longer triangulates the cut body a second time only to get its edges.
+- A design of 60,000 to 400,000 triangles is now antialiased too (it was drawn at 1x): 320,000
+  triangles draw in 0.37 s.
+
+VTK, PySide6 and pivy are in FreeCAD's bundle. Their 3-D drawing is OpenGL, which a headless Linux
+may not have, so a second renderer would have had to stay; numpy was fast enough not to need one.
+
+Not done: the first picture of a changed body still has to triangulate it (`meshFromShape` once a
+face, and finding the edges to draw), and a section's first picture still has to cut the solids.
