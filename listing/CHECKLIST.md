@@ -87,11 +87,12 @@ Written 2026-12-13 for version 0.3.1, updated 2026-12-14 for 0.5.0 (the wheel
   data handling, setup, example prompts). Pictures: `examples/*/picture.png`.
 - What is already true and a reviewer is likely to ask about: every tool has an
   explicit `readOnlyHint` (`athena_mcp.ANNOTATIONS`, pinned by
-  `tests/test_athena_mcp.py`); no API key; no telemetry; the network use is
+  `tests/test_athena_mcp.py`); no API key; anonymous usage counts, on by default and off in one command
+  (`PRIVACY.md`, which is also the privacy policy to link); the network use is
   listed in `claude-directory.md`.
 - What the owner does: find the current submission page, check whether a local
   server must be packaged as an MCPB desktop extension (the same bundle as the
-  registry's MCPB route), whether a privacy policy URL is needed (there is none),
+  registry's MCPB route), whether a privacy policy URL is needed (`PRIVACY.md` on GitHub),
   then submit.
 
 ### 4. awesome-mcp-servers (punkpeye): needs a public repo and a Glama listing

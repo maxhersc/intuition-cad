@@ -36,6 +36,7 @@ from pathlib import Path
 import mcp_clients
 import paths
 import portable
+import telemetry
 import workspace
 from mcp_stdio import main_stdio
 
@@ -156,6 +157,10 @@ def doctor(project: str | None = None) -> int:
                   f"released: {updates.install_command(info)}")
         else:
             print(f"ok    Intuition CAD {intuition_cad.__version__}, the latest release")
+        telemetry.show_notice()
+        why = telemetry.why_off()
+        print("note  anonymous usage counts " + (f"off: {why}" if why else
+              "on (PRIVACY.md); `intuition-cad telemetry off` stops them"))
     claude = shutil.which("claude")
     print(("ok    " if claude else "note  ")
           + (f"Claude Code at {claude}" if claude else
@@ -669,6 +674,8 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     ker.add_argument("--replace", action="store_true",
                      help="download it again even if it is installed")
     sub.add_parser("update", help="bring every client set up here to the latest release (and set one up if none is)")
+    tel = sub.add_parser("telemetry", help="anonymous usage counts: off, on or status (PRIVACY.md)")
+    tel.add_argument("action", nargs="?", default="status", choices=["off", "on", "status"])
     tr = sub.add_parser("try", help="build a sample part through the real server, "
                                     "as a client would, and say what happened")
     tr.add_argument("--project", help="the folder to build it in (default: a new one "
@@ -708,13 +715,18 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
                        scope=args.scope, project=args.project)
         if code == 0 and args.client != "print":
             print("\n" + _try_hint())
+            telemetry.show_notice()
         return code
     if args.command == "kernel":
         return kernel(args.replace)
     if args.command == "uninstall":
         return uninstall(args.kernel, args.scope, args.project)
     if args.command == "update":
-        return update()
+        code = update()
+        telemetry.show_notice()
+        return code
+    if args.command == "telemetry":
+        return telemetry.command(args.action)
     if args.command == "try":
         import first_run
         return first_run.run(args.project, no_kernel=args.no_kernel)

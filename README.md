@@ -73,6 +73,10 @@ What holds it together:
    claude mcp add -s user athena -- python3 "$PWD/athena_mcp.py" serve   # from this checkout
    ```
 
+An installed copy sends anonymous usage counts (which tools, how often, whether they
+failed), never designs, prompts or file names; `uvx intuition-cad telemetry off` stops
+it, and [PRIVACY.md](PRIVACY.md) says exactly what is in them. A checkout sends none.
+
 No API key is needed. From the packaged release the same commands are
 `uvx intuition-cad install`, `uvx intuition-cad try` (from PyPI,
 `PACKAGING.md`), and `install` downloads the kernel first when there is none.
@@ -343,6 +347,9 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_REQUEST_LOG` | unset | A file every kernel request is logged to (kind, query, seconds, kernel), for `tools/profile_tools.py`. |
 | `AI_CAD_UPDATE_CHECK` | on (installed copy only) | `0` stops the installed server asking GitHub, at most once a day, whether a newer release exists (`updates.py`). |
 | `AI_CAD_RELEASES_API` | GitHub's `releases/latest` | Another URL to ask for the latest release (the tests use a local file). |
+| `AI_CAD_TELEMETRY` | on (installed copy only) | `0` stops the anonymous usage counts (`telemetry.py`, [PRIVACY.md](PRIVACY.md)); so does `DO_NOT_TRACK=1`, or `uvx intuition-cad telemetry off`. |
+| `AI_CAD_TELEMETRY_URL` | PostHog, EU | Another URL to send the counts to (the tests). |
+| `AI_CAD_TELEMETRY_KEY` | the project's public key | Another project's key (the tests). |
 | `AI_CAD_TOOLS` | `core` | `all` lists every tool, not only the 16 of the core set (`TOOL_SURFACE.md`); `serve --tools` wins over it, and `--dev`, `--run-dir` and a research arm list `all` whatever it says. |
 | `AI_CAD_REVIEWER` | — | The MCP server's `review`, which prepares a packet for a reader that did not build the design (`DESIGN_REVIEW.md`), is listed unless this is `0`. |
 

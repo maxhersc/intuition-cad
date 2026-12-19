@@ -32,6 +32,13 @@
           "isRequired": false,
           "isSecret": false,
           "default": "1"
+        },
+        {
+          "name": "AI_CAD_TELEMETRY",
+          "description": "Set to 0 to stop the anonymous usage counts (PRIVACY.md).",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "1"
         }
       ]
     }
