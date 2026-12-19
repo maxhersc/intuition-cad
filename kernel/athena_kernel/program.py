@@ -117,7 +117,20 @@ class LibraryPart:
         return f"LibraryPart({self.id!r}, interfaces {sorted(self.interfaces)})"
 
 
-def _library(specs, made):
+def _first_use(guessed, claimed, k, part_id, length_mm, needed):
+    """A part the harness GUESSED (`program_recipe._guess_specs`) is used only
+    when the program's first use of its key asks for exactly the length
+    guessed; otherwise the program asks for what it wants, as it did before
+    any guess, so a guess never changes what is built."""
+    if guessed and k in guessed and k not in claimed:
+        if guessed[k] != length_mm:
+            raise ProgramError(needed + json.dumps([part_id, length_mm]))
+        claimed.add(k)
+
+
+def _library(specs, made, guessed=None, claimed=None):
+    claimed = set() if claimed is None else claimed
+
     def library_part(part_id, length_mm=None):
         if not isinstance(part_id, str):
             raise ProgramError(f"library_part() takes the part's id as a string, "
@@ -129,6 +142,7 @@ def _library(specs, made):
                 raise ProgramError(f"library_part({part_id!r}, length_mm=) is a number, "
                                    f"not {length_mm!r}") from None
         k = _key(part_id, length_mm)
+        _first_use(guessed, claimed, k, part_id, length_mm, "library part needed: ")
         if k not in specs:
             # The harness resolves it and runs the program again
             # (`program_recipe.run`): the kernel holds no library.
@@ -152,7 +166,7 @@ def _key(part_id, length_mm=None):
     return part_id if length_mm is None else f"{part_id}@{length_mm:g}"
 
 
-def _stamping_add(made, specs=None):
+def _stamping_add(made, specs=None, guessed=None, claimed=None):
     """`add_body(name, shape, kind=, library=, length_mm=, mass_g=, mass_source=,
     process=)`.
 
@@ -179,6 +193,7 @@ def _stamping_add(made, specs=None):
     not in the library, or whose size cannot be read, is KEPT and said: the
     body is stamped, with no reference to drift from."""
     specs = specs or {}
+    claimed = set() if claimed is None else claimed
 
     def add_body(name, shape, kind=None, library=None, length_mm=None,
                  mass_g=None, mass_source=None, process=None):
@@ -200,6 +215,8 @@ def _stamping_add(made, specs=None):
                 raise ProgramError(f"add_body(length_mm=) is a number, not {length_mm!r}") from None
         spec = None
         if ref_id is not None:
+            _first_use(guessed, claimed, _key(ref_id, length_mm), ref_id, length_mm,
+                       STANDIN_NEEDED)
             spec = specs.get(_key(ref_id, length_mm))
             if spec is None:
                 # the harness resolves it and runs again, as for `library_part`
@@ -557,7 +574,7 @@ def _params(code):
     return {}
 
 
-def run(code, parts=None, uses=None, imports=None):
+def run(code, parts=None, uses=None, imports=None, guessed=None):
     """Replace the design with what *code* builds. Raises (rolling the
     transaction back) on any error, a refusal by the fence, or no body.
     *parts* holds the library parts the program names, resolved by the harness
@@ -566,7 +583,9 @@ def run(code, parts=None, uses=None, imports=None):
     the harness the same way (`program_recipe.resolve_uses`): the kernel that
     holds an assembly never holds the parts it places. *imports* maps each file
     an `import_step(...)` names to the BREP files the harness read it into
-    (`program_recipe.resolve_imports`): the program itself reads no file."""
+    (`program_recipe.resolve_imports`): the program itself reads no file.
+    *guessed* names the parts in *parts* the harness guessed, each with the
+    exact length guessed (`_first_use`)."""
     code = str(code or "")
     if not code.strip():
         raise ProgramError("the program is empty")
@@ -587,8 +606,9 @@ def run(code, parts=None, uses=None, imports=None):
     placed = {}
     names["use"] = _using(dict(uses or {}), placed)
     names["import_step"] = _importing(dict(imports or {}))
-    names["library_part"] = _library(dict(parts or {}), made)
-    names["add_body"] = _stamping_add(made, dict(parts or {}))
+    guessed, claimed = dict(guessed or {}), set()
+    names["library_part"] = _library(dict(parts or {}), made, guessed, claimed)
+    names["add_body"] = _stamping_add(made, dict(parts or {}), guessed, claimed)
     if fenced:
         names = sandbox.sandboxed(names)
     else:

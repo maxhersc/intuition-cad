@@ -957,19 +957,51 @@ def _ignored(ignore, members):
     return out, echoed
 
 
+class _Boxes(dict):
+    """Each body's box at one pose, read once (`Shape.BoundBox` on a placed
+    gear is a quarter of a millisecond, and a body is in many pairs)."""
+
+    def __init__(self, shapes):
+        super().__init__()
+        self.shapes = shapes
+
+    def __missing__(self, name):
+        box = self[name] = self.shapes[name].BoundBox
+        return box
+
+
+#: How far beyond `min_gap_mm` a pair must be shown apart by its meshes for
+#: its exact distance to be left unmeasured (`contact.clear_of`). The exact
+#: gap is only ever needed below `min_gap_mm`.
+GAP_EPS_MM = 1e-3
+#: The bound is tried only for a pair whose faces multiply to at least this:
+#: the exact distance between two plain blocks is a few milliseconds, between
+#: a gear and anything near it a second or more.
+GAP_BOUND_FACES = 2000
+
+
 def _pair_state(shapes, bodies_a, bodies_b, want_gap, slack, meshes=None,
-                memory=None):
+                memory=None, boxes=None):
     """(overlap mm3, gap mm or None) between two parts' bodies. The gap is
     only measured when asked, and is 0 when they overlap. With *meshes*
     (`contact.Meshes`) a pair whose surfaces do not cross is read as sharing
     nothing without the boolean (`contact.apart`). *memory*, a set the
     caller keeps across neighbouring poses of one sweep, holds the body
-    pairs found apart at the last pose (`contact.apart`'s `was_apart`)."""
+    pairs found apart at the last pose (`contact.apart`'s `was_apart`).
+    *boxes* (`_Boxes`) keeps each body's box for the pose.
+
+    With a gap asked (*slack* is then `min_gap_mm`), a pair of bodies whose
+    meshes show them farther apart than *slack* (and neither inside the
+    other) shares nothing and is given a gap of `slack + GAP_EPS_MM`, a LOWER
+    BOUND: the exact distance (a second or more between two gears) is
+    measured only for a pair that may be closer, which is the only case a
+    sweep reports or compares (`_is_hit`)."""
+    if boxes is None:
+        boxes = _Boxes(shapes)
     overlap, gap = 0.0, None
     for x in bodies_a:
         for y in bodies_b:
-            if not measure._boxes_meet(shapes[x].BoundBox, shapes[y].BoundBox,
-                                       slack):
+            if not measure._boxes_meet(boxes[x], boxes[y], slack):
                 if memory is not None:
                     memory.add((x, y))
                 continue
@@ -984,6 +1016,13 @@ def _pair_state(shapes, bodies_a, bodies_b, want_gap, slack, meshes=None,
                     # which is all `was_apart` needs for the next pose.
                     (memory.add if volume <= 1e-9 else memory.discard)((x, y))
             elif meshes is not None:
+                need = slack + GAP_EPS_MM
+                many = (meshes.faces(x, shapes[x]) * meshes.faces(y, shapes[y])
+                        >= GAP_BOUND_FACES)
+                if many and contact.clear_of(shapes[x], meshes.of(x, shapes[x]),
+                                             shapes[y], meshes.of(y, shapes[y]), need):
+                    gap = need if gap is None else min(gap, need)
+                    continue
                 volume = contact.cached(
                     "volume", x, shapes[x], y, shapes[y], meshes,
                     lambda: measure._shared_volume(shapes[x], shapes[y])[1])
@@ -1298,6 +1337,7 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                 seq_complete = False
                 break
             shapes = pz.shapes()
+            boxes = _Boxes(shapes)
             poses_tested += 1
             if reach_spec:
                 body, origin = reach_spec
@@ -1314,7 +1354,8 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                     continue
                 try:
                     state = _pair_state(shapes, members[pair[0]], members[pair[1]],
-                                        min_gap is not None, slack, meshes, memory)
+                                        min_gap is not None, slack, meshes, memory,
+                                        boxes)
                 except KernelError as exc:
                     errors.append(str(exc))
                     continue

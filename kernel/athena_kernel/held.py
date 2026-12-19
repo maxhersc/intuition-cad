@@ -45,7 +45,16 @@ order exists this finds one. Every body counts here, in a part or not, since
 a servo sealed in a box is sealed whatever the parts say. A clip or snap
 that flexes to let a piece in is the caller's to state in `snap` ([[body,
 body, why]]): those two do not block each other here (they still do in the
-slide test), echoed back as stated.
+slide test), echoed back as stated. Each unit is first tried at the slide
+test's own `move_mm`, then at the steps, so a pair the slide test measured
+there is read back rather than measured again.
+
+Speed (2026-12-18): whether a move is blocked is the same whichever pair is
+asked first, so `_Scene.gains` asks what is kept or settled by boxes and
+meshes first and the exact booleans after, fewest faces first, stopping at
+the first hit; what two bodies share at rest is asked only when the moved
+overlap could gain; a fastener cluster's `near` distances are measured only
+when read. Cold, on the 2026-12-04 benchmark gearboxes, about half the time.
 """
 import time
 import functools
@@ -177,26 +186,92 @@ class _Scene:
         self._rest = {}
         self._sigs = {}
         self._table = None
+        self._faces = {}
         # Meshes for the quick "they share nothing", and the exact answers
         # kept across queries and edits (`contact.py`).
         self.meshes = contact.Meshes()
 
-    def overlap(self, a, b, shape_a=None):
+    def overlap(self, a, b, shape_a=None, defer=False):
+        """The volume *a* (at *shape_a*, else where it sits) shares with *b*.
+        With *defer*, None instead of an answer that needs the exact boolean,
+        so the caller can ask the cheaper pairs first (`gains`)."""
         sa = shape_a if shape_a is not None else self.shapes[a]
         sb = self.shapes[b]
         slack = 1e-6 if shape_a is None else 0.0
         if not measure._boxes_meet(sa.BoundBox, sb.BoundBox, slack):
             return 0.0
+        cross = self._cross_key(a, sa, b, sb)
+        crossed = cross is not None and cross in _CROSSING
+        if defer:
+            mode = "put off" if crossed else "defer"
+        else:
+            mode = "boolean" if crossed else None
         try:
             return contact.cached("volume", a, sa, b, sb, self.meshes,
-                                  lambda: self._exact(a, sa, b, sb))
+                                  lambda: self._exact(a, sa, b, sb, mode))
+        except _Defer:
+            # not an answer: the miss is counted when the boolean is made
+            contact.STATS["misses"] -= 1
+            if cross is not None:
+                if len(_CROSSING) >= contact.MAX_CACHED:
+                    _CROSSING.clear()
+                _CROSSING.add(cross)
+            return None
         except KernelError:
             return HIT_MM3      # an intersection the kernel cannot make: a hit
 
-    def _exact(self, a, sa, b, sb):
-        if contact.apart(sa, self.meshes.of(a, sa), sb, self.meshes.of(b, sb)):
+    def _cross_key(self, a, sa, b, sb):
+        """The pair at this relative placement, by both bodies' exact
+        geometry, as `contact.cached` keys it; None when it cannot be."""
+        ka, kb = self.meshes.key(a, sa), self.meshes.key(b, sb)
+        if ka is None or kb is None:
+            return None
+        return (ka, kb, contact._relative(sa, sb))
+
+    def _exact(self, a, sa, b, sb, mode=None):
+        """The shared volume. *mode*: None (the meshes, then the boolean),
+        `defer` (the meshes, then `_Defer` instead of the boolean), `put off`
+        (`_Defer` at once: the meshes are known to cross) or `boolean`."""
+        if mode in (None, "defer") and contact.apart(
+                sa, self.meshes.of(a, sa), sb, self.meshes.of(b, sb)):
             return 0.0
+        if mode in ("defer", "put off"):
+            raise _Defer
         return measure._shared_volume(sa, sb)[1]
+
+    def cost(self, a, b):
+        """A rough price of the boolean of *a* and *b*: their faces."""
+        for n in (a, b):
+            if n not in self._faces:
+                shape = self.shapes[n]
+                try:
+                    self._faces[n] = shape.countElement("Face")
+                except Exception:
+                    self._faces[n] = len(shape.Faces)
+        return self._faces[a] + self._faces[b]
+
+    def gains(self, pairs, shape_of):
+        """Whether any (mover, obstacle) pair in *pairs*, the mover at
+        `shape_of(mover)`, overlaps more than `HIT_MM3` beyond what the two
+        overlapped at rest. The answer is the same in any order, so what is
+        already known, or settled by the boxes and meshes, is asked first,
+        and the exact booleans after, cheapest first, stopping at a hit."""
+        later = []
+        for m, o in pairs:
+            now = self.overlap(m, o, shape_of(m), defer=True)
+            if now is None:
+                later.append((self.cost(m, o), len(later), m, o))
+            elif self._gained(m, o, now):
+                return True
+        for _, _, m, o in sorted(later):
+            if self._gained(m, o, self.overlap(m, o, shape_of(m))):
+                return True
+        return False
+
+    def _gained(self, m, o, now):
+        # what they shared at rest is never negative, so an overlap of no
+        # more than `HIT_MM3` gains nothing and the rest is not asked
+        return now > HIT_MM3 and now - self.rest(m, o) > HIT_MM3
 
     def sig(self, names):
         """What a test of these bodies depends on, as one hashable value: each
@@ -264,19 +339,52 @@ class _Scene:
             if down and d[0] == 0 and d[1] == 0 and d[2] < 0:
                 continue
             v = App.Vector(*d) * self.move
-            gained = 0.0
-            moved = {}
-            for m, o in pairs:
-                if m not in moved:
-                    s = self.shapes[m].translated(v)   # geometry shared, not copied
-                    moved[m] = s
-                now = self.overlap(m, o, moved[m])
-                if now - self.rest(m, o) > HIT_MM3:
-                    gained = now
-                    break
-            if not gained:
+            if not self.gains(pairs, _Shifted(self.shapes, v)):
                 out.append(label)
         return out
+
+
+#: Pairs (as `_cross_key` gives them) the meshes could not rule apart, so the
+#: answer is the boolean's: asked again, the mesh test is not made again.
+_CROSSING = set()
+
+
+class _Defer(Exception):
+    """The answer needs the exact boolean; put off so cheaper pairs go first."""
+
+
+class _Shifted:
+    """Each mover's shape moved by *v*, made once (geometry shared, not
+    copied)."""
+
+    def __init__(self, shapes, v):
+        self.shapes, self.v, self.done = shapes, v, {}
+
+    def __call__(self, name):
+        if name not in self.done:
+            self.done[name] = self.shapes[name].translated(self.v)
+        return self.done[name]
+
+
+class _Cluster(dict):
+    """One cluster of fasteners: `fasteners`, the bodies they are screwed
+    `in`, and the bodies they pass through or bear on (`near`), which is a
+    distance per body and is measured only when it is first read: a cluster
+    screwed into one side or the other never needs it."""
+
+    def __init__(self, sc, group, anchored, others):
+        super().__init__(fasteners=group)
+        self["in"] = anchored
+        self._ask = (sc, others)
+
+    def __missing__(self, key):
+        if key != "near" or self._ask is None:
+            raise KeyError(key)
+        sc, others = self._ask
+        self._ask = None
+        self["near"] = {o for f in self["fasteners"] for o in others
+                        if o not in self["in"] and sc.near(f, o)}
+        return self["near"]
 
 
 class _Fasteners:
@@ -294,9 +402,7 @@ class _Fasteners:
         self.clusters = []
         for group in sets.groups(names):
             anchored = {o for f in group for o in others if sc.rest(f, o) > HIT_MM3}
-            near = {o for f in group for o in others
-                    if o not in anchored and sc.near(f, o)}
-            self.clusters.append({"fasteners": group, "in": anchored, "near": near})
+            self.clusters.append(_Cluster(sc, group, anchored, others))
 
     def split(self, movers, fixed):
         """(fasteners that move with *movers*, fasteners that stay, the
@@ -381,6 +487,8 @@ class _Apart:
     def _clear_now(self, unit, rest):
         sc = self.sc
         boxes = {n: sc.shapes[n].BoundBox for n in unit}
+        pairs = [(m, o) for m in unit for o in rest
+                 if frozenset((m, o)) not in self.pass_through]
         tried = []
         for label, d in _AXES.items():
             u_lo = min(_span(boxes[n], d)[0] for n in unit)
@@ -392,23 +500,20 @@ class _Apart:
             thin = min(_span(boxes[n], d)[1] - _span(boxes[n], d)[0] for n in unit)
             step = max(APART_MIN_STEP_MM, min(APART_STEP_MM, thin / 2))
             n_steps = int(math.ceil(travel / step))
+            # First the slide test's own distance, then the steps: a unit the
+            # slide test already found blocked there is blocked here without
+            # a new boolean (the pair at that distance is kept), and a
+            # collision there that the steps would pass over is not missed.
+            at = [sc.move] if sc.move < travel else []
+            at += [min(k * step, travel + 0.01) for k in range(1, n_steps + 1)]
             blocked = False
-            for k in range(1, n_steps + 1):
+            for x in at:
                 if time.monotonic() > self.deadline:
                     self.cut_short = True
                     return None
-                v = App.Vector(*d) * min(k * step, travel + 0.01)
-                for m in unit:
-                    s = sc.shapes[m].translated(v)
-                    for o in rest:
-                        if frozenset((m, o)) in self.pass_through:
-                            continue
-                        if sc.overlap(m, o, s) - sc.rest(m, o) > HIT_MM3:
-                            blocked = True
-                            break
-                    if blocked:
-                        break
-                if blocked:
+                v = App.Vector(*d) * x
+                if sc.gains(pairs, _Shifted(sc.shapes, v)):
+                    blocked = True
                     break
             if not blocked:
                 return label

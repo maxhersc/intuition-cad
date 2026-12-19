@@ -338,6 +338,7 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_DELEGATE` | — | `1` labels a ledger row `B2` (the `delegate` tool went with the model loop, `MCP_ONLY.md`). |
 | `AI_CAD_KERNEL_POOL` | `3` (`5` for the MCP server) | Kernel processes the pool holds: the MCP server gives each design one, and designs past the cap share a kernel. |
 | `AI_CAD_READ_KERNELS` | `2` | Copies of a design the MCP server reads from beside its own kernel (0 = none); `AI_CAD_SPEEDUPS=0` turns all of `SPEED.md` off. |
+| `AI_CAD_BUILD_RENDER` | unset | `1` draws the four views after every build again (into the run log); a build draws none since 2026-12-18 (`SPEED_BUILDS.md`). |
 | `AI_CAD_PRECOMPUTE_DELAY_S` | `2` | Seconds a design waits after a write before measuring ahead what `check` and `render` will ask; a call sooner cancels it. |
 | `AI_CAD_REQUEST_LOG` | unset | A file every kernel request is logged to (kind, query, seconds, kernel), for `tools/profile_tools.py`. |
 | `AI_CAD_UPDATE_CHECK` | on (installed copy only) | `0` stops the installed server asking GitHub, at most once a day, whether a newer release exists (`updates.py`). |

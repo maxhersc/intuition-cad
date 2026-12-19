@@ -359,6 +359,70 @@ joint("jw", moving="W1", fixed="Frame", kind="revolute", origin=(36, 0, 0), axis
           (got.get("error") or "")[-300:])
     check("  ...a 10 mm screw: its shank reaches 10 mm below the head seat",
           s0 and abs(s0["bounding_box_mm"]["min"][2] - (4 - 10)) < 0.01, s0.get("bounding_box_mm"))
+
+    section("a computed part is GUESSED before the run, and a guess never changes what is built")
+
+    def counted(code):
+        sent = []
+
+        def runner(script):
+            sent.append(script)
+            return llm.run_script_in_fusion(script)
+        pr._NEEDED_BEFORE.clear()
+        return pr.run(code, runner), sent
+
+    got, sent = counted(code)
+    check("the program above runs ONCE: L = P['plate'] + P['grip'] was read off the text",
+          got["status"] == "success" and len(sent) == 1 and "guessed=" in sent[0], len(sent))
+    guessed_state = llm.get_fusion_state()["state"]
+    check("  ...and builds what the two-run build built (every body, box and volume)",
+          [(b["name"], b["bounding_box_mm"], b["volume_cm3"], b.get("library"))
+           for b in guessed_state["bodies"]]
+          == [(b["name"], b["bounding_box_mm"], b["volume_cm3"], b.get("library"))
+              for b in st["bodies"]])
+    WRONG = ('P = {"plate": 4, "grip": 6}\n'
+             'add_body("Plate", Part.makeBox(20, 20, P["plate"]))\n'
+             'P["grip"] = 8\n'
+             'add_body("S", library_part("iso-4762-m3", length_mm=P["plate"] + P["grip"])'
+             '.at([5, 10, P["plate"]]))\n')
+    got, sent = counted(WRONG)
+    s = body(llm.get_fusion_state()["state"], "S") or {}
+    check("a wrong guess (10 mm; the program asks 12) is not used: the kernel asks, the "
+          "harness resolves 12 mm and runs again", got["status"] == "success" and len(sent) == 2
+          and abs(s.get("bounding_box_mm", {}).get("min", [0, 0, 0])[2] - (4 - 12)) < 0.01,
+          (len(sent), s.get("bounding_box_mm")))
+    NEAR = ('P = {"len": 12}\n'
+            'add_body("Plate", Part.makeBox(20, 20, 4))\n'
+            'P["len"] = 12.0000001\n'
+            'add_body("S", library_part("iso-4762-m3", length_mm=P["len"]).at([5, 10, 4]))\n')
+    got, sent = counted(NEAR)
+    check("a guess whose key matches but whose length does not (12 for 12.0000001) is "
+          "refused at the part's first use, so that use decides the part as before",
+          got["status"] == "success" and len(sent) == 2, len(sent))
+    CAUGHT = ('P = {"len": 10}\n'
+              'add_body("Plate", Part.makeBox(20, 20, 4))\n'
+              'try:\n'
+              '    s = library_part("iso-4762-m3", length_mm=P["len"]).at([5, 10, 4])\n'
+              'except Exception:\n'
+              '    s = Part.makeCylinder(1.5, 10, V(5, 10, -6))\n'
+              'add_body("S", s)\n')
+    got, sent = counted(CAUGHT)
+    s = body(got.get("state") or {}, "S") or {}
+    check("a program with a `try` gets no guess: it catches the kernel's request and "
+          "builds its fallback, exactly as before", got["status"] == "success"
+          and len(sent) == 1 and "guessed=" not in sent[0] and not s.get("library"),
+          (len(sent), s.get("library")))
+    ROUNDED = ('add_body("Plate", Part.makeBox(20, 20, 4))\n'
+               'add_body("S", library_part("iso-4762-m3", length_mm=round(9.6)).at([5, 10, 4]))\n')
+    pr._NEEDED_BEFORE.clear()
+    first = []
+    pr.run(ROUNDED, lambda sc: (first.append(sc), llm.run_script_in_fusion(sc))[1])
+    again = []
+    got = pr.run(ROUNDED, lambda sc: (again.append(sc), llm.run_script_in_fusion(sc))[1])
+    check("a length the text does not give (round(9.6)) costs a second run once, and the "
+          "next build of it is remembered and runs once", len(first) == 2 and len(again) == 1
+          and got["status"] == "success", (len(first), len(again)))
+
     section("A caught failure is reported, not refused (FULL_ANSWERS.md §3)")
     FALLBACK = ('P = {"r": 50}\n'
                 'add_body("Box", Part.makeBox(20, 20, 10))\n'
@@ -397,4 +461,4 @@ finally:
 
 # 1 check of the removed rulebook (design_checks.check_geometry) was deleted
 # with it (PIPELINE_REMOVAL.md).
-raise SystemExit(report(min_checks=73))
+raise SystemExit(report(min_checks=80))
