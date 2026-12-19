@@ -28,6 +28,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -183,24 +184,41 @@ def doctor(project: str | None = None) -> int:
     return 1 if bad else 0
 
 
+def _find_uvx() -> str | None:
+    """uvx's full path, or None. Off PATH it is looked for beside the `uv` that
+    started this process (uv names itself in `UV`), and where uv's own installer
+    puts it. A link is kept as it is: Homebrew's outlives an upgrade, the file
+    it points at does not."""
+    found = shutil.which("uvx")
+    if found:
+        return os.path.abspath(found)
+    beside = [Path(os.environ["UV"]).parent] if os.environ.get("UV") else []
+    for folder in (*beside, Path.home() / ".local" / "bin"):
+        if os.access(folder / "uvx", os.X_OK):
+            return os.path.abspath(folder / "uvx")
+    return None
+
+
 def _entry(workspace_dir: str | None, dev: bool, spec: str | None = None,
-           tools: str | None = None) -> dict:
+           tools: str | None = None, scope: str = "user") -> dict:
     """The command a client runs. A checkout: this Python on this checkout's
     `athena_mcp.py`. An installed copy: `uvx --from <spec> intuition-cad serve`,
     pinned to this version on PyPI (`intuition-cad==<version>`) unless `spec`
     says otherwise (a wheel's path, for a test), so the server never changes under a
-    project unasked; without `uvx`
-    on PATH, this environment's Python with `-m intuition_cad`. *tools* (`core`
+    project unasked; without `uvx`, this environment's Python with `-m
+    intuition_cad`. `uvx` is named by its full path, because an app opened from
+    the Dock does not have the shell's PATH; at project scope it stays `uvx`,
+    since that file is shared with people whose uvx is elsewhere. *tools* (`core`
     or `all`, TOOL_SURFACE.md) is passed on as `--tools` when given; left out,
     the server lists the core set."""
     tools_args = ["--tools", tools] if tools else []
     if INSTALLED:
         import intuition_cad
-        uvx = shutil.which("uvx")
+        uvx = _find_uvx()
         if uvx:
             args = ["--from", spec or intuition_cad.pinned(),
                     "intuition-cad", "serve"]
-            command = "uvx"
+            command = "uvx" if scope == "project" else uvx
         else:
             args = ["-m", "intuition_cad", "serve"]
             command = sys.executable
@@ -264,7 +282,7 @@ def install(client: str, workspace_dir: str | None, dev: bool,
             return 2
         if client != "print" and _kernel_first(no_kernel):
             return 1
-    entry = _entry(workspace_dir, dev, spec, tools)
+    entry = _entry(workspace_dir, dev, spec, tools, scope)
     config = {"mcpServers": {name: entry}}
     if client == "print":
         print(json.dumps(config, indent=2))
@@ -287,7 +305,7 @@ def install(client: str, workspace_dir: str | None, dev: bool,
                   "PROJECT folder (the server's start folder is the project; no API key "
                   f"is needed), restart it, then try: \"use {name}: write parts/cube.py, "
                   "a 40 mm cube, and build it\". By hand: "
-                  f"claude mcp add -s {scope} {name} -- {entry['command']} "
+                  f"claude mcp add -s {scope} {name} -- {shlex.quote(entry['command'])} "
                   + " ".join(entry["args"]))
             if not tools and not dev:
                 print("It lists the core tools; install again with --tools all for the "
@@ -356,7 +374,7 @@ def install_auto(workspace_dir: str | None, dev: bool, name: str, spec: str | No
         looked = ", ".join(mcp_clients.LABELS[c] for c in ("claude-code", *mcp_clients.FILE_CLIENTS))
         print(f"No MCP client was found on this machine (looked for {looked}). "
               "Name one with --client, or paste this into your client's MCP config:\n"
-              + json.dumps({"mcpServers": {name: _entry(workspace_dir, dev, spec, tools)}}, indent=2))
+              + json.dumps({"mcpServers": {name: _entry(workspace_dir, dev, spec, tools, scope)}}, indent=2))
         return 1
     if INSTALLED and _kernel_first(no_kernel):
         return 1
@@ -484,14 +502,29 @@ def entry_version(entry: dict) -> tuple[int, str] | None:
     return None
 
 
+def _uvx_for(t, entry: dict):
+    """The command *entry* should run. A user-scope entry that says only `uvx`,
+    or the path of a uvx that is gone, gets the full path of the one here; a
+    project's shared file and any other command are left as they are."""
+    command = entry.get("command")
+    path = Path(str(command))
+    own = t is None or any(u is not None and u.path == t.path for u in
+                           (mcp_clients.target(c) for c in mcp_clients.FILE_CLIENTS))
+    if own and (command == "uvx"
+                or (path.name == "uvx" and path.is_absolute() and not path.exists())):
+        return _find_uvx() or command
+    return command
+
+
 def _move_to_this_version(t, entry: dict, at: int) -> int:
-    """Register *entry* again with only its version changed, so the person's
-    own options (`--tools`, `--workspace`, `env`) stay."""
+    """Register *entry* again with only its version and the path of uvx changed
+    (`_uvx_for`), so the person's own options (`--tools`, `--workspace`, `env`)
+    stay."""
     import intuition_cad
     args = list(entry["args"])
     args[at] = (f"{intuition_cad.PACKAGE}@{intuition_cad.__version__}"
                 if args[at].startswith(intuition_cad.PACKAGE + "@") else intuition_cad.pinned())
-    new = {**entry, "args": args}
+    new = {**entry, "command": _uvx_for(t, entry), "args": args}
     if t is not None:
         try:
             print(mcp_clients.register(t, NAME, new))
@@ -546,7 +579,8 @@ def _update_registrations() -> int:
         pin = entry_version(entry)
         if pin is None:
             print(f"{where}: its `{NAME}` entry names no version, so it was left as it is.")
-        elif updates.version_tuple(pin[1]) >= updates.version_tuple(have):
+        elif (updates.version_tuple(pin[1]) > updates.version_tuple(have)
+              or (pin[1] == have and _uvx_for(t, entry) == entry.get("command"))):
             print(f"{where} is set up to run {pin[1]}.")
         elif not moved and _kernel_first(False):
             return 1
@@ -554,7 +588,10 @@ def _update_registrations() -> int:
             failed = _move_to_this_version(t, entry, pin[0])
             code = max(code, failed)
             moved = True
-            if not failed:
+            if not failed and pin[1] == have:
+                print(f"{where} runs {have}; its entry now names uvx by its full path. "
+                      "Restart it.")
+            elif not failed:
                 print(f"{where} was set up to run {pin[1]}; it now runs {have}. Restart it.")
     return code
 
@@ -576,9 +613,9 @@ def update() -> int:
         return 1
     if not updates.newer(info, intuition_cad.__version__):
         return _update_registrations()
-    uvx = shutil.which("uvx")
+    uvx = _find_uvx()
     if not uvx:
-        print(f"Intuition CAD {info['version']} is released. uvx is not on PATH; run:\n  "
+        print(f"Intuition CAD {info['version']} is released. uvx was not found; run:\n  "
               + updates.install_command(info))
         return 1
     print(f"Installing Intuition CAD {info['version']} (this is {intuition_cad.__version__})"

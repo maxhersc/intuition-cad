@@ -195,12 +195,42 @@ check("it registers as intuition-cad, not athena", entry is not None, out[-400:]
 uvx_on_path = shutil.which("uvx", path=ENV["PATH"])
 if uvx_on_path:
     check("  ...run by uvx, pinned to this version on PyPI",
-          entry and entry["command"] == "uvx" and entry["args"][:4]
+          entry and entry["command"] == os.path.abspath(uvx_on_path) and entry["args"][:4]
           == ["--from", intuition_cad.pinned(), "intuition-cad", "serve"],
           entry)
 else:
     check("  ...run by this environment's Python when uvx is not on PATH",
           entry and entry["args"][:3] == ["-m", "intuition_cad", "serve"], entry)
+# An app opened from the Dock has no shell PATH: `uvx` alone may not be found there
+# (2026-12-19), so a person's own entry names it by its full path.
+BARE = {**ENV, "PATH": "/usr/bin:/bin"}
+if uvx_on_path:
+    started = subprocess.run([entry["command"], "--version"], env=BARE, capture_output=True)
+    check("  ...by its full path, which starts with none of the shell's PATH",
+          started.returncode == 0, started)
+    shared = TMP / "shared"
+    shared.mkdir()
+    code, out, _ = run("install", "--client", "cursor", "--scope", "project",
+                       "--project", str(shared), "--no-kernel")
+    got = json.loads((shared / ".cursor" / "mcp.json").read_text())["mcpServers"]["intuition-cad"]
+    check("  ...but a project's shared file says only `uvx`, with no path of this machine",
+          code == 0 and got["command"] == "uvx", got)
+if not shutil.which("uvx", path=BARE["PATH"]):
+    def printed(env):
+        return json.loads(run("install", "--client", "print", env=env)[1])[
+            "mcpServers"]["intuition-cad"]["command"]
+    fresh = TMP / "fresh uv"
+    fresh.mkdir()
+    (fresh / "uvx").write_text("#!/bin/sh\n")
+    (fresh / "uvx").chmod(0o755)
+    check("uvx off PATH is found beside the uv that started this",
+          printed({**BARE, "UV": str(fresh / "uv")}) == str(fresh / "uvx"))
+    local = HOME / ".local" / "bin"
+    local.mkdir(parents=True, exist_ok=True)
+    shutil.copy(fresh / "uvx", local / "uvx")
+    check("  ...or where uv's own installer puts it", printed(
+        {k: v for k, v in BARE.items() if k != "UV"}) == str(local / "uvx"))
+    (local / "uvx").unlink()
 code, out, _ = run("install", "--client", "print", "--spec", str(WHEEL))
 check("`--spec` names what uvx installs it from (a wheel, for a test)",
       code == 0 and str(WHEEL) in out, out[-300:])
@@ -269,9 +299,12 @@ def update_calls(**kw):
     return code, out + err, CALLS.read_text().splitlines()
 
 
-def claude_has(*args, **more):
+UVX = os.path.abspath(uvx_on_path) if uvx_on_path else "uvx"
+
+
+def claude_has(*args, command=UVX, **more):
     CLAUDE_JSON.write_text(json.dumps({"mcpServers": {"intuition-cad": {
-        "type": "stdio", "command": "uvx", "args": list(args), **more}}}))
+        "type": "stdio", "command": command, "args": list(args), **more}}}))
 
 
 code, out, calls = update_calls()
@@ -285,17 +318,28 @@ code, out, calls = update_calls()
 check("latest, and Claude Code runs it: says so and changes nothing",
       code == 0 and "is the latest release" in out and f"set up to run {HERE}" in out
       and not calls, (code, out, calls))
+ADDED = "mcp add-json -s user intuition-cad "
+if uvx_on_path:
+    for said, old in (("only `uvx`", "uvx"), ("a uvx that is gone", "/gone/bin/uvx")):
+        claude_has("--from", f"intuition-cad=={HERE}", "intuition-cad", "serve", command=old)
+        code, out, calls = update_calls()
+        sent = next((json.loads(c[len(ADDED):]) for c in calls if c.startswith(ADDED)), {})
+        check(f"latest, but the entry names {said}: it gets the full path",
+              code == 0 and sent.get("command") == UVX and "full path" in out, (code, out, calls))
+    claude_has("--from", f"intuition-cad=={HERE}", "intuition-cad", "serve", command="/my/wrapper")
+    code, out, calls = update_calls()
+    check("  ...and a command of the person's own is left", code == 0 and not calls, calls)
 claude_has("--from", "intuition-cad==0.0.1", "intuition-cad", "serve", "--tools", "all",
-           env={"AI_CAD_SLICER": "/x"})
+           command="uvx", env={"AI_CAD_SLICER": "/x"})
 CODEX.parent.mkdir()
 CODEX.write_text('# mine\n[mcp_servers.intuition-cad]\ncommand = "uvx"\nstartup_timeout_sec = 40\n'
                  'args = ["--from", "https://x/intuition_cad-0.0.1-py3-none-any.whl", '
                  '"intuition-cad", "serve"]\n')
 code, out, calls = update_calls()
-ADDED = "mcp add-json -s user intuition-cad "
 sent = next((json.loads(c[len(ADDED):]) for c in calls if c.startswith(ADDED)), {})
 check("latest, but Claude Code runs an older one: it is moved to this one",
       code == 0 and "was set up to run 0.0.1; it now runs " + HERE in out
+      and sent.get("command") == UVX
       and f"intuition-cad=={HERE}" in sent.get("args", []), (code, out, calls))
 check("  ...with the person's own options kept",
       sent.get("args", [])[-2:] == ["--tools", "all"]
