@@ -143,6 +143,8 @@ def entry_for(t: Target, entry: dict) -> dict:
     out.update({"command": entry["command"], "args": list(entry["args"])})
     if entry.get("env"):
         out["env"] = dict(entry["env"])
+    # What a person added to their own entry (a `cwd`, a timeout) is kept.
+    out.update({k: v for k, v in entry.items() if k not in out and k != "env"})
     return out
 
 
@@ -224,6 +226,9 @@ def _toml_table(key: str, name: str, entry: dict) -> str:
     lines = [f"[{key}.{label}]",
              f"command = {_toml_value(entry['command'])}",
              f"args = {_toml_value(entry['args'])}"]
+    # A table here would not read back, and `register` then writes nothing.
+    lines += [f"{json.dumps(k)} = {_toml_value(v)}" for k, v in entry.items()
+              if k not in ("command", "args", "env") and not isinstance(v, dict)]
     if entry.get("env"):
         lines.append(f"[{key}.{label}.env]")
         lines += [f"{json.dumps(k)} = {_toml_value(v)}" for k, v in entry["env"].items()]
@@ -312,6 +317,14 @@ def has(t: Target, name: str) -> bool:
         return name in (_read_toml(t.path)[1].get(t.key) or {})
     except ConfigError:
         return False
+
+
+def read_entry(t: Target, name: str) -> dict | None:
+    """The entry *name* has in *t*'s file, or None when it has none; raises
+    ConfigError for a file that does not parse."""
+    data = _read_json(t.path, t.key) if t.fmt == "json" else _read_toml(t.path)[1]
+    entry = (data.get(t.key) or {}).get(name)
+    return entry if isinstance(entry, dict) else None
 
 
 def start_folder_note(client: str) -> str:

@@ -43,7 +43,7 @@ PyPI as it is and rebuilds the website; it releases nothing and runs no suite
 
 Installed servers notice the new version on PyPI within a day (`updates.py`): `project`
 and `doctor` name it with its install command, and `intuition-cad update`
-installs it. Nothing updates a person's install by itself.
+installs it (and brings an older entry in a client's config to it). Nothing updates a person's install by itself.
 
 **Merges while a run is testing** wait. GitHub keeps only the newest waiting
 run, and every run compares against the last release, so the next release
