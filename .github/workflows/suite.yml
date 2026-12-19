@@ -1,0 +1,90 @@
+# The FULL test suite on Linux, with the real kernel, gmsh and ccx, split over
+# parallel jobs (tests/_shards.py). Called by release.yml before anything is
+# published, and by suite-check.yml, which publishes nothing.
+#
+#   shard   one share of the modules on one runner, one module at a time.
+#           The shares are balanced by tests/module_times.json.
+#   all     passes only when every share reported and together they ran every
+#           test_*.py exactly once, each with a passing verdict. Its run
+#           summary names every module, its shard and what failed.
+#
+# 16 shares: a public repository's standard runner is free (4 cores) and an
+# account runs at most 20 jobs at once (Free plan). tools/cloud_setup.sh takes
+# about 40 s on a runner, so it is run afresh in each job and not cached.
+name: suite
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  SHARDS: 16
+
+jobs:
+  shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@v4
+      - name: The kernel, gmsh, ccx and Python 3.14 (tools/cloud_setup.sh)
+        run: |
+          bash tools/cloud_setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: This share of the test suite
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 tests/run_tests.py --shard "${{ matrix.shard }}/$SHARDS" \
+            --report "shard-${{ matrix.shard }}.json" 2>&1 | tee "suite-${{ matrix.shard }}.log"
+      - name: Keep the log and the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-shard-${{ matrix.shard }}
+          path: |
+            suite-${{ matrix.shard }}.log
+            shard-${{ matrix.shard }}.json
+          overwrite: true
+
+  all:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Lint
+        run: |
+          pip install -q ruff
+          python3 -m ruff check . --select F,E9
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: suite-shard-*
+          path: reports
+          merge-multiple: true
+      - name: Every module ran once and passed
+        if: always()
+        run: python3 tests/_shards.py collect reports --shards "$SHARDS" --summary "$GITHUB_STEP_SUMMARY"
+      - name: No share failed, was cancelled or was skipped
+        if: always()
+        env:
+          RESULT: ${{ needs.shard.result }}
+        run: |
+          [ "$RESULT" = success ] || { echo "the shards' result is '$RESULT'"; exit 1; }
+      - name: Keep every log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-log
+          path: reports
+          overwrite: true

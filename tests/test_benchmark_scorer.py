@@ -19,6 +19,7 @@ import tempfile
 from pathlib import Path
 
 from _harness import ROOT, check, report, section
+from _score_parallel import score_many
 
 from benchmark import measure, scorer
 
@@ -248,7 +249,7 @@ for label, sh, good, bad, _ in CASES:
 pairs += [(sh, STEP[part], None) for _, sh, part in EXTRA]
 pairs += [(EDIT, STEP["edit_after_ok"], STEP["case_good"]),
           (EDIT, STEP["edit_after_bad"], STEP["case_good"])]
-results = scorer.score_many(pairs, sheets_dir=SHEETS)
+results = score_many(pairs, sheets_dir=SHEETS)
 extra_results = results[2 * len(CASES):2 * len(CASES) + len(EXTRA)]
 
 
@@ -285,7 +286,7 @@ section("Every kind reads a part's B-spline twin as it reads the part")
 # scored again as its twin, and must get the same result.
 twins = [(sh, STEP[part + "__nurbs"], None)
          for _, sh, good, bad, _ in CASES for part in (good, bad)]
-twin_results = scorer.score_many(twins, sheets_dir=SHEETS)
+twin_results = score_many(twins, sheets_dir=SHEETS)
 for k, (label, sh, good, bad, _w) in enumerate(CASES):
     for j, part in enumerate((good, bad)):
         want = first(results[2 * k + j])["result"]

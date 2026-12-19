@@ -32,6 +32,7 @@ import tempfile
 from pathlib import Path
 
 from _harness import ROOT, check, report, section
+from _score_parallel import score_many
 
 import kernel_client
 from benchmark import briefs, scorer
@@ -161,14 +162,18 @@ STEP = {p.stem: str(p) for p in FIX.glob("*.step")}
 section("The fixtures were built")
 check("a good frame and 16 variants", len(STEP) == 17 and "open_good" in STEP, sorted(STEP))
 
+#: The frames scored against the whole sheet as it is, measured together.
+WHOLE = ["open_nurbs_arms", "open_slots_y", "open_good", "open_thin"]
+AS_IS = dict(zip(WHOLE, score_many([(sheet, STEP[v], None) for v in WHOLE])))
+
 section("Two frames as good as the good one, made differently, pass too (exp2)")
 for v in ("open_nurbs_arms", "open_slots_y"):
-    r = scorer.score(sheet, STEP[v])
+    r = AS_IS[v]
     check(f"{v}: every item passes", r["pass"],
           {x["id"]: x["result"] for x in r["items"]})
 
 section("The hand-made frame passes the sheet")
-good = scorer.score(sheet, STEP["open_good"])
+good = AS_IS["open_good"]
 by_id = {r["id"]: r for r in good["items"]}
 check("every item passes and the sheet is a pass",
       good["pass"] and good["passed"] == 8 == good["measured_items"],
@@ -213,7 +218,7 @@ BROKEN = {
     "open_heavy": ["volume"],
     "open_monolith": ["parts"],
 }
-scored = scorer.score_many([(sheet, STEP[v], None) for v in BROKEN])
+scored = score_many([(sheet, STEP[v], None) for v in BROKEN])
 SCORED = dict(zip(BROKEN, scored))
 for variant, ids in BROKEN.items():
     res = {r["id"]: r["result"] for r in SCORED[variant]["items"]}
@@ -256,7 +261,7 @@ check("a bar across one slot leaves one open (the other)",
       item_of("open_slot_blocked", "strap-slots")["measured"]["-Z"]["count"] == 1)
 check("arms 1 mm into the plate overlap it by 100 mm3 or more",
       item_of("open_overlap", "no-overlap")["measured"]["worst_overlap_mm3"] > 100)
-thin = scorer.score(sheet, STEP["open_thin"])
+thin = AS_IS["open_thin"]
 check("a 1.5 mm plate passes every item: the brief states no wall",
       thin["pass"], {x["id"]: x["result"] for x in thin["items"]})
 check("...and weighs less, which the figure shows",
