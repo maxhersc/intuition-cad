@@ -36,6 +36,10 @@ uvx intuition-cad install
    folder (section 5). It says the size before starting and shows progress.
 3. It registers the server with Claude Code as **`intuition-cad`**:
    `claude mcp add -s user intuition-cad -- uvx intuition-cad@<this version> serve`.
+   As built, `uvx` is written as its full path (`athena_mcp_cli._find_uvx`),
+   because an app opened from the Dock does not have the shell's PATH; a
+   project's shared file (`--scope project`) keeps plain `uvx`. `update` gives
+   an older entry the full path too.
 4. If an `athena` registration exists (an earlier install from a checkout),
    it says so and prints the command that removes it. It does not remove it
    itself: that registration may point at a checkout the person still uses.

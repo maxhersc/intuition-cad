@@ -238,8 +238,9 @@ documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
 #: every process; `portable.support_dir` puts Intuition CAD's folder under the
 #: first and `kernel_fetch` finds Windows' own `System32\\tar.exe` under the second.
 #: (`APPDATA` is also where `athena_mcp_cli` finds Claude Desktop's config.)
+#: `UV`: uv sets it to its own path for what it runs (`athena_mcp_cli._find_uvx`).
 SESSION_VARS = {"DISPLAY", "WAYLAND_DISPLAY", "APPDATA", "CONDA_PREFIX",
-                "LOCALAPPDATA", "SYSTEMROOT"}
+                "LOCALAPPDATA", "SYSTEMROOT", "UV"}
 read_vars = set()
 for py in ROOT.glob("*.py"):
     read_vars |= set(re.findall(r"os\.environ\.get\(\s*[\"']([A-Z_]+)",
