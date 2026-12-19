@@ -19,7 +19,7 @@ operating system, its processor type (`arm64`) and Python's version.
 **Never sent:** designs, prompts, what a tool was asked or answered, error
 messages, names of files, folders or projects, your name, account or machine name.
 
-The counts are stored by [PostHog](https://posthog.com) in the EU. PostHog sees
+The counts are stored by [PostHog](https://posthog.com) in the US. PostHog sees
 the IP address a message comes from, as any website does; we ask it not to look
 up your location.
 

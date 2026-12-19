@@ -52,7 +52,7 @@ What it can do:
   are files in your project folder; no design, prompt or file name is uploaded.
 - An installed copy sends anonymous usage counts (which tools were used, how often,
   whether they failed, the version, operating system and client) under a random id
-  to PostHog in the EU. On by default and said at install; `uvx intuition-cad
+  to PostHog in the US. On by default and said at install; `uvx intuition-cad
   telemetry off` or `AI_CAD_TELEMETRY=0` stops it. What exactly: `PRIVACY.md`.
 - It calls no model and needs no API key: the client's own model is the
   intelligence.

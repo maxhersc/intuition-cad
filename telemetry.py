@@ -44,7 +44,7 @@ import paths
 
 #: The PostHog project's PUBLIC key: it can only add events, never read them.
 KEY = ""
-URL = "https://eu.i.posthog.com/batch/"
+URL = "https://us.i.posthog.com/batch/"
 TIMEOUT_S = 3.0
 #: Seconds from the first tool call to the first send, and between later sends.
 FIRST_S = 30.0
