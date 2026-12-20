@@ -1432,8 +1432,10 @@ class AthenaServer(StdioServer):
                 and here != Path(__file__).resolve().parent):
             runtime.use_project(str(here))
         # An installed copy asks, at most once a day and in the background,
-        # whether a newer release exists (`updates.py`); `project` says so.
+        # whether a newer release exists, and installs it for the next session
+        # (`updates.py`); the first answer of a session says so.
         updates.warm()
+        self._update_said = False
         #: Anonymous counts of the tools used (`telemetry.py`, PRIVACY.md).
         #: The client shows a tool's page in the conversation (MCP Apps).
         self.views = False
@@ -1479,6 +1481,12 @@ class AthenaServer(StdioServer):
         try:
             result = super()._call(params)
             bad = bool(result["isError"])
+            if not self._update_said and params.get("name") != "page_call":
+                self._update_said = True
+                line = updates.notice()
+                if line and line not in json.dumps(result.get("content")):
+                    result["content"] = list(result.get("content") or []) + [
+                        mcp_stdio.text_block(line + " Tell the person.")]
             return result
         finally:
             # `serve` and `handle` let only a listed tool's name get here.

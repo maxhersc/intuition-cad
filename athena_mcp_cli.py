@@ -158,6 +158,10 @@ def doctor(project: str | None = None) -> int:
                   f"released: {updates.install_command(info)}")
         else:
             print(f"ok    Intuition CAD {intuition_cad.__version__}, the latest release")
+        why = updates.why_manual()
+        print("note  automatic updates " + (f"off: {why}" if why else
+              "on (a newer release is installed for the next session); "
+              "`intuition-cad auto-update off` stops them"))
         telemetry.show_notice()
         why = telemetry.why_off()
         print("note  anonymous usage counts " + (f"off: {why}" if why else
@@ -460,10 +464,10 @@ def _claude_user_entry() -> dict | None:
         mcp_clients.Target("claude-code", path, "json", "mcpServers", True), NAME)
 
 
-def registrations() -> tuple[list[tuple[str, object, dict]], list[str]]:
+def registrations(scopes=("user", "project")) -> tuple[list[tuple[str, object, dict]], list[str]]:
     """([(where in words, its file's target or None for Claude Code, entry)],
     the files that could not be read): each place `NAME` is registered, at user
-    scope and in the current folder's own files."""
+    scope and (with `project` in *scopes*) in the current folder's own files."""
     found, unread, seen = [], [], set()
     try:
         entry = _claude_user_entry()
@@ -471,7 +475,7 @@ def registrations() -> tuple[list[tuple[str, object, dict]], list[str]]:
             found.append((mcp_clients.LABELS["claude-code"], None, entry))
     except (mcp_clients.ConfigError, OSError) as exc:
         unread.append(str(exc))
-    for scope in ("user", "project"):
+    for scope in scopes:
         for client in mcp_clients.FILE_CLIENTS:
             t = mcp_clients.target(client, scope)
             if t is None or t.path in seen:
@@ -555,16 +559,22 @@ def _move_to_this_version(t, entry: dict, at: int) -> int:
     return 1
 
 
-def _update_registrations() -> int:
+def _update_registrations(auto: bool = False) -> int:
     """This IS the latest release: make what the clients run match it. `uvx
     intuition-cad@latest update` runs the newest wheel whatever is registered,
-    so this process's own version says nothing about the server they start."""
+    so this process's own version says nothing about the server they start.
+    *auto* (a server updating by itself, `updates.auto_update`): user scope only,
+    so a project's shared file is never changed unasked, and nothing is set up
+    that was not."""
     import intuition_cad
     import updates
     have = intuition_cad.__version__
-    found, unread = registrations()
+    found, unread = registrations(("user",) if auto else ("user", "project"))
     for said in unread:
         print(said)
+    if not found and auto:
+        print(f"Intuition CAD {have}: no client is set up at user scope, so nothing was moved.")
+        return 1 if unread else 0
     if not found:
         if unread:
             print(f"Intuition CAD {have} is the latest release; whether a client is set up "
@@ -596,7 +606,7 @@ def _update_registrations() -> int:
     return code
 
 
-def update() -> int:
+def update(auto: bool = False) -> int:
     """Ask for the latest release now and, when it is newer, run ITS install
     through uvx, so the new version registers itself and does whatever else
     its install needs. When this is already the latest, bring what the clients
@@ -612,7 +622,12 @@ def update() -> int:
               f"{(info or {}).get('error', 'the check is off (AI_CAD_UPDATE_CHECK=0)')}")
         return 1
     if not updates.newer(info, intuition_cad.__version__):
-        return _update_registrations()
+        return _update_registrations(auto)
+    if auto:
+        # the background update starts the newest release itself (`updates.auto_update`)
+        print(f"Intuition CAD {info['version']} is newer than this {intuition_cad.__version__}; "
+              "nothing was moved.")
+        return 1
     uvx = _find_uvx()
     if not uvx:
         print(f"Intuition CAD {info['version']} is released. uvx was not found; run:\n  "
@@ -742,7 +757,10 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     ker = sub.add_parser("kernel", help="download FreeCAD, Intuition CAD's CAD kernel")
     ker.add_argument("--replace", action="store_true",
                      help="download it again even if it is installed")
-    sub.add_parser("update", help="bring every client set up here to the latest release (and set one up if none is)")
+    upd = sub.add_parser("update", help="bring every client set up here to the latest release (and set one up if none is)")
+    upd.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
+    au = sub.add_parser("auto-update", help="whether a newer release installs itself: off, on or status")
+    au.add_argument("action", nargs="?", default="status", choices=["off", "on", "status"])
     tel = sub.add_parser("telemetry", help="anonymous usage counts: off, on or status (PRIVACY.md)")
     tel.add_argument("action", nargs="?", default="status", choices=["off", "on", "status"])
     tr = sub.add_parser("try", help="build a sample part through the real server, "
@@ -800,9 +818,14 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     if args.command == "uninstall":
         return uninstall(args.kernel, args.scope, args.project)
     if args.command == "update":
+        if args.auto:
+            return update(auto=True)
         code = update()
         telemetry.show_notice()
         return code
+    if args.command == "auto-update":
+        import updates
+        return updates.command(args.action)
     if args.command == "telemetry":
         return telemetry.command(args.action)
     if args.command == "try":

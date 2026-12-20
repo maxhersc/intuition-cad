@@ -15,12 +15,15 @@ import io
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="intuition-cad-updates-"))
 os.environ["HOME"] = str(TMP)
 os.environ.pop("AI_CAD_UPDATE_CHECK", None)
 os.environ.pop("AI_CAD_RELEASES_API", None)
+for name in ("AI_CAD_AUTO_UPDATE", "CI", "ATHENA_RUN_DIR"):
+    os.environ.pop(name, None)       # the suite's own CI job must not turn the copy manual
 
 from _harness import check, report, section  # noqa: E402
 
@@ -106,8 +109,7 @@ updates.latest(force=True, opener=opener_for(release("v99.0.0")))
 line = updates.notice()
 check("with a newer release kept, one line naming both versions and the command",
       "99.0.0" in line and current in line
-      and "uvx intuition-cad@99.0.0 install" in line and "--from" not in line
-      and "nothing updates by itself" in line, line)
+      and "uvx intuition-cad@99.0.0 install" in line and "--from" not in line, line)
 check("  ...and `update` runs from the running version on PyPI, never a GitHub download",
       updates.update_command() == f"uvx intuition-cad@{intuition_cad.__version__} update",
       updates.update_command())
@@ -117,8 +119,75 @@ updates.latest(force=True, opener=opener_for(release("v99.0.0")))
 os.environ["AI_CAD_UPDATE_CHECK"] = "0"
 check("AI_CAD_UPDATE_CHECK=0: nothing is said", updates.notice() == "" and not updates.enabled())
 os.environ.pop("AI_CAD_UPDATE_CHECK")
+
+section("updating by itself")
+import subprocess  # noqa: E402
+
+ran = []
+
+
+def runner(code=0, out="moved"):
+    def run(argv, **kw):
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, code, out, "")
+    return run
+
+
+updates._uvx = lambda: "/bin/uvx"
+newest = updates.latest(force=True, opener=opener_for(release("v99.0.0")))
+said = updates.auto_update(newest, run=runner())
+check("a newer release runs ITS OWN `update --auto`, from PyPI, outside the project",
+      ran and ran[-1] == ["/bin/uvx", "intuition-cad@99.0.0", "update", "--auto"]
+      and "99.0.0" in said, (ran, said))
+line = updates.notice()
+check("  ...and the notice says it starts with the next session, and how to stop it",
+      "99.0.0 is installed and starts with the next session" in line
+      and "auto-update off" in line, line)
+check("  ...the next session, on that version, is told it updated, from what",
+      f"updated itself to 99.0.0 (from {current})" in updates.notice(current="99.0.0"))
+check("  ...for a day, then nothing more is said",
+      updates.notice(current="99.0.0", now=time.time() + updates.SAY_FOR_S + 1) == "")
+ran.clear()
+check("once per version: a second server does not run it again",
+      updates.auto_update(newest, run=runner()) == "" and not ran)
+newer2 = updates.latest(force=True, opener=opener_for(release("v99.0.1")))
+said = updates.auto_update(newer2, run=runner(1, "Claude Code did not take the new entry"))
+check("a failed update is kept with why, and the notice gives the command instead",
+      "could not" in said and "Updating by itself failed: Claude Code did not take the new entry"
+      in updates.notice() and "uvx intuition-cad@99.0.1 install" in updates.notice(),
+      updates.notice())
+ran.clear()
+check("  ...and is not retried for that version", updates.auto_update(newer2, run=runner()) == ""
+      and not ran)
+updates.state_path().unlink()
+updates.state_path().with_suffix(".lock").write_text("")
+check("a server already updating (its lock) is left to it",
+      updates.auto_update(newer2, run=runner()) == "" and not ran)
+updates.state_path().with_suffix(".lock").unlink()
+
+for how, undo in (("off", lambda: updates.command("on")),
+                  ("AI_CAD_AUTO_UPDATE=0", lambda: os.environ.pop("AI_CAD_AUTO_UPDATE")),
+                  ("CI", lambda: os.environ.pop("CI")),
+                  ("a benchmark run", lambda: os.environ.pop("ATHENA_RUN_DIR"))):
+    if how == "off":
+        updates.command("off")
+    else:
+        os.environ[{"AI_CAD_AUTO_UPDATE=0": "AI_CAD_AUTO_UPDATE", "CI": "CI",
+                    "a benchmark run": "ATHENA_RUN_DIR"}[how]] = {"CI": "true",
+                                                                  "a benchmark run": "/x"}.get(how, "0")
+    ran.clear()
+    check(f"{how}: nothing is run, and the notice says why, with the command",
+          updates.auto_update(newer2, run=runner()) == "" and not ran
+          and updates.why_manual() in updates.notice() and "install" in updates.notice(),
+          updates.notice())
+    undo()
+check("on again, it updates", updates.why_manual() == ""
+      and "99.0.1" in updates.auto_update(newer2, run=runner()))
+
 paths.is_installed = REAL_INSTALLED
 check("a checkout never says or asks (git updates it)",
       not updates.enabled() and updates.notice() == "")
+check("  ...nor updates", updates.auto_update(newer2, run=runner()) == ""
+      and "checkout" in updates.why_manual())
 
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=32))
