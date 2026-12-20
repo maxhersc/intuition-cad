@@ -78,6 +78,12 @@ largest side / 200 with no cutter), coarsened so the grid stays under 6 million
 cells; it is always reported. A leftover region that is nowhere two cells thick is
 not claimed. A cutter under three cells in radius is warned about.
 
+Measured on the owner's Mac (2026-12-19), 6 and 3 mm flat cutters, `+z` and `-z`:
+`examples/wall-bracket` bracket 0.7 s (grid 0.32 mm; 6 s with `orientations`),
+`examples/gearbox` four bodies 3.2 s (grid 0.13 to 0.30 mm; 18 s with
+`orientations`). Against hand-worked answers: square pocket corners read about
+13 % under at the default grid, a cutter-wide slot's past-flute skin 7 % under.
+
 ## 4. Limits and what is not built
 
 - 3-axis, setups along the body's own +-x, +-y, +-z. No tilted setup, no 4th or
