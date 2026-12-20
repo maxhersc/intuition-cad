@@ -3,7 +3,7 @@
   "name": "io.github.maxhersc/intuition-cad",
   "title": "Intuition CAD",
   "description": "Plain English to parametric CAD: build, measure, simulate and print-check parts in a local kernel.",
-  "version": "0.6.8",
+  "version": "0.6.9",
   "websiteUrl": "https://github.com/maxhersc/intuition-cad",
   "repository": {
     "url": "https://github.com/maxhersc/intuition-cad",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "intuition-cad",
-      "version": "0.6.8",
+      "version": "0.6.9",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
