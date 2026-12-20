@@ -18,6 +18,8 @@ protocol.
                         joints can slide apart (`held.py`)
     print               what a layer-by-layer printer would make of each made
                         body at the stated settings (`print_check.py`)
+    cnc                 what a 3-axis mill would leave of each made body with the
+                        stated cutters (`cnc_check.py`)
     joint_records()     each joint's axis, origin and limits, and the links
     thrust              propellers from a stated static thrust table: lift,
                         hover and each motor's force (`aero.py`)
@@ -49,7 +51,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import (aero, assembly, contact, drive, fem_modes, kinds, measure, model, print_check,
+from . import (aero, assembly, cnc_check, contact, drive, fem_modes, kinds, measure, model, print_check,
                structural, transmission)
 from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
@@ -1739,7 +1741,7 @@ def joint_records():
 
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
-           "print": print_check.print_check, "joint_records": joint_records,
+           "print": print_check.print_check, "cnc": cnc_check.cnc_check, "joint_records": joint_records,
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
            "motion": _refuse(_motion.motion),

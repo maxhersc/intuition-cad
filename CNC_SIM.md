@@ -57,6 +57,10 @@ the three nested figures are:
 | `leftover` | the sum of the three: what is left on the part |
 | `past_flute` | removed, but only with the shank beyond the flutes beside a wall |
 
+`past_flute` is where the shank would have to run against a wall (within a grid
+step or two) below the flutes. A cutter with clearance beside a deep wall goes
+down without rubbing, and only the wall's skin is counted.
+
 A **drill** plunges only, on the axis of a concave cylinder of the body that runs
 along the setup and has the drill's diameter (within the grid). Its point angle is
 not modelled.
