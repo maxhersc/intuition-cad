@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <select id="design" aria-label="Design"></select>
+    <span id="name"></span>
+    <span class="gap"></span>
+    <button id="viewBtn" aria-expanded="false">View</button>
+    <button id="check" class="live">Check</button>
+    <button id="run" class="live main">Run</button>
+  </header>
+  <main id="view">
+    <div id="menu" hidden>
+      <div class="row" id="sides">
+        <button data-cam="home">Home</button><button data-cam="front">Front</button><button data-cam="back">Back</button>
+        <button data-cam="left">Left</button><button data-cam="right">Right</button><button data-cam="top">Top</button>
+      </div>
+      <div class="row">
+        <button id="edges" class="on" aria-pressed="true">Edges</button>
+        <button id="measure" aria-pressed="false">Measure</button>
+        <button id="save" class="live">Save as a file</button>
+      </div>
+      <div class="row">
+        <label for="secAxis">Cut</label>
+        <select id="secAxis"><option value="">Off</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select>
+        <input type="range" id="secAt" min="0" max="1000" value="500" disabled aria-label="Where the cut is">
+        <button id="secFlip" disabled>Flip</button>
+      </div>
+      <h2>Bodies <button id="all" class="quiet">Show all</button></h2>
+      <ul id="bodies"></ul>
+    </div>
+    <div id="info" hidden></div>
+    <div id="readout" hidden></div>
+    <div id="message" hidden role="status"></div>
+  </main>
+  <section id="results" hidden></section>
+  <footer id="motion" hidden>
+    <div id="hits" role="status" aria-live="polite"></div>
+    <div id="joints"></div>
+  </footer>
+</div>
+<script>__THREE__</script>
+<script type="application/json" id="design-data">__DATA__</script>
+<script>__APP__</script>
+</body>
+</html>
