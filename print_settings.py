@@ -57,8 +57,8 @@ KEYS = inputs.KEYS + slicer.KEYS
 SOURCE_KEY = {**inputs.SOURCE_KEY, **slicer.SOURCE_KEY}
 
 
-def load(folder) -> tuple[dict, list[str]]:
-    """(the `[print]` table of *folder*'s `project.toml`, sentences about what could
+def load_table(folder, name, what) -> tuple[dict, list[str]]:
+    """(the `[name]` table of *folder*'s `project.toml`, sentences about what could
     not be read). No folder, no file or no table is ({}, [])."""
     if not folder:
         return {}, []
@@ -68,15 +68,20 @@ def load(folder) -> tuple[dict, list[str]]:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
-        return {}, [f"{TOML} could not be read, so its print settings were not used: {exc}"]
+        return {}, [f"{TOML} could not be read, so its {what} were not used: {exc}"]
     except tomllib.TOMLDecodeError as exc:
-        return {}, [f"{TOML} is not valid TOML ({exc}), so its print settings were not used"]
-    table = data.get(TABLE)
+        return {}, [f"{TOML} is not valid TOML ({exc}), so its {what} were not used"]
+    table = data.get(name)
     if table is None:
         return {}, []
     if not isinstance(table, dict):
-        return {}, [f"`{TABLE}` in {TOML} must be a table `[{TABLE}]`, so it was not used"]
+        return {}, [f"`{name}` in {TOML} must be a table `[{name}]`, so it was not used"]
     return table, []
+
+
+def load(folder) -> tuple[dict, list[str]]:
+    """(the `[print]` table, sentences)."""
+    return load_table(folder, TABLE, "print settings")
 
 
 def merge(args, table) -> tuple[dict, list[str]]:
