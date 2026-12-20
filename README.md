@@ -202,9 +202,9 @@ its subagents, its own file tools and git) decides the order.
 - `serve --workspace DIR` gives a server its own kernel settings, logs and
   renders, for running many at once; `swarm --root DIR --count N` writes one
   config per worker. See `SWARM.md`.
-- **The core set by default.** A server lists 15 tools: `project`, `build`, `import`,
+- **The core set by default.** A server lists 16 tools: `project`, `build`, `import`,
   `state`, `render`, `measure`, `simulate`, `accept`,
-  `check`, `done`, `part`, `catalog`, `bom`, `review` and `export`. `serve --tools all` (or
+  `check`, `done`, `part`, `catalog`, `bom`, `review`, `export` and `page`. `serve --tools all` (or
   `AI_CAD_TOOLS=all`, or `install --tools all`) also lists the contract between parts
   (`contract`, `interfaces`, `envelope`, `integrate`), the electrical record
   (`electrical`, `electrical_show`, `power`, `harness`), `study`, `rewind`, `undo`,
@@ -258,9 +258,19 @@ builds each one through the real server).
 - **Export**: the `export` tool writes the design as STEP, STL or 3MF under
   `build/export/` (since 0.3.1); a benchmark run folder also gets `part.step`
   (`serve --run-dir`).
-- **No browser viewer** (removed 2026-12-16): the agent sees the design
-  through `render`'s pictures, shown in the conversation, and a person opens
-  the exported STEP, STL or 3MF in their own CAD or slicer.
+- **The design page** is for you, beside the agent: turn the design, drag
+  a part or its handle to move its joint (click the handle to type a value or play
+  it; what runs into what turns red, with how much), press Run to rebuild
+  from the file and Check to measure the agent's own list again. Ask your agent
+  for it and it gives you a link that Claude Code can show in its side panel, or
+  run `uvx intuition-cad open` in the project folder. It opens only when you
+  open it, works in a CAD engine of its own, and Run and Check use no tokens.
+  Two fingers turn the part, a pinch zooms, Shift and two fingers slide it; with
+  a mouse, the right button turns it and the wheel zooms. "Save as a file" writes
+  the view (it turns, its joints move) to one HTML file you can send to someone.
+  In an app that can show a tool's page in the conversation (MCP Apps), ask
+  your agent to show the design and it appears there,
+  in the app's own look; elsewhere you get a link.
 - **Bring your own CAD.** Copy a STEP from Onshape, SolidWorks, Fusion or any
   other CAD into the project (e.g. `imports/motor.step`) and call
   `import {file}`: it writes `parts/motor.py` (one `import_step(...)` line) and

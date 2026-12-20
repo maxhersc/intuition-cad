@@ -1739,9 +1739,12 @@ def joint_records():
     return {"joints": joints, "links": links, "summary": summary}
 
 
+from . import posing  # noqa: E402  (it reads this module, above)
+
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
-           "print": print_check.print_check, "cnc": cnc_check.cnc_check, "joint_records": joint_records,
+           "print": print_check.print_check, "cnc": cnc_check.cnc_check,
+           "joint_records": joint_records, "posed": _refuse(posing.posed),
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
            "motion": _refuse(_motion.motion),

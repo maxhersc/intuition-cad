@@ -51,6 +51,8 @@ ASSUMPTIONS = (
     "3-axis: the tool comes straight along the setup's direction, over one grid in the "
     "body's axes; lengths are good to about one grid step and volumes to about surface "
     "area x grid, and a leftover nowhere two cells thick is not claimed",
+    "what is left in corners reads LOW (8 to 21 % under in the hand-worked cases), so "
+    "leave room under a limit",
     "no fixtures, jaws or table, and no other body in the way; the cutter's shape, "
     "flutes, stickout and holder only: no feeds, forces, deflection or toolpaths",
     "a drill plunges only on a bore of its own diameter along the setup; its point "

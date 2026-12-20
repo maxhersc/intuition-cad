@@ -18,11 +18,13 @@ def item(kind="cnc_leftover", **kw):
     return got
 
 
-def answer(value=0.0, complete=True, guessed=(), not_read=(), measured=True, why=""):
+def answer(value=0.0, complete=True, guessed=(), not_read=(), measured=True, why="", cut=None):
     entry = ({"measured": True, "volume_mm3": value, "complete": complete,
               "guessed": list(guessed)} if measured else {"measured": False, "why": why})
     row = {"body": "Plate", "places": {"cutter": [{"volume_mm3": value, "at_mm": [1, 2, 3]}],
                                        "past_flute": [{"volume_mm3": 99, "at_mm": [7, 7, 7]}]}}
+    # a body whose tool runs were cut; without one, only `not_read` is incomplete
+    row["complete"] = not (cut if cut is not None else not complete and not not_read)
     return {"measured": True, "bodies": [row], "not_read": list(not_read),
             "answers": {q: entry for q in ("unreached", "leftover", "past_flute")}}
 
@@ -59,6 +61,14 @@ check("a body not read cannot pass", r.status == A.UNMEASURED and "Big" in r.mea
       r.measured)
 r, _ = judge(item(), answer(25, complete=False, not_read=["Big"]))
 check("...but what was read already fails it", r.status == A.FAIL, r.measured)
+r, _ = judge(item(), answer(25, complete=False, not_read=["Big"], cut=True))
+check("...unless it was cut short itself: an upper bound and a body not read prove nothing",
+      r.status == A.UNMEASURED, r.measured)
+r, _ = judge(item("cnc_past_flute"), answer(2, complete=False))
+check("cut short, the past-flute figure is no bound, so it cannot pass",
+      r.status == A.UNMEASURED and "no bound" in r.measured, r.measured)
+r, _ = judge(item("cnc_unreached"), answer(25, complete=False))
+check("an undercut needs no tool, so a cut check still fails it", r.status == A.FAIL, r.measured)
 r, _ = judge(item(), answer(measured=False, why="NOT MEASURED: needs `tools`"))
 check("a missing figure is NOT MEASURED", r.status == A.UNMEASURED and "tools" in r.measured,
       r.measured)
@@ -74,4 +84,4 @@ check("every kind is named in the `accept` text", all(k in A.kinds_text() for k 
 check("`simulate` names cnc and answers its arguments", "cnc" in one_agent.SIMULATE_QUERIES
       and "cnc" in one_agent.SIMULATE_HELP and "tools" in one_agent.SIMULATE_DETAIL["cnc"])
 
-raise SystemExit(report(min_checks=13))
+raise SystemExit(report(min_checks=16))

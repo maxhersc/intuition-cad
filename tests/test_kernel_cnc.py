@@ -63,6 +63,7 @@ ok('add_body("Pocket", Part.makeBox(50,40,15,V(100,0,0)).cut(Part.makeBox(40,30,
 ok('add_body("Under", Part.makeBox(30,30,20,V(200,0,0)).cut(Part.makeBox(10,30,4,V(220,0,8))))')
 ok('add_body("Slot", Part.makeBox(20,20,25,V(300,0,0)).cut(Part.makeBox(4,20,20,V(308,0,5))))')
 ok('add_body("Bore", Part.makeBox(20,20,10,V(400,0,0)).cut(Part.makeCylinder(3,8,V(410,10,2))))')
+ok('add_body("Groove", Part.makeBox(40,20,15,V(500,0,0)).cut(Part.makeBox(40,8,10,V(500,6,5))))')
 ok('add_body("Servo", Part.makeBox(10,10,10,V(1000,0,0)))\n'
    'from athena_kernel import kinds\nkinds.set_kind(model.get_body("Servo"), "bought")')
 before = fingerprint()
@@ -95,6 +96,11 @@ check("half the cutter keeps about a quarter",
 m, row = one("Pocket", setups=["+z"], tools=[mill(6, "ball")])
 check("a ball also leaves the floor's edge, more than the flat",
       row.get("cutter_mm3", 0) > want * 1.5, row.get("cutter_mm3"))
+
+want = 2 * 9 * (1 - math.pi / 4) * 40
+m, row = one("Groove", setups=["+z"], tools=[mill(6, "ball")])
+check(f"a ball in an open groove keeps r^2 (1 - pi/4) along both floor edges: {want:.0f} mm3",
+      near(row.get("cutter_mm3"), want, 0.25 * want), row.get("cutter_mm3"))
 
 section("An undercut is what no setup sees")
 m, row = one("Under", setups=["+z", "-z"], tools=[mill(3)])
@@ -189,4 +195,4 @@ check("an unchanged body at the same settings is not computed twice",
       again["bodies"][0].get("kept") is True, again["bodies"][0].get("seconds"))
 check("the design was not changed", fingerprint() == before)
 
-raise SystemExit(report(min_checks=32))
+raise SystemExit(report(min_checks=33))

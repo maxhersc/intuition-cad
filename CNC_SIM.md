@@ -81,8 +81,15 @@ not claimed. A cutter under three cells in radius is warned about.
 Measured on the owner's Mac (2026-12-19), 6 and 3 mm flat cutters, `+z` and `-z`:
 `examples/wall-bracket` bracket 0.7 s (grid 0.32 mm; 6 s with `orientations`),
 `examples/gearbox` four bodies 3.2 s (grid 0.13 to 0.30 mm; 18 s with
-`orientations`). Against hand-worked answers: square pocket corners read about
-13 % under at the default grid, a cutter-wide slot's past-flute skin 7 % under.
+`orientations`). Against hand-worked answers: square pocket corners (flat
+cutter) read 13 % under at the default grid, the floor edges of a ball-cut groove
+20 % under, a cutter-wide slot's past-flute skin 7 % under. **Leftovers read low,
+never high, in every case tried** (8 to 21 % over grids of 0.1 to 0.25 mm), and a
+finer grid does not always help: it also depends on how walls fall on the cells. So
+an item that passes by a hair may not; the answer says so in its assumptions.
+
+A check the time limit cut leaves `leftover` an upper bound and `past_flute` no bound
+at all; the acceptance kinds read NOT MEASURED wherever that could mislead.
 
 ## 4. Limits and what is not built
 

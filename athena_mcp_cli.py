@@ -671,6 +671,38 @@ def swarm(root: str, count: int, out: str | None, dev: bool) -> int:
     return 0
 
 
+def open_page(design: str, project: str | None, only_print: bool, serve: bool) -> int:
+    """`open`: the design page (`design_page.py`). The person typed it, so it may
+    open their browser; nothing else in the product does."""
+    import design_page
+    import project_files
+    root = project_files.project_root(Path(project).expanduser() if project else Path.cwd())
+    if root is None:
+        print("This is not a project folder: start it in the folder that holds `parts/`, "
+              "or name it with --project.", file=sys.stderr)
+        return 2
+    if serve:
+        return design_page.serve(root)
+    rel = ""
+    try:
+        if design:
+            ref = project_files.resolve(root, design)
+            if not ref.exists:
+                print(f"{ref.rel} does not exist in {root}.", file=sys.stderr)
+                return 2
+            rel = ref.rel
+        url = design_page.link(root, rel)
+    except (project_files.DesignError, RuntimeError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(url)
+    opener = {"darwin": "open", "win32": "explorer"}.get(sys.platform, "xdg-open")
+    if not only_print and shutil.which(opener):
+        subprocess.run([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=False)
+    return 0
+
+
 def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
          version: str | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -719,6 +751,13 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
                                       "in Intuition CAD's support folder)")
     tr.add_argument("--no-kernel", action="store_true",
                     help="do not download the CAD kernel when there is none")
+    op = sub.add_parser("open", help="the design page: turn a design, move its joints, run and "
+                                      "check it yourself (prints its address and opens it)")
+    op.add_argument("design", nargs="?", default="", help="the design to show first (default: any)")
+    op.add_argument("--project", help="the project folder (default: the current one)")
+    op.add_argument("--print", action="store_true", dest="only_print",
+                    help="print the address and open nothing")
+    op.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     un = sub.add_parser("uninstall", help="remove the registration from every client")
     un.add_argument("--kernel", action="store_true", help="also delete the downloaded kernel")
     un.add_argument("--scope", default="user", choices=["user", "project"])
@@ -743,6 +782,8 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
             os.environ["ATHENA_RUN_DIR"] = str(Path(args.run_dir).expanduser().resolve())
         import athena_mcp
         return main_stdio(athena_mcp.AthenaServer(dev=args.dev, tools=args.tools))
+    if args.command == "open":
+        return open_page(args.design, args.project, args.only_print, args.serve)
     if args.command == "doctor":
         return doctor(args.project)
     if args.command == "install":

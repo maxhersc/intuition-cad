@@ -1166,9 +1166,10 @@ def _make_result(item, sim, measure, out) -> Result:
 
 
 def _cnc_result(item, sim, measure, out) -> Result:
-    """A CNC item. A check cut short leaves what is left an UPPER BOUND, so it can
-    pass an item it already meets and never fail one; a body not read at all leaves
-    a lower bound, which can only fail. A figure that was not stated is NOT MEASURED."""
+    """A CNC item. Tool runs the time limit cut leave `leftover` an UPPER BOUND, which
+    can pass an item it already meets and never fail one, and `past_flute` no bound at
+    all; `unreached` needs no tool, so they do not touch it. A body not read leaves a
+    lower bound, which can only fail. A figure that was not stated is NOT MEASURED."""
     question, words = CNC_KINDS[item["kind"]]
     got = measure("cnc", **sim)
     if not got.get("measured"):
@@ -1192,11 +1193,13 @@ def _cnc_result(item, sim, measure, out) -> Result:
         text += f"; not milled: {', '.join(left)}"
     guessed = list(answer.get("guessed") or []) + _limit_guessed(item)
     unread = got.get("not_read") or []
-    cut = not answer.get("complete", False)
+    cut = question != "unreached" and any(
+        not row.get("complete", False) for row in got.get("bodies") or [])
+    if cut and (question == "past_flute" or value > hi + 1e-6):
+        return out(UNMEASURED, text + ": the time limit cut the check short, so this is "
+                   + ("no bound either way" if question == "past_flute" else "an upper bound")
+                   + "; name the body or raise `time_limit_s`")
     if value > hi + 1e-6:
-        if cut and not unread:
-            return out(UNMEASURED, text + " at most: the time limit cut the check short, so "
-                       "this is an upper bound; name the body or raise `time_limit_s`")
         if guessed:
             text += f"; resting on the caller's own estimate of {', '.join(guessed)}"
         return out(FAIL, text)

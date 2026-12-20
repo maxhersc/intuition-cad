@@ -1,0 +1,1023 @@
+/* Intuition CAD's design page: one design, drawn with three.js. Z is up, as in
+ * the kernel; every length is in millimetres.
+ *
+ * It turns as the Mac app's view did (gui/Sources/AthenaApp/PartView.swift,
+ * removed 2026-12-08): two fingers on a trackpad turn the part, which follows
+ * them; shift and two fingers slide it; a pinch or a mouse's wheel zooms; the
+ * part stays upright and never rolls; no perspective; lit from over the
+ * viewer's shoulder; a click picks. A plain drag moves the part it starts on
+ * along its joint, and never turns the view. A mouse has no second finger, so
+ * its right or middle button held turns it. */
+(function () {
+  "use strict";
+  var T = THREE;
+  var boot = JSON.parse(document.getElementById("design-data").textContent);
+  var live = boot.live, inChat = boot.app;
+  var data = null;
+  var view = document.getElementById("view");
+  var $ = function (id) { return document.getElementById(id); };
+
+  function bytes(b64) {
+    var s = atob(b64 || ""), u = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    return u.buffer;
+  }
+  function fmt(v, d) {
+    if (v === null || v === undefined || !isFinite(v)) return "?";
+    var n = Number(v).toFixed(d === undefined ? 2 : d);
+    if (n.indexOf(".") >= 0) n = n.replace(/0+$/, "").replace(/\.$/, "");
+    return n === "-0" ? "0" : n;
+  }
+  /* Text only: a name comes from a person's file and is never markup. */
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function show(id, on) { $(id).hidden = !on; }
+  function say(text) { $("message").textContent = text || ""; show("message", !!text); }
+
+  function icon(path) {
+    var s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS(s.namespaceURI, "path");
+    s.setAttribute("viewBox", "0 0 16 16"); s.setAttribute("aria-hidden", "true"); p.setAttribute("d", path); s.append(p);
+    return s;
+  }
+  var PLAY = "M5 3.2v9.6L12.6 8z", PAUSE = "M4.5 3.5h2.4v9H4.5zM9.1 3.5h2.4v9H9.1z";
+
+  // ── shown in a conversation: the client is asked, over postMessage (MCP Apps) ──
+  var waiting = {}, asked = 0, host = {}, can = {}, pageLink = "";
+  function tellHost(method, params) { parent.postMessage({ jsonrpc: "2.0", method: method, params: params || {} }, "*"); }
+  function askHost(method, params) {
+    return new Promise(function (yes, no) {
+      var id = ++asked; waiting[id] = { yes: yes, no: no };
+      parent.postMessage({ jsonrpc: "2.0", id: id, method: method, params: params || {} }, "*");
+    });
+  }
+  var shown = function () {}, design0 = new Promise(function (yes) { shown = yes; });
+  if (inChat) window.addEventListener("message", function (e) {
+    var m = e.data;
+    if (e.source !== parent || !m || m.jsonrpc !== "2.0") return;
+    if (!m.method) {
+      var w = waiting[m.id]; delete waiting[m.id];
+      if (w) { if (m.error) w.no(m.error); else w.yes(m.result || {}); }
+    } else if (m.method === "ui/notifications/tool-input") shown(((m.params || {}).arguments || {}).design || "");
+    else if (m.method === "ui/notifications/tool-result") pageLink = (/http:\/\/127\.0\.0\.1:\S+/.exec(JSON.stringify(((m.params || {}).content) || "")) || [""])[0].replace(/["\\].*$/, "");
+    else if (m.method === "ui/notifications/host-context-changed") context(m.params || {});
+    else if (m.id !== undefined) parent.postMessage({ jsonrpc: "2.0", id: m.id, result: {} }, "*");
+  });
+  function context(c) {
+    Object.keys(c).forEach(function (k) { host[k] = c[k]; });
+    var root = document.documentElement, vars = (c.styles || {}).variables || {}, fonts = ((c.styles || {}).css || {}).fonts;
+    Object.keys(vars).forEach(function (k) { if (vars[k]) root.style.setProperty(k, vars[k]); });
+    if (fonts) $("fonts").textContent = fonts;
+    if (c.theme) root.dataset.theme = c.theme;
+    var full = host.displayMode === "fullscreen";
+    root.dataset.mode = full ? "full" : "chat";
+    $("big").hidden = !full && (host.availableDisplayModes || []).indexOf("fullscreen") < 0;
+    $("big").setAttribute("aria-label", full ? "Make smaller" : "Make bigger");
+    if (!full) tellHost("ui/notifications/size-changed", { width: document.documentElement.clientWidth, height: root.offsetHeight });
+    paper(); resize();
+  }
+  function greet() {
+    return askHost("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "Intuition CAD", version: "1" },
+      clientInfo: { name: "Intuition CAD", version: "1" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } })
+      .then(function (got) { can = got.hostCapabilities || {}; tellHost("ui/notifications/initialized"); context(got.hostContext || {}); });
+  }
+
+  // ── renderer, camera, light ──────────────────────────────────────────────
+  var renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.localClippingEnabled = true;
+  view.insertBefore(renderer.domElement, view.firstChild);
+  var canvas = renderer.domElement;
+  canvas.tabIndex = 0;
+  canvas.setAttribute("aria-label", "The design in 3D");
+
+  var scene = new T.Scene();
+  var camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
+  camera.up.set(0, 0, 1);
+  scene.add(camera);
+  scene.add(new T.AmbientLight(0xffffff, 1.35));
+  var key = new T.DirectionalLight(0xffffff, 2.3);
+  key.position.set(0.38, 0.48, 0.79);
+  key.target.position.set(0, 0, 0);
+  camera.add(key); camera.add(key.target);
+
+  // the page's own ground shows through, so the part stands on the harness's
+  function paper() { renderer.setClearColor(0x000000, 0); draw(); }
+
+  // Where the eye is: a turn about Z, a height above the bed, what it looks
+  // at, and half of the shorter side of the view in millimetres.
+  var HOME = { az: -Math.PI / 4, el: Math.atan(1 / Math.SQRT2) };
+  var SIDES = { home: HOME, front: { az: -Math.PI / 2, el: 0 }, back: { az: Math.PI / 2, el: 0 },
+    left: { az: Math.PI, el: 0 }, right: { az: 0, el: 0 }, top: { az: -Math.PI / 2, el: Math.PI / 2 } };
+  var TOP = Math.PI / 2 - 1e-4;
+  var eye = { az: HOME.az, el: HOME.el, scale: 50, at: new T.Vector3() };
+  var reach = 50, wanted = true;
+  function draw() { wanted = true; }
+
+  function place() {
+    var w = view.clientWidth || 800, h = view.clientHeight || 600, short = Math.min(w, h);
+    var halfW = eye.scale * w / short, halfH = eye.scale * h / short;
+    var far = Math.max(reach * 6, eye.scale * 4);
+    eye.el = Math.max(-TOP, Math.min(TOP, eye.el));
+    camera.position.set(Math.cos(eye.el) * Math.cos(eye.az), Math.cos(eye.el) * Math.sin(eye.az), Math.sin(eye.el))
+      .multiplyScalar(far).add(eye.at);
+    camera.lookAt(eye.at);
+    camera.left = -halfW; camera.right = halfW; camera.top = halfH; camera.bottom = -halfH;
+    camera.near = 0.1; camera.far = far * 2;
+    camera.updateProjectionMatrix();
+    draw();
+  }
+  function perPixel() { return eye.scale * 2 / Math.min(view.clientWidth || 800, view.clientHeight || 600); }
+  function resize() {
+    renderer.setSize(view.clientWidth || 800, view.clientHeight || 600, false);
+    place();
+  }
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(view);
+  window.addEventListener("resize", resize);
+
+  // ── turning, sliding, zooming ────────────────────────────────────────────
+  var TURN = 0.4 * Math.PI / 180;           // radians a pixel of finger travel
+  function turn(dx, dy) { eye.az -= dx * TURN; eye.el += dy * TURN; place(); }   // the part follows (dx, dy)
+  function slide(dx, dy) {
+    var m = camera.matrixWorld.elements, k = perPixel();
+    camera.updateMatrixWorld();
+    eye.at.addScaledVector(new T.Vector3(m[0], m[1], m[2]), -dx * k)
+          .addScaledVector(new T.Vector3(m[4], m[5], m[6]), dy * k);
+    place();
+  }
+  function zoom(by) { eye.scale = Math.max(0.25, Math.min(1e5, eye.scale * by)); place(); }
+
+  /* A wheel event says nothing of what made it. A mouse's wheel comes in lines,
+   * or in steps of 120 that are not three times the distance; a trackpad's come
+   * in whole pixels, often with a sideways part. What one gesture is, it stays. */
+  var lastWheel = 0, wasMouse = false;
+  function fromMouse(e) {
+    var now = e.timeStamp || Date.now();
+    if (now - lastWheel > 180) {
+      var steps = e.wheelDeltaY;
+      wasMouse = e.deltaMode !== 0
+        || (e.deltaX === 0 && e.deltaY !== Math.round(e.deltaY))
+        || (e.deltaX === 0 && !!steps && steps % 120 === 0 && steps !== -3 * e.deltaY);
+    }
+    lastWheel = now;
+    return wasMouse;
+  }
+  /* In a conversation the same two fingers scroll the chat. A gesture is the
+   * part's only when the pointer was moved over the part since the last one
+   * that was the chat's, so scrolling past never turns it. */
+  var aimed = !inChat, forPart = true, lastAny = 0;
+  function mine(e) {
+    var now = e.timeStamp || Date.now();
+    if (now - lastAny > 250) { forPart = aimed || e.ctrlKey || host.displayMode === "fullscreen"; if (!forPart) aimed = false; }
+    lastAny = now;
+    return forPart;
+  }
+  canvas.addEventListener("mousemove", function (e) { if (e.movementX || e.movementY) aimed = true; });
+  canvas.addEventListener("mouseleave", function () { if (inChat) aimed = false; });
+  function wheel(e) {
+    if (!mine(e)) return;
+    e.preventDefault();
+    if (e.ctrlKey) { zoom(Math.exp(e.deltaY * 0.01)); return; }      // a pinch
+    if (fromMouse(e)) { zoom(Math.exp(Math.sign(e.deltaY || e.deltaX) * 0.1)); return; }
+    if (e.shiftKey) slide(-e.deltaX, -e.deltaY);
+    else turn(-e.deltaX, -e.deltaY);
+  }
+  canvas.addEventListener("wheel", wheel, { passive: false });
+  $("handles").addEventListener("wheel", wheel, { passive: false });
+  // Safari tells of a pinch in events of its own.
+  var pinch = 1;
+  canvas.addEventListener("gesturestart", function (e) { e.preventDefault(); pinch = e.scale; });
+  canvas.addEventListener("gesturechange", function (e) { e.preventDefault(); zoom(pinch / e.scale); pinch = e.scale; });
+
+  var held = null, fingers = {}, hinted = false;
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  canvas.addEventListener("pointerdown", function (e) {
+    canvas.focus({ preventScroll: true });
+    held = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, touch: e.pointerType === "touch" };
+    if (held.touch) fingers[e.pointerId] = [e.clientX, e.clientY];
+    else if (e.button === 0 && !measuring) held.hit = under(e);
+    if (e.button !== 0 || held.touch || held.hit) canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", function (e) {
+    if (!held) { hover(e); return; }
+    var ids = Object.keys(fingers);
+    if (held.touch && ids.length === 2 && fingers[e.pointerId]) {
+      var other = fingers[ids[0] === String(e.pointerId) ? ids[1] : ids[0]], was = fingers[e.pointerId];
+      var a = Math.hypot(was[0] - other[0], was[1] - other[1]), b = Math.hypot(e.clientX - other[0], e.clientY - other[1]);
+      if (a > 1 && b > 1) zoom(a / b);
+      slide((e.clientX - was[0]) / 2, (e.clientY - was[1]) / 2);
+      fingers[e.pointerId] = [e.clientX, e.clientY];
+      return;
+    }
+    var dx = e.clientX - held.x, dy = e.clientY - held.y;
+    held.x = e.clientX; held.y = e.clientY;
+    if (held.touch) fingers[e.pointerId] = [e.clientX, e.clientY];
+    if (held.button === 0 && !held.touch) {                // a plain drag moves the part it is on, or says what turns it
+      if (!held.drag && held.hit && Math.hypot(e.clientX - held.sx, e.clientY - held.sy) > 4) held.drag = grab(held.hit);
+      if (held.drag) { pull(held.drag, e.clientX, e.clientY); return; }
+      if (!hinted && Math.hypot(e.clientX - held.sx, e.clientY - held.sy) > 24) {
+        hinted = true;
+        tell("Turn it with two fingers", "Pinch to zoom, hold Shift to slide. With a mouse: hold the right button to turn, wheel to zoom.");
+        setTimeout(function () { if (!picks.length && !measuring) show("readout", false); }, 6000);
+      }
+      return;
+    }
+    if (e.shiftKey) slide(dx, dy); else turn(dx, dy);
+  });
+  function up(e) {
+    var h = held;
+    delete fingers[e.pointerId];
+    held = null;
+    if (h && h.drag) { letGo(); return; }
+    if (h && e.type === "pointerup" && h.button === 0 && Math.hypot(e.clientX - h.sx, e.clientY - h.sy) <= 4) click(e);
+  }
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("pointerleave", function () { if (!held) over(null); });
+
+  // ── bodies ───────────────────────────────────────────────────────────────
+  var INK = 0x262c36, RED = 0xd93025;
+  var plane = new T.Plane(new T.Vector3(-1, 0, 0), 0), clip = [];
+  var bodies = [], byName = {}, all = new T.Box3(), world = new T.Group(), overlaps = new T.Group(), marks = new T.Group();
+  scene.add(world); scene.add(overlaps); scene.add(marks);
+  var selected = -1, edgesOn = true, colliding = {};
+
+  function empty(group) {
+    group.traverse(function (o) { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    group.clear();
+  }
+  function build() {
+    empty(world); empty(overlaps); clearMarks();
+    bodies = []; byName = {}; selected = -1; colliding = {}; all.makeEmpty();
+    data.bodies.forEach(function (b, i) {
+      var g = new T.BufferGeometry();
+      g.setAttribute("position", new T.BufferAttribute(new Float32Array(bytes(b.positions)), 3));
+      var normals = new Float32Array(bytes(b.normals));
+      g.setIndex(new T.BufferAttribute(new Uint32Array(bytes(b.indices)), 1));
+      if (normals.length === b.vertex_count * 3) g.setAttribute("normal", new T.BufferAttribute(normals, 3));
+      else g.computeVertexNormals();
+      g.computeBoundingBox(); g.computeBoundingSphere();
+      var colour = new T.Color().setRGB(b.colour[0] / 255, b.colour[1] / 255, b.colour[2] / 255, T.SRGBColorSpace);
+      var front = new T.Mesh(g, new T.MeshStandardMaterial({ color: colour, roughness: 0.65, metalness: 0,
+        clippingPlanes: clip, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+      // the inside, seen where the cut opens the solid: a flat, darker face
+      var back = new T.Mesh(g, new T.MeshBasicMaterial({ color: colour.clone().multiplyScalar(0.5),
+        side: T.BackSide, clippingPlanes: clip }));
+      var seg = new Float32Array(bytes(b.edges)), eg = new T.BufferGeometry();
+      eg.setAttribute("position", new T.BufferAttribute(seg, 3));
+      var lines = new T.LineSegments(eg, new T.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.6, clippingPlanes: clip }));
+      lines.visible = edgesOn;
+      var group = new T.Group();
+      group.matrixAutoUpdate = false;
+      group.add(front); group.add(back); group.add(lines);
+      front.userData.index = i;
+      world.add(group);
+      all.union(g.boundingBox);
+      bodies.push({ data: b, group: group, front: front, back: back, edges: lines, snap: seg, visible: true });
+      byName[b.name] = i;
+    });
+    if (all.isEmpty()) all.set(new T.Vector3(-10, -10, -10), new T.Vector3(10, 10, 10));
+    reach = Math.max(all.getSize(new T.Vector3()).length() / 2, 1);
+    listBodies(); info(); section(); recompile();
+  }
+  function fit(side) {
+    var to = SIDES[side];
+    if (to) { eye.az = to.az; eye.el = to.el; }
+    all.getCenter(eye.at);
+    eye.scale = reach * 1.08;
+    place();
+  }
+
+  // ── what a body looks like now ───────────────────────────────────────────
+  function paint(i) {
+    var b = bodies[i], hit = !!colliding[b.data.name], sel = i === selected, m = b.front.material;
+    m.emissive.setHex(hit ? RED : sel ? 0x2f6fde : 0);
+    m.emissiveIntensity = hit ? 0.28 : sel ? 0.3 : 0;
+    m.transparent = hit; m.opacity = hit ? 0.55 : 1; m.depthWrite = !hit;
+    b.back.visible = !hit;
+    b.edges.material.color.setHex(hit ? RED : sel ? 0x2f6fde : INK);
+    b.edges.material.opacity = hit || sel ? 0.95 : 0.6;
+  }
+  function paintAll() { bodies.forEach(function (_, i) { paint(i); }); draw(); }
+
+  function listBodies() {
+    var list = $("bodies"); list.textContent = "";
+    bodies.forEach(function (b, i) {
+      var li = el("li"), box = el("input"), sw = el("span", "sw"), name = el("button", "", b.data.name);
+      box.type = "checkbox"; box.checked = true; box.setAttribute("aria-label", "Show " + b.data.name);
+      box.onchange = function () { setVisible(i, box.checked); };
+      sw.style.background = "rgb(" + b.data.colour.join(",") + ")";
+      name.onclick = function () { select(selected === i ? -1 : i); };
+      li.append(box, sw, name, el("span", "sub", b.data.kind === "made" ? "" : b.data.kind));
+      b.li = li; b.check = box;
+      list.append(li);
+    });
+  }
+  function setVisible(i, on) {
+    var b = bodies[i];
+    b.visible = on; b.group.visible = on; b.check.checked = on; follow();
+    if (!on && selected === i) select(-1);
+    draw();
+  }
+  $("all").onclick = function () { bodies.forEach(function (_, i) { setVisible(i, true); }); };
+
+  function select(i) {
+    if (bodies[selected]) bodies[selected].li.classList.remove("sel");
+    selected = i;
+    if (i >= 0) bodies[i].li.classList.add("sel");
+    paintAll(); info();
+  }
+  function info() {
+    var box = $("info"); box.textContent = "";
+    show("info", selected >= 0);
+    if (selected < 0) return;
+    var d = bodies[selected].data, bits = [];
+    box.append(el("b", "", d.name));
+    if (d.size_mm) bits.push(d.size_mm.map(function (v) { return fmt(v); }).join(" × ") + " mm");
+    if (d.mass_g !== null && d.mass_g !== undefined) bits.push(fmt(d.mass_g) + " g");
+    if (bits.length) box.append(el("div", "num", bits.join("   ")));
+    var words = [d.material, d.kind === "made" ? "" : d.kind, d.library].filter(Boolean).join(", ");
+    if (words) box.append(el("div", "sub", words));
+  }
+
+  // ── the cut ──────────────────────────────────────────────────────────────
+  var flip = false;
+  function section() {
+    var axis = $("secAxis").value;
+    $("secAt").disabled = $("secFlip").disabled = !axis;
+    if (!axis) { clip.length = 0; draw(); return; }
+    var k = { x: 0, y: 1, z: 2 }[axis], lo = all.min.getComponent(k), hi = all.max.getComponent(k);
+    var at = lo + (hi - lo) * Number($("secAt").value) / 1000;
+    // keep the half away from the viewer, so the cut faces them; Flip keeps the other
+    var keepHigh = (camera.position.getComponent(k) - eye.at.getComponent(k) < 0) !== flip;
+    plane.normal.set(0, 0, 0).setComponent(k, keepHigh ? 1 : -1);
+    plane.constant = (keepHigh ? -1 : 1) * at;
+    if (!clip.length) clip.push(plane);
+    draw();
+  }
+  // every material holds the same array; one compiled without a plane must be compiled again
+  function recompile() {
+    bodies.forEach(function (b) { [b.front, b.back, b.edges].forEach(function (o) { o.material.needsUpdate = true; }); });
+    draw();
+  }
+  $("secAxis").onchange = function () { section(); recompile(); };
+  $("secAt").oninput = section;
+  $("secFlip").onclick = function () { flip = !flip; this.classList.toggle("on", flip); section(); };
+
+  // ── picking and measuring ────────────────────────────────────────────────
+  var ray = new T.Raycaster(), mouse = new T.Vector2(), measuring = false, picks = [];
+  function under(e) {
+    var r = canvas.getBoundingClientRect();
+    mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+    camera.updateMatrixWorld();
+    ray.setFromCamera(mouse, camera);
+    var found = ray.intersectObjects(bodies.filter(function (b) { return b.visible; }).map(function (b) { return b.front; }), false);
+    return found.find(function (f) { return !clip.length || plane.distanceToPoint(f.point) >= -1e-6; }) || null;
+  }
+  // a point near a drawn edge snaps to it: those points lie on the exact edges
+  function snap(h, e) {
+    var r = canvas.getBoundingClientRect(), b = bodies[h.object.userData.index], s = b.snap;
+    var p = new T.Vector3(), q = new T.Vector3(), best = null, bestD = 10;
+    for (var i = 0; i < s.length; i += 3) {
+      p.set(s[i], s[i + 1], s[i + 2]).applyMatrix4(b.group.matrixWorld);
+      if (p.distanceTo(h.point) > 12 * perPixel()) continue;
+      q.copy(p).project(camera);
+      var d = Math.hypot((q.x + 1) / 2 * r.width - (e.clientX - r.left), (1 - q.y) / 2 * r.height - (e.clientY - r.top));
+      if (d < bestD) { bestD = d; best = p.clone(); }
+    }
+    return { point: best || h.point.clone(), snapped: !!best };
+  }
+  function clearMarks() { empty(marks); picks = []; show("readout", false); draw(); }
+  function dot(p) {
+    var m = new T.Mesh(new T.SphereGeometry(4 * perPixel(), 14, 10), new T.MeshBasicMaterial({ color: 0x2f6fde, depthTest: false }));
+    m.position.copy(p); m.renderOrder = 10; marks.add(m);
+  }
+  function tell(strong, rest) {
+    $("readout").textContent = ""; $("readout").append(el("b", /\d/.test(strong) ? "num" : "", strong));
+    if (rest) $("readout").append(el("div", "sub", rest));
+    show("readout", true); draw();
+  }
+  function measured() {
+    var d = picks[1].point.clone().sub(picks[0].point);
+    var l = new T.Line(new T.BufferGeometry().setFromPoints([picks[0].point, picks[1].point]),
+      new T.LineBasicMaterial({ color: 0x2f6fde, depthTest: false }));
+    l.renderOrder = 10; marks.add(l);
+    tell(fmt(d.length()) + " mm", "x " + fmt(Math.abs(d.x)) + "   y " + fmt(Math.abs(d.y)) + "   z " + fmt(Math.abs(d.z))
+      + (picks[0].snapped && picks[1].snapped ? "" : "   (within " + fmt(data.deflection_mm, 3) + " mm)"));
+  }
+  function setMeasuring(on) {
+    measuring = on; $("measure").classList.toggle("on", on); $("measure").setAttribute("aria-pressed", String(on));
+    canvas.style.cursor = on ? "crosshair" : "";
+    show("handles", !on); pin(null);
+    clearMarks();
+    if (on) tell("Click two points");
+  }
+  $("measure").onclick = function () { setMeasuring(!measuring); };
+  function click(e) {
+    var h = under(e);
+    if (!$("menu").hidden && !measuring) menu(false);
+    if (!measuring) { pin(null); select(h ? h.object.userData.index : -1); share(); return; }
+    if (!h) return;
+    if (picks.length === 2) clearMarks();
+    picks.push(snap(h, e)); dot(picks[picks.length - 1].point);
+    if (picks.length === 2) measured(); else tell("Click the second point");
+  }
+
+  // ── joints ───────────────────────────────────────────────────────────────
+  // The kernel's own rules (`assembly.linked_values`, `pose_state`), so a part
+  // moves under the finger; the kernel's answer then says what runs into what.
+  var values = {}, playing = null;
+  function movable() {
+    return data.joints.filter(function (j) { return j.axis && /^(revolute|cylindrical|slider)$/.test(j.motion) && !j.suppressed && !j.loop; });
+  }
+  function linked(from) {
+    var known = {}, more = true;
+    Object.keys(from).forEach(function (k) { known[k] = from[k]; });
+    while (more) {
+      more = false;
+      data.links.forEach(function (l) {
+        var one = l.joint_one in known, two = l.joint_two in known;
+        if (one && !two) { known[l.joint_two] = known[l.joint_one] * l.ratio; more = true; }
+        else if (two && !one) { known[l.joint_one] = known[l.joint_two] / l.ratio; more = true; }
+      });
+    }
+    return known;
+  }
+  function train(name) { var one = {}; one[name] = 1; return linked(one); }   // {joint: how far it goes for 1 of name}
+  function range(j) {
+    var t = train(j.name), lo = -Infinity, hi = Infinity;
+    data.joints.forEach(function (k) {
+      var r = t[k.name];
+      if (!r) return;
+      var a = k.min === null || k.min === undefined ? -Infinity : k.min, b = k.max === null || k.max === undefined ? Infinity : k.max;
+      lo = Math.max(lo, r > 0 ? a / r : b / r); hi = Math.min(hi, r > 0 ? b / r : a / r);
+    });
+    var free = j.motion === "slider" ? Math.ceil(reach) : 180;
+    return [isFinite(lo) ? lo : Math.min(-free, hi - 2 * free), isFinite(hi) ? hi : Math.max(free, lo + 2 * free)];
+  }
+  function along(j, v) {                     // what the joint alone does at v
+    var m = new T.Matrix4();
+    if (!v || !j.axis || j.motion === "rigid") return m;
+    var a = new T.Vector3().fromArray(j.axis).normalize(), o = new T.Vector3().fromArray(j.origin_mm);
+    if (j.motion === "slider") return m.makeTranslation(a.x * v, a.y * v, a.z * v);
+    return m.makeTranslation(o.x, o.y, o.z).multiply(new T.Matrix4().makeRotationAxis(a, v * Math.PI / 180))
+      .multiply(new T.Matrix4().makeTranslation(-o.x, -o.y, -o.z));
+  }
+  function carrier(part) { return data.joints.find(function (k) { return k.moving === part && !k.suppressed && !k.loop; }); }
+  function placed(part, at, made, trail) {   // where a part is with its joints at `at`
+    made = made || {}; trail = trail || [];
+    if (made[part]) return made[part];
+    var m = new T.Matrix4(), j = trail.indexOf(part) >= 0 ? null : carrier(part);
+    if (trail.indexOf(part) >= 0) return m;
+    if (j) m.copy(placed(j.fixed, at, made, trail.concat(part))).multiply(along(j, at[j.name] || 0));
+    return (made[part] = m);
+  }
+  function motions() {
+    var made = {};
+    bodies.forEach(function (b) {
+      if (b.data.part) b.group.matrix.copy(placed(b.data.part, values, made)); else b.group.matrix.identity();
+      b.group.matrixWorldNeedsUpdate = true;
+    });
+    draw();
+  }
+  function set(name, v, ask) {
+    var t = train(name);
+    Object.keys(t).forEach(function (k) { values[k] = t[k] * v; });
+    if (picks.length) clearMarks();
+    motions(); card();
+    if (ask !== false) askPose();
+  }
+  function stop() { playing = null; card(); }
+  function play(j) {
+    if (playing && playing.name === j.name) { stop(); return; }
+    var r = range(j), full = !isFinite(j.min === null ? NaN : j.min) && j.motion !== "slider" && r[1] - r[0] >= 360;
+    playing = { name: j.name, lo: r[0], hi: r[1], at: null, way: 1, full: full, rate: j.motion === "slider" ? (r[1] - r[0]) / 4 : 60 };
+    card();
+  }
+  function step(now) {
+    var p = playing;
+    if (!p) return;
+    var dt = p.at === null ? 0 : Math.min(now - p.at, 60) / 1000, v = (values[p.name] || 0) + p.way * p.rate * dt;
+    p.at = now;
+    if (!p.full) {                           // one with no limit just keeps turning
+      if (v >= p.hi) { v = p.hi; p.way = -1; }
+      if (v <= p.lo && p.way < 0) { v = p.lo; p.way = 1; }
+    }
+    set(p.name, v);
+  }
+
+  // ── the joints, moved on the parts themselves ────────────────────────────
+  // Each moving part carries a small handle; the part itself can be dragged too.
+  var handles = {}, hovered = null, pinned = null, dragged = null;
+  function joint(name) { return data && data.joints.find(function (j) { return j.name === name; }); }
+  function mover(part) {                     // the joint that moves a part, or what carries it
+    var list = movable(), seen = {}, j = part && carrier(part);
+    while (j && !seen[j.name]) {
+      if (list.indexOf(j) >= 0) return j;
+      seen[j.name] = 1; j = carrier(j.fixed);
+    }
+    return null;
+  }
+  /* Where the handle sits: the moving part's point farthest from the axis it
+   * turns about (nearest its middle along the axis), or its far end on a slide. */
+  function anchor(j) {
+    var a = new T.Vector3().fromArray(j.axis).normalize(), o = new T.Vector3().fromArray(j.origin_mm), pts = [], p = new T.Vector3();
+    bodies.forEach(function (b) {
+      if (b.data.part !== j.moving) return;
+      var v = b.front.geometry.attributes.position, skip = Math.max(1, Math.floor(v.count / 4000));
+      for (var i = 0; i < v.count; i += skip) {
+        p.fromBufferAttribute(v, i);
+        var up = p.clone().sub(o).dot(a);
+        pts.push({ p: p.clone(), up: up, out: p.clone().sub(o).addScaledVector(a, -up).length() });
+      }
+    });
+    if (!pts.length) return null;
+    var lo = Infinity, hi = -Infinity, out = 0;
+    pts.forEach(function (q) { lo = Math.min(lo, q.up); hi = Math.max(hi, q.up); out = Math.max(out, q.out); });
+    if (j.motion === "slider") {
+      var ends = pts.filter(function (q) { return q.up > hi - (hi - lo) * 0.01 - 1e-6; }), mid = new T.Vector3();
+      ends.forEach(function (q) { mid.add(q.p); });
+      return mid.divideScalar(ends.length);
+    }
+    // the top of the rim rather than its underside, so it is seen from above
+    var rim = pts.filter(function (q) { return q.out >= out * 0.985 - 1e-6; });
+    rim.sort(function (m, n) { return n.p.z - m.p.z || n.out - m.out; });
+    return rim[0].p;
+  }
+  function screen(p) {
+    var q = p.clone().project(camera);
+    return [(q.x + 1) / 2 * view.clientWidth, (1 - q.y) / 2 * view.clientHeight];
+  }
+  /* How far the joint must go for a point of a part to come under (x, y): a few
+   * steps along the way that point moves on the screen. Any axis, any view. */
+  function pull(g, x, y) {
+    var r = canvas.getBoundingClientRect(), j = g.joint, lim = limits(j), v = values[j.name] || 0, h = j.motion === "slider" ? reach * 1e-3 : 0.5;
+    var most = j.motion === "slider" ? reach : 40;
+    x -= r.left + g.dx; y -= r.top + g.dy;
+    function at(u) { var all_ = Object.assign({}, values); train_(j.name, u, all_); return screen(g.point.clone().applyMatrix4(placed(g.part, all_))); }
+    for (var i = 0; i < 6; i++) {
+      var a = at(v), b = at(v + h), sx = (b[0] - a[0]) / h, sy = (b[1] - a[1]) / h, s2 = sx * sx + sy * sy;
+      if (s2 < 1e-6) break;
+      var by = ((x - a[0]) * sx + (y - a[1]) * sy) / (s2 + g.least);
+      v = Math.max(lim[0], Math.min(lim[1], v + Math.max(-most, Math.min(most, by))));
+      if (Math.abs(by) < h * 0.02) break;
+    }
+    set(j.name, v);
+  }
+  function train_(name, v, into) { var t = train(name); Object.keys(t).forEach(function (k) { into[k] = t[k] * v; }); }
+  function limits(j) {                       // as `range`, but a joint with no limit turns on for ever
+    var r = range(j), t = train(j.name);
+    var lo = false, hi = false;
+    data.joints.forEach(function (k) {
+      var f = t[k.name];
+      if (!f) return;
+      if (typeof k.min === "number") { if (f > 0) lo = true; else hi = true; }
+      if (typeof k.max === "number") { if (f > 0) hi = true; else lo = true; }
+    });
+    return [lo ? r[0] : -Infinity, hi ? r[1] : Infinity];
+  }
+  function holding(j, part, point, dx, dy) {
+    stop(); dragged = j.name; over(j.name); canvas.style.cursor = "grabbing"; document.documentElement.dataset.drag = "1";
+    // a point next to the axis hardly moves on the screen: damped, it never spins wildly
+    return { joint: j, part: part, point: point, dx: dx || 0, dy: dy || 0, least: j.motion === "slider" ? 0 : 0.02 };
+  }
+  function grab(hit) {
+    var b = bodies[hit.object.userData.index], j = b && mover(b.data.part);
+    if (!j) return null;
+    return holding(j, b.data.part, hit.point.clone().applyMatrix4(b.group.matrix.clone().invert()));
+  }
+  function letGo() { dragged = null; canvas.style.cursor = ""; delete document.documentElement.dataset.drag; follow(); askPose(); }
+
+  var looked = 0, cost = 0, next_ = null;
+  function hover(e) {                        // which part the pointer is on, at most once a frame
+    var first = !next_;
+    next_ = { clientX: e.clientX, clientY: e.clientY };
+    if (!first) return;
+    requestAnimationFrame(function () {
+      var at = next_, began = performance.now();
+      next_ = null;
+      if (held || measuring || !data || !Object.keys(handles).length || began - looked < cost * 8) return;
+      var h = under(at), j = h && mover(bodies[h.object.userData.index].data.part);
+      looked = performance.now(); cost = looked - began;
+      canvas.style.cursor = j ? "grab" : "";
+      over(j ? j.name : null);
+    });
+  }
+  function over(name) { if (name === hovered) return; hovered = name; follow(); card(); }
+  function pin(name) { if (pinned === name) return; pinned = name; follow(); card(); }
+
+  function clearJoints() {
+    Object.keys(handles).forEach(function (k) { handles[k].grip.remove(); });
+    handles = {}; hovered = pinned = dragged = playing = null;
+    hits("", ""); card();
+  }
+  function listJoints() {
+    var box = $("handles");
+    clearJoints();
+    movable().forEach(function (j) {
+      var p = anchor(j);
+      if (!p) return;
+      var grip = el("button", "grip"), r = range(j), g = null, sx = 0, sy = 0;
+      grip.append(icon(""));
+      grip.setAttribute("role", "slider"); grip.setAttribute("aria-label", j.name);
+      grip.setAttribute("aria-valuemin", fmt(r[0], 1)); grip.setAttribute("aria-valuemax", fmt(r[1], 1));
+      grip.onpointerenter = function () { if (!held && !dragged) over(j.name); };
+      grip.onpointerleave = function () { if (!g) over(null); };
+      grip.onfocus = function () { if (grip.matches(":focus-visible")) pin(j.name); };
+      grip.onpointerdown = function (e) {
+        if (e.button !== 0) return;
+        e.preventDefault(); grip.setPointerCapture(e.pointerId);
+        var b = canvas.getBoundingClientRect(), at = screen(p.clone().applyMatrix4(placed(j.moving, values)));
+        sx = e.clientX; sy = e.clientY;
+        g = holding(j, j.moving, p.clone(), e.clientX - b.left - at[0], e.clientY - b.top - at[1]);
+        g.moved = false;
+      };
+      grip.onpointermove = function (e) {
+        if (!g) return;
+        if (!g.moved && Math.hypot(e.clientX - sx, e.clientY - sy) <= 3) return;
+        g.moved = true; pull(g, e.clientX, e.clientY);
+      };
+      grip.onpointerup = grip.onpointercancel = function () {
+        if (!g) return;
+        var moved = g.moved;
+        g = null; letGo();
+        if (!moved) pin(pinned === j.name ? null : j.name);
+      };
+      grip.onkeydown = function (e) {
+        var way = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key], lim = limits(j);
+        if (way) { e.preventDefault(); stop(); set(j.name, Math.max(lim[0], Math.min(lim[1], (values[j.name] || 0) + way * (e.shiftKey ? 10 : 1)))); }
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pin(pinned === j.name ? null : j.name); if (pinned) $("jointAt").focus(); }
+      };
+      handles[j.name] = { joint: j, point: p, grip: grip };
+      box.append(grip);
+    });
+    card();
+  }
+  /* The arrow on a handle, as the point under it moves on the screen: straight
+   * for a slide; for a turn, bent round the axis as its real path is seen from
+   * here, and never so flat that it reads as a slide. (a, b: the path's points
+   * on either side of m.) */
+  function arrow(grip, turns, a, m, b, ahead) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], chord = Math.hypot(dx, dy), bend = 0;
+    if (chord < 6) { dx = ahead[0] - m[0]; dy = ahead[1] - m[1]; }     // seen along its path
+    var long = Math.hypot(dx, dy) || 1;
+    if (turns) {
+      bend = (((a[0] + b[0]) / 2 - m[0]) * -dy + ((a[1] + b[1]) / 2 - m[1]) * dx) / long / Math.max(chord, 6);
+      bend = (bend < 0 ? -1 : 1) * Math.max(0.3, Math.min(0.45, Math.abs(bend)));
+    }
+    var X = 5.6, h = bend * 2 * X, lean = Math.atan2(2 * h, X), d = "";
+    function at(x, y) { return (8 + x).toFixed(2) + " " + (8 + y - h / 2).toFixed(2); }
+    d = "M" + at(-X, h) + "Q" + at(0, -h) + " " + at(X, h);
+    [-1, 1].forEach(function (end) {                                  // a head on each end, along the path there
+      var back = end > 0 ? Math.PI + lean : -lean;
+      d += "M" + at(end * X + 2.9 * Math.cos(back + 0.75), h + 2.9 * Math.sin(back + 0.75)) + "L" + at(end * X, h)
+        + "L" + at(end * X + 2.9 * Math.cos(back - 0.75), h + 2.9 * Math.sin(back - 0.75));
+    });
+    grip.firstChild.firstChild.setAttribute("d", d);
+    grip.firstChild.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI).toFixed(1) + "deg)";
+  }
+  /* Puts the handles, and the path of the joint in hand, over the parts as they
+   * are now drawn. */
+  function follow() {
+    var name = dragged || hovered || pinned || (playing && playing.name), made = {}, path = "";
+    Object.keys(handles).forEach(function (k) {
+      var h = handles[k], j = h.joint, m = placed(j.moving, values, made), at = screen(h.point.clone().applyMatrix4(m));
+      var turns = j.motion !== "slider", base = placed(j.fixed, values, made);
+      function near(by) { return screen(h.point.clone().applyMatrix4(along(j, (values[k] || 0) + by)).applyMatrix4(base)); }
+      h.at = at;
+      h.grip.hidden = !bodies.some(function (b) { return b.visible && b.data.part === j.moving; });
+      h.grip.style.transform = "translate(" + at[0].toFixed(1) + "px," + at[1].toFixed(1) + "px)";
+      arrow(h.grip, turns, near(turns ? -50 : -reach * 0.2), at, near(turns ? 50 : reach * 0.2), near(turns ? 2 : reach * 0.01));
+      h.grip.classList.toggle("on", k === name);
+      h.grip.setAttribute("aria-valuenow", fmt(values[k] || 0, 1));
+      h.grip.setAttribute("aria-valuetext", fmt(values[k] || 0, 1) + (j.motion === "slider" ? " mm" : " degrees"));
+    });
+    var on = handles[name];
+    if (on && !on.grip.hidden) {
+      var under_ = placed(on.joint.fixed, values, made), r = range(on.joint), bits = [];
+      for (var i = 0; i <= 72; i++) {
+        var q = screen(on.point.clone().applyMatrix4(along(on.joint, r[0] + (r[1] - r[0]) * i / 72)).applyMatrix4(under_));
+        bits.push(q[0].toFixed(1) + " " + q[1].toFixed(1));
+      }
+      path = "M" + bits.join("L");
+    }
+    $("path").setAttribute("d", path);
+    var c = $("joint");
+    if (!c.hidden && on) {
+      var w = c.offsetWidth, x = on.at[0] + 18, y = on.at[1] - c.offsetHeight / 2;
+      if (x + w > view.clientWidth - 8) x = on.at[0] - 18 - w;
+      c.style.transform = "translate(" + Math.round(Math.max(8, x)) + "px," + Math.round(Math.max(44, Math.min(view.clientHeight - c.offsetHeight - 8, y))) + "px)";
+    }
+  }
+  /* The joint in hand: its name and where it is; pinned by a click on its
+   * handle, the value can be typed and the joint played. */
+  var cardOf = null;
+  function card() {
+    var name = dragged || hovered || pinned || (playing && playing.name), h = data && handles[name];
+    show("joint", !!h);
+    cardOf = h ? h.joint : null;
+    if (h) {
+      var j = h.joint, runs = !!playing && playing.name === j.name, num = $("jointAt");
+      $("joint").classList.toggle("pinned", pinned === j.name || runs);
+      $("jointName").textContent = j.name;
+      if (document.activeElement !== num) num.value = fmt(values[j.name] || 0, 1);
+      num.setAttribute("aria-label", j.name + (j.motion === "slider" ? ", mm" : ", degrees"));
+      $("jointUnit").textContent = j.motion === "slider" ? "mm" : "°";
+      $("jointPlay").replaceChildren(icon(runs ? PAUSE : PLAY));
+      $("jointPlay").setAttribute("aria-label", (runs ? "Pause " : "Play ") + j.name);
+    }
+    show("reset", !!data && Object.keys(values).some(function (k) { return Math.abs(values[k]) > 1e-6; }));
+    follow();
+  }
+  $("jointAt").onchange = function () {
+    var v = Number(this.value), j = cardOf;
+    if (!j || !isFinite(v)) return;
+    var lim = limits(j);
+    stop(); v = Math.max(lim[0], Math.min(lim[1], v)); this.value = fmt(v, 1); set(j.name, v);
+  };
+  $("jointPlay").onclick = function () { if (cardOf) { pin(cardOf.name); play(cardOf); } };
+  $("reset").onclick = function () { stop(); movable().forEach(function (j) { set(j.name, 0, false); }); askPose(); };
+
+  // ── what runs into what: asked of the kernel, the latest pose only ───────
+  var asking = false, again = false, slow = false, epoch = 0;
+  function hits(kind, text) { $("hits").className = kind; $("hits").textContent = text; show("hits", !!text); }
+  function askPose() {
+    if (!data || !movable().length) return;
+    if (!live) { hits("wait", "Open the design with “intuition-cad open” to see collisions."); return; }
+    if (asking) { again = true; return; }
+    asking = true; again = false;
+    var mine = epoch, began = performance.now();
+    if (slow) hits("wait", "Looking for collisions…");
+    api("pose", { design: data.design, pose: Object.assign({}, values), shapes: true }).then(function (got) {
+      asking = false;
+      slow = performance.now() - began > 400;
+      if (mine === epoch) { collisions(got); if (!again) share(got); }
+      if (again) askPose();
+    });
+  }
+  /* What the person is looking at, for the agent to read when they next ask. */
+  function share(got) {
+    if (!inChat || !can.updateModelContext) return;
+    var moved = Object.keys(values).filter(function (k) { return values[k]; }).map(function (k) { return k + " " + fmt(values[k], 1); });
+    askHost("ui/update-model-context", { content: [{ type: "text", text: "The person has " + data.design + " open on the design page"
+      + (selected >= 0 ? ", with the body " + bodies[selected].data.name + " selected" : "")
+      + (moved.length ? ", joints at " + moved.join(", ") : "") + ". " + ((got && got.summary) || "") }] }).catch(function () {});
+  }
+  function collisions(got) {
+    empty(overlaps); colliding = {};
+    if (!got.ok) { hits("wait", got.text); paintAll(); return; }
+    got.collisions.forEach(function (c) {
+      colliding[c.a] = colliding[c.b] = true;
+      if (!c.shape) return;
+      var g = new T.BufferGeometry();
+      g.setAttribute("position", new T.BufferAttribute(new Float32Array(c.shape.vertices), 3));
+      g.setIndex(new T.BufferAttribute(new Uint32Array(c.shape.triangles), 1));
+      var m = new T.Mesh(g, new T.MeshBasicMaterial({ color: RED, side: T.DoubleSide, depthTest: false }));
+      m.renderOrder = 6; overlaps.add(m);
+    });
+    if (got.collisions.length) {
+      var c = got.collisions[0], more = got.collisions.length - 1;
+      hits("hit", c.a + " runs into " + c.b + " by " + fmt(c.overlap_mm3 - c.as_built_mm3) + " mm³"
+        + (more ? ", and " + more + " more" : ""));
+    } else if (got.untested.length) hits("wait", got.summary);
+    else hits("clear", Object.keys(values).some(function (k) { return values[k]; }) ? "Nothing runs into anything here." : "");
+    paintAll();
+  }
+
+  // ── the server ───────────────────────────────────────────────────────────
+  var gone = false;
+  function relay(what, send) {
+    if (!send) {
+      var q = new URLSearchParams(what.split("?")[1] || "");
+      what = what.split("?")[0]; send = { design: q.get("design") || "" };
+    }
+    function call(w, s) {
+      return askHost("tools/call", { name: "page_call", arguments: { what: w, send: s } }).then(function (got) {
+        var t = (got.content || []).map(function (c) { return c.text || ""; }).join("");
+        if (got.isError) throw new Error(t);
+        return JSON.parse(t);
+      });
+    }
+    return call(what, send).then(function (got) {
+      if (!got.parts) return got;
+      var text = "";
+      return (function next() {
+        return call("part", { id: got.parts }).then(function (p) { text += p.part; return p.left ? next() : JSON.parse(text); });
+      })();
+    });
+  }
+  function api(what, send) {
+    var ask = send ? { method: "POST", body: JSON.stringify(send), headers: { "Content-Type": "application/json" } } : {};
+    var sent = inChat ? relay(what, send) : fetch("api/" + what, ask).then(function (r) { return r.json(); });
+    return sent.then(function (got) {
+      if (gone) { gone = false; say(""); }
+      return got;
+    }, function () {
+      gone = true;
+      say("This page’s server has stopped. Ask your agent for the page again, or run “intuition-cad open”.");
+      return { ok: false, text: "The page’s server has stopped." };
+    });
+  }
+
+  var working = false;
+  var code = {};                             // {design: whether its file holds any code}
+  function ready() {
+    var d = $("design").value, none = !d || code[d] === false;
+    $("run").disabled = $("check").disabled = working || none;
+    $("run").title = none ? "There is no code to run yet" : "";
+    $("design").disabled = working || !d;
+    return !none;
+  }
+  function busy(on, which) {
+    working = on; ready();
+    $("run").textContent = on && which === "run" ? "Running…" : "Run";
+    $("check").textContent = on && which === "check" ? "Checking…" : "Check";
+  }
+  function bare() { if (!data) say($("design").value.replace(/\.py$/, "") + " has no code yet."); }
+  function take(next, home) {
+    var keep = data && data.design === next.design ? values : {}, sameView = data && data.design === next.design && !home;
+    data = next; epoch++;
+    values = {};
+    data.joints.forEach(function (j) { values[j.name] = 0; });
+    build(); listJoints();
+    movable().forEach(function (j) {
+      if (!keep[j.name]) return;
+      var r = range(j);
+      set(j.name, Math.max(r[0], Math.min(r[1], keep[j.name])), false);
+    });
+    motions();
+    if (!sameView) fit("home");
+    document.title = data.design + " - Intuition CAD";
+    askPose();
+  }
+  function run(quiet) {
+    if (working) return Promise.resolve();
+    if (!ready()) { bare(); return Promise.resolve(); }
+    busy(true, "run");
+    if (!data) say("Building " + $("design").value + "…");
+    return api("run", { design: $("design").value }).then(function (got) {
+      busy(false); if (!gone) say("");
+      if (!got.ok) { if (!gone) failed(got.text); return; }
+      take(got.data);
+      changed(false);
+      if (!quiet || !$("results").dataset.kind) results(null);
+    });
+  }
+  function check() {
+    if (working || !ready()) return;
+    busy(true, "check");
+    api("check", { design: $("design").value }).then(function (got) {
+      busy(false);
+      if (!got.ok) { if (!gone) failed(got.text); return; }
+      take(got.data); changed(false);
+      results(got.results, "Checked just now", got.facts);
+    });
+  }
+  function failed(text) {
+    var box = panel("failed"), kept = data && data.design === $("design").value;
+    box.append(el("p", "st fail", "It did not build." + (kept ? " The last version that did is still shown." : "")), el("pre", "", text));
+  }
+  function panel(kind) {
+    var box = $("results"), x = el("button", "quiet close", "Close");
+    box.textContent = ""; box.dataset.kind = kind; box.hidden = false;
+    x.onclick = function () { results(null); };
+    box.append(x);
+    return box;
+  }
+  var WORDS = { pass: "Passed", fail: "Failed", unmeasured: "Not measured", given_up: "Given up", unchecked: "Not measured" };
+  function results(list, title, facts, brief) {
+    if (!list) { $("results").hidden = true; $("results").dataset.kind = ""; return; }
+    var box = panel("check"), bad = list.filter(function (r) { return r.status === "fail"; }).length, ul = el("ul");
+    box.append(el("p", "", title + ": " + (bad ? bad + " of " + list.length + " failed" :
+      list.filter(function (r) { return r.status === "pass"; }).length + " of " + list.length + " passed") + "."));
+    list.slice().sort(function (a, b) { return (a.status === "pass") - (b.status === "pass"); }).forEach(function (r) {
+      var li = el("li"), says = el("div");
+      li.append(el("span", "st " + (r.status === "pass" || r.status === "fail" ? r.status : "other"), WORDS[r.status] || r.status));
+      says.append(el("div", "", r.says || r.id));
+      if (r.measured) says.append(el("div", "sub", r.measured));
+      li.append(says); ul.append(li);
+    });
+    // the agent's own check is one line until it is asked for: the part comes first
+    if (brief) {
+      var more = el("button", "quiet more", "Show");
+      more.onclick = function () { ul.hidden = !ul.hidden; more.textContent = ul.hidden ? "Show" : "Hide"; };
+      box.querySelector("p").append(" ", more); ul.hidden = true;
+    }
+    box.append(ul);
+    (facts || []).forEach(function (f) { box.append(el("p", "sub", f)); });
+  }
+  function changed(on) { $("run").textContent = on && data ? "Run changes" : "Run"; }
+
+  // What the agent does is followed: a file it has built is shown, one that
+  // only changed is said to have changed, and its last check is offered.
+  var agentAt = null, onScreen = true;
+  if (inChat && window.IntersectionObserver) new IntersectionObserver(function (seen) { onScreen = seen[seen.length - 1].isIntersecting; }).observe(view);
+  function watch() {
+    if (document.hidden || !onScreen || working || !$("design").value) return;
+    var design = $("design").value;
+    api("status?design=" + encodeURIComponent(design)).then(function (got) {
+      if (gone || working || design !== $("design").value) return;
+      code[design] = got.ok && got.code;       // a file that was emptied or deleted has none
+      if (!ready()) { changed(false); bare(); return; }
+      if (!data && $("results").dataset.kind !== "failed") say("Press Run to build it.");
+      if (got.changed && got.agent_built) { run(true); return; }
+      changed(got.changed);
+      var c = got.agent_check;
+      if (c && c.current && c.results.length && c.at !== agentAt) {
+        agentAt = c.at;
+        if ($("results").dataset.kind !== "failed") results(c.results, "Your agent’s last check", null, true);
+      }
+    });
+  }
+
+  // ── buttons and keys ─────────────────────────────────────────────────────
+  function menu(on) { show("menu", on); $("viewBtn").setAttribute("aria-expanded", String(on)); }
+  $("viewBtn").onclick = function () { menu($("menu").hidden); };
+  document.querySelectorAll("[data-cam]").forEach(function (b) { b.onclick = function () { fit(b.dataset.cam); section(); }; });
+  $("edges").onclick = function () {
+    edgesOn = !edgesOn; this.classList.toggle("on", edgesOn); this.setAttribute("aria-pressed", String(edgesOn));
+    bodies.forEach(function (b) { b.edges.visible = edgesOn; }); draw();
+  };
+  $("big").onclick = function () {
+    askHost("ui/request-display-mode", { mode: host.displayMode === "fullscreen" ? "inline" : "fullscreen" })
+      .then(function (got) { if (got.mode) context({ displayMode: got.mode }); }, function () {});
+  };
+  $("run").onclick = function () { run(); };
+  $("check").onclick = check;
+  $("save").onclick = function () {
+    api("save", { design: data ? data.design : "" }).then(function (got) { tell(got.ok ? "Saved" : "Not saved", got.ok ? got.path : got.text); });
+  };
+  $("design").onchange = function () {
+    agentAt = null; results(null); stop();
+    data = null; epoch++; bodies = []; byName = {}; empty(world); empty(overlaps); clearMarks(); select(-1);
+    clearJoints(); $("bodies").textContent = "";
+    run();
+  };
+  window.addEventListener("keydown", function (e) {
+    if (/INPUT|SELECT/.test((e.target && e.target.tagName) || "") || e.metaKey || e.ctrlKey) return;
+    if (e.key === "Escape") { if (measuring) setMeasuring(false); else if (!$("menu").hidden) menu(false); else { pin(null); select(-1); } }
+    else if (e.key === "f" || e.key === "F") fit("home");
+  });
+
+  (function loop(now) {
+    requestAnimationFrame(loop);
+    if (data) step(now);
+    if (!wanted) return;
+    wanted = false;
+    renderer.render(scene, camera);
+    if (data) follow();
+  })(performance.now());
+
+  paper(); resize();
+  function start(first) {
+    show("name", false);
+    return api("designs?design=" + encodeURIComponent(first)).then(function (got) {
+      if (!got.ok && !got.designs) return;
+      if (!got.designs.length) {
+        say("There are no designs in " + got.project + " yet."); ready();
+        setTimeout(function () { start(first); }, 4000);
+        return;
+      }
+      say("");
+      got.designs.forEach(function (d) { code[d] = (got.empty || []).indexOf(d) < 0; });
+      got.designs.forEach(function (d) { var o = el("option", "", d.replace(/\.py$/, "")); o.value = d; $("design").append(o); });
+      if (got.shown) $("design").value = got.shown;
+      run().then(watch);
+      setInterval(watch, inChat ? 4000 : 1500);
+    });
+  }
+  if (inChat) {
+    document.documentElement.dataset.mode = "chat";
+    greet().then(function () {
+      return Promise.race([design0, new Promise(function (yes) { setTimeout(function () { yes(""); }, 1500); })]);
+    }).then(function (first) {
+      if (can.serverTools) return start(first);
+      // a client that shows the page but passes nothing on for it
+      document.querySelectorAll(".live").forEach(function (b) { b.hidden = true; });
+      show("design", false);
+      var go = el("button", "", "Open the design");
+      go.onclick = function () { askHost("ui/open-link", { url: pageLink }).catch(function () {}); };
+      setTimeout(function () { $("message").textContent = ""; $("message").hidden = false; $("message").style.pointerEvents = "auto";
+        $("message").append(pageLink ? go : el("span", "", "This app cannot run the design page here.")); }, 1000);
+    });
+  } else if (live) start(boot.design);
+  else {
+    document.querySelectorAll(".live").forEach(function (b) { b.hidden = true; });
+    show("design", false);
+    $("name").textContent = boot.data.design;
+    take(boot.data, true);
+  }
+
+  // for tests and scripts: what is drawn, read from the scene
+  window.intuitionPage = {
+    eye: function () { return { az: eye.az, el: eye.el, scale: eye.scale, at: eye.at.toArray(), roll: camera.up.toArray() }; },
+    set: set, select: select, values: function () { return Object.assign({}, values); },
+    place: function (name) { return bodies[byName[name]].group.matrix.clone().transpose().toArray(); },
+    colliding: function () { return Object.keys(colliding); }, overlaps: function () { return overlaps.children.length; },
+    handle: function (name) { return handles[name] ? handles[name].at.slice() : null; },
+    selected: function () { return selected < 0 ? null : bodies[selected].data.name; }, idle: function () { return !asking && !working; }
+  };
+})();
