@@ -143,9 +143,10 @@ def files_in(folder: Path) -> set:
 
 
 before = files_in(SITE_APP)
-check("the installed tree carries no browser viewer (removed 2026-12-16)",
-      not any(p.startswith("viewer/") or p == "view_page.py" for p in before),
-      sorted(p for p in before if p.startswith("viewer") or p == "view_page.py"))
+check("the installed tree carries the design page and three.js's licence",
+      {"design_page.py", "viewer/page.html", "viewer/page.css", "viewer/viewer.js",
+       "viewer/three-viewer.min.js", "viewer/LICENSE-three.txt"} <= before,
+      sorted(p for p in before if p.startswith("viewer")))
 
 
 def run(*args, env=None, stdin=""):

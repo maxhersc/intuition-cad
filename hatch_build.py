@@ -16,7 +16,7 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.py$")
 #: Top-level files that are the build's own, not the product's.
 NOT_PRODUCT = {"hatch_build.py", "setup.py", "conftest.py"}
-FOLDERS = ("kernel", "parts", "agents")
+FOLDERS = ("kernel", "parts", "agents", "viewer")
 SKIP_PARTS = {"__pycache__", ".DS_Store"}
 
 

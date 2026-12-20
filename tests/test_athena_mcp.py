@@ -51,7 +51,7 @@ check("the only additions are the project tools `project`, `init`, `build`, `imp
       "`electrical`, `power`, `harness`, `render`, `export` and `review`; `begin` (the run ceremony) is gone",
       set(offered) - set(agent) == {"project", "init", "build", "import", "contract", "interfaces", "envelope",
                                     "integrate", "bom", "electrical_show", "electrical", "power",
-                                    "harness", "render", "export", "review"}
+                                    "harness", "render", "export", "page", "review"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -144,7 +144,7 @@ check("tools/list serves the project tools first, then the one agent's tools in 
       [t["name"] for t in listed] == ["project", "init", "build", "import", "contract", "interfaces", "envelope",
                                       "integrate", "bom", "electrical_show", "electrical", "power",
                                       "harness"] + [n for n in agent if n not in GONE]
-      + ["render", "export", "review"], [t["name"] for t in listed][:12])
+      + ["render", "export", "page", "review"], [t["name"] for t in listed][:12])
 
 section("Every tool says whether it only reads (annotations)")
 everything = athena_mcp.mcp_tools(dev=True)
@@ -181,7 +181,7 @@ check("the research reads are read-only and the writers are not",
       all(by_name[n]["readOnlyHint"] for n in ("briefs", "score", "runs", "run", "compare", "job"))
       and not by_name["brief"]["readOnlyHint"])
 check("kernel-free tools are the ones a server answers without a run",
-      set(athena_mcp.STATELESS) == {"part", "catalog", "search", "project", "init",
+      set(athena_mcp.STATELESS) == {"part", "catalog", "search", "project", "init", "page",
                                     "contract", "interfaces", "envelope", "electrical_show",
                                     "electrical", "power"}
       and all(by_name[n]["readOnlyHint"] for n in athena_mcp.STATELESS
@@ -311,7 +311,7 @@ TODAY = {"project", "init", "build", "contract", "interfaces", "envelope", "inte
          "photo", "catalog", "recipe", "undo", "component", "program", "program_edit",
          "render", "review"}
 ESSENTIAL = {"project", "build", "state", "render", "measure",
-             "simulate", "check", "accept", "done", "part", "catalog", "bom", "review", "export"}
+             "simulate", "check", "accept", "done", "part", "catalog", "bom", "review", "export", "page"}
 saved_env = {k: os.environ.pop(k, None) for k in ("AI_CAD_TOOLS", "ATHENA_RUN_DIR", "ATHENA_ARM")}
 os.environ["AI_CAD_AUTHORING"] = "program"
 all_list = athena_mcp.mcp_tools(dev=False, tools=ALL)
@@ -467,7 +467,7 @@ os.environ.pop("ATHENA_RUN_DIR")
 check("a runner's server (`--run-dir`, as benchmark_launch starts it) lists exactly today's tools "
       "(all, without `export` and `import`, which a run is measured without) and instructions",
       runner.tools == ALL and runner.tool_list() == [t for t in all_list
-                                                     if t["name"] not in ("export", "import")]
+                                                     if t["name"] not in ("export", "import", "page")]
       and runner.INSTRUCTIONS == athena_mcp.instructions())
 launch_args = benchmark_launch.mcp_config(proj / "run", model_id="m")["mcpServers"]
 launch_args = next(iter(launch_args.values()))["args"]
@@ -614,19 +614,52 @@ finally:
     llm.measure = was
     runtime.use_project(was_project)
 
-section("No browser page: the server never opens a browser (removed 2026-12-16)")
+section("A client that shows a tool's page in the conversation gets the design page there (MCP Apps)")
+
+
+def _client(**capabilities):
+    server = athena_mcp.AthenaServer(session_id="mcp-view")
+
+    def ask(method, **params):
+        return server.handle({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+
+    return ask, ask("initialize", capabilities=capabilities)["result"]["capabilities"]
+
+
+_ask, _can = _client(extensions={"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}})
+_seen = {t["name"]: t for t in _ask("tools/list")["result"]["tools"]}
+_uri = _seen["page"]["_meta"]["ui"]["resourceUri"]
+_view = _ask("resources/read", uri=_uri)["result"]["contents"][0]
+check("the page is its resource, whole, and asks the client instead of a server",
+      "resources" in _can and _view["mimeType"] == "text/html;profile=mcp-app" and '"app": true' in _view["text"].replace('"app":true', '"app": true')
+      and [r["uri"] for r in _ask("resources/list")["result"]["resources"]] == [_uri])
+check("no other tool shows it, so it comes only when asked for",
+      [n for n, t in _seen.items() if (t.get("_meta") or {}).get("ui", {}).get("resourceUri")] == ["page"])
+check("the page's own tool is kept from the model", _seen["page_call"]["_meta"]["ui"]["visibility"] == ["app"])
+_ask, _can = _client()
+check("any other client sees none of it",
+      "resources" not in _can and "error" in _ask("resources/read", uri=_uri)
+      and "page_call" not in {t["name"] for t in _ask("tools/list")["result"]["tools"]}
+      and "error" in _ask("tools/call", name="page_call", arguments={"what": "designs"}))
+
+section("The design page opens only when a person opens it (the old viewer popped up, 2026-12-16)")
 check("no tool is called `view`, in the core set or in all",
       "view" not in {t["name"] for t in athena_mcp.mcp_tools()}
       and "view" not in {t["name"] for t in athena_mcp.mcp_tools(dev=True)}
       and "view" not in athena_mcp.ANNOTATIONS and "view" not in athena_mcp.TOOL_TIER)
 product_py = [f for f in ROOT.glob("*.py") if " " not in f.name] + list((ROOT / "kernel").rglob("*.py"))
-check("  ...no product module imports webbrowser, and the viewer's files are gone",
+check("  ...no product module imports webbrowser, and only the `open` command a person types opens one",
       not [f.name for f in product_py if "webbrowser" in f.read_text(encoding="utf-8")]
-      and not (ROOT / "viewer").exists() and not (ROOT / "view_page.py").exists(),
+      and [f.name for f in product_py if "xdg-open" in f.read_text(encoding="utf-8")] == ["athena_mcp_cli.py"],
       [f.name for f in product_py if "webbrowser" in f.read_text(encoding="utf-8")])
-check("  ...and no tool description or the instructions offer a page or a browser",
-      not [t["name"] for t in athena_mcp.mcp_tools(dev=True)
-           if "browser" in t["description"].lower() or "build/view/" in t["description"]]
+check("  ...`page` says nothing opens by itself, and no other tool or the instructions offer it",
+      "Nothing opens by itself" in next(t["description"] for t in athena_mcp.mcp_tools()
+                                        if t["name"] == "page").replace("\n", " ")
+      and not [t["name"] for t in athena_mcp.mcp_tools(dev=True)
+               if "browser" in t["description"].lower() or "`page`" in t["description"]]
       and "browser" not in athena_mcp.instructions().lower())
+check("  ...and a benchmark run is measured without it",
+      "page" not in {t["name"] for t in athena_mcp.AthenaServer._for_runner(
+          type("S", (), {"run_dir": Path("/x")})(), athena_mcp.mcp_tools())})
 
-raise SystemExit(report(min_checks=105))
+raise SystemExit(report(min_checks=109))
