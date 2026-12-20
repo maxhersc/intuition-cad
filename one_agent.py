@@ -64,6 +64,7 @@ import design_checks
 import fusion_actions
 import guarded_script
 import llm
+import cnc_settings
 import print_settings
 import program_recipe
 import parts_library
@@ -336,12 +337,27 @@ def _object(**props) -> dict:
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
                     "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
-                    "topology", "make")
+                    "topology", "make", "cnc")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
 #: each, inside its 5,200 characters. Their own notes are `docs/sim/*.md`.
 SIMULATE_DETAIL = {
+    "cnc": (
+        "cnc: what a 3-axis mill would leave of each made body (or `body`), from height "
+        "maps of the exact solid (read-only; CNC_SIM.md). Args: setups ([\"+z\", \"-z\"]: "
+        "the side the tool comes from), tools ([{name, type: flat | ball | drill, "
+        "diameter_mm, flute_mm, stickout_mm, holder_dia_mm, source}]), stock_margin_mm (a "
+        "number or {x, y, z, +z, ...}) or stock_body, stock_source, tolerance_mm, source, "
+        "grid_mm, orientations (true: each of the six sides alone and the fewest that reach "
+        "everything; none is chosen), time_limit_s (45, at most 100); each may come from "
+        "`[cnc]` in project.toml. Answers, each with places and faces: unreached (no setup "
+        "sees it: undercuts), cutter (inside corners, narrow slots), holder (stickout or "
+        "holder stops short), past_flute, volume removed. Lengths are good to the grid step "
+        "(stated in the answer). No figure is stored: without tools only undercuts are "
+        "measured, without setups only `orientations`. No fixtures, feeds, forces or "
+        "toolpaths; G-code is not simulated. A drill plunges only on a bore of its "
+        "diameter. Acceptance kinds cnc_unreached, cnc_leftover, cnc_past_flute (max_mm3)"),
     "make": (
         "make: whether each made body can be made as stated (read-only). A body's process "
         "is add_body(..., process=printed | machined | cast | molded), or this call's "
@@ -520,8 +536,8 @@ SIMULATE_HELP = (
     "Also: motion (dynamics over time: drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
     "frequencies), buckling (load factors), thrust (from a stated thrust table), drag (measured "
-    "area), topology (stiffest shape; topology() builds it), make (draft, undercuts, tool "
-    "reach by process). stress also takes bodies (bonded), supports, print_frame (layers "
+    "area), topology (stiffest shape; topology() builds it), make (draft, undercut, tool "
+    "reach), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
     "weaker across) and infill. For these, args {\"help\": true} gives the full arguments.")
 
 
@@ -657,8 +673,7 @@ def core_tools() -> list[dict]:
                         "high]} (its source where that number's source goes): the "
                         "item passes only if it passes at every end. A `guess` is used and "
                         "named. Kinds:\n"
-                        + "\n".join(
-                            f"- {k}: {v}" for k, v in acceptance.KINDS.items()),
+                        + acceptance.kinds_text(),
          "input_schema": {"type": "object", "properties": {
              "items": {"type": "array", "items": {
                  "type": "object",
@@ -1700,6 +1715,8 @@ def unit_key(design: str, unit) -> tuple:
     key = (design, json.dumps(unit, sort_keys=True, default=str))
     if unit is not None and unit.get("kind") in acceptance.PRINT_KINDS:
         key += (print_settings.signature(),)
+    if unit is not None and unit.get("kind") in acceptance.CNC_KINDS:
+        key += (cnc_settings.signature(),)
     return key
 
 

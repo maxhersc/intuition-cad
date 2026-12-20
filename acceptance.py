@@ -197,23 +197,31 @@ KINDS: dict[str, str] = {
             "`bonded` ([[body, body, why]] for glue or a press fit), `snap` "
             "([[body, body, why]] for a clip that flexes; both reported as "
             "stated) or `move_mm`.",
-    "print_unprinted": "volume `simulate print` says would not print: its args, "
-                       "max_mm3, limit_source.",
-    "print_overhang": "its unsupported overhang: max_mm2, limit_source.",
-    "print_islands": "its islands: max (default 0), limit_source.",
-    "make_undercut": "undercut (`simulate make`'s args): max_mm2, limit_source.",
-    "make_draft": "area under min_draft_deg: max_mm2, limit_source.",
-    "make_unreachable": "area no tool reaches: max_mm2, limit_source.",
-    "make_sharp_inside": "sharp inside corners: max (default 0), limit_source.",
+    **{k: "see GROUPED" for k in (
+        "print_unprinted", "print_overhang", "print_islands", "cnc_unreached",
+        "cnc_leftover", "cnc_past_flute", "make_undercut", "make_draft", "make_unreachable",
+        "make_sharp_inside")},
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
+
+#: Kinds declared together share one line of the `accept` description, which has a
+#: length a client will show: (their names, what they measure and take).
+GROUPED = (
+    ("print_unprinted (max_mm3), print_overhang (max_mm2), print_islands (max, 0)",
+     "`simulate print`'s args and limit_source."),
+    ("cnc_unreached, cnc_leftover, cnc_past_flute (max_mm3)",
+     "`simulate cnc`'s args and limit_source: undercut, left by the mill, past flutes."),
+    ("make_undercut, make_draft, make_unreachable (max_mm2), make_sharp_inside (max, 0)",
+     "`simulate make`'s args and limit_source."),
+)
 
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
         "print_unprinted", "print_overhang", "print_islands", "make_undercut", "make_draft",
-        "make_unreachable", "make_sharp_inside")
+        "make_unreachable", "make_sharp_inside", "cnc_unreached", "cnc_leftover",
+        "cnc_past_flute")
 
 #: The kinds the machine tests answer, and for each the arguments an item may
 #: carry (the query's own) and the limits it is checked against. An argument or
@@ -236,6 +244,17 @@ PRINT_KINDS = {
     "print_unprinted": ("unprinted", "volume_mm3", "max_mm3", "mm3 would not print"),
     "print_overhang": ("overhang", "unsupported_mm2", "max_mm2", "mm2 of unsupported overhang"),
     "print_islands": ("islands", "count", "max", "island(s)"),
+}
+
+#: What a CNC item carries to `simulate cnc`, the query's own arguments (a figure left
+#: out comes from `[cnc]` in the project's `project.toml`).
+CNC_ARGS = ("body", "setups", "tools", "stock_margin_mm", "stock_body", "stock_source",
+            "tolerance_mm", "tolerance_source", "source", "grid_mm", "time_limit_s")
+#: kind -> (the cnc answer it reads, how it is said)
+CNC_KINDS = {
+    "cnc_unreached": ("unreached", "mm3 no setup reaches"),
+    "cnc_leftover": ("leftover", "mm3 left on the part"),
+    "cnc_past_flute": ("past_flute", "mm3 cut past the flutes"),
 }
 
 #: What a make item carries to `simulate make`, the query's own arguments.
@@ -267,6 +286,7 @@ MACHINE_ARGS = {
     "print_overhang": PRINT_ARGS,
     "print_islands": PRINT_ARGS,
     **{k: MAKE_ARGS for k in MAKE_KINDS},
+    **{k: CNC_ARGS for k in CNC_KINDS},
 }
 MACHINE_LIMITS = {
     "motion": (), "reach": ("min_mm", "max_mm"), "mass": ("min_g", "max_g"),
@@ -281,8 +301,20 @@ MACHINE_LIMITS = {
     "print_overhang": ("max_mm2", "limit_source"),
     "print_islands": ("max", "limit_source"),
     **{k: (v[1], "limit_source") for k, v in MAKE_KINDS.items()},
+    **{k: ("max_mm3", "limit_source") for k in CNC_KINDS},
 }
 MACHINE = tuple(MACHINE_ARGS)
+
+
+_LINES = tuple(k for names, _ in GROUPED for k in re.findall(r"[a-z]+_[a-z_]+", names)
+               if k in KINDS)
+
+
+def kinds_text() -> str:
+    """The kinds as the `accept` description lists them."""
+    lines = [f"- {k}: {v}" for k, v in KINDS.items() if k != "stated" and k not in _LINES]
+    lines += [f"- {names}: {what}" for names, what in GROUPED]
+    return "\n".join(lines + [f"- stated: {KINDS['stated']}"])
 
 
 class Unavailable(Exception):
@@ -476,7 +508,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         json.dumps(sim)
     except (TypeError, ValueError):
         return [f"{label}: its fields must be plain JSON"]
-    for key in ("joints", "ignore", "extra", "footprint", "bonded", "snap"):
+    for key in ("joints", "ignore", "extra", "footprint", "bonded", "snap", "setups", "tools"):
         if key in sim and not isinstance(sim[key], list):
             problems.append(f"{label}: `{key}` must be a list")
     for key in ("pose", "masses", "at", "payload", "force", "section"):
@@ -553,6 +585,11 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         hi = _num(limits[field]) if field in limits else (0.0 if kind == "print_islands" else None)
         if hi is None or hi < 0:
             problems.append(f"{label}: needs `{field}`, 0 or more")
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
+    elif kind in CNC_KINDS:
+        hi = _num(limits.get("max_mm3"))
+        if hi is None or hi < 0:
+            problems.append(f"{label}: needs `max_mm3`, 0 or more")
         item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind == "structure":
         beam = "case" in sim
@@ -728,6 +765,10 @@ def _describe_machine(item: dict, span: str) -> str:
     if kind in MAKE_KINDS:
         on_body = f" of {sim['body']}" if sim.get("body") else ""
         return (f"make{on_body}: at most {item['hi']:g} {MAKE_KINDS[kind][2]} "
+                f"[limit: {item.get('limit_source', '?')}]")
+    if kind in CNC_KINDS:
+        on_body = f" of {sim['body']}" if sim.get("body") else ""
+        return (f"cnc{on_body}: at most {item['hi']:g} {CNC_KINDS[kind][1]} "
                 f"[limit: {item.get('limit_source', '?')}]")
     if kind in PRINT_KINDS:
         on_body = f" of {sim['body']}" if sim.get("body") else ""
@@ -1005,6 +1046,8 @@ def _machine_result(item, state, measure) -> Result:
             return _fem_result(item, sim, limits, measure, out)
         if kind in PRINT_KINDS:
             return _print_result(item, sim, measure, out)
+        if kind in CNC_KINDS:
+            return _cnc_result(item, sim, measure, out)
         if kind in MAKE_KINDS:
             return _make_result(item, sim, measure, out)
         return _structure_result(item, sim, limits, measure, out)
@@ -1120,6 +1163,46 @@ def _make_result(item, sim, measure, out) -> Result:
             .startswith("guess"):
         guessed.append("min_draft_deg")
     return _estimated(out, PASS if value <= hi + 1e-6 else FAIL, text, guessed)
+
+
+def _cnc_result(item, sim, measure, out) -> Result:
+    """A CNC item. A check cut short leaves what is left an UPPER BOUND, so it can
+    pass an item it already meets and never fail one; a body not read at all leaves
+    a lower bound, which can only fail. A figure that was not stated is NOT MEASURED."""
+    question, words = CNC_KINDS[item["kind"]]
+    got = measure("cnc", **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "the CNC check was not made"))
+    answer = got["answers"][question]
+    if not answer.get("measured"):
+        return out(UNMEASURED, str(answer.get("why") or "not measured"))
+    value, hi = answer["volume_mm3"], item["hi"]
+    text = f"{value:g} {words} against at most {hi:g} [{item.get('limit_source')}]"
+    where = [(p["volume_mm3"], row["body"], p["at_mm"])
+             for row in got.get("bodies") or []
+             for key, places in (row.get("places") or {}).items()
+             if question in (key, "leftover") and (question != "leftover" or key != "past_flute")
+             for p in places]
+    if where and value > 0:
+        _, body, (x, y, z) = max(where, key=lambda w: w[0])
+        text += f"; largest on {body} at [{x:g}, {y:g}, {z:g}]"
+    left = [f"{s['body']} ({s['kind']})" for s in got.get("skipped_kind") or []]
+    left += [f"{n} (not a solid)" for n in got.get("skipped_not_solid") or []]
+    if left:
+        text += f"; not milled: {', '.join(left)}"
+    guessed = list(answer.get("guessed") or []) + _limit_guessed(item)
+    unread = got.get("not_read") or []
+    cut = not answer.get("complete", False)
+    if value > hi + 1e-6:
+        if cut and not unread:
+            return out(UNMEASURED, text + " at most: the time limit cut the check short, so "
+                       "this is an upper bound; name the body or raise `time_limit_s`")
+        if guessed:
+            text += f"; resting on the caller's own estimate of {', '.join(guessed)}"
+        return out(FAIL, text)
+    if unread:
+        return out(UNMEASURED, text + f" so far: {', '.join(unread)} not read (time limit)")
+    return _estimated(out, PASS, text, guessed)
 
 
 def _print_result(item, sim, measure, out) -> Result:
