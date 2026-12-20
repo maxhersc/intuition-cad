@@ -162,6 +162,15 @@ m, row = one("Under", setups=["+z"])
 check("no tools: undercuts still measured, the rest not",
       near(row.get("unreached_mm3"), 1200, 40) and "leftover_mm3" not in row
       and m["answers"]["leftover"]["measured"] is False, m.get("answers"))
+run('add_body("Blank", Part.makeBox(32,22,11,V(-1,-1,0)))')
+m, row = one("Block", setups=["+z"], tools=[mill(6)], stock_body="Blank")
+check("a stock body is the stock: 32x22x11 - 30x20x10 = 1744 mm3",
+      near(row.get("removed_mm3", 0) + row.get("stock_left_outside_box_mm3", 0), 1744, 200),
+      (row.get("removed_mm3"), row.get("stock_left_outside_box_mm3")))
+m = ask(setups=["+z"], tools=[mill(6)], stock_body="Blank")
+check("  ...and is not milled itself", all(r["body"] != "Blank" for r in m["bodies"]))
+run('ops.delete_bodies(bodies=["Blank"])')
+before = fingerprint()      # the blank above changed it; the rest must not
 m, row = one("Block", setups=["+z"], tools=[mill(6)])
 check("no stock: the volume removed is not measured",
       m["answers"]["removed"]["measured"] is False, m["answers"]["removed"])
@@ -180,4 +189,4 @@ check("an unchanged body at the same settings is not computed twice",
       again["bodies"][0].get("kept") is True, again["bodies"][0].get("seconds"))
 check("the design was not changed", fingerprint() == before)
 
-raise SystemExit(report(min_checks=30))
+raise SystemExit(report(min_checks=32))
