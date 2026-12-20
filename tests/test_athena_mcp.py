@@ -7,6 +7,7 @@ catalog, or a harness guard changed, reaches a client with no edit here. This
 checks the list, the instructions, the protocol and the stdout rule. The
 guards themselves, against real geometry, are `test_kernel_athena_mcp`.
 """
+import base64
 import io
 import os
 import json
@@ -517,6 +518,21 @@ init = rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]
 check("initialize names the server and carries the instructions",
       init["serverInfo"]["name"] == "athena" and init["instructions"] == text)
 check("  ...and offers tools", "tools" in init["capabilities"])
+kinds = {"image/png": b"\x89PNG", "image/svg+xml": b"<svg"}
+icons = init["serverInfo"].get("icons") or []
+listed = rpc("tools/list")["result"]["tools"]
+check("the server and every tool carry the logo, as data the app can show offline: PNG "
+      "(what every client takes) first, under the desktop app's 128 KB",
+      init["serverInfo"]["title"] == "Intuition CAD" and icons and listed
+      and all(t["icons"][0]["mimeType"] == "image/png" for t in listed)
+      and all(base64.b64decode(i["src"].partition("base64,")[2]).startswith(kinds[i["mimeType"]])
+              and i["src"].startswith("data:" + i["mimeType"]) and len(i["src"]) < 131072
+              for i in icons + listed[0]["icons"]), [i["mimeType"] for i in icons])
+was_run_dir, server.run_dir = server.run_dir, Path("x")
+check("  ...and a measured run (`--run-dir`) is sent as it was",
+      "icons" not in rpc("initialize", {})["result"]["serverInfo"]
+      and not any("icons" in t for t in rpc("tools/list")["result"]["tools"]))
+server.run_dir = was_run_dir
 check("a notification gets no reply",
       server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None)
 check("an unknown tool is a protocol error (ask_user is not offered)",
@@ -662,4 +678,4 @@ check("  ...and a benchmark run is measured without it",
       "page" not in {t["name"] for t in athena_mcp.AthenaServer._for_runner(
           type("S", (), {"run_dir": Path("/x")})(), athena_mcp.mcp_tools())})
 
-raise SystemExit(report(min_checks=109))
+raise SystemExit(report(min_checks=111))
