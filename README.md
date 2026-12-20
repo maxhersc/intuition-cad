@@ -173,6 +173,12 @@ its subagents, its own file tools and git) decides the order.
   support's edge is the mesh, not a prediction (judge the stress away from it). A force at
   a point, a missing number or a missing solver reads NOT MEASURED with the reason; a number
   that is your own estimate is solved and named in the answer.
+- **A CNC check.** `simulate` with `cnc` says what a 3-axis mill would leave of a made
+  body from the setups and cutters you state (arguments, or `[cnc]` in `project.toml`):
+  undercuts, inside corners and slots the cutter cannot get into, where the holder or
+  stickout stops short, what is cut past the flutes and the volume removed, each with a
+  place; `orientations` compares the six sides and chooses none. Lengths are good to the
+  grid step it states. No fixtures, feeds, forces or toolpaths, and no G-code (`CNC_SIM.md`).
 - **The electrical record** is a file too, `electrical.json` (a record to check: no
   schematic, no PCB, no circuit simulation). Components (kind, library part, ratings,
   pins, the body each is seated on), nets, power rails (voltage, supply, loads) and a

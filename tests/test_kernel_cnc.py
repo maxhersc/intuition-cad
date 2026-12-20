@@ -17,7 +17,6 @@ SKIPS when no kernel is installed.
 """
 import math
 import os
-from pathlib import Path
 
 os.environ["AI_CAD_BACKEND"] = "kernel"
 os.environ["AI_CAD_KERNEL_UNFENCED"] = "1"
