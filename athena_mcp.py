@@ -197,6 +197,7 @@ import project_files  # noqa: E402
 import project_rules  # noqa: E402
 import review_packet  # noqa: E402
 import run_output  # noqa: E402
+import server_icon  # noqa: E402
 from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  # noqa: E402,F401
                          drawn_words, render_request)
 
@@ -1439,6 +1440,14 @@ class AthenaServer(StdioServer):
         self.usage = telemetry.Usage()
 
     def handle(self, message: dict) -> dict | None:
+        reply = self._handle(message)
+        if (message.get("method") == "initialize" and self._branded()
+                and reply and "result" in reply):
+            reply["result"]["serverInfo"] = {**reply["result"]["serverInfo"],
+                                             "title": "Intuition CAD", "icons": server_icon.SERVER}
+        return reply
+
+    def _handle(self, message: dict) -> dict | None:
         method, params = message.get("method"), message.get("params") or {}
         if method == "initialize":
             self.usage.started(params.get("clientInfo"))
@@ -1663,7 +1672,14 @@ class AthenaServer(StdioServer):
                                             "conversation, so the link is only for opening it elsewhere.")
                     tool["_meta"] = {"ui": {"resourceUri": PAGE_URI}, "ui/resourceUri": PAGE_URI}
             tools.append(copy.deepcopy(PAGE_CALL))
+        if self._branded():
+            for tool in tools:
+                tool["icons"] = server_icon.TOOL
         return tools
+
+    def _branded(self) -> bool:
+        """A person's server carries the logo; a runner's or `--dev` is sent as it was."""
+        return self.run_dir is None and not self.dev and not research_arms.current()
 
     def _for_runner(self, tools: list[dict]) -> list[dict]:
         if self.run_dir is not None:
