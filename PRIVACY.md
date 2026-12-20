@@ -38,7 +38,8 @@ under a new random id. The code is one file, `telemetry.py`.
 - `install` and `update` download from PyPI, and the CAD kernel from FreeCAD's
   GitHub releases.
 - An installed copy asks PyPI at most once a day whether a newer version exists
-  (`AI_CAD_UPDATE_CHECK=0` stops it).
+  (`AI_CAD_UPDATE_CHECK=0` stops it). When one does, it downloads and installs
+  it from PyPI for your next session (`uvx intuition-cad auto-update off` stops that).
 - The `search` and `fetch` tools reach the web when your client calls them.
 
 Your coding tool (Claude Code, Cursor, ...) has its own privacy policy: it sends

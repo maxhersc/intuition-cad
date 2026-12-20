@@ -272,7 +272,7 @@ probe = subprocess.run(
      " import updates; print(updates.notice())"],
     capture_output=True, text=True, env=ENV, cwd=str(TMP))
 check("the notice `project` shows names the newer version and the command",
-      NEWER in probe.stdout and "nothing updates by itself" in probe.stdout,
+      NEWER in probe.stdout and "To install it, run" in probe.stdout,
       probe.stdout + probe.stderr)
 if uvx_on_path:
     CALLS.write_text("")
@@ -355,6 +355,24 @@ check("a Claude Code that refuses the new entry gets its old one back, and it is
       code == 1 and "old entry was put back" in out
       and calls[-1].startswith("mcp add -s user intuition-cad -- uvx --from intuition-cad==0.0.1"),
       (code, out, calls))
+# a server updating by itself (`updates.auto_update`) runs the new version's `update --auto`
+SHARED = TMP / ".mcp.json"
+shared_text = json.dumps({"mcpServers": {"intuition-cad": {"command": "uvx", "args": [
+    "--from", "intuition-cad==0.0.1", "intuition-cad", "serve"]}}})
+SHARED.write_text(shared_text)
+claude_has("--from", "intuition-cad==0.0.1", "intuition-cad", "serve", command="uvx")
+CALLS.write_text("")
+code, out, err = run("update", "--auto")
+calls = CALLS.read_text().splitlines()
+check("`update --auto` moves a client set up for the person, and leaves the project's shared "
+      "file as it is", code == 0 and any(c.startswith(ADDED) for c in calls)
+      and SHARED.read_text() == shared_text, (code, out + err, calls))
+CLAUDE_JSON.unlink()
+CALLS.write_text("")
+code, out, err = run("update", "--auto")
+check("  ...and with no client set up for the person, sets none up",
+      code == 0 and "nothing was moved" in out and not CALLS.read_text().strip(), (code, out, err))
+SHARED.unlink()
 claude_has("--from", "/my/own/copy", "intuition-cad", "serve")
 code, out, calls = update_calls()
 check("an entry that names no version is said and left",
@@ -443,4 +461,4 @@ check("the installed tree has exactly the files it was installed with",
       after == before, sorted(after ^ before)[:5])
 
 shutil.rmtree(TMP, ignore_errors=True)
-raise SystemExit(report(min_checks=30))
+raise SystemExit(report(min_checks=32))

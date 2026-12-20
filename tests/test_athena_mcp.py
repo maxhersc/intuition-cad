@@ -429,6 +429,16 @@ os.environ.pop("ATHENA_ARM")
 check("a research arm lists exactly what it listed, whatever the set, with its own prompt",
       arm_core == arm_all and arm_set == ALL and arm_text[0] == arm_text[1], (len(arm_core), len(arm_all)))
 
+was_notice = athena_mcp.updates.notice
+athena_mcp.updates.notice = lambda: "Update: Intuition CAD 99.0.0 starts with the next session."
+told = athena_mcp.AthenaServer(session_id="mcp-told")
+said = [json.dumps(told.handle({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                                "params": {"name": "catalog", "arguments": {}}})["result"])
+        for i in (1, 2)]
+athena_mcp.updates.notice = was_notice
+check("the first answer of a session carries the update line and asks the agent to tell the "
+      "person; the next does not", "99.0.0" in said[0] and "Tell the person" in said[0]
+      and "99.0.0" not in said[1], said[0][-300:])
 person = athena_mcp.AthenaServer(session_id="mcp-person")
 listed_core = person.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
 init_core = person.handle({"jsonrpc": "2.0", "id": 2, "method": "initialize",
@@ -678,4 +688,4 @@ check("  ...and a benchmark run is measured without it",
       "page" not in {t["name"] for t in athena_mcp.AthenaServer._for_runner(
           type("S", (), {"run_dir": Path("/x")})(), athena_mcp.mcp_tools())})
 
-raise SystemExit(report(min_checks=111))
+raise SystemExit(report(min_checks=112))
