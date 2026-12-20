@@ -4,7 +4,8 @@
 page's own server or saved as one file under `build/page/`:
 
 - `page.html`, `page.css` — the layout and style, light and dark.
-- `viewer.js` — the view: turning (as the Mac app's did), the joints, the
+- `viewer.js` — the view: turning (as the Mac app's did), the joints
+  (dragged on the parts themselves, or by the handle each moving part carries), the
   collisions, Run and Check, the body list, the cut and the measure tool. Z is
   up; every length is in mm. `window.intuitionPage` is a small hook for scripts.
 - `three-viewer.min.js` — three.js r171 (`three@0.171.0`) bundled as one IIFE

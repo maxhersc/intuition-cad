@@ -252,8 +252,9 @@ builds each one through the real server).
 - **Export**: the `export` tool writes the design as STEP, STL or 3MF under
   `build/export/` (since 0.3.1); a benchmark run folder also gets `part.step`
   (`serve --run-dir`).
-- **The design page** is for you, beside the agent: turn the design, move its
-  joints (what runs into what turns red, with how much), press Run to rebuild
+- **The design page** is for you, beside the agent: turn the design, drag
+  a part or its handle to move its joint (click the handle to type a value or play
+  it; what runs into what turns red, with how much), press Run to rebuild
   from the file and Check to measure the agent's own list again. Ask your agent
   for it and it gives you a link that Claude Code can show in its side panel, or
   run `uvx intuition-cad open` in the project folder. It opens only when you

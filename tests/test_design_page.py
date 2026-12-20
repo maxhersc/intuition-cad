@@ -128,9 +128,19 @@ design_page.PART_CHARS = was
 check("a long answer comes in parts that join to the whole", json.loads(got)["pose"] == {"Swing": 3}, got)
 check("  ...and is then forgotten", not json.loads(design_page.relay(project, "part", {"id": name}))["ok"])
 
+section("Whether there is code to run")
+file = project / "one.py"
+check("a file that is not there has none", design_page.has_code(file) is False)
+told = {}
+for text in ("", "# only a note\n", '"""A part, to come."""\npass\n', "add_body('A', Part.makeBox(1, 1, 1))\n", "P = {\n"):
+    file.write_text(text)
+    told[text] = design_page.has_code(file)
+check("nor has an empty one, or one of comments; a line of code, or a broken one, is code",
+      list(told.values()) == [False, False, False, True, True], told)
+
 section("A joint's axis")
 check("a name or a direction is a direction",
       [design_page._axis(v) for v in ("z", "-x", [0, 0, 2], "sideways", [0, 0, 0])]
       == [[0, 0, 1], [-1, 0, 0], [0, 0, 2], None, None])
 
-raise SystemExit(report(min_checks=23))
+raise SystemExit(report(min_checks=25))

@@ -120,6 +120,10 @@ try:
     check("a file that does not build says why", not bad["ok"] and "add_bodi" in bad["text"])
     check("  ...and is not tried again until it changes", page.status(D)["changed"] is False)
 
+    FILE.write_text("# nothing yet\n")
+    check("a file with no code is said to have none, so Run is greyed out",
+          page.status(D)["code"] is False and D in page.listing()["empty"])
+
     section("One file")
     FILE.write_text(GATE)
     page.run(D)
@@ -143,4 +147,4 @@ try:
 finally:
     page.engine.close()
 
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=21))

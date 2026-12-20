@@ -28,6 +28,7 @@ move, with no server; Run, Check and collisions need the local page.
 """
 from __future__ import annotations
 
+import ast
 import base64
 import contextlib
 import hashlib
@@ -202,6 +203,20 @@ def _engine_class():
     return Engine
 
 
+def has_code(path: Path) -> bool:
+    """Whether a design's file holds anything to run: not one that is missing,
+    empty, or only comments and a docstring. One that does not parse has code,
+    and Run says what is wrong with it."""
+    try:
+        body = ast.parse(path.read_text(encoding="utf-8")).body
+    except OSError:
+        return False
+    except (SyntaxError, ValueError):
+        return True
+    return any(not (isinstance(s, ast.Pass)
+                    or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)) for s in body)
+
+
 class Designs:
     """What the page asks for, answered from one `Engine`."""
 
@@ -224,8 +239,10 @@ class Designs:
         if design:
             with contextlib.suppress(project_files.DesignError):
                 shown = self._ref(design).rel
+        refs = project_files.parts_listing(self.project)
         return {"ok": True, "shown": shown, "project": self.project.name,
-                "designs": [r.rel for r in project_files.parts_listing(self.project)]}
+                "designs": [r.rel for r in refs],
+                "empty": [r.rel for r in refs if not has_code(self.project / r.rel)]}
 
     def _slot(self, ref):
         return self.engine._slot(f"file:{ref.rel}", ref)
@@ -313,9 +330,9 @@ class Designs:
         import project_files
         ref = self._ref(design)
         slot = self._slot(ref)
-        out = {"ok": True, "design": ref.rel, "built": slot.file.built is not None}
+        out = {"ok": True, "design": ref.rel, "code": has_code(self.project / ref.rel), "built": slot.file.built is not None}
         now = assembly_files.tree_of(self.project, ref)[0]
-        out["changed"] = ref.rel in self._tried and self._tried[ref.rel] != now
+        out["changed"] = self._tried.get(ref.rel) != now
         if out["changed"]:
             record = project_files.read_record(ref) or {}
             out["agent_built"] = (record.get("pid") != os.getpid()

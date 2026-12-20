@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style id="fonts"></style>
@@ -38,15 +39,21 @@
       <h2>Bodies <button id="all" class="quiet">Show all</button></h2>
       <ul id="bodies"></ul>
     </div>
-    <div id="info" hidden></div>
-    <div id="readout" hidden></div>
+    <svg id="paths" aria-hidden="true"><path id="path" fill="none"/></svg>
+    <div id="handles"></div>
+    <div id="joint" hidden>
+      <span id="jointName"></span>
+      <span class="val"><input type="number" id="jointAt" class="num" step="1"><span id="jointUnit"></span></span>
+      <button id="jointPlay" class="icon"></button>
+    </div>
+    <div id="notes">
+      <div id="info" hidden></div>
+      <div id="readout" hidden></div>
+      <div id="status"><span id="hits" role="status" aria-live="polite" hidden></span><button id="reset" class="quiet" hidden>Reset joints</button></div>
+    </div>
     <div id="message" hidden role="status"></div>
   </main>
   <section id="results" hidden></section>
-  <footer id="motion" hidden>
-    <div id="hits" role="status" aria-live="polite"></div>
-    <div id="joints"></div>
-  </footer>
 </div>
 <script>__THREE__</script>
 <script type="application/json" id="design-data">__DATA__</script>

@@ -5,8 +5,9 @@
  * removed 2026-12-08): two fingers on a trackpad turn the part, which follows
  * them; shift and two fingers slide it; a pinch or a mouse's wheel zooms; the
  * part stays upright and never rolls; no perspective; lit from over the
- * viewer's shoulder; a click picks, and a plain drag turns nothing. A mouse has
- * no second finger, so its right or middle button held turns the part. */
+ * viewer's shoulder; a click picks. A plain drag moves the part it starts on
+ * along its joint, and never turns the view. A mouse has no second finger, so
+ * its right or middle button held turns it. */
 (function () {
   "use strict";
   var T = THREE;
@@ -24,7 +25,8 @@
   function fmt(v, d) {
     if (v === null || v === undefined || !isFinite(v)) return "?";
     var n = Number(v).toFixed(d === undefined ? 2 : d);
-    return n.indexOf(".") >= 0 ? n.replace(/0+$/, "").replace(/\.$/, "") : n;
+    if (n.indexOf(".") >= 0) n = n.replace(/0+$/, "").replace(/\.$/, "");
+    return n === "-0" ? "0" : n;
   }
   /* Text only: a name comes from a person's file and is never markup. */
   function el(tag, cls, text) {
@@ -175,14 +177,16 @@
   }
   canvas.addEventListener("mousemove", function (e) { if (e.movementX || e.movementY) aimed = true; });
   canvas.addEventListener("mouseleave", function () { if (inChat) aimed = false; });
-  canvas.addEventListener("wheel", function (e) {
+  function wheel(e) {
     if (!mine(e)) return;
     e.preventDefault();
     if (e.ctrlKey) { zoom(Math.exp(e.deltaY * 0.01)); return; }      // a pinch
     if (fromMouse(e)) { zoom(Math.exp(Math.sign(e.deltaY || e.deltaX) * 0.1)); return; }
     if (e.shiftKey) slide(-e.deltaX, -e.deltaY);
     else turn(-e.deltaX, -e.deltaY);
-  }, { passive: false });
+  }
+  canvas.addEventListener("wheel", wheel, { passive: false });
+  $("handles").addEventListener("wheel", wheel, { passive: false });
   // Safari tells of a pinch in events of its own.
   var pinch = 1;
   canvas.addEventListener("gesturestart", function (e) { e.preventDefault(); pinch = e.scale; });
@@ -194,10 +198,11 @@
     canvas.focus({ preventScroll: true });
     held = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, touch: e.pointerType === "touch" };
     if (held.touch) fingers[e.pointerId] = [e.clientX, e.clientY];
-    if (e.button !== 0 || held.touch) canvas.setPointerCapture(e.pointerId);
+    else if (e.button === 0 && !measuring) held.hit = under(e);
+    if (e.button !== 0 || held.touch || held.hit) canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener("pointermove", function (e) {
-    if (!held) return;
+    if (!held) { hover(e); return; }
     var ids = Object.keys(fingers);
     if (held.touch && ids.length === 2 && fingers[e.pointerId]) {
       var other = fingers[ids[0] === String(e.pointerId) ? ids[1] : ids[0]], was = fingers[e.pointerId];
@@ -210,7 +215,9 @@
     var dx = e.clientX - held.x, dy = e.clientY - held.y;
     held.x = e.clientX; held.y = e.clientY;
     if (held.touch) fingers[e.pointerId] = [e.clientX, e.clientY];
-    if (held.button === 0 && !held.touch) {                // a plain drag turns nothing, and says what does
+    if (held.button === 0 && !held.touch) {                // a plain drag moves the part it is on, or says what turns it
+      if (!held.drag && held.hit && Math.hypot(e.clientX - held.sx, e.clientY - held.sy) > 4) held.drag = grab(held.hit);
+      if (held.drag) { pull(held.drag, e.clientX, e.clientY); return; }
       if (!hinted && Math.hypot(e.clientX - held.sx, e.clientY - held.sy) > 24) {
         hinted = true;
         tell("Turn it with two fingers", "Pinch to zoom, hold Shift to slide. With a mouse: hold the right button to turn, wheel to zoom.");
@@ -224,10 +231,12 @@
     var h = held;
     delete fingers[e.pointerId];
     held = null;
+    if (h && h.drag) { letGo(); return; }
     if (h && e.type === "pointerup" && h.button === 0 && Math.hypot(e.clientX - h.sx, e.clientY - h.sy) <= 4) click(e);
   }
   canvas.addEventListener("pointerup", up);
   canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("pointerleave", function () { if (!held) over(null); });
 
   // ── bodies ───────────────────────────────────────────────────────────────
   var INK = 0x262c36, RED = 0xd93025;
@@ -309,7 +318,7 @@
   }
   function setVisible(i, on) {
     var b = bodies[i];
-    b.visible = on; b.group.visible = on; b.check.checked = on;
+    b.visible = on; b.group.visible = on; b.check.checked = on; follow();
     if (!on && selected === i) select(-1);
     draw();
   }
@@ -402,6 +411,7 @@
   function setMeasuring(on) {
     measuring = on; $("measure").classList.toggle("on", on); $("measure").setAttribute("aria-pressed", String(on));
     canvas.style.cursor = on ? "crosshair" : "";
+    show("handles", !on); pin(null);
     clearMarks();
     if (on) tell("Click two points");
   }
@@ -409,7 +419,7 @@
   function click(e) {
     var h = under(e);
     if (!$("menu").hidden && !measuring) menu(false);
-    if (!measuring) { select(h ? h.object.userData.index : -1); share(); return; }
+    if (!measuring) { pin(null); select(h ? h.object.userData.index : -1); share(); return; }
     if (!h) return;
     if (picks.length === 2) clearMarks();
     picks.push(snap(h, e)); dot(picks[picks.length - 1].point);
@@ -419,7 +429,7 @@
   // ── joints ───────────────────────────────────────────────────────────────
   // The kernel's own rules (`assembly.linked_values`, `pose_state`), so a part
   // moves under the finger; the kernel's answer then says what runs into what.
-  var values = {}, rows = {}, playing = null;
+  var values = {}, playing = null;
   function movable() {
     return data.joints.filter(function (j) { return j.axis && /^(revolute|cylindrical|slider)$/.test(j.motion) && !j.suppressed && !j.loop; });
   }
@@ -448,28 +458,27 @@
     var free = j.motion === "slider" ? Math.ceil(reach) : 180;
     return [isFinite(lo) ? lo : Math.min(-free, hi - 2 * free), isFinite(hi) ? hi : Math.max(free, lo + 2 * free)];
   }
+  function along(j, v) {                     // what the joint alone does at v
+    var m = new T.Matrix4();
+    if (!v || !j.axis || j.motion === "rigid") return m;
+    var a = new T.Vector3().fromArray(j.axis).normalize(), o = new T.Vector3().fromArray(j.origin_mm);
+    if (j.motion === "slider") return m.makeTranslation(a.x * v, a.y * v, a.z * v);
+    return m.makeTranslation(o.x, o.y, o.z).multiply(new T.Matrix4().makeRotationAxis(a, v * Math.PI / 180))
+      .multiply(new T.Matrix4().makeTranslation(-o.x, -o.y, -o.z));
+  }
+  function carrier(part) { return data.joints.find(function (k) { return k.moving === part && !k.suppressed && !k.loop; }); }
+  function placed(part, at, made, trail) {   // where a part is with its joints at `at`
+    made = made || {}; trail = trail || [];
+    if (made[part]) return made[part];
+    var m = new T.Matrix4(), j = trail.indexOf(part) >= 0 ? null : carrier(part);
+    if (trail.indexOf(part) >= 0) return m;
+    if (j) m.copy(placed(j.fixed, at, made, trail.concat(part))).multiply(along(j, at[j.name] || 0));
+    return (made[part] = m);
+  }
   function motions() {
     var made = {};
-    function of(part, trail) {
-      if (made[part]) return made[part];
-      var m = new T.Matrix4();
-      if (trail.indexOf(part) >= 0) return m;
-      var j = data.joints.find(function (k) { return k.moving === part && !k.suppressed && !k.loop; });
-      if (j) {
-        m.copy(of(j.fixed, trail.concat(part)));
-        var v = values[j.name] || 0;
-        if (v && j.axis) {
-          var a = new T.Vector3().fromArray(j.axis).normalize(), o = new T.Vector3().fromArray(j.origin_mm);
-          if (j.motion === "slider") m.multiply(new T.Matrix4().makeTranslation(a.x * v, a.y * v, a.z * v));
-          else if (j.motion !== "rigid") m.multiply(new T.Matrix4().makeTranslation(o.x, o.y, o.z))
-            .multiply(new T.Matrix4().makeRotationAxis(a, v * Math.PI / 180))
-            .multiply(new T.Matrix4().makeTranslation(-o.x, -o.y, -o.z));
-        }
-      }
-      return (made[part] = m);
-    }
     bodies.forEach(function (b) {
-      if (b.data.part) b.group.matrix.copy(of(b.data.part, [])); else b.group.matrix.identity();
+      if (b.data.part) b.group.matrix.copy(placed(b.data.part, values, made)); else b.group.matrix.identity();
       b.group.matrixWorldNeedsUpdate = true;
     });
     draw();
@@ -477,71 +486,241 @@
   function set(name, v, ask) {
     var t = train(name);
     Object.keys(t).forEach(function (k) { values[k] = t[k] * v; });
-    Object.keys(t).forEach(function (k) {
-      if (!rows[k]) return;
-      rows[k].slide.value = values[k];
-      if (document.activeElement !== rows[k].num) rows[k].num.value = fmt(values[k], 1);
-    });
     if (picks.length) clearMarks();
-    motions();
+    motions(); card();
     if (ask !== false) askPose();
   }
-  function stop() {
-    if (!playing) return;
-    rows[playing.name].play.replaceChildren(icon(PLAY)); rows[playing.name].play.setAttribute("aria-label", "Play " + playing.name);
-    playing = null;
-  }
+  function stop() { playing = null; card(); }
   function play(j) {
-    var was = playing && playing.name;
-    stop();
-    if (was === j.name) return;
+    if (playing && playing.name === j.name) { stop(); return; }
     var r = range(j), full = !isFinite(j.min === null ? NaN : j.min) && j.motion !== "slider" && r[1] - r[0] >= 360;
     playing = { name: j.name, lo: r[0], hi: r[1], at: null, way: 1, full: full, rate: j.motion === "slider" ? (r[1] - r[0]) / 4 : 60 };
-    rows[j.name].play.replaceChildren(icon(PAUSE)); rows[j.name].play.setAttribute("aria-label", "Pause " + j.name);
+    card();
   }
   function step(now) {
     var p = playing;
     if (!p) return;
     var dt = p.at === null ? 0 : Math.min(now - p.at, 60) / 1000, v = (values[p.name] || 0) + p.way * p.rate * dt;
     p.at = now;
-    if (v >= p.hi) { v = p.full ? p.lo + (v - p.hi) : p.hi; if (!p.full) p.way = -1; }
-    if (v <= p.lo && p.way < 0) { v = p.lo; p.way = 1; }
+    if (!p.full) {                           // one with no limit just keeps turning
+      if (v >= p.hi) { v = p.hi; p.way = -1; }
+      if (v <= p.lo && p.way < 0) { v = p.lo; p.way = 1; }
+    }
     set(p.name, v);
   }
-  function listJoints() {
-    var box = $("joints"), list = movable();
-    stop(); box.textContent = ""; rows = {};
-    show("motion", list.length > 0);
-    list.forEach(function (j) {
-      var r = range(j), row = el("div", "joint"), slide_ = el("input"), num = el("input"), val = el("span", "val"), go = el("button", "icon");
-      go.append(icon(PLAY));
-      var name = el("span", "jn", j.name);
-      name.title = j.moving + " on " + j.fixed;
-      slide_.type = "range"; slide_.min = r[0]; slide_.max = r[1]; slide_.step = "any"; slide_.value = values[j.name] || 0;
-      slide_.setAttribute("aria-label", j.name);
-      slide_.oninput = function () { stop(); set(j.name, Number(slide_.value)); };
-      slide_.ondblclick = function () { set(j.name, 0); };
-      num.type = "number"; num.step = 1; num.className = "num"; num.value = fmt(values[j.name] || 0, 1);
-      num.setAttribute("aria-label", j.name + (j.motion === "slider" ? ", mm" : ", degrees"));
-      num.onchange = function () { stop(); var v = Number(num.value); if (isFinite(v)) { v = Math.max(r[0], Math.min(r[1], v)); num.value = fmt(v, 1); set(j.name, v); } };
-      go.onclick = function () { play(j); };
-      go.setAttribute("aria-label", "Play " + j.name);
-      val.append(num, el("span", "unit", j.motion === "slider" ? "mm" : "°"));
-      row.append(name, slide_, val, go);
-      rows[j.name] = { slide: slide_, num: num, play: go };
-      box.append(row);
+
+  // ── the joints, moved on the parts themselves ────────────────────────────
+  // Each moving part carries a small handle; the part itself can be dragged too.
+  var handles = {}, hovered = null, pinned = null, dragged = null;
+  function joint(name) { return data && data.joints.find(function (j) { return j.name === name; }); }
+  function mover(part) {                     // the joint that moves a part, or what carries it
+    var list = movable(), seen = {}, j = part && carrier(part);
+    while (j && !seen[j.name]) {
+      if (list.indexOf(j) >= 0) return j;
+      seen[j.name] = 1; j = carrier(j.fixed);
+    }
+    return null;
+  }
+  /* Where the handle sits: the moving part's point farthest from the axis it
+   * turns about (nearest its middle along the axis), or its far end on a slide. */
+  function anchor(j) {
+    var a = new T.Vector3().fromArray(j.axis).normalize(), o = new T.Vector3().fromArray(j.origin_mm), pts = [], p = new T.Vector3();
+    bodies.forEach(function (b) {
+      if (b.data.part !== j.moving) return;
+      var v = b.front.geometry.attributes.position, skip = Math.max(1, Math.floor(v.count / 4000));
+      for (var i = 0; i < v.count; i += skip) {
+        p.fromBufferAttribute(v, i);
+        var up = p.clone().sub(o).dot(a);
+        pts.push({ p: p.clone(), up: up, out: p.clone().sub(o).addScaledVector(a, -up).length() });
+      }
     });
-    if (list.length) {
-      var back = el("button", "quiet", "Reset joints");
-      back.style.width = "auto";
-      back.onclick = function () { stop(); movable().forEach(function (j) { set(j.name, 0, false); }); askPose(); };
-      box.append(back);
+    if (!pts.length) return null;
+    var lo = Infinity, hi = -Infinity, out = 0;
+    pts.forEach(function (q) { lo = Math.min(lo, q.up); hi = Math.max(hi, q.up); out = Math.max(out, q.out); });
+    if (j.motion === "slider") {
+      var ends = pts.filter(function (q) { return q.up > hi - (hi - lo) * 0.01 - 1e-6; }), mid = new T.Vector3();
+      ends.forEach(function (q) { mid.add(q.p); });
+      return mid.divideScalar(ends.length);
+    }
+    // the top of the rim rather than its underside, so it is seen from above
+    var rim = pts.filter(function (q) { return q.out >= out * 0.985 - 1e-6; });
+    rim.sort(function (m, n) { return n.p.z - m.p.z || n.out - m.out; });
+    return rim[0].p;
+  }
+  function screen(p) {
+    var q = p.clone().project(camera);
+    return [(q.x + 1) / 2 * view.clientWidth, (1 - q.y) / 2 * view.clientHeight];
+  }
+  /* How far the joint must go for a point of a part to come under (x, y): a few
+   * steps along the way that point moves on the screen. Any axis, any view. */
+  function pull(g, x, y) {
+    var r = canvas.getBoundingClientRect(), j = g.joint, lim = limits(j), v = values[j.name] || 0, h = j.motion === "slider" ? reach * 1e-3 : 0.5;
+    var most = j.motion === "slider" ? reach : 40;
+    x -= r.left + g.dx; y -= r.top + g.dy;
+    function at(u) { var all_ = Object.assign({}, values); train_(j.name, u, all_); return screen(g.point.clone().applyMatrix4(placed(g.part, all_))); }
+    for (var i = 0; i < 6; i++) {
+      var a = at(v), b = at(v + h), sx = (b[0] - a[0]) / h, sy = (b[1] - a[1]) / h, s2 = sx * sx + sy * sy;
+      if (s2 < 1e-6) break;
+      var by = ((x - a[0]) * sx + (y - a[1]) * sy) / (s2 + g.least);
+      v = Math.max(lim[0], Math.min(lim[1], v + Math.max(-most, Math.min(most, by))));
+      if (Math.abs(by) < h * 0.02) break;
+    }
+    set(j.name, v);
+  }
+  function train_(name, v, into) { var t = train(name); Object.keys(t).forEach(function (k) { into[k] = t[k] * v; }); }
+  function limits(j) {                       // as `range`, but a joint with no limit turns on for ever
+    var r = range(j), t = train(j.name);
+    var lo = false, hi = false;
+    data.joints.forEach(function (k) {
+      var f = t[k.name];
+      if (!f) return;
+      if (typeof k.min === "number") { if (f > 0) lo = true; else hi = true; }
+      if (typeof k.max === "number") { if (f > 0) hi = true; else lo = true; }
+    });
+    return [lo ? r[0] : -Infinity, hi ? r[1] : Infinity];
+  }
+  function holding(j, part, point, dx, dy) {
+    stop(); dragged = j.name; over(j.name); canvas.style.cursor = "grabbing"; document.documentElement.dataset.drag = "1";
+    // a point next to the axis hardly moves on the screen: damped, it never spins wildly
+    return { joint: j, part: part, point: point, dx: dx || 0, dy: dy || 0, least: j.motion === "slider" ? 0 : 0.02 };
+  }
+  function grab(hit) {
+    var b = bodies[hit.object.userData.index], j = b && mover(b.data.part);
+    if (!j) return null;
+    return holding(j, b.data.part, hit.point.clone().applyMatrix4(b.group.matrix.clone().invert()));
+  }
+  function letGo() { dragged = null; canvas.style.cursor = ""; delete document.documentElement.dataset.drag; follow(); askPose(); }
+
+  var looked = 0, cost = 0, next_ = null;
+  function hover(e) {                        // which part the pointer is on, at most once a frame
+    var first = !next_;
+    next_ = { clientX: e.clientX, clientY: e.clientY };
+    if (!first) return;
+    requestAnimationFrame(function () {
+      var at = next_, began = performance.now();
+      next_ = null;
+      if (held || measuring || !data || !Object.keys(handles).length || began - looked < cost * 8) return;
+      var h = under(at), j = h && mover(bodies[h.object.userData.index].data.part);
+      looked = performance.now(); cost = looked - began;
+      canvas.style.cursor = j ? "grab" : "";
+      over(j ? j.name : null);
+    });
+  }
+  function over(name) { if (name === hovered) return; hovered = name; follow(); card(); }
+  function pin(name) { if (pinned === name) return; pinned = name; follow(); card(); }
+
+  function clearJoints() {
+    Object.keys(handles).forEach(function (k) { handles[k].grip.remove(); });
+    handles = {}; hovered = pinned = dragged = playing = null;
+    hits("", ""); card();
+  }
+  function listJoints() {
+    var box = $("handles");
+    clearJoints();
+    movable().forEach(function (j) {
+      var p = anchor(j);
+      if (!p) return;
+      var grip = el("button", "grip"), r = range(j), g = null, sx = 0, sy = 0;
+      grip.append(icon("M5.2 4.4 1.6 8l3.6 3.6V9h5.6v2.6L14.4 8l-3.6-3.6V7H5.2z"));
+      grip.setAttribute("role", "slider"); grip.setAttribute("aria-label", j.name);
+      grip.setAttribute("aria-valuemin", fmt(r[0], 1)); grip.setAttribute("aria-valuemax", fmt(r[1], 1));
+      grip.onpointerenter = function () { if (!held && !dragged) over(j.name); };
+      grip.onpointerleave = function () { if (!g) over(null); };
+      grip.onfocus = function () { if (grip.matches(":focus-visible")) pin(j.name); };
+      grip.onpointerdown = function (e) {
+        if (e.button !== 0) return;
+        e.preventDefault(); grip.setPointerCapture(e.pointerId);
+        var b = canvas.getBoundingClientRect(), at = screen(p.clone().applyMatrix4(placed(j.moving, values)));
+        sx = e.clientX; sy = e.clientY;
+        g = holding(j, j.moving, p.clone(), e.clientX - b.left - at[0], e.clientY - b.top - at[1]);
+        g.moved = false;
+      };
+      grip.onpointermove = function (e) {
+        if (!g) return;
+        if (!g.moved && Math.hypot(e.clientX - sx, e.clientY - sy) <= 3) return;
+        g.moved = true; pull(g, e.clientX, e.clientY);
+      };
+      grip.onpointerup = grip.onpointercancel = function () {
+        if (!g) return;
+        var moved = g.moved;
+        g = null; letGo();
+        if (!moved) pin(pinned === j.name ? null : j.name);
+      };
+      grip.onkeydown = function (e) {
+        var way = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key], lim = limits(j);
+        if (way) { e.preventDefault(); stop(); set(j.name, Math.max(lim[0], Math.min(lim[1], (values[j.name] || 0) + way * (e.shiftKey ? 10 : 1)))); }
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pin(pinned === j.name ? null : j.name); if (pinned) $("jointAt").focus(); }
+      };
+      handles[j.name] = { joint: j, point: p, grip: grip };
+      box.append(grip);
+    });
+    card();
+  }
+  /* Puts the handles, and the path of the joint in hand, over the parts as they
+   * are now drawn. */
+  function follow() {
+    var name = dragged || hovered || pinned || (playing && playing.name), made = {}, path = "";
+    Object.keys(handles).forEach(function (k) {
+      var h = handles[k], j = h.joint, m = placed(j.moving, values, made), at = screen(h.point.clone().applyMatrix4(m));
+      var ahead = Object.assign({}, values); ahead[k] = (ahead[k] || 0) + (j.motion === "slider" ? reach * 0.01 : 2);
+      var to = screen(h.point.clone().applyMatrix4(placed(j.moving, ahead)));
+      h.at = at;
+      h.grip.hidden = !bodies.some(function (b) { return b.visible && b.data.part === j.moving; });
+      h.grip.style.transform = "translate(" + at[0].toFixed(1) + "px," + at[1].toFixed(1) + "px)";
+      h.grip.firstChild.style.transform = "rotate(" + (Math.atan2(to[1] - at[1], to[0] - at[0]) * 180 / Math.PI).toFixed(1) + "deg)";
+      h.grip.classList.toggle("on", k === name);
+      h.grip.setAttribute("aria-valuenow", fmt(values[k] || 0, 1));
+      h.grip.setAttribute("aria-valuetext", fmt(values[k] || 0, 1) + (j.motion === "slider" ? " mm" : " degrees"));
+    });
+    var on = handles[name];
+    if (on && !on.grip.hidden) {
+      var base = placed(on.joint.fixed, values, made), r = range(on.joint), bits = [];
+      for (var i = 0; i <= 72; i++) {
+        var q = screen(on.point.clone().applyMatrix4(along(on.joint, r[0] + (r[1] - r[0]) * i / 72)).applyMatrix4(base));
+        bits.push(q[0].toFixed(1) + " " + q[1].toFixed(1));
+      }
+      path = "M" + bits.join("L");
+    }
+    $("path").setAttribute("d", path);
+    var c = $("joint");
+    if (!c.hidden && on) {
+      var w = c.offsetWidth, x = on.at[0] + 18, y = on.at[1] - c.offsetHeight / 2;
+      if (x + w > view.clientWidth - 8) x = on.at[0] - 18 - w;
+      c.style.transform = "translate(" + Math.round(Math.max(8, x)) + "px," + Math.round(Math.max(44, Math.min(view.clientHeight - c.offsetHeight - 8, y))) + "px)";
     }
   }
+  /* The joint in hand: its name and where it is; pinned by a click on its
+   * handle, the value can be typed and the joint played. */
+  var cardOf = null;
+  function card() {
+    var name = dragged || hovered || pinned || (playing && playing.name), h = data && handles[name];
+    show("joint", !!h);
+    cardOf = h ? h.joint : null;
+    if (h) {
+      var j = h.joint, runs = !!playing && playing.name === j.name, num = $("jointAt");
+      $("joint").classList.toggle("pinned", pinned === j.name || runs);
+      $("jointName").textContent = j.name;
+      if (document.activeElement !== num) num.value = fmt(values[j.name] || 0, 1);
+      num.setAttribute("aria-label", j.name + (j.motion === "slider" ? ", mm" : ", degrees"));
+      $("jointUnit").textContent = j.motion === "slider" ? "mm" : "°";
+      $("jointPlay").replaceChildren(icon(runs ? PAUSE : PLAY));
+      $("jointPlay").setAttribute("aria-label", (runs ? "Pause " : "Play ") + j.name);
+    }
+    show("reset", !!data && Object.keys(values).some(function (k) { return Math.abs(values[k]) > 1e-6; }));
+    follow();
+  }
+  $("jointAt").onchange = function () {
+    var v = Number(this.value), j = cardOf;
+    if (!j || !isFinite(v)) return;
+    var lim = limits(j);
+    stop(); v = Math.max(lim[0], Math.min(lim[1], v)); this.value = fmt(v, 1); set(j.name, v);
+  };
+  $("jointPlay").onclick = function () { if (cardOf) { pin(cardOf.name); play(cardOf); } };
+  $("reset").onclick = function () { stop(); movable().forEach(function (j) { set(j.name, 0, false); }); askPose(); };
 
   // ── what runs into what: asked of the kernel, the latest pose only ───────
   var asking = false, again = false, slow = false, epoch = 0;
-  function hits(kind, text) { $("hits").className = kind; $("hits").textContent = text; }
+  function hits(kind, text) { $("hits").className = kind; $("hits").textContent = text; show("hits", !!text); }
   function askPose() {
     if (!data || !movable().length) return;
     if (!live) { hits("wait", "Open the design with “intuition-cad open” to see collisions."); return; }
@@ -581,7 +760,7 @@
       hits("hit", c.a + " runs into " + c.b + " by " + fmt(c.overlap_mm3 - c.as_built_mm3) + " mm³"
         + (more ? ", and " + more + " more" : ""));
     } else if (got.untested.length) hits("wait", got.summary);
-    else hits("clear", "Nothing runs into anything here.");
+    else hits("clear", Object.keys(values).some(function (k) { return values[k]; }) ? "Nothing runs into anything here." : "");
     paintAll();
   }
 
@@ -621,12 +800,20 @@
   }
 
   var working = false;
+  var code = {};                             // {design: whether its file holds any code}
+  function ready() {
+    var d = $("design").value, none = !d || code[d] === false;
+    $("run").disabled = $("check").disabled = working || none;
+    $("run").title = none ? "There is no code to run yet" : "";
+    $("design").disabled = working || !d;
+    return !none;
+  }
   function busy(on, which) {
-    working = on;
-    $("run").disabled = $("check").disabled = $("design").disabled = on;
+    working = on; ready();
     $("run").textContent = on && which === "run" ? "Running…" : "Run";
     $("check").textContent = on && which === "check" ? "Checking…" : "Check";
   }
+  function bare() { if (!data) say($("design").value.replace(/\.py$/, "") + " has no code yet."); }
   function take(next, home) {
     var keep = data && data.design === next.design ? values : {}, sameView = data && data.design === next.design && !home;
     data = next; epoch++;
@@ -644,7 +831,8 @@
     askPose();
   }
   function run(quiet) {
-    if (working || !$("design").value) return Promise.resolve();
+    if (working) return Promise.resolve();
+    if (!ready()) { bare(); return Promise.resolve(); }
     busy(true, "run");
     if (!data) say("Building " + $("design").value + "…");
     return api("run", { design: $("design").value }).then(function (got) {
@@ -656,7 +844,7 @@
     });
   }
   function check() {
-    if (working || !$("design").value) return;
+    if (working || !ready()) return;
     busy(true, "check");
     api("check", { design: $("design").value }).then(function (got) {
       busy(false);
@@ -698,7 +886,7 @@
     box.append(ul);
     (facts || []).forEach(function (f) { box.append(el("p", "sub", f)); });
   }
-  function changed(on) { $("run").textContent = on ? "Run changes" : "Run"; }
+  function changed(on) { $("run").textContent = on && data ? "Run changes" : "Run"; }
 
   // What the agent does is followed: a file it has built is shown, one that
   // only changed is said to have changed, and its last check is offered.
@@ -708,7 +896,10 @@
     if (document.hidden || !onScreen || working || !$("design").value) return;
     var design = $("design").value;
     api("status?design=" + encodeURIComponent(design)).then(function (got) {
-      if (!got.ok || working || design !== $("design").value) return;
+      if (gone || working || design !== $("design").value) return;
+      code[design] = got.ok && got.code;       // a file that was emptied or deleted has none
+      if (!ready()) { changed(false); bare(); return; }
+      if (!data && $("results").dataset.kind !== "failed") say("Press Run to build it.");
       if (got.changed && got.agent_built) { run(true); return; }
       changed(got.changed);
       var c = got.agent_check;
@@ -739,12 +930,12 @@
   $("design").onchange = function () {
     agentAt = null; results(null); stop();
     data = null; epoch++; bodies = []; byName = {}; empty(world); empty(overlaps); clearMarks(); select(-1);
-    show("motion", false); $("bodies").textContent = "";
+    clearJoints(); $("bodies").textContent = "";
     run();
   };
   window.addEventListener("keydown", function (e) {
     if (/INPUT|SELECT/.test((e.target && e.target.tagName) || "") || e.metaKey || e.ctrlKey) return;
-    if (e.key === "Escape") { if (measuring) setMeasuring(false); else if (!$("menu").hidden) menu(false); else select(-1); }
+    if (e.key === "Escape") { if (measuring) setMeasuring(false); else if (!$("menu").hidden) menu(false); else { pin(null); select(-1); } }
     else if (e.key === "f" || e.key === "F") fit("home");
   });
 
@@ -754,6 +945,7 @@
     if (!wanted) return;
     wanted = false;
     renderer.render(scene, camera);
+    if (data) follow();
   })(performance.now());
 
   paper(); resize();
@@ -761,7 +953,13 @@
     show("name", false);
     return api("designs?design=" + encodeURIComponent(first)).then(function (got) {
       if (!got.ok && !got.designs) return;
-      if (!got.designs.length) { say("There are no designs in " + got.project + " yet."); busy(true); return; }
+      if (!got.designs.length) {
+        say("There are no designs in " + got.project + " yet."); ready();
+        setTimeout(function () { start(first); }, 4000);
+        return;
+      }
+      say("");
+      got.designs.forEach(function (d) { code[d] = (got.empty || []).indexOf(d) < 0; });
       got.designs.forEach(function (d) { var o = el("option", "", d.replace(/\.py$/, "")); o.value = d; $("design").append(o); });
       if (got.shown) $("design").value = got.shown;
       run().then(watch);
@@ -796,6 +994,7 @@
     set: set, select: select, values: function () { return Object.assign({}, values); },
     place: function (name) { return bodies[byName[name]].group.matrix.clone().transpose().toArray(); },
     colliding: function () { return Object.keys(colliding); }, overlaps: function () { return overlaps.children.length; },
+    handle: function (name) { return handles[name] ? handles[name].at.slice() : null; },
     selected: function () { return selected < 0 ? null : bodies[selected].data.name; }, idle: function () { return !asking && !working; }
   };
 })();
