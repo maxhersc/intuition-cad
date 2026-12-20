@@ -621,7 +621,7 @@
       var p = anchor(j);
       if (!p) return;
       var grip = el("button", "grip"), r = range(j), g = null, sx = 0, sy = 0;
-      grip.append(icon("M5.2 4.4 1.6 8l3.6 3.6V9h5.6v2.6L14.4 8l-3.6-3.6V7H5.2z"));
+      grip.append(icon(""));
       grip.setAttribute("role", "slider"); grip.setAttribute("aria-label", j.name);
       grip.setAttribute("aria-valuemin", fmt(r[0], 1)); grip.setAttribute("aria-valuemax", fmt(r[1], 1));
       grip.onpointerenter = function () { if (!held && !dragged) over(j.name); };
@@ -656,27 +656,50 @@
     });
     card();
   }
+  /* The arrow on a handle, as the point under it moves on the screen: straight
+   * for a slide; for a turn, bent round the axis as its real path is seen from
+   * here, and never so flat that it reads as a slide. (a, b: the path's points
+   * on either side of m.) */
+  function arrow(grip, turns, a, m, b, ahead) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], chord = Math.hypot(dx, dy), bend = 0;
+    if (chord < 6) { dx = ahead[0] - m[0]; dy = ahead[1] - m[1]; }     // seen along its path
+    var long = Math.hypot(dx, dy) || 1;
+    if (turns) {
+      bend = (((a[0] + b[0]) / 2 - m[0]) * -dy + ((a[1] + b[1]) / 2 - m[1]) * dx) / long / Math.max(chord, 6);
+      bend = (bend < 0 ? -1 : 1) * Math.max(0.3, Math.min(0.45, Math.abs(bend)));
+    }
+    var X = 5.6, h = bend * 2 * X, lean = Math.atan2(2 * h, X), d = "";
+    function at(x, y) { return (8 + x).toFixed(2) + " " + (8 + y - h / 2).toFixed(2); }
+    d = "M" + at(-X, h) + "Q" + at(0, -h) + " " + at(X, h);
+    [-1, 1].forEach(function (end) {                                  // a head on each end, along the path there
+      var back = end > 0 ? Math.PI + lean : -lean;
+      d += "M" + at(end * X + 2.9 * Math.cos(back + 0.75), h + 2.9 * Math.sin(back + 0.75)) + "L" + at(end * X, h)
+        + "L" + at(end * X + 2.9 * Math.cos(back - 0.75), h + 2.9 * Math.sin(back - 0.75));
+    });
+    grip.firstChild.firstChild.setAttribute("d", d);
+    grip.firstChild.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI).toFixed(1) + "deg)";
+  }
   /* Puts the handles, and the path of the joint in hand, over the parts as they
    * are now drawn. */
   function follow() {
     var name = dragged || hovered || pinned || (playing && playing.name), made = {}, path = "";
     Object.keys(handles).forEach(function (k) {
       var h = handles[k], j = h.joint, m = placed(j.moving, values, made), at = screen(h.point.clone().applyMatrix4(m));
-      var ahead = Object.assign({}, values); ahead[k] = (ahead[k] || 0) + (j.motion === "slider" ? reach * 0.01 : 2);
-      var to = screen(h.point.clone().applyMatrix4(placed(j.moving, ahead)));
+      var turns = j.motion !== "slider", base = placed(j.fixed, values, made);
+      function near(by) { return screen(h.point.clone().applyMatrix4(along(j, (values[k] || 0) + by)).applyMatrix4(base)); }
       h.at = at;
       h.grip.hidden = !bodies.some(function (b) { return b.visible && b.data.part === j.moving; });
       h.grip.style.transform = "translate(" + at[0].toFixed(1) + "px," + at[1].toFixed(1) + "px)";
-      h.grip.firstChild.style.transform = "rotate(" + (Math.atan2(to[1] - at[1], to[0] - at[0]) * 180 / Math.PI).toFixed(1) + "deg)";
+      arrow(h.grip, turns, near(turns ? -50 : -reach * 0.2), at, near(turns ? 50 : reach * 0.2), near(turns ? 2 : reach * 0.01));
       h.grip.classList.toggle("on", k === name);
       h.grip.setAttribute("aria-valuenow", fmt(values[k] || 0, 1));
       h.grip.setAttribute("aria-valuetext", fmt(values[k] || 0, 1) + (j.motion === "slider" ? " mm" : " degrees"));
     });
     var on = handles[name];
     if (on && !on.grip.hidden) {
-      var base = placed(on.joint.fixed, values, made), r = range(on.joint), bits = [];
+      var under_ = placed(on.joint.fixed, values, made), r = range(on.joint), bits = [];
       for (var i = 0; i <= 72; i++) {
-        var q = screen(on.point.clone().applyMatrix4(along(on.joint, r[0] + (r[1] - r[0]) * i / 72)).applyMatrix4(base));
+        var q = screen(on.point.clone().applyMatrix4(along(on.joint, r[0] + (r[1] - r[0]) * i / 72)).applyMatrix4(under_));
         bits.push(q[0].toFixed(1) + " " + q[1].toFixed(1));
       }
       path = "M" + bits.join("L");

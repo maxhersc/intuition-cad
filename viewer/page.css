@@ -80,9 +80,9 @@ b { font-weight: 500; }
 #paths { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
 #path { stroke: var(--ring); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .65; }
 #handles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-button.grip { position: absolute; left: -12px; top: -12px; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none;
+button.grip { position: absolute; left: -13px; top: -13px; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none;
   background: var(--raised); color: var(--ink); border: .5px solid var(--line); box-shadow: 0 1px 4px rgba(0,0,0,.22); }
-button.grip svg { width: 14px; height: 14px; fill: currentColor; }
+button.grip svg { width: 20px; height: 20px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
 button.grip:hover:not(:disabled), button.grip.on, button.grip:active:not(:disabled) { background: var(--ring); color: #fff; border-color: transparent; }
 html[data-drag] button.grip { cursor: grabbing; }
 #joint { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; white-space: nowrap; pointer-events: none;
