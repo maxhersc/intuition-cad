@@ -614,6 +614,34 @@ finally:
     llm.measure = was
     runtime.use_project(was_project)
 
+section("A client that shows a tool's page in the conversation gets the design page there (MCP Apps)")
+
+
+def _client(**capabilities):
+    server = athena_mcp.AthenaServer(session_id="mcp-view")
+
+    def ask(method, **params):
+        return server.handle({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+
+    return ask, ask("initialize", capabilities=capabilities)["result"]["capabilities"]
+
+
+_ask, _can = _client(extensions={"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}})
+_seen = {t["name"]: t for t in _ask("tools/list")["result"]["tools"]}
+_uri = _seen["page"]["_meta"]["ui"]["resourceUri"]
+_view = _ask("resources/read", uri=_uri)["result"]["contents"][0]
+check("the page is its resource, whole, and asks the client instead of a server",
+      "resources" in _can and _view["mimeType"] == "text/html;profile=mcp-app" and '"app": true' in _view["text"].replace('"app":true', '"app": true')
+      and [r["uri"] for r in _ask("resources/list")["result"]["resources"]] == [_uri])
+check("no other tool shows it, so it comes only when asked for",
+      [n for n, t in _seen.items() if (t.get("_meta") or {}).get("ui", {}).get("resourceUri")] == ["page"])
+check("the page's own tool is kept from the model", _seen["page_call"]["_meta"]["ui"]["visibility"] == ["app"])
+_ask, _can = _client()
+check("any other client sees none of it",
+      "resources" not in _can and "error" in _ask("resources/read", uri=_uri)
+      and "page_call" not in {t["name"] for t in _ask("tools/list")["result"]["tools"]}
+      and "error" in _ask("tools/call", name="page_call", arguments={"what": "designs"}))
+
 section("The design page opens only when a person opens it (the old viewer popped up, 2026-12-16)")
 check("no tool is called `view`, in the core set or in all",
       "view" not in {t["name"] for t in athena_mcp.mcp_tools()}
@@ -634,4 +662,4 @@ check("  ...and a benchmark run is measured without it",
       "page" not in {t["name"] for t in athena_mcp.AthenaServer._for_runner(
           type("S", (), {"run_dir": Path("/x")})(), athena_mcp.mcp_tools())})
 
-raise SystemExit(report(min_checks=105))
+raise SystemExit(report(min_checks=109))

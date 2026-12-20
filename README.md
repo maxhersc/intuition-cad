@@ -261,6 +261,9 @@ builds each one through the real server).
   Two fingers turn the part, a pinch zooms, Shift and two fingers slide it; with
   a mouse, the right button turns it and the wheel zooms. "Save as a file" writes
   the view (it turns, its joints move) to one HTML file you can send to someone.
+  In an app that can show a tool's page in the conversation (MCP Apps), ask
+  your agent to show the design and it appears there,
+  in the app's own look; elsewhere you get a link.
 - **Bring your own CAD.** Copy a STEP from Onshape, SolidWorks, Fusion or any
   other CAD into the project (e.g. `imports/motor.step`) and call
   `import {file}`: it writes `parts/motor.py` (one `import_step(...)` line) and

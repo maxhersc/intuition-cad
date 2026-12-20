@@ -166,15 +166,16 @@ def _script_safe(text: str) -> str:
     return text.replace("</", "<\\/").replace("<!--", "<\\!--")
 
 
-def page(data: dict | None, title: str = "", design: str = "") -> str:
+def page(data: dict | None, title: str = "", design: str = "", app: bool = False) -> str:
     """The whole HTML document. With *data* it is one file that needs no
-    server; without, it asks the server it came from for *design*."""
+    server; without, it asks the server it came from for *design*, or, as an
+    *app* shown in a conversation (MCP Apps), the client it is shown by."""
     title = title or (data or {}).get("design") or design or "design"
     fills = {"__TITLE__": _html(f"{title} - Intuition CAD"),
              "__STYLE__": (VIEWER / "page.css").read_text(encoding="utf-8"),
              "__THREE__": _script_safe((VIEWER / "three-viewer.min.js").read_text(encoding="utf-8")),
              "__APP__": _script_safe((VIEWER / "viewer.js").read_text(encoding="utf-8")),
-             "__DATA__": json.dumps({"live": data is None, "design": design, "data": data},
+             "__DATA__": json.dumps({"live": data is None, "app": app, "design": design, "data": data},
                                     separators=(",", ":")).replace("<", "\\u003c")}
     # one pass, so a placeholder's name inside three.js or the data is left alone
     return re.sub("|".join(fills), lambda m: fills[m.group(0)],
@@ -217,9 +218,13 @@ class Designs:
             raise project_files.DesignError(f"{ref.rel} does not exist.")
         return ref
 
-    def listing(self) -> dict:
+    def listing(self, design: str = "") -> dict:
         import project_files
-        return {"project": self.project.name,
+        shown = ""
+        if design:
+            with contextlib.suppress(project_files.DesignError):
+                shown = self._ref(design).rel
+        return {"ok": True, "shown": shown, "project": self.project.name,
                 "designs": [r.rel for r in project_files.parts_listing(self.project)]}
 
     def _slot(self, ref):
@@ -403,7 +408,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         elif what == "api/ping":
             self._json({"ok": True, "pid": os.getpid()})
         elif what == "api/designs":
-            self._answer(designs.listing)
+            self._answer(lambda: designs.listing(query.get("design", "")))
         elif what == "api/status":
             self._answer(lambda: designs.status(query.get("design", "")))
         else:
@@ -552,6 +557,45 @@ def ensure(project: Path) -> str:
         time.sleep(0.1)
     why = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()
     raise RuntimeError("the design page did not start" + (f": {why[-1]}" if why else ""))
+
+
+#: The longest answer given to a page in a conversation in one reply.
+PART_CHARS = 400_000
+_PARTS: dict[str, list[str]] = {}
+
+
+def relay(project: Path, what: str, send: dict | None) -> str:
+    """One question of a page shown in a conversation, asked of the project's
+    page server: `run`, `pose`, `check`, `save`, `designs`, `status`, or `part`
+    (the next piece of an answer too long for one reply). JSON text."""
+    send = send if isinstance(send, dict) else {}
+    if what == "part":
+        parts = _PARTS.get(str(send.get("id")), [])
+        text = parts.pop(0) if parts else ""
+        if not parts:
+            _PARTS.pop(str(send.get("id")), None)
+        return json.dumps({"ok": bool(text), "part": text, "left": len(parts)})
+    if what not in ("run", "pose", "check", "save", "designs", "status"):
+        return json.dumps({"ok": False, "text": "not here"})
+    try:
+        url = ensure(project)
+        if what in ("designs", "status"):
+            request = urllib.request.Request(
+                f"{url}api/{what}?design={urllib.parse.quote(str(send.get('design') or ''))}")
+        else:
+            request = urllib.request.Request(f"{url}api/{what}", data=json.dumps(send).encode())
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=600) as got:
+            text = got.read().decode("utf-8")
+    except (OSError, ValueError, RuntimeError) as exc:
+        return json.dumps({"ok": False, "text": f"The design page's server did not answer: {exc}"})
+    if len(text) <= PART_CHARS:
+        return text
+    name = secrets.token_hex(6)
+    while len(_PARTS) >= 8:                     # a page closed midway
+        _PARTS.pop(next(iter(_PARTS)), None)
+    _PARTS[name] = [text[i:i + PART_CHARS] for i in range(0, len(text), PART_CHARS)]
+    return json.dumps({"parts": name})
 
 
 def link(project: Path, design: str = "") -> str:

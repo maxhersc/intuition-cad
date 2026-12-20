@@ -524,6 +524,20 @@ PAGE = {
     "inputSchema": {"type": "object", "properties": {}},
 }
 
+#: MCP Apps (SEP-1865): a client that declares this shows `page` in the conversation.
+VIEWS = "io.modelcontextprotocol/ui"
+VIEW_TYPE = "text/html;profile=mcp-app"
+PAGE_URI = "ui://intuition-cad/page"
+#: The page's own tool, listed only to a client that keeps it from the model.
+PAGE_CALL = {
+    "name": "page_call",
+    "description": "For the design page shown in the conversation; not for the model.",
+    "inputSchema": {"type": "object", "properties": {
+        "what": {"type": "string"}, "send": {"type": "object"}}, "required": ["what"]},
+    "annotations": {"readOnlyHint": True},
+    "_meta": {"ui": {"visibility": ["app"]}},
+}
+
 
 ELECTRICAL_SHOW = {
     "name": "electrical_show",
@@ -1420,12 +1434,36 @@ class AthenaServer(StdioServer):
         # whether a newer release exists (`updates.py`); `project` says so.
         updates.warm()
         #: Anonymous counts of the tools used (`telemetry.py`, PRIVACY.md).
+        #: The client shows a tool's page in the conversation (MCP Apps).
+        self.views = False
         self.usage = telemetry.Usage()
 
     def handle(self, message: dict) -> dict | None:
-        if message.get("method") == "initialize":
-            self.usage.started((message.get("params") or {}).get("clientInfo"))
-        return super().handle(message)
+        method, params = message.get("method"), message.get("params") or {}
+        if method == "initialize":
+            self.usage.started(params.get("clientInfo"))
+            extensions = (params.get("capabilities") or {}).get("extensions") or {}
+            self.views = VIEWS in extensions and self.run_dir is None and not research_arms.current()
+        if not self.views or message.get("id") is None:
+            return super().handle(message)
+        # a client that shows a tool's page inside the conversation (MCP Apps)
+        if method == "initialize":
+            reply = super().handle(message)
+            reply["result"]["capabilities"]["resources"] = {}
+            return reply
+        answer = None
+        if method == "resources/list":
+            answer = {"resources": [{"uri": PAGE_URI, "name": "Design page", "mimeType": VIEW_TYPE}]}
+        elif method == "resources/templates/list":
+            answer = {"resourceTemplates": []}
+        elif method == "resources/read" and params.get("uri") == PAGE_URI:
+            import design_page
+            answer = {"contents": [{"uri": PAGE_URI, "mimeType": VIEW_TYPE,
+                                    "text": design_page.page(None, "Design", app=True),
+                                    "_meta": {"ui": {"prefersBorder": False}}}]}
+        if answer is None:
+            return super().handle(message)
+        return {"jsonrpc": "2.0", "id": message["id"], "result": answer}
 
     def _call(self, params: dict) -> dict:
         began, bad = time.monotonic(), True
@@ -1435,7 +1473,8 @@ class AthenaServer(StdioServer):
             return result
         finally:
             # `serve` and `handle` let only a listed tool's name get here.
-            self.usage.count(str(params.get("name")), bad, time.monotonic() - began)
+            if params.get("name") != "page_call":      # the person's clicks, not the agent's calls
+                self.usage.count(str(params.get("name")), bad, time.monotonic() - began)
 
     # The one session most callers have, as the attributes the server used to
     # have; the tests and `_open` read them. Per thread: calls run at once.
@@ -1616,7 +1655,15 @@ class AthenaServer(StdioServer):
     # ── tools ───────────────────────────────────────────────────────────────
 
     def tool_list(self) -> list[dict]:
-        return self._for_runner(mcp_tools(self.dev, self.tools))
+        tools = self._for_runner(mcp_tools(self.dev, self.tools))
+        if self.views:
+            for tool in tools:
+                if tool["name"] == "page":
+                    tool["description"] += (" In this client the page itself is shown in the "
+                                            "conversation, so the link is only for opening it elsewhere.")
+                    tool["_meta"] = {"ui": {"resourceUri": PAGE_URI}, "ui/resourceUri": PAGE_URI}
+            tools.append(copy.deepcopy(PAGE_CALL))
+        return tools
 
     def _for_runner(self, tools: list[dict]) -> list[dict]:
         if self.run_dir is not None:
@@ -1629,7 +1676,8 @@ class AthenaServer(StdioServer):
     def _known(self, name) -> bool:
         """A tool outside the listed set still runs when called by name: the
         set decides what a model reads, not what the server can do."""
-        return name in {t["name"] for t in self._for_runner(mcp_tools(self.dev, ALL))}
+        return ((name == "page_call" and self.views)
+                or name in {t["name"] for t in self._for_runner(mcp_tools(self.dev, ALL))})
 
     def lane_key(self, name: str, arguments: dict):
         """Calls on one design queue; different designs, and the tools that
@@ -1659,7 +1707,7 @@ class AthenaServer(StdioServer):
     def _is_stateless(name: str, arguments) -> bool:
         """A tool that needs no design and no kernel: the project's files only.
         `harness` is one until it is given a built assembly to check seats against."""
-        if name in STATELESS:
+        if name in STATELESS or name == "page_call":
             return True
         return name == "harness" and not any(
             (arguments or {}).get(k) not in (None, "") for k in ("assembly", "design", _SESSION_ALIAS))
@@ -1707,6 +1755,8 @@ class AthenaServer(StdioServer):
         if error:
             return [text_block(error)], True
         arm = research_arms.current()
+        if name == "page_call":
+            return self._page_call(arguments)
         if stateless and not arm:
             if name == "page" and ref:
                 arguments["design"] = ref.rel       # `_named` took it out
@@ -2992,6 +3042,17 @@ class AthenaServer(StdioServer):
                                "data": base64.b64encode(picture.path.read_bytes()
                                                         ).decode("ascii")})
         return blocks, False
+
+    def _page_call(self, arguments: dict):
+        """What the page shown in the conversation asks, passed to the page's own
+        server (`design_page.relay`); an answer too long for one reply is kept
+        and given in parts."""
+        import design_page
+        root = project_files.project_root(self._project_folder())
+        if root is None:
+            return [text_block('{"ok": false, "text": "This server has no project folder."}')], False
+        return [text_block(design_page.relay(root, str(arguments.get("what") or ""),
+                                             arguments.get("send")))], False
 
     def _page(self, arguments: dict):
         """The design page's address, its server started when none is running

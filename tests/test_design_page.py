@@ -27,7 +27,7 @@ class Fake:
     def __init__(self):
         self.asked = []
 
-    def listing(self):
+    def listing(self, design=""):
         return {"project": "p", "designs": ["parts/a.py"]}
 
     def run(self, design):
@@ -111,9 +111,26 @@ except (urllib.error.URLError, OSError):
     stopped = True
 check("it stops when nobody has asked anything for a while", stopped)
 
+section("Shown in a conversation (MCP Apps)")
+talk = started(design_page.Server(Fake()))
+note.write_text(json.dumps({"url": talk.url, "pid": os.getpid(), "version": design_page._version()}))
+check("the client's question reaches the project's page server",
+      json.loads(design_page.relay(project, "designs", {"design": "a"}))["designs"] == ["parts/a.py"])
+check("only the page's own questions are passed on",
+      not json.loads(design_page.relay(project, "quit", {}))["ok"] and ask(talk.url + "api/ping")[0] == 200)
+design_page.PART_CHARS, was = 20, design_page.PART_CHARS
+whole = design_page.relay(project, "pose", {"pose": {"Swing": 3}})
+name, got, left = json.loads(whole)["parts"], "", 1
+while left:
+    part = json.loads(design_page.relay(project, "part", {"id": name}))
+    got, left = got + part["part"], part["left"]
+design_page.PART_CHARS = was
+check("a long answer comes in parts that join to the whole", json.loads(got)["pose"] == {"Swing": 3}, got)
+check("  ...and is then forgotten", not json.loads(design_page.relay(project, "part", {"id": name}))["ok"])
+
 section("A joint's axis")
 check("a name or a direction is a direction",
       [design_page._axis(v) for v in ("z", "-x", [0, 0, 2], "sideways", [0, 0, 0])]
       == [[0, 0, 1], [-1, 0, 0], [0, 0, 2], None, None])
 
-raise SystemExit(report(min_checks=19))
+raise SystemExit(report(min_checks=23))

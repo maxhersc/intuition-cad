@@ -11,7 +11,7 @@
   "use strict";
   var T = THREE;
   var boot = JSON.parse(document.getElementById("design-data").textContent);
-  var live = boot.live;
+  var live = boot.live, inChat = boot.app;
   var data = null;
   var view = document.getElementById("view");
   var $ = function (id) { return document.getElementById(id); };
@@ -36,8 +36,55 @@
   function show(id, on) { $(id).hidden = !on; }
   function say(text) { $("message").textContent = text || ""; show("message", !!text); }
 
+  function icon(path) {
+    var s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS(s.namespaceURI, "path");
+    s.setAttribute("viewBox", "0 0 16 16"); s.setAttribute("aria-hidden", "true"); p.setAttribute("d", path); s.append(p);
+    return s;
+  }
+  var PLAY = "M5 3.2v9.6L12.6 8z", PAUSE = "M4.5 3.5h2.4v9H4.5zM9.1 3.5h2.4v9H9.1z";
+
+  // ── shown in a conversation: the client is asked, over postMessage (MCP Apps) ──
+  var waiting = {}, asked = 0, host = {}, can = {}, pageLink = "";
+  function tellHost(method, params) { parent.postMessage({ jsonrpc: "2.0", method: method, params: params || {} }, "*"); }
+  function askHost(method, params) {
+    return new Promise(function (yes, no) {
+      var id = ++asked; waiting[id] = { yes: yes, no: no };
+      parent.postMessage({ jsonrpc: "2.0", id: id, method: method, params: params || {} }, "*");
+    });
+  }
+  var shown = function () {}, design0 = new Promise(function (yes) { shown = yes; });
+  if (inChat) window.addEventListener("message", function (e) {
+    var m = e.data;
+    if (e.source !== parent || !m || m.jsonrpc !== "2.0") return;
+    if (!m.method) {
+      var w = waiting[m.id]; delete waiting[m.id];
+      if (w) { if (m.error) w.no(m.error); else w.yes(m.result || {}); }
+    } else if (m.method === "ui/notifications/tool-input") shown(((m.params || {}).arguments || {}).design || "");
+    else if (m.method === "ui/notifications/tool-result") pageLink = (/http:\/\/127\.0\.0\.1:\S+/.exec(JSON.stringify(((m.params || {}).content) || "")) || [""])[0].replace(/["\\].*$/, "");
+    else if (m.method === "ui/notifications/host-context-changed") context(m.params || {});
+    else if (m.id !== undefined) parent.postMessage({ jsonrpc: "2.0", id: m.id, result: {} }, "*");
+  });
+  function context(c) {
+    Object.keys(c).forEach(function (k) { host[k] = c[k]; });
+    var root = document.documentElement, vars = (c.styles || {}).variables || {}, fonts = ((c.styles || {}).css || {}).fonts;
+    Object.keys(vars).forEach(function (k) { if (vars[k]) root.style.setProperty(k, vars[k]); });
+    if (fonts) $("fonts").textContent = fonts;
+    if (c.theme) root.dataset.theme = c.theme;
+    var full = host.displayMode === "fullscreen";
+    root.dataset.mode = full ? "full" : "chat";
+    $("big").hidden = !full && (host.availableDisplayModes || []).indexOf("fullscreen") < 0;
+    $("big").setAttribute("aria-label", full ? "Make smaller" : "Make bigger");
+    if (!full) tellHost("ui/notifications/size-changed", { width: document.documentElement.clientWidth, height: root.offsetHeight });
+    paper(); resize();
+  }
+  function greet() {
+    return askHost("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "Intuition CAD", version: "1" },
+      clientInfo: { name: "Intuition CAD", version: "1" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } })
+      .then(function (got) { can = got.hostCapabilities || {}; tellHost("ui/notifications/initialized"); context(got.hostContext || {}); });
+  }
+
   // ── renderer, camera, light ──────────────────────────────────────────────
-  var renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  var renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.localClippingEnabled = true;
   view.insertBefore(renderer.domElement, view.firstChild);
@@ -55,9 +102,8 @@
   key.target.position.set(0, 0, 0);
   camera.add(key); camera.add(key.target);
 
-  var dark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : { matches: false };
-  function paper() { renderer.setClearColor(dark.matches ? 0x1f2023 : 0xf6f7f9, 1); draw(); }
-  if (dark.addEventListener) dark.addEventListener("change", paper);
+  // the page's own ground shows through, so the part stands on the harness's
+  function paper() { renderer.setClearColor(0x000000, 0); draw(); }
 
   // Where the eye is: a turn about Z, a height above the bed, what it looks
   // at, and half of the shorter side of the view in millimetres.
@@ -117,7 +163,20 @@
     lastWheel = now;
     return wasMouse;
   }
+  /* In a conversation the same two fingers scroll the chat. A gesture is the
+   * part's only when the pointer was moved over the part since the last one
+   * that was the chat's, so scrolling past never turns it. */
+  var aimed = !inChat, forPart = true, lastAny = 0;
+  function mine(e) {
+    var now = e.timeStamp || Date.now();
+    if (now - lastAny > 250) { forPart = aimed || e.ctrlKey || host.displayMode === "fullscreen"; if (!forPart) aimed = false; }
+    lastAny = now;
+    return forPart;
+  }
+  canvas.addEventListener("mousemove", function (e) { if (e.movementX || e.movementY) aimed = true; });
+  canvas.addEventListener("mouseleave", function () { if (inChat) aimed = false; });
   canvas.addEventListener("wheel", function (e) {
+    if (!mine(e)) return;
     e.preventDefault();
     if (e.ctrlKey) { zoom(Math.exp(e.deltaY * 0.01)); return; }      // a pinch
     if (fromMouse(e)) { zoom(Math.exp(Math.sign(e.deltaY || e.deltaX) * 0.1)); return; }
@@ -350,7 +409,7 @@
   function click(e) {
     var h = under(e);
     if (!$("menu").hidden && !measuring) menu(false);
-    if (!measuring) { select(h ? h.object.userData.index : -1); return; }
+    if (!measuring) { select(h ? h.object.userData.index : -1); share(); return; }
     if (!h) return;
     if (picks.length === 2) clearMarks();
     picks.push(snap(h, e)); dot(picks[picks.length - 1].point);
@@ -429,7 +488,7 @@
   }
   function stop() {
     if (!playing) return;
-    rows[playing.name].play.textContent = "▶"; rows[playing.name].play.setAttribute("aria-label", "Play " + playing.name);
+    rows[playing.name].play.replaceChildren(icon(PLAY)); rows[playing.name].play.setAttribute("aria-label", "Play " + playing.name);
     playing = null;
   }
   function play(j) {
@@ -438,7 +497,7 @@
     if (was === j.name) return;
     var r = range(j), full = !isFinite(j.min === null ? NaN : j.min) && j.motion !== "slider" && r[1] - r[0] >= 360;
     playing = { name: j.name, lo: r[0], hi: r[1], at: null, way: 1, full: full, rate: j.motion === "slider" ? (r[1] - r[0]) / 4 : 60 };
-    rows[j.name].play.textContent = "❚❚"; rows[j.name].play.setAttribute("aria-label", "Pause " + j.name);
+    rows[j.name].play.replaceChildren(icon(PAUSE)); rows[j.name].play.setAttribute("aria-label", "Pause " + j.name);
   }
   function step(now) {
     var p = playing;
@@ -454,7 +513,8 @@
     stop(); box.textContent = ""; rows = {};
     show("motion", list.length > 0);
     list.forEach(function (j) {
-      var r = range(j), row = el("div", "joint"), slide_ = el("input"), num = el("input"), val = el("span", "val"), go = el("button", "", "▶");
+      var r = range(j), row = el("div", "joint"), slide_ = el("input"), num = el("input"), val = el("span", "val"), go = el("button", "icon");
+      go.append(icon(PLAY));
       var name = el("span", "jn", j.name);
       name.title = j.moving + " on " + j.fixed;
       slide_.type = "range"; slide_.min = r[0]; slide_.max = r[1]; slide_.step = "any"; slide_.value = values[j.name] || 0;
@@ -472,7 +532,7 @@
       box.append(row);
     });
     if (list.length) {
-      var back = el("button", "quiet", "Put every joint back to 0");
+      var back = el("button", "quiet", "Reset joints");
       back.style.width = "auto";
       back.onclick = function () { stop(); movable().forEach(function (j) { set(j.name, 0, false); }); askPose(); };
       box.append(back);
@@ -492,9 +552,17 @@
     api("pose", { design: data.design, pose: Object.assign({}, values), shapes: true }).then(function (got) {
       asking = false;
       slow = performance.now() - began > 400;
-      if (mine === epoch) collisions(got);
+      if (mine === epoch) { collisions(got); if (!again) share(got); }
       if (again) askPose();
     });
+  }
+  /* What the person is looking at, for the agent to read when they next ask. */
+  function share(got) {
+    if (!inChat || !can.updateModelContext) return;
+    var moved = Object.keys(values).filter(function (k) { return values[k]; }).map(function (k) { return k + " " + fmt(values[k], 1); });
+    askHost("ui/update-model-context", { content: [{ type: "text", text: "The person has " + data.design + " open on the design page"
+      + (selected >= 0 ? ", with the body " + bodies[selected].data.name + " selected" : "")
+      + (moved.length ? ", joints at " + moved.join(", ") : "") + ". " + ((got && got.summary) || "") }] }).catch(function () {});
   }
   function collisions(got) {
     empty(overlaps); colliding = {};
@@ -519,9 +587,30 @@
 
   // ── the server ───────────────────────────────────────────────────────────
   var gone = false;
+  function relay(what, send) {
+    if (!send) {
+      var q = new URLSearchParams(what.split("?")[1] || "");
+      what = what.split("?")[0]; send = { design: q.get("design") || "" };
+    }
+    function call(w, s) {
+      return askHost("tools/call", { name: "page_call", arguments: { what: w, send: s } }).then(function (got) {
+        var t = (got.content || []).map(function (c) { return c.text || ""; }).join("");
+        if (got.isError) throw new Error(t);
+        return JSON.parse(t);
+      });
+    }
+    return call(what, send).then(function (got) {
+      if (!got.parts) return got;
+      var text = "";
+      return (function next() {
+        return call("part", { id: got.parts }).then(function (p) { text += p.part; return p.left ? next() : JSON.parse(text); });
+      })();
+    });
+  }
   function api(what, send) {
     var ask = send ? { method: "POST", body: JSON.stringify(send), headers: { "Content-Type": "application/json" } } : {};
-    return fetch("api/" + what, ask).then(function (r) { return r.json(); }).then(function (got) {
+    var sent = inChat ? relay(what, send) : fetch("api/" + what, ask).then(function (r) { return r.json(); });
+    return sent.then(function (got) {
       if (gone) { gone = false; say(""); }
       return got;
     }, function () {
@@ -588,7 +677,7 @@
     return box;
   }
   var WORDS = { pass: "Passed", fail: "Failed", unmeasured: "Not measured", given_up: "Given up", unchecked: "Not measured" };
-  function results(list, title, facts) {
+  function results(list, title, facts, brief) {
     if (!list) { $("results").hidden = true; $("results").dataset.kind = ""; return; }
     var box = panel("check"), bad = list.filter(function (r) { return r.status === "fail"; }).length, ul = el("ul");
     box.append(el("p", "", title + ": " + (bad ? bad + " of " + list.length + " failed" :
@@ -600,6 +689,12 @@
       if (r.measured) says.append(el("div", "sub", r.measured));
       li.append(says); ul.append(li);
     });
+    // the agent's own check is one line until it is asked for: the part comes first
+    if (brief) {
+      var more = el("button", "quiet more", "Show");
+      more.onclick = function () { ul.hidden = !ul.hidden; more.textContent = ul.hidden ? "Show" : "Hide"; };
+      box.querySelector("p").append(" ", more); ul.hidden = true;
+    }
     box.append(ul);
     (facts || []).forEach(function (f) { box.append(el("p", "sub", f)); });
   }
@@ -607,9 +702,10 @@
 
   // What the agent does is followed: a file it has built is shown, one that
   // only changed is said to have changed, and its last check is offered.
-  var agentAt = null;
+  var agentAt = null, onScreen = true;
+  if (inChat && window.IntersectionObserver) new IntersectionObserver(function (seen) { onScreen = seen[seen.length - 1].isIntersecting; }).observe(view);
   function watch() {
-    if (document.hidden || working || !$("design").value) return;
+    if (document.hidden || !onScreen || working || !$("design").value) return;
     var design = $("design").value;
     api("status?design=" + encodeURIComponent(design)).then(function (got) {
       if (!got.ok || working || design !== $("design").value) return;
@@ -618,7 +714,7 @@
       var c = got.agent_check;
       if (c && c.current && c.results.length && c.at !== agentAt) {
         agentAt = c.at;
-        if ($("results").dataset.kind !== "failed") results(c.results, "Your agent’s last check, " + c.at);
+        if ($("results").dataset.kind !== "failed") results(c.results, "Your agent’s last check", null, true);
       }
     });
   }
@@ -630,6 +726,10 @@
   $("edges").onclick = function () {
     edgesOn = !edgesOn; this.classList.toggle("on", edgesOn); this.setAttribute("aria-pressed", String(edgesOn));
     bodies.forEach(function (b) { b.edges.visible = edgesOn; }); draw();
+  };
+  $("big").onclick = function () {
+    askHost("ui/request-display-mode", { mode: host.displayMode === "fullscreen" ? "inline" : "fullscreen" })
+      .then(function (got) { if (got.mode) context({ displayMode: got.mode }); }, function () {});
   };
   $("run").onclick = function () { run(); };
   $("check").onclick = check;
@@ -657,17 +757,33 @@
   })(performance.now());
 
   paper(); resize();
-  if (live) {
+  function start(first) {
     show("name", false);
-    api("designs").then(function (got) {
+    return api("designs?design=" + encodeURIComponent(first)).then(function (got) {
       if (!got.ok && !got.designs) return;
       if (!got.designs.length) { say("There are no designs in " + got.project + " yet."); busy(true); return; }
       got.designs.forEach(function (d) { var o = el("option", "", d.replace(/\.py$/, "")); o.value = d; $("design").append(o); });
-      if (got.designs.indexOf(boot.design) >= 0) $("design").value = boot.design;
+      if (got.shown) $("design").value = got.shown;
       run().then(watch);
-      setInterval(watch, 1500);
+      setInterval(watch, inChat ? 4000 : 1500);
     });
-  } else {
+  }
+  if (inChat) {
+    document.documentElement.dataset.mode = "chat";
+    greet().then(function () {
+      return Promise.race([design0, new Promise(function (yes) { setTimeout(function () { yes(""); }, 1500); })]);
+    }).then(function (first) {
+      if (can.serverTools) return start(first);
+      // a client that shows the page but passes nothing on for it
+      document.querySelectorAll(".live").forEach(function (b) { b.hidden = true; });
+      show("design", false);
+      var go = el("button", "", "Open the design");
+      go.onclick = function () { askHost("ui/open-link", { url: pageLink }).catch(function () {}); };
+      setTimeout(function () { $("message").textContent = ""; $("message").hidden = false; $("message").style.pointerEvents = "auto";
+        $("message").append(pageLink ? go : el("span", "", "This app cannot run the design page here.")); }, 1000);
+    });
+  } else if (live) start(boot.design);
+  else {
     document.querySelectorAll(".live").forEach(function (b) { b.hidden = true; });
     show("design", false);
     $("name").textContent = boot.data.design;
