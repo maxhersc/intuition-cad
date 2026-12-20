@@ -107,8 +107,9 @@ m, row = one("Under", orientations=True)
 table = {e["setup"]: e["unreached_mm3"] for e in row.get("orientations", [])}
 sets = row.get("smallest_setups", {}).get("unreached", {})
 check("orientations needs no setups and gives all six", len(table) == 6, table)
-check("  ...the fewest sides that see everything are listed, none chosen",
-      sets.get("left_mm3") == 0 and sets.get("setups") and "none is chosen" in m["summary"],
+check("  ...the fewest sides that see everything are listed, one side each, none chosen",
+      sets.get("left_mm3") == 0 and sets.get("setups") == [["+x"], ["+y"], ["-y"]]
+      and "none is chosen" in m["summary"],
       sets)
 check("  ...+z alone does not", table.get("+z", 0) > 1000, table)
 
@@ -131,6 +132,19 @@ check("  ...only the walls' skin needs the shank past the flutes",
 m, row = one("Slot", setups=["+z"], tools=[mill(4, stickout_mm=30, flute_mm=8)])
 check("a cutter as wide as the slot rubs both walls: 12 of the 20 mm, 960 mm3",
       near(row.get("past_flute_mm3"), 960, 100), row.get("past_flute_mm3"))
+
+section("What is finer than the grid is not claimed")
+reply = run("""
+import numpy as np
+from athena_kernel import cnc_map
+mask = np.zeros((12, 12, 12), bool)
+mask[1:4, 1:4, 1:4] = True      # a 27-cell corner
+mask[8, :, :] = True            # a sheet one cell thick: 144 cells
+labels, n, thin = cnc_map.regions(mask)
+print(n, int((labels > 0).sum()), thin)
+""")
+check("a one-cell sheet is counted apart, not claimed", reply.get("stdout", "").split()
+      == ["1", "27", "144"], reply.get("stdout") or reply.get("error"))
 
 section("A drill plunges on its own bore only")
 m, row = one("Bore", setups=["+z"], tools=[mill(8)])
@@ -167,4 +181,4 @@ check("an unchanged body at the same settings is not computed twice",
       again["bodies"][0].get("kept") is True, again["bodies"][0].get("seconds"))
 check("the design was not changed", fingerprint() == before)
 
-raise SystemExit(report(min_checks=25))
+raise SystemExit(report(min_checks=30))
