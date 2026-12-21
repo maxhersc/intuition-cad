@@ -111,7 +111,8 @@ Checked against the CalculiX manual ([\*DFLUX](https://web.mit.edu/calculix_v2.7
 | Fin k 200, h 50, tip | 71.844 °C | 71.874 | +0.037 % | 4, 2 mm | 0.05 % |
 | Fin, heat into its base | 12.1855 W | 12.1817, 12.1816 | −0.032 % | 4, 2 mm | 0.05 % |
 | Tube r 10/20, 30 long, k 15, 80 °C across | 326.330 W | 326.427, 326.354, 326.335 | +0.030, +0.007, +0.002 % | 5, 3, 2 mm | 0.05 % |
-| Tube, temperature at r 15 | 53.203 °C | 53.233, 53.222, 53.203 | +0.037, +0.023, +0.000 % | 5, 3, 2 mm | 0.05 % |
+| Tube, temperature at r 15 | 53.203 °C | 53.233, 53.222, 53.203 | +0.037, +0.023, +0.000 % | 5, 3, 2 mm | 0.3, 0.12, 0.05 % |
+| Same, on Linux (gmsh 4.15.2) | 53.203 °C | 53.368, 53.262, within 0.05 % | +0.206, +0.073 % | 5, 3, 2 mm | 0.3, 0.12, 0.05 % |
 | Tube, 50 W into the bore, film 200 outside | 103.572 °C bore | 103.591, 103.580 | +0.024, +0.010 % | 3, 2 mm | 0.05 % |
 | Ribbed slab, 645 faces (straight-sided elements), k 5, 60 °C across | 57.6 W | 57.600 | 0 | 3 mm | 0.01 % |
 | Two bonded bars, k 50 and 200 | 36 °C joint, 6.4 W | 36.000, 6.400 | 0 | 4 mm | 0.001 % |
@@ -154,4 +155,4 @@ The reaction was read short whenever a supported face shared an edge with a load
 - No live agent run has used any of it, and nothing has been compared with a physical measurement.
 - Only simple shapes were solved: no real enclosure or finned heat sink, and nothing with more than two bodies.
 - A body of very many tiny faces is slow: a 700-sided prism (0.18 mm wide sides) ran out of time and read NOT MEASURED. No topology result or imported mesh was tried.
-- Everything was measured on macOS only; Linux and Windows builds of ccx were not tried.
+- Measured on macOS; on Linux only the release suite's run (gmsh 4.15.2), where a probe on a coarse mesh reads further off. Windows was not tried.
