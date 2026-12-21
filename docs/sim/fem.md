@@ -185,6 +185,6 @@ What else was measured:
 - **A print frame on a shape that is not a bar:** shear stiffness across the layers (G13) has not been validated against anything. A calculated one is said to be calculated.
 - **The interlayer judgement uses tension across the layers only.** Shear on the layers is reported but not judged, and no combined criterion is used.
 - **Buckling with gravity:** not taken. Buckling under a pressure is supported in code but not tested.
-- **Partial supports in `stress`:** tested only through buckling. The reaction is summed over fixed and held nodes; it has no static known-answer test of its own.
+- **Partial supports in `stress`:** tested only through buckling. Since 2026-12-21 `tests/test_kernel_thermal_stress.py` and `test_kernel_stress.py` check the reaction of a bar on rollers against its load (it was read short where a held face shares an edge with a loaded one; [thermal.md](thermal.md)).
 - **No acceptance kinds and no tool text:** both are for the session that integrates this.
 - **No live agent run** has used any of it.
