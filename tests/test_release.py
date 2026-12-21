@@ -107,7 +107,7 @@ check("0.5.3 minor is 0.6.0", release.next_version("0.5.3", "minor") == "0.6.0")
 check("0.5.3 major is 1.0.0", release.next_version("0.5.3", "major") == "1.0.0")
 for path, want in (("athena_mcp.py", True), ("kernel/athena_kernel/ops.py", True),
                    ("parts/fasteners/iso-4762-m3.json", True), ("intuition_cad/cli.py", True),
-                   ("pyproject.toml", True), ("requirements.txt", True),
+                   ("pyproject.toml", True), ("requirements.txt", True), ("README.md", True),
                    ("tests/test_kernel.py", False), ("docs/LINUX.md", False),
                    ("CLAUDE.md", False), ("tools/release.py", False),
                    ("hatch_build.py", False), ("one_agent 2.py", False),

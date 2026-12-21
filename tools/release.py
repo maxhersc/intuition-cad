@@ -53,7 +53,10 @@ VERSION_FILES = (
     "listing/smithery/smithery.yaml",
 )
 #: Files outside the wheel's tree whose change still reaches a user.
-ALSO_SHIPPED = {"pyproject.toml", "requirements.txt"}
+#: README.md is the package's PyPI page (`readme` in pyproject.toml since
+#: 2026-12-21), so a change to it reaches users too: the listings merge that
+#: added the MCP Registry's `mcp-name` line released nothing until this.
+ALSO_SHIPPED = {"pyproject.toml", "requirements.txt", "README.md"}
 LEVELS = ("patch", "minor", "major")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 
