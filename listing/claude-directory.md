@@ -2,7 +2,7 @@
 
 Written for Anthropic's connectors directory and any directory that asks for
 the same things (a name, a one-line summary, a description, what it does with
-data, how to set it up, example prompts). Written for version 0.6.12.
+data, how to set it up, example prompts). Written for version 0.6.13.
 
 ## Name
 
@@ -72,7 +72,7 @@ Linux (x86_64 or aarch64). Without uv, `curl -fsSL https://ai-cad-website.vercel
 installs both.
 
 ```bash
-uvx intuition-cad@0.6.12 install
+uvx intuition-cad@0.6.13 install
 ```
 
 `install` downloads the CAD kernel once and registers the server with Claude
