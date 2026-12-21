@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -55,6 +56,9 @@ inputs = _inputs()
 slicer = importlib.import_module("athena_kernel_print.print_slicer")
 KEYS = inputs.KEYS + slicer.KEYS
 SOURCE_KEY = {**inputs.SOURCE_KEY, **slicer.SOURCE_KEY}
+#: The bed, [width, depth] or [width, depth, height]: read by `export` (`format: "print"`)
+#: to lay parts out, and no setting of the print check.
+BED = "bed_mm"
 
 
 def load_table(folder, name, what) -> tuple[dict, list[str]]:
@@ -93,7 +97,7 @@ def merge(args, table) -> tuple[dict, list[str]]:
     args = dict(args or {})
     table = dict(table or {})
     notes: list[str] = []
-    stray = sorted(set(table) - set(KEYS))
+    stray = sorted(set(table) - set(KEYS) - {BED})
     if stray:
         notes.append(f"in {ORIGIN}, not a print setting and ignored: {', '.join(stray)} "
                      f"(the settings are {', '.join(SOURCE_KEY)})")
@@ -138,3 +142,24 @@ def signature(folder=None) -> str:
     table, problems = load(folder if folder is not None else project_folder())
     text = json.dumps([table, problems], sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def open_in_slicer(paths) -> str:
+    """Open the files in the slicer installed here, as a person would, and say so in one
+    sentence. Nothing is sliced or sent to a printer: the person does that there."""
+    found, why = slicer.find()
+    if found is None:
+        return (f"Not opened: {why}. The file opens in any slicer; PrusaSlicer, OrcaSlicer "
+                f"and Bambu Studio are free.")
+    program = Path(found)
+    app = next((p for p in program.parents if p.suffix == ".app"), None)
+    files = [str(p) for p in paths]
+    argv = ["open", "-a", str(app), *files] if sys.platform == "darwin" and app else \
+        [str(program), *files]
+    try:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as exc:
+        return f"Not opened: {program.name} could not be started: {exc}"
+    return (f"Opening in {app.stem if app else program.name}: pick the printer and filament "
+            f"there, slice, and print.")

@@ -26,7 +26,8 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
 from . import (PROTOCOL, assembly, dyn_export, geom, guard, helpers, imports,  # noqa: E402
-               measure, mesh, model, ops, parts, pick, plus, program, render, sandbox, state)
+               kinds, measure, mesh, model, ops, parts, pick, plus, print_plate, program,
+               render, sandbox, state)
 
 PROGRAM_NAME = "<design program>"      # what program.py compiles a design program as
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
@@ -420,6 +421,70 @@ def handle_export(request):
             "render_updated": False, "bytes": os.path.getsize(path)}
 
 
+#: How far a print file's triangles may leave the exact surface, and turn, per facet.
+PRINT_DEFLECTION_MM = 0.02
+PRINT_ANGLE_RAD = 0.2
+#: Flat faces tried as the side a piece rests on, largest first.
+PRINT_FLATS = 12
+
+
+def handle_print_plates(request):
+    """The made bodies as print-ready 3MF plates in `dir` (`print_plate.py`): turned,
+    flat on the bed, apart. Reads the design and changes nothing."""
+    import MeshPart
+    folder, stem = str(request.get("dir") or ""), str(request.get("stem") or "print")
+    named = request.get("bodies")
+    held = {o.Label: o for o in model.bodies()}
+    left = {} if named else {n: kinds.kind_of(o)[0] for n, o in held.items()
+                             if kinds.kind_of(o)[0] != "made"}
+    names = [n for n in held if (n in named if named else n not in left)]
+    names = [n for n in names if model.shape_of(held[n]).Solids]
+    if not names:
+        raise model.KernelError("there is no made solid body to print")
+    try:
+        bed = print_plate.bed_of(request.get("bed_mm"))
+        asked = {n: print_plate.direction(v) for n, v in (request.get("up") or {}).items()}
+    except ValueError as exc:
+        raise model.KernelError(str(exc)) from None
+    groups = [[str(n) for n in g] for g in request.get("together") or []]
+    said = [n for g in groups for n in g]
+    for n in [*said, *asked]:
+        if n not in names:
+            raise model.KernelError(f"{n!r} is not a body being printed; those are "
+                                    f"{', '.join(names)}")
+    if len(set(said)) != len(said):
+        raise model.KernelError("a body can be in one `together` group only")
+    groups += [[n] for n in names if n not in said]
+    pieces, ups = [], {}
+    for index, group in enumerate(groups):
+        points, triangles, flats, closed = [], [], [], True
+        for n in group:
+            shape = model.shape_of(held[n])
+            mesh = MeshPart.meshFromShape(Shape=shape.copy(), Relative=False,
+                                          LinearDeflection=PRINT_DEFLECTION_MM,
+                                          AngularDeflection=PRINT_ANGLE_RAD)
+            closed = closed and mesh.isSolid()
+            verts, faces = mesh.Topology
+            base = len(points)
+            points += [(p.x, p.y, p.z) for p in verts]
+            triangles += [(a + base, b + base, c + base) for a, b, c in faces]
+            for face in shape.Faces:
+                if type(face.Surface).__name__ == "Plane":
+                    low, high, near, far = face.ParameterRange
+                    normal = face.normalAt((low + high) / 2, (near + far) / 2)
+                    flats.append((face.Area, (normal.x, normal.y, normal.z)))
+            if n in asked:
+                ups[index] = asked[n]
+        flats.sort(key=lambda f: -f[0])
+        pieces.append({"names": group, "points": points, "triangles": triangles,
+                       "flats": [f[1] for f in flats[:PRINT_FLATS]], "closed": closed})
+    laid = print_plate.lay_out(
+        pieces, lambda n: os.path.join(folder, stem + ("" if n == 1 else f"-{n}") + ".3mf"),
+        bed, ups, request.get("overhang_deg"))
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "left_out": left, **laid}
+
+
 def handle_export_bodies(request):
     """Write every body of the design as its own exact BREP file in
     `request["dir"]`, in the design's coordinates, and answer what was written:
@@ -622,6 +687,7 @@ HANDLERS = {
     "designs": handle_designs,
     "export": handle_export,
     "export_bodies": handle_export_bodies,
+    "print_plates": handle_print_plates,
     "import_file": handle_import_file,
     "mesh": handle_mesh,
     "part_mesh": handle_part_mesh,
@@ -638,7 +704,7 @@ HANDLERS = {
 #: part it reads or changes is that design's and nobody else's.
 ON_A_DESIGN = frozenset({
     "execute_script", "get_state", "revert", "save_document", "export",
-    "export_bodies", "mesh", "measure", "render", "dynamics_export"})
+    "export_bodies", "print_plates", "mesh", "measure", "render", "dynamics_export"})
 
 
 def _dispatch(kind, request):
