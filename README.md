@@ -2,9 +2,7 @@
 
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/maxhersc/intuition-cad/main/docs/brand/icon.svg" width="96" height="96" alt="Intuition CAD logo">
-
-# Intuition CAD
+<h1><img src="https://raw.githubusercontent.com/maxhersc/intuition-cad/main/docs/brand/icon.svg" width="32" height="32" align="absmiddle" alt="">&nbsp;Intuition CAD</h1>
 
 ### Real CAD for your coding agent.<br>Plain English in, checked parametric solids out.
 
