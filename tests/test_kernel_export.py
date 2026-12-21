@@ -136,6 +136,74 @@ check("  ...and the STL is the box's 12 triangles", stl_triangles(stl) == 12, st
 check("  ...and the 3MF is a zip (the format's container)", mf.read_bytes()[:2] == b"PK")
 check("  ...and nothing is said about a body left out on purpose", "Not made here" not in text, text)
 
+section("ready to print")
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+
+(PROJECT / "parts" / "kit.py").write_text('''P = {"t": 5}
+add_body("Arm", Part.makeBox(60, 20, P["t"]).fuse(Part.makeBox(P["t"], 20, 40)))
+tilted = Part.makeCylinder(12, 8)
+tilted.rotate(V(0, 0, 0), V(1, 1, 0), 37)
+add_body("Knob", tilted)
+add_body("Plate", Part.makeBox(4, 50, 70, V(100, 0, 0)))
+add_body("Servo", Part.makeBox(20, 20, 20, V(0, 80, 0)), kind="bought", mass_g=9, mass_source="guess")
+''')
+(PROJECT / "project.toml").write_text("[print]\nbed_mm = [180, 180, 180]\n")
+bad, text = client.call("build", design="parts/kit.py")
+check("the kit builds", not bad, text[-400:])
+_, before = client.call("state", design="parts/kit.py")
+bad, text = client.call("export", design="parts/kit.py", format="print")
+kit = PROJECT / "build" / "export" / "parts-kit-print.3mf"
+check("`print` writes one laid-out 3MF, on the bed project.toml states",
+      not bad and kit.is_file() and "180 x 180 x 180 mm (project.toml [print])" in text, text)
+check("  ...the bought body is left out and named", "left out: Servo (bought)" in text, text)
+check("  ...the arm stands on its long leg, the plate flat, the slanted knob on its face",
+      "Arm  60 x 20 x 40 mm, design's +z up" in text
+      and re.search(r"Plate  70 x 50 x 4 mm, design's [+-]x up", text)
+      and re.search(r"Knob  .* x 8 mm", text) and text.count("no overhang to support") == 3, text)
+NS = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+
+
+def solids(path):
+    """{name: (lowest z, volume)} of the 3MF's objects, volumes signed."""
+    with zipfile.ZipFile(path) as z:
+        root = ET.fromstring(z.read("3D/3dmodel.model"))
+    out = {}
+    for o in root.findall(".//m:object", NS):
+        p = [tuple(float(v.get(a)) for a in "xyz") for v in o.findall(".//m:vertex", NS)]
+        total = 0.0
+        for t in o.findall(".//m:triangle", NS):
+            a, b, c = (p[int(t.get(k))] for k in ("v1", "v2", "v3"))
+            total += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                      + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6
+        out[o.get("name")] = (min(q[2] for q in p), total)
+    return out
+
+
+got = solids(kit)
+check("  ...each on the bed with its own volume", set(got) == {"Arm", "Knob", "Plate"}
+      and all(abs(low) < 1e-4 for low, _ in got.values())
+      and abs(got["Arm"][1] - 9500) < 0.5 and abs(got["Plate"][1] - 14000) < 0.5
+      and abs(got["Knob"][1] / 3619.1 - 1) < 0.01, got)
+_, after = client.call("state", design="parts/kit.py")
+check("  ...and the design is unchanged", after == before)
+bad, text = client.call("export", design="parts/kit.py", format="print", bed_mm=[70, 60],
+                        up={"Arm": "+z"}, together=[["Knob", "Plate"]])
+second = kit.with_name("parts-kit-print-2.3mf")
+check("a small bed makes more plates; `up` and `together` are kept", not bad and second.is_file()
+      and "design's +z up (as asked)" in text and "Knob + Plate" in text
+      and "DOES NOT FIT" in text, text)
+bad, text = client.call("export", design="parts/kit.py", format="print")
+check("a later layout with fewer plates leaves no old plate", not bad and not second.exists())
+bad, text = client.call("export", design="parts/kit.py", format="print", up={"Nope": "+z"})
+check("a body that is not there is named, and the last file is kept",
+      bad and "Nope" in text and kit.is_file(), text)
+(PROJECT / "project.toml").unlink()
+bad, text = client.call("export", design="parts/kit.py", format="print")
+check("with no bed stated the fit is NOT CHECKED, and how to state it is said",
+      not bad and "NOT CHECKED" in text and "bed_mm" in text, text)
+
 section("what is refused, and what is said")
 bad, text = client.call("export", design="parts/bracket.py", bodies=["Shelf"])
 check("a body that is not there is named with the bodies there are",
@@ -150,4 +218,4 @@ check("a file changed since its last build is exported as built, and said so",
       and step_volumes(step) == [12000.0, 18000.0], text[:300])
 client.close()
 
-raise SystemExit(report(min_checks=15))
+raise SystemExit(report(min_checks=24))

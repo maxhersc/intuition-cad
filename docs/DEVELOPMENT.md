@@ -188,7 +188,10 @@ its subagents, its own file tools and git) decides the order.
   faces.
 - **Export**: the `export` tool writes the design as STEP, STL or 3MF under
   `build/export/` (since 0.3.1); a benchmark run folder also gets `part.step`
-  (`serve --run-dir`).
+  (`serve --run-dir`). `format: "print"` writes a print-ready 3MF: the made
+  bodies turned to need least support, flat on the bed and spread apart, on as
+  many plates as the bed needs (`bed_mm = [width, depth, height]` in `[print]`
+  of `project.toml`); `open: true` opens it in the installed slicer.
 - **The design page** is for you, beside the agent: turn the design, drag
   a part or its handle to move its joint (click the handle to type a value or play
   it; what runs into what turns red, with how much), press Run to rebuild

@@ -763,6 +763,34 @@ def export_part(path: str | Path, bodies: list[str] | None = None,
     return {**reply, "path": str(path), "bytes": path.stat().st_size}
 
 
+def print_plates(folder: str | Path, stem: str, **asked) -> dict:
+    """The made bodies as print-ready 3MF plates, `<stem>.3mf`, `<stem>-2.3mf`, ... in
+    *folder* (the kernel's `print_plate.py`). Moved into place whole, and the plates an
+    earlier, larger layout left are removed. Raises `PipelineError` in words."""
+    import tempfile
+    folder = Path(folder).resolve()
+    scratch = Path(tempfile.mkdtemp(prefix=".athena-export-", dir=folder))
+    try:
+        reply = send_request_to_fusion("print_plates", dir=str(scratch), stem=stem,
+                                       timeout=EXPORT_TIMEOUT_SECONDS,
+                                       **{k: v for k, v in asked.items() if v is not None})
+        if reply.get("status") != "success":
+            error = (str(reply.get("error") or "").strip().splitlines()
+                     or ["the CAD kernel wrote no file"])[-1]
+            raise PipelineError(re.sub(r"^\w+Error: ", "", error))
+        old = re.compile(re.escape(stem) + r"(-\d+)?\.3mf")
+        for path in folder.iterdir():
+            if old.fullmatch(path.name) and path.is_file():
+                path.unlink()
+        for plate in reply["plates"]:
+            written = Path(plate["path"])
+            os.replace(written, folder / written.name)
+            plate["path"] = str(folder / written.name)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return reply
+
+
 _render_tls = threading.local()
 
 
