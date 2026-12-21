@@ -182,6 +182,13 @@ check("it publishes on this repository", "REPO: ${{ github.repository }}" in wf)
 check("PyPI waits for the repository variable", "vars.PUBLISH_PYPI == 'true'" in wf)
 check("PyPI uses trusted publishing (no token)", "id-token: write" in wf and "password" not in wf)
 check("runs never cancel one that is testing", "cancel-in-progress: false" in wf)
+reg = wf.split("  registry:", 1)[1].split("\n  website:", 1)[0] if "  registry:" in wf else ""
+check("each release goes to the MCP Registry after PyPI, by GitHub's OIDC (no secret)",
+      "needs: [tag, pypi]" in reg and "id-token: write" in reg and "login github-oidc" in reg
+      and "secrets." not in reg and "ref: ${{ needs.tag.outputs.tag }}" in reg, reg[:300])
+check("  ...with a pinned publisher whose checksum is checked",
+      re.search(r"PUBLISHER: v\d+\.\d+\.\d+", reg) is not None
+      and re.search(r"PUBLISHER_SHA256: [0-9a-f]{64}", reg) is not None and "sha256sum -c" in reg)
 check("the release-notes folder exists", release.NOTES_DIR.is_dir())
 
 

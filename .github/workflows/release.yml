@@ -152,6 +152,45 @@ jobs:
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
 
+  registry:
+    # The official MCP Registry (registry.modelcontextprotocol.io) lists the
+    # server by its PyPI package; each release publishes the new version there,
+    # logged in as this repository through GitHub's own OIDC token: no secret.
+    # The registry checks the PyPI page for the README's `mcp-name` line, so it
+    # runs after PyPI and retries while PyPI catches up.
+    needs: [tag, pypi]
+    if: needs.pypi.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISHER: v1.8.41
+      PUBLISHER_SHA256: 19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - name: Install mcp-publisher (pinned, checksum checked)
+        run: |
+          curl -fsSL -o pub.tgz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  pub.tgz" | sha256sum -c -
+          tar xzf pub.tgz mcp-publisher
+      - name: Publish the new version to the MCP Registry
+        working-directory: listing/mcp-registry
+        run: |
+          ../../mcp-publisher login github-oidc
+          for wait in 0 30 60 120 240; do
+            sleep "$wait"
+            if ../../mcp-publisher publish; then
+              echo "Published to the MCP Registry: $(grep -m1 '"version"' server.json)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "The MCP Registry refused the new version; publish it by hand (listing/CHECKLIST.md)." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
   website:
     # After PyPI too, so a site that shows the PyPI command once the package is
     # there never rebuilds a minute early; still runs when PyPI is off (skipped).

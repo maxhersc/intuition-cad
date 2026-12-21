@@ -33,8 +33,10 @@ release after 2026-12-21.
 3. `mcp-publisher validate`, then `mcp-publisher publish`.
 4. Check: `curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.maxhersc/intuition-cad"`.
 
-Each new version: `mcp-publisher publish` again from the same folder (the
-release script has already bumped the versions). Many directories (PulseMCP
+Published 2026-12-21 (0.6.13). Each release since publishes its new version
+there by itself (the `registry` job of `.github/workflows/release.yml`, logged
+in by GitHub's own token for the workflow); if that job fails, `mcp-publisher
+publish` from this folder does it by hand. Many directories (PulseMCP
 among them) read from the registry, so this one comes first.
 
 ### 2. Glama (glama.ai/mcp/servers)
