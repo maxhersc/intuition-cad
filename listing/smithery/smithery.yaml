@@ -1,11 +1,8 @@
-# DRAFT for Smithery (smithery.ai). NOT VERIFIED: smithery.ai could not be
-# reached from the session that wrote this, so the field names below are the
-# long-standing local stdio form and must be checked against Smithery's current
-# docs before submitting (CHECKLIST.md, Smithery).
-#
-# Intuition CAD is a LOCAL stdio server: it runs on the person's machine with a
-# CAD kernel (FreeCAD 1.1, downloaded once by `intuition-cad install` or
-# `intuition-cad kernel`) and needs no configuration and no API key.
+# Smithery (smithery.ai): a local stdio server, run from PyPI with uvx.
+# Intuition CAD runs on the person's machine with a CAD kernel (FreeCAD 1.1,
+# downloaded once by `intuition-cad install` or `intuition-cad kernel`) and needs
+# no configuration and no API key. Check the format against Smithery's current
+# submission page before sending (CHECKLIST.md, Smithery).
 startCommand:
   type: stdio
   configSchema:

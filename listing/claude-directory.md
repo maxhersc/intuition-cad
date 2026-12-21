@@ -2,8 +2,7 @@
 
 Written for Anthropic's connectors directory and any directory that asks for
 the same things (a name, a one-line summary, a description, what it does with
-data, how to set it up, example prompts). Every claim here is true of
-version 0.6.12; `listing/CHECKLIST.md` says what the owner must still decide.
+data, how to set it up, example prompts). Written for version 0.6.12.
 
 ## Name
 
@@ -11,15 +10,16 @@ Intuition CAD
 
 ## One line (under 100 characters)
 
-Plain English to parametric CAD: build, measure, simulate and print-check parts in a local kernel.
+Real CAD for coding agents: parametric solids, measured, simulated (FEA, motion) and checked.
 
 ## Description
 
-Intuition CAD turns a part described in plain English into real parametric
-CAD. Claude writes the design as a short program, builds it in Intuition CAD's
-own CAD kernel (FreeCAD 1.1, running headless on your machine), and reads back
-what it made: sizes, volumes, pictures, measurements and simulations. It keeps
-going until the numbers you asked for are met.
+Intuition CAD gives Claude a real engineering workbench. Describe a part in
+plain English and Claude designs it as exact, parametric solids (OpenCASCADE,
+through a headless FreeCAD that runs on your machine), then reads back what it
+made: sizes, pictures, measurements and simulations. It keeps going until the
+numbers you asked for are met, and every part exports to STEP for Fusion,
+SolidWorks or Onshape.
 
 The server measures; it does not guess. You (or Claude) state what a design
 must meet in `project.toml` or with `accept`: a gap, a wall thickness, a mass,
@@ -58,8 +58,9 @@ What it can do:
   intelligence.
 - Network use: the first `install` (or `intuition-cad kernel`) downloads
   FreeCAD 1.1 from FreeCAD's own GitHub release and checks its size and
-  SHA-256; an installed copy asks GitHub's releases API at most once a day
-  whether a newer release exists (`AI_CAD_UPDATE_CHECK=0` turns that off); the
+  SHA-256; an installed copy asks PyPI at most once a day whether a newer
+  release exists and installs it for the next session (`uvx intuition-cad
+  auto-update off` stops the install, `AI_CAD_UPDATE_CHECK=0` the check); the
   `search` and `fetch` tools reach the web only when the client calls them, to
   read a dimension from a page.
 - Every tool carries `readOnlyHint`; the ones that only read say so.
@@ -67,7 +68,8 @@ What it can do:
 ## Setup
 
 Requires `uv` (https://docs.astral.sh/uv/) on macOS (Apple silicon or Intel) or
-Linux (x86_64 or aarch64).
+Linux (x86_64 or aarch64). Without uv, `curl -fsSL https://ai-cad-website.vercel.app/install.sh | sh`
+installs both.
 
 ```bash
 uvx intuition-cad@0.6.12 install

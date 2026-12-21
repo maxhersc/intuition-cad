@@ -1,5 +1,7 @@
 # Intuition CAD
 
+<!-- mcp-name: io.github.maxhersc/intuition-cad -->
+
 **Real CAD for your coding agent.** Describe a part in plain English and
 Claude Code (or Cursor, VS Code, Windsurf, Codex) designs it as exact,
 parametric solids, then measures it, simulates it and checks it against your

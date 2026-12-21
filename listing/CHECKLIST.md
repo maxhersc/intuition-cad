@@ -1,137 +1,82 @@
-# Listing Intuition CAD: the checklist
+# Listing Intuition CAD: what to submit, in order
 
-Everything here is PREPARED, nothing is submitted. The owner submits each one.
-Written 2026-12-13 for version 0.3.1, updated 2026-12-14 for 0.5.0 (the wheel
-`https://github.com/maxhersc/intuition-cad/releases/download/v0.5.0/intuition_cad-0.5.0-py3-none-any.whl`).
+Everything here is ready; the owner submits each one from their own GitHub
+login. Updated 2026-12-21 for 0.6.12. The release script keeps the version in
+`claude-directory.md`, `mcp-registry/server.json` and `smithery/smithery.yaml`
+in step with each release.
 
 ## The files
 
 | File | For |
 |---|---|
-| `mcp-registry/server.json` | The official MCP Registry (registry.modelcontextprotocol.io), as a PyPI package. Validated against the 2025-12-11 schema. |
-| `smithery/smithery.yaml` | Smithery. A DRAFT: smithery.ai could not be reached from the session that wrote it. |
-| `claude-directory.md` | Anthropic's connectors directory, and any directory that asks for a name, summary, description, data handling, setup and example prompts. |
-| `pitch.md` | One paragraph and three bullets for every awesome list and directory, and the awesome-mcp-servers line. |
+| `mcp-registry/server.json` | The official MCP Registry, as the PyPI package `intuition-cad`, run with `uvx intuition-cad serve`. |
+| `smithery/smithery.yaml` | Smithery: the local stdio form, run from PyPI. |
+| `claude-directory.md` | Anthropic's connectors directory, and any directory that asks for a name, a summary, a description, data handling, setup and example prompts. |
+| `pitch.md` | One paragraph and three bullets for every list and directory, and the awesome-mcp-servers line. |
+| `logo-400.png` | The logo at 400 x 400, the website's, for Cline and any directory that asks for one. |
+| `../llms-install.md` | How an agent installs it (Cline reads it when it sets a server up). |
 | `../examples/*/picture.png` | Five 640 x 480 pictures drawn by the server's own `render`. |
 
-## Decisions only the owner can make, before most of this
+## In this order
 
-1. **Open source or not.** Most directories list servers with a PUBLIC source
-   repository. `maxhersc/intuition-cad` is public but (as far as this repository
-   says) holds releases, not the source, and the licence is proprietary. The
-   awesome-mcp-servers list says, in its CONTRIBUTING.md: "This list is for
-   servers with a public GitHub repository — something you install and run
-   yourself." Decide whether the release repository with a README counts, or
-   whether the source goes public first.
-2. **PyPI.** The official MCP Registry cannot point at a wheel on a GitHub
-   release (below). Publishing `intuition-cad` to PyPI unblocks it; so does an
-   MCPB bundle.
-3. **A logo.** Cline's marketplace asks for a 400 x 400 PNG. The README's
-   **Brand** section has the mark; no 400 x 400 PNG is in the repository.
+### 1. The official MCP Registry (registry.modelcontextprotocol.io)
 
-## Each destination
+Listed as `io.github.maxhersc/intuition-cad`, a name tied to the GitHub
+account, so it never changes when the domain arrives. PyPI is the package;
+the README carries the line that proves the package is ours
+(`<!-- mcp-name: io.github.maxhersc/intuition-cad -->`), on PyPI from the
+release after 2026-12-21.
 
-### 1. Official MCP Registry: BLOCKED until PyPI or an MCPB bundle
+1. Install the publisher: `brew install mcp-publisher`.
+2. `cd listing/mcp-registry`, then `mcp-publisher login github` (enter the code it
+   prints at https://github.com/login/device).
+3. `mcp-publisher validate`, then `mcp-publisher publish`.
+4. Check: `curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.maxhersc/intuition-cad"`.
 
-- URL: https://registry.modelcontextprotocol.io (docs:
-  https://github.com/modelcontextprotocol/registry/tree/main/docs).
-- What it accepts: package types `npm`, `pypi`, `nuget`, `cargo`, `oci` and
-  `mcpb`. The registry hosts metadata only and points at a package in one of
-  those registries. **A plain wheel at a GitHub release URL is not one of
-  them**: only an `mcpb` package may be a file at a GitHub (or GitLab) release
-  URL, and that URL must contain the string "mcp" and the entry must carry the
-  file's `fileSha256`.
-- `mcp-registry/server.json` is written for the PyPI route (`registryType`
-  `pypi`, `identifier` `intuition-cad`, `runtimeHint` `uvx`, argument `serve`).
-  It validates against
-  https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json.
-- What the owner does (PyPI route):
-  1. Publish `intuition-cad` 0.5.0 to PyPI (`uv build --wheel`, then
-     `uv publish`), with this line in the README PyPI shows (the package's
-     long description), which is how the registry proves the package is yours:
-     `<!-- mcp-name: io.github.maxhersc/intuition-cad -->`.
-     Today `pyproject.toml` sets no `readme`, so the line has nowhere to go
-     until it does.
-  2. Install `mcp-publisher` (https://github.com/modelcontextprotocol/registry/releases/latest).
-  3. `mcp-publisher login github` as `maxhersc` (the name must start with
-     `io.github.maxhersc/`).
-  4. From `listing/mcp-registry/`: `mcp-publisher validate`, then
-     `mcp-publisher publish`.
-  5. Check: `curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.maxhersc/intuition-cad"`.
-- The MCPB route instead: build a `.mcpb` bundle (https://github.com/modelcontextprotocol/mcpb;
-  its manifest supports `server.type` `uv`, with a `pyproject.toml` in the bundle),
-  attach it to the GitHub release under a name containing "mcp" (for example
-  `intuition-cad-mcp-0.5.0.mcpb`), and replace the package in `server.json` with
-  `registryType` `mcpb`, `identifier` the asset's URL, and `fileSha256` its
-  SHA-256. Not prepared here: no bundle exists, and the kernel (about 1 GB,
-  downloaded on first install) is not something a bundle carries.
-- Each new version: bump `version` in both places in `server.json` and publish again.
+Each new version: `mcp-publisher publish` again from the same folder (the
+release script has already bumped the versions). Many directories (PulseMCP
+among them) read from the registry, so this one comes first.
 
-### 2. Smithery: DRAFT, NOT VERIFIED
+### 2. Glama (glama.ai/mcp/servers)
 
-- URL: https://smithery.ai (docs: https://smithery.ai/docs).
-- `smithery/smithery.yaml` is the long-standing local stdio form (start
-  `uvx --from <wheel URL> intuition-cad serve`, no configuration). smithery.ai
-  could not be reached from the writing session (the host did not resolve), so
-  check its current docs first: whether it still lists local-only servers,
-  whether it needs a public source repository, and the current file format.
-- What the owner does: read the docs, fix the file if needed, put it at the
-  root of the repository Smithery is pointed at, sign in with GitHub, submit.
+Sign in with GitHub and press **Add Server** with the repository URL. Its
+submission page was not readable from outside a login, so follow what it asks.
+The awesome-mcp-servers list (3) wants a link to this listing.
 
-### 3. Anthropic's connectors directory
+### 3. awesome-mcp-servers (github.com/punkpeye/awesome-mcp-servers)
 
-- URL: the submission page linked from Anthropic's help centre (support.claude.com);
-  the article could not be reached from the writing session, so its current form
-  fields and rules were not read.
-- Text: `claude-directory.md` (name, summary under 100 characters, description,
-  data handling, setup, example prompts). Pictures: `examples/*/picture.png`.
-- What is already true and a reviewer is likely to ask about: every tool has an
-  explicit `readOnlyHint` (`athena_mcp.ANNOTATIONS`, pinned by
-  `tests/test_athena_mcp.py`); no API key; anonymous usage counts, on by default and off in one command
-  (`PRIVACY.md`, which is also the privacy policy to link); the network use is
-  listed in `claude-directory.md`.
-- What the owner does: find the current submission page, check whether a local
-  server must be packaged as an MCPB desktop extension (the same bundle as the
-  registry's MCPB route), whether a privacy policy URL is needed (`PRIVACY.md` on GitHub),
-  then submit.
+Fork it, add the line from `pitch.md` in the right category in alphabetical
+order (no category is CAD: look where the other CAD servers sit; "Art &
+Culture" and "Architecture & Design" are the candidates), include the Glama
+link in the pull request, and open it from your account.
 
-### 4. awesome-mcp-servers (punkpeye): needs a public repo and a Glama listing
+### 4. Cline's MCP marketplace (github.com/cline/mcp-marketplace)
 
-- URL: https://github.com/punkpeye/awesome-mcp-servers (CONTRIBUTING.md).
-- Line: in `pitch.md` (legend 🐍 Python, 🏠 local, 🍎 macOS, 🐧 Linux; no 🪟 yet:
-  Windows (x86_64) is supported from 0.4.0 but has not yet run on a real Windows machine (`docs/WINDOWS.md`), so add 🪟 only once it has). Category: none is CAD; "Art & Culture"
-  and "Architecture & Design" are the candidates. Check where the other CAD
-  servers sit and keep alphabetical order.
-- Blockers: the list is for servers with a public GitHub repository (decision 1);
-  and "PRs must include a backlink to your https://glama.ai/mcp/servers MCP
-  server listing", so list on Glama first (5).
-- What the owner does: fork, add the line, open a pull request from their own
-  account.
+Open an issue with the submission template: the repository URL,
+`logo-400.png`, and a reason (the paragraph from `pitch.md`). They ask that
+Cline can set the server up from the README and `llms-install.md` alone, so try
+that in Cline first.
 
-### 5. Glama, mcp.so, PulseMCP, mcpservers.org
+### 5. Smithery (smithery.ai)
 
-- https://glama.ai/mcp/servers, https://mcp.so, https://www.pulsemcp.com,
-  https://mcpservers.org. None could be reached from the writing session, so
-  their submission rules were not read. Each takes a repository URL and a short
-  description: use `pitch.md`'s paragraph. Glama is needed for (4).
+Sign in with GitHub and add the server from the repository. Its documentation
+was not readable from outside, so check its current format for a local stdio
+server against `smithery/smithery.yaml` before sending.
 
-### 6. Cline MCP marketplace
+### 6. mcp.so, mcpservers.org
 
-- URL: https://github.com/cline/mcp-marketplace (an issue on
-  https://github.com/cline/mcp-marketplace/issues/new?template=mcp-server-submission.yml).
-- Asks for: the GitHub repository URL, a 400 x 400 PNG logo (decision 3), a
-  reason, and confirmation that Cline set the server up from the README alone.
-- What the owner does: make the logo, test the README's install line in Cline,
-  open the issue.
+Each takes the repository URL and a short description: the paragraph from
+`pitch.md`.
 
-## Before submitting anywhere
+### 7. Anthropic's connectors directory
 
-- [ ] Open-source decision made (1).
-- [ ] The release repository `maxhersc/intuition-cad` has a README with the
-      install line, a picture and the examples (README.md's **Examples** and
-      **Where to find it** sections can be copied).
-- [ ] PyPI published, or an MCPB bundle built (2), for the registry.
-- [ ] `server.json`'s versions match the release being listed.
-- [ ] A 400 x 400 logo (3), for Cline.
-- [ ] Smithery's and Anthropic's current docs read (2, 3).
-- [ ] Glama listing made before the awesome-mcp-servers pull request (4, 5).
+The text is `claude-directory.md` and the pictures are `examples/*/picture.png`;
+`PRIVACY.md` on GitHub is the privacy policy. Every tool has an explicit
+`readOnlyHint`, no API key is needed, and the network use is listed. Find the
+current submission page in Anthropic's help centre and check whether a local
+server must be sent as an MCPB desktop extension.
+
+## When the domain arrives
+
+Change `websiteUrl` in `server.json` and the address in `claude-directory.md`,
+and publish the registry entry again; the other listings link the repository.

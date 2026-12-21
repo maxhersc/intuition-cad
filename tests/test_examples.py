@@ -108,8 +108,13 @@ checklist = (LISTING / "CHECKLIST.md").read_text()
 listed = sorted(str(p.relative_to(LISTING)) for p in LISTING.rglob("*") if p.is_file()
                 and p.name != "CHECKLIST.md")
 check("CHECKLIST.md names every listing file", all(f"`{f}`" in checklist for f in listed), listed)
-check("  ...and says the registry is blocked without PyPI or an MCPB bundle",
-      "BLOCKED until PyPI or an MCPB bundle" in checklist)
+check("  ...and lists the registry first, by the name the README proves is ours",
+      checklist.index("MCP Registry") < checklist.index("Glama")
+      and f"<!-- mcp-name: {server['name']} -->" in (ROOT / "README.md").read_text())
+logo = (LISTING / "logo-400.png").read_bytes()
+check("the 400 x 400 logo is a PNG of that size",
+      logo[:8] == b"\x89PNG\r\n\x1a\n"
+      and int.from_bytes(logo[16:20], "big") == 400 and int.from_bytes(logo[20:24], "big") == 400)
 readme = (ROOT / "README.md").read_text()
 check("the README has Examples and Where to find it, linking examples/ and the checklist",
       "## Examples" in readme and "## Where to find it" in readme
@@ -117,4 +122,4 @@ check("the README has Examples and Where to find it, linking examples/ and the c
 check("  ...and shows every example's picture",
       all(f"examples/{n}/picture.png" in readme for n in NAMES))
 
-raise SystemExit(report(min_checks=80))
+raise SystemExit(report(min_checks=81))
