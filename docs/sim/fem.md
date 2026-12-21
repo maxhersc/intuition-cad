@@ -164,7 +164,12 @@ What else was measured:
 - The stress within the layers against a 40 MPa yield: 4.0.
 - Bending frequency with the layers across the bar's length: below 0.85 of the isotropic bar's.
 
-**Unchanged:** `tests/test_kernel_stress.py` still passes all 101 assertions after the refactor (`Setup`), and so does `tests/test_stress_inputs.py` (90). The FreeCAD-free decks, parsers and rigid-mode fit are in `tests/test_fem_solver.py` (23).
+**Which triangles lie on a picked face (corrected 2026-12-21, all in `stress.Setup`, so for `stress`, `modal`, `buckling` and `thermal` alike):**
+- A flat face no longer takes in another face in the same plane inside its box. A cup's rim used to load and hold the post in its middle too: 624.0 mm² for 549.8, and a first frequency of 21 682 Hz for 15 407. `topology` finds its faces another way and never had this.
+- A pressure pushes in on every triangle of a curved face. On a mesh coarse against the radius some triangles were pulled outwards: 1 MPa round a rod of radius 10 on a 4 mm mesh left 58 N over and −0.85 MPa in the middle. Now 0 N and −0.997 MPa. The outward side is read off the element behind each triangle, not asked of the solid.
+- `time_limit_s` holds here too. On a top of hundreds of edges, asking the solid took milliseconds a triangle and no limit covered it.
+
+**At the time (2026-12-04):** `tests/test_kernel_stress.py` passed all 101 assertions after the refactor (`Setup`), and so did `tests/test_stress_inputs.py` (90). The FreeCAD-free decks, parsers and rigid-mode fit are in `tests/test_fem_solver.py` (23).
 
 ## Where it lives
 
@@ -184,7 +189,7 @@ What else was measured:
 - **Buckling of a thin wall or shell:** only bar columns have been tested. Thin shells are where imperfection matters most, and the answer says so.
 - **A print frame on a shape that is not a bar:** shear stiffness across the layers (G13) has not been validated against anything. A calculated one is said to be calculated.
 - **The interlayer judgement uses tension across the layers only.** Shear on the layers is reported but not judged, and no combined criterion is used.
-- **Buckling with gravity:** not taken. Buckling under a pressure is supported in code but not tested.
+- **Buckling with gravity:** not taken. Buckling under a pressure has one test, of the load it applies, and none of the factor.
 - **Partial supports in `stress`:** tested only through buckling. Since 2026-12-21 `tests/test_kernel_thermal_stress.py` and `test_kernel_stress.py` check the reaction of a bar on rollers against its load (it was read short where a held face shares an edge with a loaded one; [thermal.md](thermal.md)).
 - **No acceptance kinds and no tool text:** both are for the session that integrates this.
 - **No live agent run** has used any of it.
