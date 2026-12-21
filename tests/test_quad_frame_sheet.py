@@ -35,7 +35,7 @@ from _harness import ROOT, check, report, section
 from benchmark import measure, scorer
 
 SHEET_PATH = ROOT / "benchmark" / "sheets" / "quad-frame.json"
-NOTE = (ROOT / "TREE_BRIEFS.md").read_text(encoding="utf-8")
+NOTE = (ROOT / "docs" / "design" / "TREE_BRIEFS.md").read_text(encoding="utf-8")
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The sheet loads through the real scorer")

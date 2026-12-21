@@ -28,7 +28,7 @@ import baseline_run
 from benchmark import scorer
 
 SHEETS = ROOT / "benchmark" / "sheets"
-NOTE = (ROOT / "BASELINE_BRIEFS.md").read_text(encoding="utf-8")
+NOTE = (ROOT / "docs" / "design" / "BASELINE_BRIEFS.md").read_text(encoding="utf-8")
 
 #: brief id -> (heading of its section in the note, items it must have)
 BRIEFS = {

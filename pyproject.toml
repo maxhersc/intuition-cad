@@ -9,7 +9,8 @@ build-backend = "hatchling.build"
 [project]
 name = "intuition-cad"
 dynamic = ["version"]
-description = "A CAD kernel, measurements and simulation for Claude Code, as a local MCP server."
+description = "Real CAD for your coding agent: exact parametric solids, measured, simulated and checked, as a local MCP server."
+readme = "README.md"
 requires-python = ">=3.14"
 license = "LicenseRef-PolyForm-Shield-1.0.0"
 license-files = ["LICENSE.md"]
