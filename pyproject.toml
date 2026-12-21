@@ -21,10 +21,10 @@ dependencies = [
     "certifi",
     # no Python 3.14 wheel for macOS x86_64 (PACKAGING.md, step 1)
     "mujoco; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    # splits a curved or concave body into convex pieces for `simulate motion`
+    # (dyn_engine.py); installed by default since 0.6.11, the same platforms as mujoco
+    "coacd; sys_platform != 'darwin' or platform_machine != 'x86_64'",
 ]
-
-[project.optional-dependencies]
-all = ["coacd; sys_platform != 'darwin' or platform_machine != 'x86_64'"]
 
 [project.scripts]
 intuition-cad = "intuition_cad.cli:main"
