@@ -18,7 +18,7 @@ from _harness import ROOT, check, report, section
 import llm
 import one_agent
 
-NEW = ("motion", "drive", "modal", "buckling", "thrust", "drag")
+NEW = ("motion", "drive", "modal", "buckling", "thrust", "drag", "thermal")
 
 section("The agent's list is the kernel's")
 tree = ast.parse((ROOT / "kernel" / "athena_kernel" / "mechanics.py").read_text())
@@ -44,7 +44,7 @@ check("the description says how to get them", '{"help": true}' in one_agent.SIMU
 check("it fits the 5,200 characters a tool description may have",
       len(one_agent.SIMULATE_HELP) <= 5200, len(one_agent.SIMULATE_HELP))
 check("stress's new arguments are named", all(
-    w in one_agent.SIMULATE_HELP for w in ("bodies", "supports", "print_frame")))
+    w in one_agent.SIMULATE_HELP for w in ("bodies", "supports", "print_frame", "thermal")))
 check("the motion text says an incomplete mass or a cut-short run is not "
       "`measured`, and an own estimate is used and named, not a status",
       all(w in one_agent.SIMULATE_DETAIL["motion"]

@@ -79,6 +79,9 @@ class Mesh:
     #: per tetrahedron, the number of the solid (gmsh's volume entity, 1-based in the
     #: order the solids stand in the BREP) it lies in; empty when not read
     regions: list = field(default_factory=list)
+    #: per surface triangle, the number of the gmsh surface (one face of the BREP) it lies
+    #: on; empty when not read. It groups triangles; it is NOT a face index of the body
+    surfaces: list = field(default_factory=list)
 
 
 @dataclass
@@ -92,6 +95,11 @@ class Boundary:
     #: node index -> the translations (1 = x, 2 = y, 3 = z) held at that node, for a
     #: support that holds some directions and lets the others move
     held: dict = field(default_factory=dict)
+    #: every node's temperature (deg C) from a heat solve on this same mesh, and the
+    #: temperature the solid is free of stress at: together they load the solid by its
+    #: material's `expansion` (`thermal.py`)
+    temperatures: list | None = None
+    reference_c: float | None = None
 
 
 @dataclass
@@ -104,6 +112,8 @@ class Material:
     #: `axes` = (a, b): direction 1 along a, 2 along b's part across a, 3 = 1 x 2
     ortho: tuple | None = None
     axes: tuple | None = None
+    #: the thermal expansion coefficient, 1/K (used with `Boundary.temperatures`)
+    expansion: float | None = None
 
 
 @dataclass
@@ -130,6 +140,7 @@ def parse_msh2(text: str) -> Mesh:
     tets: list = []
     tris: list = []
     regions: list = []
+    surfaces: list = []
     while i < len(lines):
         tag = lines[i].strip()
         if tag == "$Nodes":
@@ -151,12 +162,13 @@ def parse_msh2(text: str) -> Mesh:
                     regions.append(int(parts[4]) if ntags >= 2 else 1)
                 elif kind == 9 and len(ids) == 6:
                     tris.append(tuple(ids))
+                    surfaces.append(int(parts[4]) if ntags >= 2 else 1)
             i += n + 2
         i += 1
     if not tets:
         raise Unavailable("gmsh wrote no tetrahedra (the shape is not a closed solid, or "
                           "the mesh size is too coarse for it)")
-    return Mesh(nodes, tets, tris, regions=regions)
+    return Mesh(nodes, tets, tris, regions=regions, surfaces=surfaces)
 
 
 # ── the surface integrals a load needs ──────────────────────────────────────
@@ -208,7 +220,7 @@ def add_forces(into: dict, more: dict) -> None:
 CCX_ORDER = (0, 1, 2, 3, 4, 5, 6, 7, 9, 8)
 
 
-def _material_lines(name, material: Material):
+def _material_lines(name, material: Material, reference_c=None):
     out = [f"*MATERIAL, NAME={name}"]
     if material.ortho is not None:
         c = [f"{v:.9g}" for v in material.ortho]
@@ -221,12 +233,42 @@ def _material_lines(name, material: Material):
     if material.density_t_mm3 is not None:
         out.append("*DENSITY")
         out.append(f"{material.density_t_mm3:.9g}")
+    if reference_c is not None and material.expansion is not None:
+        # the thermal strain is alpha (T - ZERO) less the same at the initial
+        # temperature, which the deck sets to ZERO too, so it is alpha (T - reference)
+        out.append(f"*EXPANSION, ZERO={reference_c:.9g}")
+        out.append(f"{material.expansion:.9g}")
     return out
 
 
 def _id_lines(ids):
     ids = list(ids)
     return [", ".join(str(n) for n in ids[k:k + 8]) for k in range(0, len(ids), 8)]
+
+
+def _mesh_lines(mesh: Mesh, materials: dict | None):
+    """(the deck's nodes and elements, {set key: [element index]}): one element set
+    `EALL`, or one `E<region>` per region and `EALL` their union when *materials* is
+    given per region."""
+    out = ["*NODE, NSET=NALL"]
+    out += [f"{i + 1}, {x:.9g}, {y:.9g}, {z:.9g}" for i, (x, y, z) in enumerate(mesh.nodes)]
+    if materials is not None and len(mesh.regions) != len(mesh.tets):
+        raise ValueError("several materials need the mesh's regions")
+    sets: dict = {}
+    for e in range(len(mesh.tets)):
+        key = mesh.regions[e] if materials is not None else 0
+        sets.setdefault(key, []).append(e)
+    for key in sorted(sets):
+        elset = "EALL" if materials is None else f"E{key}"
+        out.append(f"*ELEMENT, TYPE=C3D10, ELSET={elset}")
+        for e in sets[key]:
+            ids = [mesh.tets[e][k] + 1 for k in CCX_ORDER]
+            out.append(f"{e + 1}, " + ", ".join(str(n) for n in ids[:8]))
+            out[-1] += ",\n" + ", ".join(str(n) for n in ids[8:])
+    if materials is not None:
+        out.append("*ELSET, ELSET=EALL")
+        out += [f"E{key}" for key in sorted(sets)]
+    return out, sets
 
 
 #: The procedures a deck can ask for: a linear static solve, the lowest natural
@@ -250,30 +292,14 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         buckles it is the factor times the load given) and each mode's shape."""
     if procedure not in PROCEDURES:
         raise ValueError(f"procedure is one of {PROCEDURES}")
-    out = ["*NODE, NSET=NALL"]
-    out += [f"{i + 1}, {x:.9g}, {y:.9g}, {z:.9g}" for i, (x, y, z) in enumerate(mesh.nodes)]
     materials = material if isinstance(material, dict) else None
-    if materials is not None and len(mesh.regions) != len(mesh.tets):
-        raise ValueError("several materials need the mesh's regions")
-    sets: dict = {}
-    for e in range(len(mesh.tets)):
-        key = mesh.regions[e] if materials is not None else 0
-        sets.setdefault(key, []).append(e)
-    for key in sorted(sets):
-        elset = "EALL" if materials is None else f"E{key}"
-        out.append(f"*ELEMENT, TYPE=C3D10, ELSET={elset}")
-        for e in sets[key]:
-            ids = [mesh.tets[e][k] + 1 for k in CCX_ORDER]
-            out.append(f"{e + 1}, " + ", ".join(str(n) for n in ids[:8]))
-            out[-1] += ",\n" + ", ".join(str(n) for n in ids[8:])
-    if materials is not None:
-        out.append("*ELSET, ELSET=EALL")
-        out += [f"E{key}" for key in sorted(sets)]
+    out, sets = _mesh_lines(mesh, materials)
+    heated = boundary.temperatures is not None
     for key in sorted(sets):
         mat = material if materials is None else materials[key]
         name = "M" if materials is None else f"M{key}"
         elset = "EALL" if materials is None else f"E{key}"
-        out += _material_lines(name, mat)
+        out += _material_lines(name, mat, boundary.reference_c if heated else None)
         if mat.ortho is not None:
             a, b = mat.axes or ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
             out.append(f"*ORIENTATION, NAME=O{name}, SYSTEM=RECTANGULAR")
@@ -295,6 +321,9 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         for node in sorted(held):
             for dof in sorted(held[node]):
                 out.append(f"{node + 1}, {dof}, {dof}")
+    if heated:
+        out.append("*INITIAL CONDITIONS, TYPE=TEMPERATURE")
+        out.append(f"NALL, {boundary.reference_c:.9g}")
     out.append("*STEP")
     if procedure == "frequency":
         out.append("*FREQUENCY")
@@ -308,6 +337,9 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         out.append(f"{int(modes)}")
     else:
         out.append("*STATIC")
+    if heated:
+        out.append("*TEMPERATURE")
+        out += [f"{n + 1}, {t:.9g}" for n, t in enumerate(boundary.temperatures)]
     if boundary.forces:
         out.append("*CLOAD")
         for node in sorted(boundary.forces):
@@ -567,9 +599,11 @@ def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
     if exe is None:
         raise Unavailable("`ccx` (CalculiX) was not found beside the kernel or on PATH (it is "
                           "not installed here, or was stripped from this build)")
+    started = time.monotonic()          # writing a large deck takes seconds of the limit
     with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
         handle.write(write_inp(mesh, boundary, material))
-    done, seconds = _run([exe, "-i", "job"], workdir, limit_s, "ccx")
+    done, seconds = _run([exe, "-i", "job"], workdir,
+                         limit_s - (time.monotonic() - started), "ccx")
     frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
     if done.returncode != 0 or not os.path.isfile(frd):
         tail = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-3:]
@@ -681,3 +715,174 @@ def solve(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
           limit_s: float) -> Fields:
     """The one door a caller uses; a different solver replaces `solve_ccx` here."""
     return solve_ccx(mesh, boundary, material, workdir, limit_s)
+
+
+# ── steady heat conduction ──────────────────────────────────────────────────
+#
+# UNITS. The decks are in mm, N, s (and MPa, tonne), so energy is N mm = 1e-3 J and
+# POWER IS N mm/s = 1e-3 W, a milliwatt. In kelvin (a difference in deg C is the same):
+#
+#   conductivity   1 W/(m K)  = 1000 mW / (1000 mm K)  = 1 mW/(mm K)       x 1
+#   film           1 W/(m2 K) = 1000 mW / (1e6 mm2 K)  = 1e-3 mW/(mm2 K)   x 1e-3
+#   surface flux   1 W/m2     = 1000 mW / 1e6 mm2      = 1e-3 mW/mm2       x 1e-3
+#   power          1 W        = 1000 mW                                    x 1e3
+#   volume source  1 W/mm3    = 1000 mW/mm3                                x 1e3
+#
+# Temperatures stay in deg C: nothing here radiates, so no absolute zero is needed.
+W_TO_DECK = 1e3
+W_MK_TO_DECK = 1.0
+W_M2_TO_DECK = 1e-3
+
+#: The corners of each face of a C3D10 as CalculiX numbers them for *DFLUX (S1..S4)
+#: and *FILM (F1..F4), from the manual's tetrahedra: 1-2-3, 1-4-2, 2-4-3, 3-4-1
+#: (0-based here; the corners are in the same order in gmsh and CalculiX).
+TET_FACES = ((0, 1, 2), (0, 3, 1), (1, 3, 2), (2, 3, 0))
+
+#: The integration points CalculiX uses on a C3D10's face and in its volume, so an
+#: area, a volume or a heat flow summed here is the one the solver used, on a curved
+#: element too: (two of the three area coordinates, weight) and (three of the four, weight).
+_TRI_POINTS = ((1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3))
+_TRI_WEIGHT = 1 / 6
+_A, _B = 0.1381966011250105, 0.5854101966249685
+_TET_POINTS = ((_A, _A, _A), (_B, _A, _A), (_A, _B, _A), (_A, _A, _B))
+_TET_WEIGHT = 1 / 24
+
+
+def _tri6(r, s):
+    """(shape functions, d/dr, d/ds) of a 6-node triangle at (r, s)."""
+    q = 1 - r - s
+    return ((q * (2 * q - 1), r * (2 * r - 1), s * (2 * s - 1), 4 * q * r, 4 * r * s, 4 * s * q),
+            (1 - 4 * q, 4 * r - 1, 0.0, 4 * (q - r), 4 * s, -4 * s),
+            (1 - 4 * q, 0.0, 4 * s - 1, -4 * r, 4 * r, 4 * (q - s)))
+
+
+def _tet10(r, s, t):
+    """(shape functions, d/dr, d/ds, d/dt) of a 10-node tetrahedron in gmsh's order."""
+    q = 1 - r - s - t
+    return ((q * (2 * q - 1), r * (2 * r - 1), s * (2 * s - 1), t * (2 * t - 1), 4 * q * r,
+             4 * r * s, 4 * s * q, 4 * q * t, 4 * s * t, 4 * r * t),
+            (1 - 4 * q, 4 * r - 1, 0, 0, 4 * (q - r), 4 * s, -4 * s, -4 * t, 0, 4 * t),
+            (1 - 4 * q, 0, 4 * s - 1, 0, -4 * r, 4 * r, 4 * (q - s), -4 * t, 4 * t, 0),
+            (1 - 4 * q, 0, 0, 4 * t - 1, -4 * r, 0, -4 * s, 4 * (q - t), 4 * s, 4 * r))
+
+
+_TRI_SHAPES = tuple(_tri6(*p) for p in _TRI_POINTS)
+_TET_SHAPES = tuple(_tet10(*p) for p in _TET_POINTS)
+
+
+def _along(ids, nodes, weights):
+    return tuple(sum(w * nodes[n][k] for n, w in zip(ids, weights)) for k in range(3))
+
+
+def tri_weights(tri6, nodes):
+    """[(shape functions, area in mm2)] at a face's integration points; the areas sum
+    to the (curved) face's area."""
+    return [(n, norm(cross(_along(tri6, nodes, dr), _along(tri6, nodes, ds))) * _TRI_WEIGHT)
+            for n, dr, ds in _TRI_SHAPES]
+
+
+def tet_weights(tet, nodes):
+    """[(shape functions, volume in mm3)] at an element's integration points."""
+    out = []
+    for n, dr, ds, dt in _TET_SHAPES:
+        a, b, c = (_along(tet, nodes, d) for d in (dr, ds, dt))
+        x = cross(b, c)
+        out.append((n, abs(a[0] * x[0] + a[1] * x[1] + a[2] * x[2]) * _TET_WEIGHT))
+    return out
+
+
+def tri_area(tri6, nodes):
+    return sum(a for _, a in tri_weights(tri6, nodes))
+
+
+def tet_volume(tet, nodes):
+    return sum(v for _, v in tet_weights(tet, nodes))
+
+
+def interpolate(mesh: Mesh, values, p):
+    """The field *values* (one per node) at the point *p*, by the shape functions of the
+    element holding it (its corners' straight-sided tetrahedron); None outside them all."""
+    for tet in mesh.tets:
+        a, b, c, d = (mesh.nodes[n] for n in tet[:4])
+        u, v, w, q = sub(b, a), sub(c, a), sub(d, a), sub(p, a)
+        if any(not min(0.0, u[k], v[k], w[k]) - 1e-6 <= q[k] <= max(0.0, u[k], v[k], w[k]) + 1e-6
+               for k in range(3)):
+            continue
+        vw = cross(v, w)
+        det = sum(u[k] * vw[k] for k in range(3))
+        if det == 0:
+            continue
+        qw, vq = cross(q, w), cross(v, q)
+        r = sum(q[k] * vw[k] for k in range(3)) / det
+        s = sum(u[k] * qw[k] for k in range(3)) / det
+        t = sum(u[k] * vq[k] for k in range(3)) / det
+        if min(r, s, t, 1 - r - s - t) >= -1e-6:
+            return sum(n * values[i] for n, i in zip(_tet10(r, s, t)[0], tet))
+    return None
+
+
+def element_faces(mesh: Mesh, tris) -> dict:
+    """{triangle index: [(element index, face number 1..4)]} of the surface triangles
+    *tris*: one element for a face on the outside, two for one between bonded solids."""
+    want = {frozenset(mesh.tris[t][:3]): t for t in tris}
+    out: dict = {t: [] for t in tris}
+    for e, tet in enumerate(mesh.tets):
+        for f, corners in enumerate(TET_FACES):
+            t = want.get(frozenset(tet[c] for c in corners))
+            if t is not None:
+                out[t].append((e, f + 1))
+    return out
+
+
+@dataclass
+class Heat:
+    """The thermal boundary, in the DECK's units (above). `fixed`: node -> deg C.
+    `flux`: [(element, face, mW/mm2 in)]. `film`: [(element, face, mW/(mm2 K), ambient
+    deg C)]. `sources`: region -> mW/mm3."""
+    fixed: dict = field(default_factory=dict)
+    flux: list = field(default_factory=list)
+    film: list = field(default_factory=list)
+    sources: dict = field(default_factory=dict)
+
+
+def write_heat_inp(mesh: Mesh, heat: Heat, conductivity: dict) -> str:
+    """The deck of a steady conduction solve: *conductivity* is {region: mW/(mm K)}. A
+    temperature is degree of freedom 11; a flux into the solid is positive; a film
+    takes q = h (T - ambient) out."""
+    out, sets = _mesh_lines(mesh, conductivity)
+    for key in sorted(sets):
+        out += [f"*MATERIAL, NAME=M{key}", "*CONDUCTIVITY", f"{conductivity[key]:.9g}",
+                f"*SOLID SECTION, ELSET=E{key}, MATERIAL=M{key}"]
+    known = list(heat.fixed.values()) + [row[3] for row in heat.film]
+    out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE",
+            f"NALL, {sum(known) / len(known) if known else 0.0:.9g}"]
+    out += ["*STEP", "*HEAT TRANSFER, STEADY STATE", "1., 1."]
+    if heat.fixed:
+        out.append("*BOUNDARY")
+        out += [f"{n + 1}, 11, 11, {t:.9g}" for n, t in sorted(heat.fixed.items())]
+    if heat.flux or heat.sources:
+        out.append("*DFLUX")
+        out += [f"{e + 1}, S{f}, {q:.9g}" for e, f, q in heat.flux]
+        out += [f"E{r}, BF, {q:.9g}" for r, q in sorted(heat.sources.items())]
+    if heat.film:
+        out.append("*FILM")
+        out += [f"{e + 1}, F{f}, {ambient:.9g}, {h:.9g}" for e, f, h, ambient in heat.film]
+    out += ["*NODE FILE", "NT, RFL", "*END STEP"]
+    return "\n".join(out) + "\n"
+
+
+def solve_heat(mesh: Mesh, heat: Heat, conductivity: dict, workdir: str, limit_s: float):
+    """(each node's temperature in deg C, each node's `RFL` in mW, seconds) by CalculiX."""
+    started = time.monotonic()
+    deck = write_heat_inp(mesh, heat, conductivity)
+    frd, _, seconds = _run_deck(deck, workdir, limit_s - (time.monotonic() - started))
+    lines = frd.splitlines()
+    n = len(mesh.nodes)
+    temps, flows = _frd_block(lines, "NDTEMP", 1), _frd_block(lines, "RFL", 1)
+    if len(temps) < n or len(flows) < n:
+        raise Unavailable("ccx's result file holds no temperature for the whole mesh (the heat "
+                          "solve did not finish)")
+    got = [temps[i + 1][0] for i in range(n)]
+    if not all(math.isfinite(t) for t in got):
+        raise Unavailable("ccx returned temperatures that are not numbers")
+    return got, [flows[i + 1][0] for i in range(n)], seconds

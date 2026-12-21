@@ -24,6 +24,8 @@ protocol.
     thrust              propellers from a stated static thrust table: lift,
                         hover and each motor's force (`aero.py`)
     drag                the silhouette area along a flow, and 1/2 rho v^2 Cd A
+    thermal             steady temperatures of a body by finite elements, from stated
+                        heat, temperatures and convection (`thermal.py`)
     drive(motors)       whether each motor holds and lifts its load, what it
                         draws, and the force a tip can push with (`drive.py`)
 
@@ -56,6 +58,7 @@ from . import (aero, assembly, cnc_check, contact, drive, fem_modes, kinds, meas
 from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
 from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 12
+from . import thermal as _thermal     # simulate("thermal"): docs/sim/thermal.md
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1685,7 +1688,7 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
            poisson_source=None, yield_mpa=None, yield_source=None, source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
            away_mm=None, probes=None, time_limit_s=45.0, bodies=None, supports=None,
-           print_frame=None, materials=None, infill=None):
+           print_frame=None, materials=None, infill=None, thermal=None):
     """A linear-static finite-element analysis (`stress.py`, GENERATIVE.md section 5):
     `gmsh` and `ccx` as separate programs on a copy of the solid. `fixed`: face
     selectors held in all three translations; `supports`: [{faces, directions}] held in
@@ -1695,7 +1698,9 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
     as `Name:faces(...)`), `materials` {body: {E_gpa, E_source, poisson, ...}} for one
     that differs. `print_frame`: a printed body's layers (build axis, modulus
     across them and the interlayer strength, each sourced). `infill`: a printed body's
-    walls solid and its core a fraction of the material (`infill.py`). `E_gpa`, `poisson`,
+    walls solid and its core a fraction of the material (`infill.py`). `thermal`: the
+    `thermal` query's own arguments with `expansion_per_k` and `reference_c`, whose
+    temperatures then load the solid. `E_gpa`, `poisson`,
     `yield_mpa` each with its source (`E_source`, ...; or one `source` for all; none or
     `guess` is the caller's own estimate, used and listed): none is looked up. A point
     load, a missing number, a solver that is not here or that fails are answered NOT
@@ -1707,7 +1712,7 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
         yield_source=yield_source, source=source, density_g_cm3=density_g_cm3,
         density_source=density_source, mesh_mm=mesh_mm, converge=converge, away_mm=away_mm,
         probes=probes, time_limit_s=time_limit_s, bodies=bodies, supports=supports,
-        print_frame=print_frame, materials=materials, infill=infill)
+        print_frame=print_frame, materials=materials, infill=infill, thermal=thermal)
 
 
 def joint_records():
@@ -1747,5 +1752,6 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "joint_records": joint_records, "posed": _refuse(posing.posed),
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
+           "thermal": _thermal.thermal,
            "motion": _refuse(_motion.motion),
            "drive": drive.drive, "topology": topology.topology_preview, "make": manufacture.make}

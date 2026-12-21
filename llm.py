@@ -684,7 +684,7 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             wait = max(wait, min(float(args.get("time_limit_s", 30.0)), 120.0) + 80.0)
         except (TypeError, ValueError):
             wait = max(wait, 200.0)
-    if which in ("stress", "print", "drive", "cnc"):
+    if which in ("stress", "print", "drive", "cnc", "thermal"):
         # these keep their own time limit (`time_limit_s`, at most 100 s, default
         # 45): the wait is that, and a margin, never less than the rest
         try:

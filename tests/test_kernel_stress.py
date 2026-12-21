@@ -52,6 +52,7 @@ import glob
 import math
 import os
 import tempfile
+import time
 
 os.environ["AI_CAD_BACKEND"] = "kernel"     # before llm is imported
 
@@ -294,6 +295,65 @@ for pressed, held in (("max x", "min x"), ("min x", "max x")):
           and abs(m["applied_n"][0] - (-1000.0 if pressed == "max x" else 1000.0)) < 1e-6
           and m["reaction_minus_applied_n"] < 1.0, (mid["s_xx_mpa"], m["applied_n"], m["reaction_n"]))
 
+section("the reaction where a held face shares an edge with a loaded one")
+m = stress(body="bar", fixed=[], mesh_mm=4, loads=[{"faces": 'faces(at="max x")', "force_n": [1000, 0, 0]}],
+           supports=[{"faces": f'faces(at="min {k}")', "directions": k} for k in "xyz"])
+check("1000 N pulled on a bar held by three roller faces is 1000 N back (915.86 until 2026-12-21: "
+      "ccx's RF at a held node includes the load put on it), with no warning about it",
+      abs(m["reaction_n"][0] + 1000) < 0.01 and not any("reaction" in w for w in m["warnings"]),
+      (m["reaction_n"], m["warnings"]))
+
+section("a pressure on a curved face, on a mesh coarse against its radius")
+fresh()
+ok('add_body("rod", Part.makeCylinder(10, 40))')
+for h in (6.0, 4.0, 2.0):
+    m = stress(body="rod", fixed='faces(at="min z")', mesh_mm=h, probes=[[0, 0, 20]],
+               loads=[{"faces": 'faces(kind="cylinder")', "pressure_mpa": 1.0}])
+    s_xx = m["probes"][0]["s_xx_mpa"]
+    check(f"1 MPa round a rod of radius 10, mesh {h:g} mm: it pushes in everywhere, so it adds up to nothing "
+          "(37, 44, 1 N on 4 mm until 2026-12-21: some triangles were pulled outwards)",
+          max(abs(x) for x in m["applied_n"]) < 1e-3, m["applied_n"])
+    check("  ...and squeezes the middle to -1 MPa, within 1.5 %", abs(s_xx + 1) < 0.015, s_xx)
+
+section("a face in the same plane, inside the picked face's box, is not taken with it")
+# a cup with a post in the middle whose top is level with the rim, and the same with the
+# post 0.1 mm lower, so that nothing is level with the rim
+fresh()
+for name, top in (("cup", 16), ("low", 15.9)):
+    ok(f'add_body("{name}", Part.makeCylinder(20, 20).cut(Part.makeCylinder(15, 15, App.Vector(0, 0, 5)))'
+       f'.fuse(Part.makeCylinder(5, {top}, App.Vector(0, 0, 4))))')
+# 549.63 measured on 3 mm: the rounded edges are cut to chords, -0.03 % (tolerance 0.05 %)
+RIM = math.pi * (20 ** 2 - 15 ** 2)
+PICK = 'faces(at="max z", area=(200, None))'
+m = stress(body="cup", fixed='faces(at="min z")', mesh_mm=3, loads=[{"faces": PICK, "pressure_mpa": 2.0}])
+check(f"a pressure on the rim covers {RIM:.1f} mm2, not the post's top as well (623.97 until 2026-12-21)",
+      abs(m["loaded_area_mm2"][0] / RIM - 1) < 5e-4 and abs(m["applied_n"][2] / (-2 * RIM) - 1) < 5e-4,
+      (m["loaded_area_mm2"], m["applied_n"]))
+UP = [{"faces": 'faces(at="min z")', "pressure_mpa": 2.0}]
+for how in ({"fixed": PICK}, {"fixed": [], "supports": [{"faces": PICK, "directions": "xyz"}]}):
+    sag = [stress(body=b, mesh_mm=3, loads=UP, **how)["max_displacement_mm"] for b in ("cup", "low")]
+    check(f"held by the rim ({'fixed' if how['fixed'] else 'supports'}), the post is free: it moves as the one "
+          "whose post is 0.1 mm lower does, within 1 %", abs(sag[0] / sag[1] - 1) < 0.01, sag)
+CUP = dict(E_gpa=200, poisson=0.3, source="brief: steel", mesh_mm=3)
+f1 = [ask("modal", body=b, fixed=PICK, density_g_cm3=7.85, modes=1, **CUP)[0]["modes"][0]["frequency_hz"]
+      for b in ("cup", "low")]
+check("  ...`modal` too", abs(f1[0] / f1[1] - 1) < 0.01, f1)
+m = ask("buckling", body="cup", fixed='faces(at="min z")', loads=[{"faces": PICK, "pressure_mpa": 2.0}], **CUP)[0]
+check("  ...and `buckling`'s load", abs(m["applied_n"][2] / (-2 * RIM) - 1) < 5e-4, m["applied_n"])
+
+section("the time limit holds on a face of hundreds of edges")
+# 250 sides, each 0.5 mm: which side of the top is outside was asked of the solid for every
+# triangle on it (it is read off the mesh now), 2 ms each, 25 s that no limit covered (past 5 minutes at 700 sides)
+fresh()
+ok("ring = [App.Vector(20 * math.cos(math.pi * i / 125), 20 * math.sin(math.pi * i / 125), 0) for i in range(250)]\n"
+   'add_body("drum", Part.Face(Part.makePolygon(ring + ring[:1])).extrude(App.Vector(0, 0, 30)))')
+began = time.monotonic()
+m = stress(body="drum", fixed='faces(at="min z")', mesh_mm=4, time_limit_s=6,
+           loads=[{"faces": 'faces(at="max z")', "force_n": [0, 0, -9]}])
+took = time.monotonic() - began
+check("a limit of 6 s ends it NOT MEASURED, within 15 s", not m["measured"] and "time limit" in m["summary"]
+      and took < 15, (round(took, 1), m["summary"]))
+
 section("gravity: a bar's own weight")
 fresh()
 ok('add_body("bar", Part.makeBox(100, 10, 10))')
@@ -470,4 +530,4 @@ r = judge(id="s", says="converges", kind="fem_stress", max_stress_mpa=100, limit
 check("with `converge` the stress away from the supports is shown to be converged and then judged",
       r.status == acceptance.PASS and "not checked" not in r.measured, (r.status, r.measured))
 
-raise SystemExit(report(min_checks=98))
+raise SystemExit(report(min_checks=112))
