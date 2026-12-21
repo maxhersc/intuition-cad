@@ -1,11 +1,26 @@
-# Intuition CAD
-
 <!-- mcp-name: io.github.maxhersc/intuition-cad -->
 
-**Real CAD for your coding agent.** Describe a part in plain English and
-Claude Code (or Cursor, VS Code, Windsurf, Codex) designs it as exact,
-parametric solids, then measures it, simulates it and checks it against your
-numbers until it's right.
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/maxhersc/intuition-cad/main/docs/brand/icon.svg" width="96" height="96" alt="Intuition CAD logo">
+
+# Intuition CAD
+
+### Real CAD for your coding agent.<br>Plain English in, checked parametric solids out.
+
+[![PyPI](https://img.shields.io/pypi/v/intuition-cad?label=PyPI&color=2f6feb)](https://pypi.org/project/intuition-cad/)
+[![Python](https://img.shields.io/badge/Python-3.14-3776ab?logo=python&logoColor=white)](pyproject.toml)
+[![MCP](https://img.shields.io/badge/MCP-server-6f42c1)](https://modelcontextprotocol.io)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555)](#get-started)
+[![Licence](https://img.shields.io/badge/licence-PolyForm%20Shield-2f6feb)](LICENSE.md)
+
+[**Get started**](#get-started) · [**Examples**](#examples) · [**How it works**](#how-it-works) · [**Docs**](docs/DEVELOPMENT.md) · [**Website**](https://ai-cad-website.vercel.app) · [**Privacy**](PRIVACY.md)
+
+</div>
+
+**Intuition CAD** is a local MCP server that lets Claude Code, Cursor, VS Code,
+Windsurf or Codex design parts as exact, parametric solids, then measure,
+simulate and check them against your numbers until they're right.
 
 ```bash
 uvx intuition-cad install
