@@ -2,29 +2,32 @@
 
 ## One paragraph
 
-**Intuition CAD** turns plain English into real parametric CAD. Your MCP client
-(Claude Code, Cursor, Codex or another coding harness) writes each part as a short program
-and builds it in a local CAD kernel, then reads back the geometry, pictures and
-measurements and keeps going until the design meets the numbers you stated: a
-clearance, a wall, a mass, a stress under load, a joint torque, what will not
-print. It runs on your own machine with no API key and calls no model of its own.
+**Intuition CAD** is real CAD for your coding agent. Describe a part in plain
+English and Claude Code, Cursor, Codex or another coding agent designs it as
+exact, parametric solids in a local CAD kernel, then measures it, simulates it
+and checks it against your numbers until it's right: a clearance, a wall, a
+mass, a stress under load, a joint torque, what will print. Designs are short
+Python files in your project, every part exports to STEP, and it runs on your
+own machine with no API key.
 
 ## Three bullets
 
-- **Builds real solids**: parts and assemblies as files in your project, meshing
-  gears, hinges, threads, and library parts with cited dimensions (ISO screws,
-  bearings, servos, Raspberry Pi boards); exports STEP, STL and 3MF.
-- **Measures instead of guessing**: requirements in `project.toml` are checked
-  against the exact solid (finite-element stress, joint sweeps, balance, joint
-  loads, whether it holds together) and read PASS, FAIL or NOT MEASURED with why.
-- **Checks the print**: each body sliced at your printer's settings for
-  overhangs, bridges, islands and features too thin to print.
+- **Builds real solids**: parts and assemblies as files in your project, with
+  meshing gears, hinges, threads, and library parts whose dimensions cite their
+  source (ISO screws, bearings, servos, Raspberry Pi boards); exports STEP, STL
+  and 3MF.
+- **Measures instead of guessing**: finite-element stress, vibration modes,
+  motion sweeps with collision detection, balance and joint loads, measured on
+  the exact solid and reported PASS, FAIL or NOT MEASURED with the reason.
+- **Checks how it's made**: each body sliced at your printer's settings for
+  overhangs, bridges and features too thin to print, and checked for what a
+  3-axis mill can reach.
 
 ## awesome-mcp-servers line
 
 (punkpeye/awesome-mcp-servers format; the legend: 🐍 Python, 🏠 local, 🍎 macOS, 🐧 Linux.
-Not 🪟 yet: Windows (x86_64) is supported from 0.4.0 but has not yet run on a real Windows machine (`docs/WINDOWS.md`), so add 🪟 only once it has.)
+Add 🪟 once it has run on a real Windows machine, `docs/WINDOWS.md`.)
 
 ```markdown
-- [maxhersc/intuition-cad](https://github.com/maxhersc/intuition-cad) 🐍 🏠 🍎 🐧 - Plain English to parametric CAD in a local kernel: builds parts and assemblies, checks requirements by measurement and FEM, sweeps joints and print-checks each layer.
+- [maxhersc/intuition-cad](https://github.com/maxhersc/intuition-cad) 🐍 🏠 🍎 🐧 - Real CAD for coding agents: parametric solids in a local kernel, checked by measurement, FEA, motion sweeps and a print check; exports STEP.
 ```

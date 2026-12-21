@@ -2,9 +2,9 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.maxhersc/intuition-cad",
   "title": "Intuition CAD",
-  "description": "Plain English to parametric CAD: build, measure, simulate and print-check parts in a local kernel.",
+  "description": "Real CAD for coding agents: parametric solids, measured, simulated (FEA, motion) and checked.",
   "version": "0.6.12",
-  "websiteUrl": "https://github.com/maxhersc/intuition-cad",
+  "websiteUrl": "https://ai-cad-website.vercel.app",
   "repository": {
     "url": "https://github.com/maxhersc/intuition-cad",
     "source": "github"
@@ -28,7 +28,14 @@
       "environmentVariables": [
         {
           "name": "AI_CAD_UPDATE_CHECK",
-          "description": "Set to 0 to stop the once-a-day check for a newer release on GitHub.",
+          "description": "Set to 0 to stop the once-a-day check for a newer release on PyPI (and so updating itself).",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "1"
+        },
+        {
+          "name": "AI_CAD_AUTO_UPDATE",
+          "description": "Set to 0 to stop a newer release installing itself for the next session.",
           "isRequired": false,
           "isSecret": false,
           "default": "1"
