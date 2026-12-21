@@ -129,7 +129,7 @@ check("rest-interference tolerates 1 mm3 (touching is not overlap)",
 section("The brief texts agree with their sources")
 check("hinged-box is baseline_run's word for word",
       briefs.BRIEFS["hinged-box"] == baseline_run.BRIEFS["hinged-box"])
-TREE = (ROOT / "TREE_BRIEFS.md").read_text(encoding="utf-8")
+TREE = (ROOT / "docs" / "design" / "TREE_BRIEFS.md").read_text(encoding="utf-8")
 quoted = TREE[TREE.index("> A 5-inch FPV"):TREE.index("separate.", TREE.index(
     "Export it as one STEP file")) + len("separate.")]
 paras = ["\n".join(line[2:] for line in p.split("\n")) for p in quoted.split("\n>\n")]

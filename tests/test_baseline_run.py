@@ -132,7 +132,7 @@ def go(brief="pi5-case", model="sonnet", number=1, mode="ok", **kw):
 # ═════════════════════════════════════════════════════════════════════════════
 section("the briefs are the ones in BASELINE_BRIEFS.md, word for word")
 
-NOTE = (ROOT / "BASELINE_BRIEFS.md").read_text()
+NOTE = (ROOT / "docs" / "design" / "BASELINE_BRIEFS.md").read_text()
 
 
 def quoted_blocks(text: str) -> list[str]:

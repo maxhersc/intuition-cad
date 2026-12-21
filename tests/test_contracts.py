@@ -314,7 +314,7 @@ REMOVED_WITH_FUSION = {"fusion_selftest.py", "fusion_api_probe.py",
                        # ...and with the ten-agent pipeline on 2026-11-29
                        # (PIPELINE_REMOVAL.md), under the same rule.
                        "model_bench.py", "tests/design_coverage.py"}
-for doc in ("README.md", "CLAUDE.md"):
+for doc in ("README.md", "docs/DEVELOPMENT.md", "CLAUDE.md"):
     referenced = set(re.findall(
         r"python3? ([\w/]+\.py)",
         _claude_corpus() if doc == "CLAUDE.md" else (ROOT / doc).read_text()))
@@ -760,7 +760,9 @@ check("the file really does state figures for them",
 # machinery, same two deliberately narrow claim shapes: `NAME` is 5 and
 # `NAME` (5), never "any number near the name", because both files are full
 # of derived arithmetic a looser scan would report as a stale constant.
-_README_DOC = (ROOT / "README.md").read_text()
+# The README is the product page since 2026-12-20; its reference half (the
+# settings tables, the limits) moved to docs/DEVELOPMENT.md, read with it here.
+_README_DOC = (ROOT / "README.md").read_text() + (ROOT / "docs" / "DEVELOPMENT.md").read_text()
 _r_named = set(re.findall(r"`([A-Z][A-Z0-9_]{3,})`", _README_DOC))
 _r_resolved = {}
 for _n in sorted(_r_named):

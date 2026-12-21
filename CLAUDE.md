@@ -4,7 +4,7 @@
 non-uniform rational B-spline is the mathematics real CAD is built on, and that
 name was the shortest statement of what this outputs: parametric solids in
 Fusion's own kernel, not a mesh), then `Athena`, and now `Intuition CAD` (the
-website is the same name). See **Brand** in `README.md` for the mark, palette and
+website is the same name). See **Brand** in `docs/DEVELOPMENT.md` for the mark, palette and
 type — all built for `Nurbs` and carried over unchanged, since none of it was
 specific to a name — and the naming history: the six names killed by collision
 screening before `Nurbs` was chosen, and the 16 px test any new mark has to pass.
@@ -307,6 +307,14 @@ One line per module. The long per-module reasoning (the TUI chip, the keepawake 
 - `edit_record.py` — an edit to the part as a record, a diff and a decision (FRONTIER.md §6.10 step 1, MAX-49): the recipe actions it added, removed and changed, the parameters it moved, the size and volume before and after, and accepted / rejected / reverted / undone. Pure functions over dicts; the part is put back by `pipeline._restore_design`, the recipe replay `undo` uses, through `pipeline.decide_edit`, and a decision is written only once the part is where it asked. Kept on `DesignSession.edits`; over MCP made by `rewind` and `undo`. (The bridge's `edit_decision` and `edit_history` and the app's `EditDiff.swift` that drew it went on 2026-12-08.)
 - `examples/` / `listing/` — five example projects a person copies and opens (`wall-bracket` with an assembly, `gearbox`, `hinged-box`, `desk-robot-arm`, `pi-zero-case`: `parts/`, `project.toml` requirements and `[print]`, `ATHENA.md`, a README, a `picture.png` drawn by `render`), every requirement PASSING when `tests/test_kernel_examples.py` builds each through the real server (`ATHENA_EXAMPLES_PICTURES=1` redraws the pictures); and the files for listing the server (the MCP Registry's `server.json`, validated against its 2025-12-11 schema but BLOCKED until a PyPI package or an MCPB bundle exists, a Smithery draft NOT verified against Smithery's docs, a connectors-directory text, a pitch) with `listing/CHECKLIST.md`, what the owner must do to submit. Nothing is submitted. `tests/test_examples.py` (no kernel) pins the files to the code: the version and wheel URL, the requirements each README names.
 - `tests/` — standalone scripts plus `run_tests.py`. `self_correction_logs/{timestamp}/` — per-run logs (primary debugging tool; `AI_CAD_LOG_DIR` relocates them, and the test suite sets it).
+
+## Where the design notes live (docs/design/)
+
+Every design note this file names by a bare `NAME.md` (`CAD_BACKEND.md`,
+`PART_KINDS.md`, `MCP_ONLY.md`, ...) is in `docs/design/` since 2026-12-20, so the
+top of the repository is the product: `README.md`, `LICENSE.md`, `PRIVACY.md`
+and this file. The README's reference half (clients, settings, logs) is
+`docs/DEVELOPMENT.md`.
 
 ## Where the history lives (docs/notes/)
 
