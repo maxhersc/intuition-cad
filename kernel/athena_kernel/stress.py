@@ -7,7 +7,9 @@ share is meshed with shared nodes: bonded exactly, no tie tolerance. `supports` 
 faces in some directions only (a roller, a pin). `print_frame` makes a printed body
 orthotropic in its print frame (`*ELASTIC, TYPE=ENGINEERING CONSTANTS`) and reports the
 tension ACROSS the layers apart from the stress WITHIN them, each against its own
-stated strength. `Setup` is the model, mesh and boundary `fem_modes` (modal, buckling)
+stated strength. `thermal` solves the steady temperatures on the same mesh first
+(`thermal.py`) and loads the solid with them, alone or beside the mechanical loads.
+`Setup` is the model, mesh and boundary `fem_modes` (modal, buckling) and `thermal`
 share.
 
     stress(body, fixed, loads, E_gpa, E_source, poisson, poisson_source, ...)
@@ -264,6 +266,7 @@ class Setup:
         mdl.assign_regions(mesh)
         bb = mdl.bbox()
         tol = max(1e-3, 1e-4 * math_diag(bb))
+        self._tol, self._straight = tol, straight
         memo: dict = {}
         tests = {("fix", r): _FaceTest(mdl.face(r), tol) for r in fixed}
         for refs, _ in held:
@@ -323,7 +326,7 @@ class Setup:
                                      gravity=(0.0, 0.0, -9806.65) if gravity else None)
         self.applied = [total[k] + weight[k] for k in range(3)]
         self.areas = areas
-        self.pieces = self._pieces()
+        self.pieces = self.pieces_with(set(fixed_nodes) | set(held_nodes))
         if need_support:
             for members, supported in self.pieces:
                 if not supported:
@@ -334,9 +337,27 @@ class Setup:
                            "rigid body (bodies are bonded only where they touch)"
                            if mdl.several else "it would move as a rigid body"))
 
-    def _pieces(self):
-        """[(regions, supported)] for each connected piece of the mesh (solids that share
-        nodes are one piece): a piece with no fixed or held node floats."""
+    def triangles(self, refs):
+        """The surface triangles lying on the faces *refs*, on this mesh. A flat face's
+        test sees its plane and its box only, so where that takes in more than the
+        face's own area (another face in the same plane, inside its box) each triangle's
+        middle is measured to the face itself."""
+        tests = {r: _FaceTest(self.model.face(r), self._tol) for r in refs}
+        out = set()
+        for r, tris in _face_triangles(self.mesh, tests, {}, corners=self._straight).items():
+            face, nodes = self.model.face(r), self.mesh.nodes
+            if tests[r].plane is not None and sum(
+                    fem.tri_area(self.mesh.tris[t], nodes) for t in tris) > 1.001 * face.Area:
+                tris = [t for t in tris if face.distToShape(Part.Vertex(V(*(
+                    sum(nodes[n][k] for n in self.mesh.tris[t][:3]) / 3.0
+                    for k in range(3)))))[0] <= self._tol]
+            out.update(tris)
+        return sorted(out)
+
+    def pieces_with(self, known):
+        """[(regions, whether it holds one of the nodes *known*)] for each connected piece
+        of the mesh (solids that share nodes are one piece): with the fixed and held nodes,
+        a piece that has none floats."""
         parent: dict = {}
 
         def find(x):
@@ -354,13 +375,12 @@ class Setup:
                 if n in owner and find(owner[n]) != find(r):
                     parent[find(owner[n])] = find(r)
                 owner.setdefault(n, r)
-        supported_nodes = set(self.fixed_nodes) | set(self.held_nodes)
         groups: dict = {}
         for r in parent:
             groups.setdefault(find(r), set()).add(r)
         out = []
         for members in groups.values():
-            sup = any(find(owner[n]) == find(next(iter(members))) for n in supported_nodes
+            sup = any(find(owner[n]) == find(next(iter(members))) for n in known
                       if n in owner)
             out.append((members, sup))
         return out
@@ -376,8 +396,10 @@ class Setup:
 
 
 def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities, gravity,
-                deadline):
-    """Mesh at *h*, build the boundary, solve statically. Returns (setup, fields)."""
+                deadline, heat=None):
+    """Mesh at *h*, build the boundary, solve statically. Returns (setup, fields). With
+    *heat* (a `thermal.StressCase`) the temperatures are solved on the same mesh first
+    and load it too; `setup.heat` is that solve."""
     work = tempfile.mkdtemp(prefix="athena-fem-")
     try:
         setup = Setup(mdl, h, fixed_refs, held_specs, load_specs, gravity, densities, work,
@@ -390,6 +412,8 @@ def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities
             solver = per
         else:
             solver = setup.material(materials)
+        if heat is not None:
+            setup.heat, solver = heat.apply(setup, solver, work, deadline)
         fields = fem.solve(setup.mesh, setup.boundary, solver, work,
                            max(2.0, deadline - time.monotonic()))
         # ccx's RF at a node is the reaction AND any load put on that node, so where a
@@ -499,13 +523,13 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None,
            poisson=None, poisson_source=None, yield_mpa=None, yield_source=None, source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
            away_mm=None, probes=None, time_limit_s=DEFAULT_SECONDS, bodies=None,
-           supports=None, print_frame=None, materials=None, infill=None):
+           supports=None, print_frame=None, materials=None, infill=None, thermal=None):
     started = time.monotonic()
     try:
         return _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson,
                        poisson_source, yield_mpa, yield_source, source, density_g_cm3,
                        density_source, mesh_mm, converge, away_mm, probes, time_limit_s,
-                       bodies, supports, print_frame, materials, infill)
+                       bodies, supports, print_frame, materials, infill, thermal)
     except NotMeasured as exc:
         return not_measured(exc.args[0] if exc.args else "the setup cannot be solved")
     except fem.Unavailable as exc:
@@ -578,7 +602,7 @@ def mesh_size(mdl, mesh_mm):
 def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, poisson_source,
             yield_mpa, yield_source, source, density_g_cm3, density_source, mesh_mm,
             converge, away_mm, probes, time_limit_s, bodies, supports, print_frame,
-            materials=None, infill=None):
+            materials=None, infill=None, thermal=None):
     mdl, fixed_ids, held, deadline = common_inputs(body, bodies, fixed, supports, time_limit_s,
                                                    started)
     material_stamp = model.stamp_of(mdl.objs[0], "material") or {}
@@ -606,6 +630,14 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
             fill = _infill.parse(infill, mat["E"][0], yld[0] if yld else None, source)
         except _infill.InfillError as exc:
             raise NotMeasured(str(exc)) from None
+    heat = None
+    if thermal is not None:
+        if frame is not None or fill is not None:
+            raise NotMeasured("`thermal` with `print_frame` or `infill` is not modelled (layers "
+                              "and infill change how heat flows and how the part expands, and no "
+                              "figure for that is taken): leave one out")
+        from .thermal import StressCase
+        heat = StressCase(mdl, thermal, source)
     if not fixed_ids and not held:
         raise NotMeasured("nothing holds the body: it would move as a rigid body. Name the faces "
                           "that are fixed in `fixed`, such as faces(at=\"min x\") (a bolt or a "
@@ -614,8 +646,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     for sel, kind, value in parse_loads(loads):
         ids = mdl.faces(sel, "a load's `faces`")
         load_specs.append((sel, ids, kind, value))
-    if not load_specs and not gravity:
-        raise NotMeasured("nothing loads the body: give `loads` or `gravity: true`")
+    if not load_specs and not gravity and heat is None:
+        raise NotMeasured("nothing loads the body: give `loads`, `gravity: true` or `thermal`")
     h, mesh_said = mesh_size(mdl, mesh_mm)
     constrained = list(dict.fromkeys(list(fixed_ids) + [r for refs, _ in held for r in refs]
                                      + [r for _, ids, _, _ in load_specs for r in ids]))
@@ -631,7 +663,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     if fill is not None:
         solver_mats = _InfillMaterials(solver_mats[0], fill)
     setup, fields = _solve_case(mdl, h, fixed_ids, held, load_specs, solver_mats, densities,
-                                bool(gravity), deadline)
+                                bool(gravity), deadline, heat)
     out = _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, density,
                   probes)
     if mdl.several:
@@ -643,9 +675,11 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     if fill is not None:
         _infill_answer(out, setup, fields, fill, yld, h, solver_mats.last)
     _more_estimates(out, mdl, mats, own, frame)
+    if heat is not None:
+        heat.words(out, mdl, setup, setup.heat)
     if converge:
         out["convergence"] = _converge(mdl, out, h, fixed_ids, held, load_specs, solver_mats,
-                                       densities, bool(gravity), constrained, away, deadline)
+                                       densities, bool(gravity), constrained, away, deadline, heat)
         out["warnings"] = [w for w in out["warnings"] if not w.startswith("mesh not converged")]
         out["warnings"].append(out["convergence"]["summary"])
     out["seconds"] = _r(time.monotonic() - started, 2)
@@ -1085,7 +1119,8 @@ def _bonded_words(out, mdl, setup, fields, vm):
                                f"once, as {a}'s material")
 
 
-def _probes(mesh, fields, vm, probes, h):
+def probe_nodes(mesh, probes):
+    """[(label, the point asked, the nearest node, how far it is)] of `probes`."""
     if not isinstance(probes, list):
         raise NotMeasured("`probes` is a list of {point: [x, y, z], label}")
     rows = []
@@ -1101,9 +1136,15 @@ def _probes(mesh, fields, vm, probes, h):
         node = min(range(len(mesh.nodes)), key=lambda i: (
             (mesh.nodes[i][0] - p[0]) ** 2 + (mesh.nodes[i][1] - p[1]) ** 2
             + (mesh.nodes[i][2] - p[2]) ** 2))
-        d = math.dist(mesh.nodes[node], p)
+        rows.append((probe.get("label"), p, node, math.dist(mesh.nodes[node], p)))
+    return rows
+
+
+def _probes(mesh, fields, vm, probes, h):
+    rows = []
+    for label, p, node, d in probe_nodes(mesh, probes):
         s = fields.s[node]
-        rows.append({"label": probe.get("label"), "point_mm": _pt(p),
+        rows.append({"label": label, "point_mm": _pt(p),
                      "node_mm": _pt(mesh.nodes[node]), "node_distance_mm": _r(d, 4),
                      "von_mises_mpa": _r(vm[node], 4),
                      "s_xx_mpa": _r(s[0], 4), "s_yy_mpa": _r(s[1], 4), "s_zz_mpa": _r(s[2], 4),
@@ -1115,7 +1156,7 @@ def _probes(mesh, fields, vm, probes, h):
 
 
 def _converge(mdl, first, h, fixed_ids, held, load_specs, materials, densities, gravity,
-              constrained, away, deadline):
+              constrained, away, deadline, heat=None):
     """Solve again at half the size and say how far each answer moved."""
     h2 = h / 2.0
     if estimate(mdl.volume, h2) > MAX_ELEMENTS:
@@ -1124,7 +1165,7 @@ def _converge(mdl, first, h, fixed_ids, held, load_specs, materials, densities, 
                                           f"not run")}
     try:
         setup, fields = _solve_case(mdl, h2, fixed_ids, held, load_specs, materials, densities,
-                                    gravity, deadline)
+                                    gravity, deadline, heat)
     except (fem.Unavailable, NotMeasured) as exc:
         return {"ran": False, "summary": f"mesh not converged: the half-size mesh could not "
                                          f"be solved ({exc})"}
