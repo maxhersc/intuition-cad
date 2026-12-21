@@ -104,7 +104,7 @@ every example passes.
 | **Simulate** | FEA stress, modes and buckling; mass, balance and joint loads; motion sweeps with collision detection; beams and columns; time-stepped dynamics with motors, servos and your own controller code; thrust and drag; 3D-print and CNC checks. |
 | **Check** | An acceptance list measured on every build; project-wide requirements in `project.toml`; whether the assembly holds together and comes apart; interfaces and envelopes between parts. |
 | **Source** | A parts library with cited dimensions; web search and fetch, with facts checked against the page they came from. |
-| **Deliver** | STEP, STL and 3MF export; a bill of materials split into make, buy and cut; an electrical record checked for power budget and wiring; a review packet for a second agent to read cold. |
+| **Deliver** | STEP, STL and 3MF export; print-ready plates, laid out and opened in your slicer; a bill of materials split into make, buy and cut; an electrical record checked for power budget and wiring; a review packet for a second agent to read cold. |
 | **Bring your own** | Import a STEP from any CAD and check, measure or simulate it, or design around it. |
 
 **Honest numbers.** The FEA solver is checked against textbook answers: a

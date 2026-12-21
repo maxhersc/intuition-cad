@@ -499,10 +499,29 @@ EXPORT = {
         "bought part, a wall to mount on) so you can leave it out. A file that has changed "
         "since its last `build` is exported as last built, and the answer says so. An STL "
         "or 3MF is a tessellation of the exact solid (FreeCAD's default, about 0.1 mm "
-        "deviation): STEP is the one to send when the exact geometry matters."),
+        "deviation): STEP is the one to send when the exact geometry matters. "
+        "`format: \"print\"` writes a PRINT-READY 3MF instead: only the made bodies, each "
+        "turned to the side that needs least support, flat on the bed and spread apart, "
+        "in as many plates as `bed_mm` needs. The side is chosen from geometry alone; "
+        "`up` states it when strength or looks matter. `open: true` also opens it in the "
+        "slicer installed on this computer, where the person picks their printer and "
+        "prints; use it when the person asks to print."),
     "inputSchema": {"type": "object", "properties": {
-        "format": {"type": "string", "enum": ["step", "stl", "3mf", "all"],
-                   "description": "step (default), stl, 3mf, or all three."},
+        "format": {"type": "string", "enum": ["step", "stl", "3mf", "all", "print"],
+                   "description": "step (default), stl, 3mf, all three, or print (a laid-out "
+                                  "3MF)."},
+        "bed_mm": {"type": "array", "items": {"type": "number"},
+                   "description": "print: the printer's bed [width, depth] or [width, depth, "
+                                  "height]. Default: `bed_mm` in `[print]` of project.toml; "
+                                  "with neither, one plate and the fit is not checked."},
+        "up": {"type": "object",
+               "description": "print: {body: \"+x\" | \"-z\" | [x, y, z]}, the direction in the "
+                              "design that points up on the printer."},
+        "together": {"type": "array", "items": {"type": "array", "items": {"type": "string"}},
+                     "description": "print: groups of bodies kept as they stand to each other, "
+                                    "e.g. a hinge printed in place."},
+        "open": {"type": "boolean",
+                 "description": "print: also open the file in the installed slicer."},
         "bodies": {"type": "array", "items": {"type": "string"},
                    "description": "Only these bodies, by name. Default: every body "
                                   "but a placed reference."}}},
@@ -2810,10 +2829,13 @@ class AthenaServer(StdioServer):
         """`export`: the design as STEP, STL or 3MF under `build/export/`.
         Changes nothing in the design."""
         fmt = str(arguments.get("format") or "step").strip().lower()
-        formats = ["step", "stl", "3mf"] if fmt == "all" else [exports.resolve(fmt)]
+        if fmt == "print":
+            formats = []
+        else:
+            formats = ["step", "stl", "3mf"] if fmt == "all" else [exports.resolve(fmt)]
         if None in formats:
             return [text_block(f"no file: {fmt!r} is not a format this writes; use step, "
-                               f"stl, 3mf or all.")], True
+                               f"stl, 3mf, all or print.")], True
         bodies = [str(b) for b in arguments.get("bodies") or []] or None
         if slot.state is None:
             self._open("(no request given; opened by a tool call)")
@@ -2837,6 +2859,8 @@ class AthenaServer(StdioServer):
             note = self._staleness(slot.file)
             if note:
                 lines.append(note)
+        if fmt == "print":
+            return self._export_print(arguments, bodies, folder, stem, root, lines)
         for one in formats:
             path = folder / exports.filename(stem, one)
             try:
@@ -2870,6 +2894,62 @@ class AthenaServer(StdioServer):
             lines.append("(No project folder, so the files are in this server's scratch "
                          "folder above.)")
         return [text_block("\n".join(lines))], bad
+
+    def _export_print(self, arguments, bodies, folder, stem, root, lines):
+        """`export` with `format: "print"`: laid-out 3MF plates, and the slicer opened on
+        them when asked."""
+        import print_settings
+        table, problems = print_settings.load(root)
+        lines += problems
+        bed, where = arguments.get("bed_mm"), "as given"
+        if bed is None and table.get(print_settings.BED) is not None:
+            bed, where = table[print_settings.BED], print_settings.ORIGIN
+        lean = table.get("overhang_deg")
+        if isinstance(lean, bool) or not isinstance(lean, (int, float)) or not 0 <= lean < 90:
+            lean = None
+        try:
+            reply = llm.print_plates(folder, exports.filename(stem, "3mf")[:-4] + "-print",
+                                     bodies=bodies, bed_mm=bed, up=arguments.get("up"),
+                                     together=arguments.get("together"), overhang_deg=lean)
+        except llm.PipelineError as exc:
+            return [text_block("\n".join([*lines, f"no print file: {exc}"]))], True
+        paths = [Path(p["path"]) for p in reply["plates"]]
+        for number, (plate, path) in enumerate(zip(reply["plates"], paths), 1):
+            shown = path.relative_to(root) if root is not None and path.is_relative_to(root) \
+                else path
+            lines.append(f"Plate {number}: {shown} ({path.stat().st_size:,} bytes)")
+            for piece in plate["pieces"]:
+                name = " + ".join(piece["bodies"])
+                size = " x ".join(f"{c:g}" for c in piece["size_mm"])
+                lines.append(
+                    f"  {name}  {size} mm, design's {piece['up']} up"
+                    f"{'' if piece['chosen'] else ' (as asked)'}, {piece['bed_mm2']:g} mm2 on "
+                    f"the bed, " + (f"about {piece['support_mm3']:g} mm3 of space under overhangs"
+                                    if piece["support_mm3"] >= 0.1 else "no overhang to support"))
+                if not piece["fits"]:
+                    lines.append(f"  DOES NOT FIT the bed: {name} (split it, turn it with `up`, "
+                                 f"or scale it)")
+                if not piece["closed"]:
+                    lines.append(f"  {name}: its mesh is not closed, so a slicer may have to "
+                                 f"repair it")
+        if bed is None:
+            lines.append("Bed size not stated, so whether it fits is NOT CHECKED: pass `bed_mm`, "
+                         "or put `bed_mm = [width, depth, height]` in `[print]` of project.toml.")
+        else:
+            lines.append(f"Bed {' x '.join(f'{c:g}' for c in bed)} mm ({where}).")
+        lines.append(f"Sides chosen from geometry alone, counting what leans more than "
+                     f"{reply['overhang_deg']:g} deg from vertical"
+                     f"{'' if lean is not None else ' (the usual angle; none is stated)'}; "
+                     f"`up` names a side for strength or looks.")
+        if reply["left_out"]:
+            lines.append("Not made here, so left out: " + ", ".join(
+                f"{n} ({k})" for n, k in sorted(reply["left_out"].items())))
+        if arguments.get("open") is True:
+            lines.append(print_settings.open_in_slicer(paths))
+        else:
+            lines.append("No slicer settings are in the file: the slicer uses the person's own "
+                         "printer and filament. `open: true` opens it there.")
+        return [text_block("\n".join(lines))], False
 
     def _bom(self, slot: _Slot):
         """`bom`: the bill of materials of a built assembly. Reads; writes only

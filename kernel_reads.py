@@ -61,7 +61,7 @@ CACHED = frozenset({"measure", "render", "get_state"})
 SEEDS_STATE = frozenset({"execute_script"})
 #: Requests that change nothing in the design, so do not move the epoch. Every
 #: other request (a script, a revert, an open or close, anything unknown) does.
-READS = ROUTED | frozenset({"save_document", "export", "export_bodies",
+READS = ROUTED | frozenset({"save_document", "export", "export_bodies", "print_plates",
                             "dynamics_export", "import_file", "designs",
                             "describe", "lookup"})
 
