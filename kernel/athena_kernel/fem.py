@@ -79,6 +79,9 @@ class Mesh:
     #: per tetrahedron, the number of the solid (gmsh's volume entity, 1-based in the
     #: order the solids stand in the BREP) it lies in; empty when not read
     regions: list = field(default_factory=list)
+    #: per surface triangle, the number of the gmsh surface (one face of the BREP) it lies
+    #: on; empty when not read. It groups triangles; it is NOT a face index of the body
+    surfaces: list = field(default_factory=list)
 
 
 @dataclass
@@ -137,6 +140,7 @@ def parse_msh2(text: str) -> Mesh:
     tets: list = []
     tris: list = []
     regions: list = []
+    surfaces: list = []
     while i < len(lines):
         tag = lines[i].strip()
         if tag == "$Nodes":
@@ -158,12 +162,13 @@ def parse_msh2(text: str) -> Mesh:
                     regions.append(int(parts[4]) if ntags >= 2 else 1)
                 elif kind == 9 and len(ids) == 6:
                     tris.append(tuple(ids))
+                    surfaces.append(int(parts[4]) if ntags >= 2 else 1)
             i += n + 2
         i += 1
     if not tets:
         raise Unavailable("gmsh wrote no tetrahedra (the shape is not a closed solid, or "
                           "the mesh size is too coarse for it)")
-    return Mesh(nodes, tets, tris, regions=regions)
+    return Mesh(nodes, tets, tris, regions=regions, surfaces=surfaces)
 
 
 # ── the surface integrals a load needs ──────────────────────────────────────
@@ -594,9 +599,11 @@ def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
     if exe is None:
         raise Unavailable("`ccx` (CalculiX) was not found beside the kernel or on PATH (it is "
                           "not installed here, or was stripped from this build)")
+    started = time.monotonic()          # writing a large deck takes seconds of the limit
     with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
         handle.write(write_inp(mesh, boundary, material))
-    done, seconds = _run([exe, "-i", "job"], workdir, limit_s, "ccx")
+    done, seconds = _run([exe, "-i", "job"], workdir,
+                         limit_s - (time.monotonic() - started), "ccx")
     frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
     if done.returncode != 0 or not os.path.isfile(frd):
         tail = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-3:]
@@ -866,7 +873,9 @@ def write_heat_inp(mesh: Mesh, heat: Heat, conductivity: dict) -> str:
 
 def solve_heat(mesh: Mesh, heat: Heat, conductivity: dict, workdir: str, limit_s: float):
     """(each node's temperature in deg C, each node's `RFL` in mW, seconds) by CalculiX."""
-    frd, _, seconds = _run_deck(write_heat_inp(mesh, heat, conductivity), workdir, limit_s)
+    started = time.monotonic()
+    deck = write_heat_inp(mesh, heat, conductivity)
+    frd, _, seconds = _run_deck(deck, workdir, limit_s - (time.monotonic() - started))
     lines = frd.splitlines()
     n = len(mesh.nodes)
     temps, flows = _frd_block(lines, "NDTEMP", 1), _frd_block(lines, "RFL", 1)
