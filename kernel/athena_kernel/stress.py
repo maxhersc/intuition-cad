@@ -392,6 +392,13 @@ def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities
             solver = setup.material(materials)
         fields = fem.solve(setup.mesh, setup.boundary, solver, work,
                            max(2.0, deadline - time.monotonic()))
+        # ccx's RF at a node is the reaction AND any load put on that node, so where a
+        # supported face meets a loaded one the shared edge's load is taken off
+        # (measured: a 1000 N pull on a face meeting two rollers read 915.86 N back)
+        forces = setup.boundary.forces
+        shared = [forces[n] for n in setup.fixed_nodes | set(setup.held_nodes) if n in forces]
+        fields.reaction = tuple(r - sum(f[k] for f in shared)
+                                for k, r in enumerate(fields.reaction))
         return setup, fields
     finally:
         shutil.rmtree(work, ignore_errors=True)

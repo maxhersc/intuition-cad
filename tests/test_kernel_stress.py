@@ -294,6 +294,14 @@ for pressed, held in (("max x", "min x"), ("min x", "max x")):
           and abs(m["applied_n"][0] - (-1000.0 if pressed == "max x" else 1000.0)) < 1e-6
           and m["reaction_minus_applied_n"] < 1.0, (mid["s_xx_mpa"], m["applied_n"], m["reaction_n"]))
 
+section("the reaction where a held face shares an edge with a loaded one")
+m = stress(body="bar", fixed=[], mesh_mm=4, loads=[{"faces": 'faces(at="max x")', "force_n": [1000, 0, 0]}],
+           supports=[{"faces": f'faces(at="min {k}")', "directions": k} for k in "xyz"])
+check("1000 N pulled on a bar held by three roller faces is 1000 N back (915.86 until 2026-12-21: "
+      "ccx's RF at a held node includes the load put on it), with no warning about it",
+      abs(m["reaction_n"][0] + 1000) < 0.01 and not any("reaction" in w for w in m["warnings"]),
+      (m["reaction_n"], m["warnings"]))
+
 section("gravity: a bar's own weight")
 fresh()
 ok('add_body("bar", Part.makeBox(100, 10, 10))')
