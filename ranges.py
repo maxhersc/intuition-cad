@@ -291,6 +291,8 @@ def _parts(query: str, a: dict) -> list[str]:
         return (got("displacement", "max_displacement_mm", " mm")
                 + ([f"von Mises away from supports {_num(away)} MPa"] if away is not None else [])
                 + got("safety factor away", "safety_factor_away_from_constraints"))
+    if query == "thermal":
+        return got("hottest", "max_temp_c", " C") + got("coldest", "min_temp_c", " C")
     if query == "held":
         loose = len(a.get("loose") or [])
         return ["held" if a.get("ok") else f"{loose} loose"]

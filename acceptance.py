@@ -189,6 +189,8 @@ KINDS: dict[str, str] = {
                         "the same finite-element solve. Fields: as `fem_stress`, then "
                         "max_displacement_mm with limit_source. NOT MEASURED as for "
                         "`fem_stress`.",
+    "thermal_max": "the hottest point, from `simulate thermal`'s own args, then max_temp_c "
+                   "with limit_source, and of (one body).",
     "held": "the parts hold together, measured: each body slid 1.5 mm along "
             "each axis inside its part, and each joint's moving side against "
             "the rest, must meet something; and with the fasteners out it "
@@ -219,7 +221,7 @@ GROUPED = (
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
-        "print_unprinted", "print_overhang", "print_islands", "make_undercut", "make_draft",
+        "thermal_max", "print_unprinted", "print_overhang", "print_islands", "make_undercut", "make_draft",
         "make_unreachable", "make_sharp_inside", "cnc_unreached", "cnc_leftover",
         "cnc_past_flute")
 
@@ -231,7 +233,12 @@ DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
 #: What a finite-element item carries to `simulate stress`, the query's own arguments.
 FEM_ARGS = ("body", "fixed", "loads", "gravity", "E_gpa", "E_source", "poisson",
             "poisson_source", "yield_mpa", "yield_source", "source", "density_g_cm3",
-            "density_source", "mesh_mm", "converge", "away_mm", "time_limit_s")
+            "density_source", "mesh_mm", "converge", "away_mm", "time_limit_s", "supports",
+            "bodies", "materials", "thermal")
+
+#: What a temperature item carries to `simulate thermal`, the query's own arguments.
+THERMAL_ARGS = ("body", "k_w_mk", "k_source", "temperatures", "heat", "convection", "source",
+                "bodies", "materials", "mesh_mm", "converge", "time_limit_s")
 
 #: What a print item carries to `simulate print`, the query's own arguments (a setting
 #: left out comes from `[print]` in the project's `project.toml`).
@@ -282,6 +289,7 @@ MACHINE_ARGS = {
     "held": ("bonded", "snap", "move_mm"),
     "fem_stress": FEM_ARGS,
     "fem_displacement": FEM_ARGS,
+    "thermal_max": THERMAL_ARGS,
     "print_unprinted": PRINT_ARGS,
     "print_overhang": PRINT_ARGS,
     "print_islands": PRINT_ARGS,
@@ -297,6 +305,7 @@ MACHINE_LIMITS = {
     "held": (),
     "fem_stress": ("max_stress_mpa", "min_safety_factor", "limit_source", "region"),
     "fem_displacement": ("max_displacement_mm", "limit_source"),
+    "thermal_max": ("max_temp_c", "of", "limit_source"),
     "print_unprinted": ("max_mm3", "limit_source"),
     "print_overhang": ("max_mm2", "limit_source"),
     "print_islands": ("max", "limit_source"),
@@ -511,7 +520,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
     for key in ("joints", "ignore", "extra", "footprint", "bonded", "snap", "setups", "tools"):
         if key in sim and not isinstance(sim[key], list):
             problems.append(f"{label}: `{key}` must be a list")
-    for key in ("pose", "masses", "at", "payload", "force", "section"):
+    for key in ("pose", "masses", "at", "payload", "force", "section", "thermal", "materials"):
         if key in sim and not isinstance(sim[key], dict):
             problems.append(f"{label}: `{key}` must be an object")
     for key in ("body", "joint", "case", "mode", "material", "end"):
@@ -520,7 +529,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
     item["sim"] = sim
     limits = {k: raw[k] for k in MACHINE_LIMITS[kind] if raw.get(k) is not None}
     for key, value in limits.items():
-        if key not in ("limit_source", "region") and _num(value) is None:
+        if key not in ("limit_source", "region", "of") and _num(value) is None:
             problems.append(f"{label}: `{key}` must be a number")
     lo = hi = None
     if kind in ("motion", "held"):
@@ -551,9 +560,9 @@ def _machine_item(kind, raw, item, label) -> list[str]:
                 problems.append(f"{label}: a finite-element item needs `{key}`"
                                 + (" (the body to solve)" if key == "body"
                                    else " (face selectors held in place)"))
-        if "loads" not in sim and not sim.get("gravity"):
-            problems.append(f"{label}: give `loads` (forces or pressures on faces) or "
-                            f"`gravity: true`")
+        if "loads" not in sim and not sim.get("gravity") and "thermal" not in sim:
+            problems.append(f"{label}: give `loads` (forces or pressures on faces), "
+                            f"`gravity: true` or `thermal`")
         wanted = (("max_stress_mpa", "min_safety_factor") if kind == "fem_stress"
                   else ("max_displacement_mm",))
         if not any(k in limits for k in wanted):
@@ -570,6 +579,19 @@ def _machine_item(kind, raw, item, label) -> list[str]:
             problems.append(f"{label}: `region` is `away` (the default) or `peak`")
         item["region"] = region if kind == "fem_stress" else None
         hi = _num(limits.get("max_stress_mpa", limits.get("max_displacement_mm")))
+    elif kind == "thermal_max":
+        if "body" not in sim:
+            problems.append(f"{label}: needs `body` (the body to solve)")
+        if "temperatures" not in sim and "convection" not in sim:
+            problems.append(f"{label}: give `temperatures` or `convection`: with neither, nothing "
+                            f"takes heat away and there is no steady state")
+        hi = _num(limits.get("max_temp_c"))
+        if hi is None:
+            problems.append(f"{label}: needs `max_temp_c` (deg C)")
+        if "of" in limits and not isinstance(limits["of"], str):
+            problems.append(f"{label}: `of` is one analysed body's name")
+        item["of"] = limits.get("of")
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind in MAKE_KINDS:
         field = MAKE_KINDS[kind][1]
         hi = (_num(limits[field]) if field in limits
@@ -611,7 +633,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         if not beam and "load_n" not in sim:
             problems.append(f"{label}: a buckling factor needs the `load_n`")
     item["limits"] = {k: _num(v) for k, v in limits.items()
-                      if k not in ("limit_source", "region")}
+                      if k not in ("limit_source", "region", "of")}
     item.update(lo=lo, hi=hi)
     return problems
 
@@ -694,7 +716,7 @@ def merge(current: list[dict], declared) -> tuple[list[dict] | None, list[str], 
 def _signature(item: dict) -> tuple:
     return tuple(item.get(k) for k in (
         "kind", "body", "axis", "a", "b", "lo", "hi", "min_volume_mm3",
-        "min_engagement_mm", "min_clearance_mm", "limit_source")
+        "min_engagement_mm", "min_clearance_mm", "limit_source", "of")
         ) + tuple(json.dumps(item.get(k), sort_keys=True, default=str)
                   for k in ("sim", "limits", "ranged"))
 
@@ -782,6 +804,9 @@ def _describe_machine(item: dict, span: str) -> str:
                 for k, v in limits.items()]
         return (f"{what} of {sim.get('body')} under its loads: " + ", ".join(bits)
                 + (f" [limit: {item['limit_source']}]" if item.get("limit_source") else ""))
+    if kind == "thermal_max":
+        return (f"hottest point of {item.get('of') or sim.get('body')} under its heat: at most "
+                f"{item['hi']:g} C [limit: {item.get('limit_source', '?')}]")
     if kind == "joint_torque":
         return (f"{sim.get('joint')} holds at most {item['hi']:g}{at} "
                 f"[limit: {item.get('limit_source', '?')}]")
@@ -1044,6 +1069,8 @@ def _machine_result(item, state, measure) -> Result:
                               list(row.get("guessed") or []) + _limit_guessed(item))
         if kind in ("fem_stress", "fem_displacement"):
             return _fem_result(item, sim, limits, measure, out)
+        if kind == "thermal_max":
+            return _thermal_result(item, sim, measure, out)
         if kind in PRINT_KINDS:
             return _print_result(item, sim, measure, out)
         if kind in CNC_KINDS:
@@ -1072,8 +1099,10 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
     estimates = [n for n in got.get("estimates") or [] if n != "poisson"] + _limit_guessed(item)
     inputs = got.get("inputs") or {}
     figures = "; ".join(f"{k} {v['value']:g} [{v['source']}]" for k, v in inputs.items()
-                        if isinstance(v, dict) and k in ("E_gpa", "poisson", "density_g_cm3"))
-    unbalanced = [w for w in got.get("warnings") or [] if w.startswith("the reaction does not")]
+                        if isinstance(v, dict) and k in ("E_gpa", "poisson", "density_g_cm3",
+                                                         "expansion_per_k", "reference_c"))
+    unbalanced = [w for w in got.get("warnings") or []
+                  if w.startswith(("the reaction does not", "the heat in does not"))]
     if unbalanced:
         return out(UNMEASURED, unbalanced[0])
     conv = got.get("convergence") or {}
@@ -1130,6 +1159,38 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
     if "min_safety_factor" not in limits:
         estimates = [n for n in estimates if n != "yield_mpa"]
     return _estimated(out, FAIL if bad else PASS, text, estimates)
+
+
+def _thermal_result(item, sim, measure, out) -> Result:
+    """A temperature item: the hottest point of everything solved, or of the body `of`.
+    A solve that was not made, a heat balance that does not close, or a mesh that was
+    asked to converge and did not is NOT MEASURED; a figure that is the caller's own
+    estimate is judged and named (`_estimated`)."""
+    got = measure("thermal", **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "the heat solve was not made"))
+    value, of = got["max_temp_c"], item.get("of")
+    if of:
+        rows = got.get("bodies") or [{"body": got.get("body"), "max_temp_c": value}]
+        value = next((r.get("max_temp_c") for r in rows if r.get("body") == of), None)
+        if value is None:
+            return out(UNMEASURED, f"`of` names {of!r}, which is not one of the bodies solved: "
+                                   f"{', '.join(str(r.get('body')) for r in rows)}")
+    if not (got.get("heat_balance") or {}).get("closes", True):
+        return out(UNMEASURED, next((w for w in got.get("warnings") or []
+                                     if w.startswith("the heat in does not")),
+                                    "the heat balance does not close"))
+    figures = "; ".join(f"{k} {v['value']:g} [{v['source']}]"
+                        for k, v in (got.get("inputs") or {}).items())
+    conv = got.get("convergence") or {}
+    text = (f"hottest {value:.2f} C{' in ' + of if of else ''} against a limit of "
+            f"{item['hi']:g} C [{item.get('limit_source')}] (mesh {got['mesh']['size_mm']:g} mm"
+            + ("" if conv.get("ran") else ", not checked for convergence")
+            + (f"; {figures}" if figures else "") + ")")
+    if conv.get("ran") and not conv.get("converged"):
+        return out(UNMEASURED, text + "; NOT CONVERGED on halving the mesh")
+    return _estimated(out, PASS if value <= item["hi"] else FAIL, text,
+                      list(got.get("estimates") or []) + _limit_guessed(item))
 
 
 def _make_result(item, sim, measure, out) -> Result:

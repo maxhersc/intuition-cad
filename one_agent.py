@@ -337,7 +337,7 @@ def _object(**props) -> dict:
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
                     "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
-                    "topology", "make", "cnc")
+                    "topology", "make", "cnc", "thermal")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
@@ -444,6 +444,19 @@ SIMULATE_DETAIL = {
         "converge. Each mode's Hz and where it moves most; rigid-body modes of a "
         "free body listed apart. Each figure is used as stated; its source is "
         "listed."),
+    "thermal": (
+        "thermal: steady heat conduction, finite elements, in one body or several "
+        "bonded ones (no contact resistance). body, bodies, k_w_mk (W/(m K)) + k_source, "
+        "materials {body: {k_w_mk, k_source}}, temperatures [{faces, temp_c}] (deg C), heat "
+        "[{faces, heat_w (total) | flux_w_m2} or {body, heat_w} (made evenly inside it)], "
+        "convection [{faces, h_w_m2k, h_source, ambient_c}] (faces() is every face; where "
+        "entries overlap the first counts), probes [{point}], mesh_mm, converge. Hottest and "
+        "coldest point with the face, each body's, the heat in and out per entry. A face not "
+        "named is insulated. h is your figure: airflow is not simulated; no radiation, nothing "
+        "over time. With no temperature and no convection there is no steady state: NOT "
+        "MEASURED. Thermal stress is `stress` with thermal {these but body, bodies, mesh and "
+        "probes, plus expansion_per_k (1/K) + expansion_source, reference_c (the stress-free "
+        "temperature)}, alone or with loads. Acceptance kind thermal_max"),
     "buckling": (
         "buckling: linear buckling load factors (*BUCKLE): body, fixed, loads (as "
         "stress), supports, bodies, materials, print_frame, modes (4), E_gpa, "
@@ -533,12 +546,12 @@ SIMULATE_HELP = (
     "query runs at the ends (every combination, at most 4 ranges) and answers "
     "each end's numbers and, for statics ratings, sweep and balance, whether "
     "that holds at every end or depends on the value.\n"
-    "Also: motion (dynamics over time: drives, or your controllers/*.py in the loop, "
+    "Also: motion (dynamics: drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
-    "frequencies), buckling (load factors), thrust (from a stated thrust table), drag (measured "
-    "area), topology (stiffest shape; topology() builds it), make (draft, undercut, tool "
+    "frequencies), buckling (load factors), thermal (heat), thrust (from a stated table), drag "
+    "(area), topology (stiffest shape; topology() builds it), make (draft, undercut, tool "
     "reach), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
-    "weaker across) and infill. For these, args {\"help\": true} gives the full arguments.")
+    "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")
 
 
 #: Every query this description states in a line of its own answers that line to
@@ -566,7 +579,8 @@ SIMULATE_DETAIL["stress"] += (
     "within wall_mm of its surface are solid, deeper ones the infill; the infill's modulus "
     "and strength not stated are ESTIMATED (Gibson-Ashby E x rho^2, 0.3 x yield x "
     "rho^1.5) and named so; the answer gives the wall's and the core's peak stress apart "
-    "and the core's safety factor. One body; not with print_frame")
+    "and the core's safety factor. One body; not with print_frame. thermal {...}: the "
+    "stress from temperatures, alone or with loads; its fields are in `thermal`'s own help")
 del _line, _query
 
 STUDY_HELP = (
