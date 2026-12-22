@@ -111,12 +111,13 @@ every example passes.
 
 | | |
 |---|---|
-| **Build** | Parts and assemblies as Python files: profiles, extrusions, revolves, lofts, holes of every kind, shells, fillets, patterns, text, threads, springs, gears that mesh, hinges and joints. |
+| **Build** | Parts and assemblies as Python files: constrained sketches, profiles, extrusions, revolves, lofts, holes of every kind, shells, fillets, patterns, text, threads, springs, gears that mesh, hinges and joints. |
 | **See** | Renders from any side, cross-sections, the design posed at any joint angle. |
 | **Measure** | Distance, clearance, interference, wall thickness, sections, fits. |
 | **Simulate** | FEA stress, modes and buckling; mass, balance and joint loads; motion sweeps with collision detection; beams and columns; time-stepped dynamics with motors, servos and your own controller code; thrust and drag; 3D-print and CNC checks. |
 | **Check** | An acceptance list measured on every build; project-wide requirements in `project.toml`; whether the assembly holds together and comes apart; interfaces and envelopes between parts. |
 | **Source** | A parts library with cited dimensions; web search and fetch, with facts checked against the page they came from. |
+| **Adjust by hand** | A design page beside your agent: turn the part, move its joints, and type a new size to rebuild it, with no tokens used. |
 | **Deliver** | STEP, STL and 3MF export; print-ready plates, laid out and opened in your slicer; a bill of materials split into make, buy and cut; an electrical record checked for power budget and wiring; a review packet for a second agent to read cold. |
 | **Bring your own** | Import a STEP from any CAD and check, measure or simulate it, or design around it. |
 

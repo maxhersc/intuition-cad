@@ -33,6 +33,7 @@ import base64
 import contextlib
 import hashlib
 import http.server
+import io
 import json
 import math
 import os
@@ -43,6 +44,7 @@ import subprocess
 import sys
 import threading
 import time
+import tokenize
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -227,6 +229,7 @@ class Designs:
         self.engine = _engine_class()(session_id=f"page-{secrets.token_hex(4)}")
         self._shown: dict[str, dict] = {}        # design -> its last payload
         self._tried: dict[str, str] = {}         # design -> the text last run, built or not
+        self._writing = threading.Lock()         # one change of a file at a time
 
     def _ref(self, design):
         import project_files
@@ -277,8 +280,63 @@ class Designs:
                     mesh_file.unlink()
             records = llm.measure("joint_records") if state.get("joints") else {}
         data = payload(mesh, state, records, design=ref.rel, generated=project_files.now_text())
+        data["numbers"] = self.numbers(ref)
         self._shown[ref.rel] = data
         return {"ok": True, "text": text, "design": ref.rel, "data": data}
+
+    def numbers(self, ref) -> list[dict]:
+        """The design's stated numbers (`P`), in the file's order: name, value and the
+        comment beside it."""
+        import program_recipe
+        try:
+            code = (self.project / ref.rel).read_text(encoding="utf-8")
+            stated = program_recipe.params(code)
+        except (OSError, ValueError, SyntaxError):
+            return []
+        said = {}
+        if stated:
+            with contextlib.suppress(tokenize.TokenError, IndentationError, SyntaxError):
+                tokens = tokenize.generate_tokens(io.StringIO(code).readline)
+                notes = {t.start[0]: t.string.lstrip("# ").strip()
+                         for t in tokens if t.type == tokenize.COMMENT}
+                node = program_recipe._p_node(code)
+                lines = [v.end_lineno for v in node.values]
+                for key, value in zip(node.keys, node.values):
+                    # a comment is about a number only when the number has the line to itself
+                    if isinstance(key, ast.Constant) and lines.count(value.end_lineno) == 1:
+                        said[key.value] = notes.get(value.end_lineno, "")
+        return [{"name": n, "value": v, "note": said.get(n, "")} for n, v in stated.items()]
+
+    def set(self, design, values, was=None) -> dict:
+        """Write new values for numbers in `P` into the file and build it. A design that
+        does not build with them gets its file back as it was. *was* is what the page
+        showed: a number someone else has changed since is not written over."""
+        import program_recipe
+        import project_files
+        ref = self._ref(design)
+        path = self.project / ref.rel
+        if not isinstance(values, dict) or not values or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                for v in values.values()):
+            return {"ok": False, "text": "Give each number a value."}
+        with self._writing:
+            before = path.read_text(encoding="utf-8")
+            now = program_recipe.params(before)
+            moved = [n for n in values if n in (was or {}) and now.get(n) != was[n]]
+            if moved:
+                return {"ok": False, "moved": True, "numbers": self.numbers(ref),
+                        "text": f"{', '.join(moved)} changed in the file since this was shown."}
+            try:
+                after = program_recipe.with_params(before, values)
+            except program_recipe.ProgramError as exc:
+                return {"ok": False, "text": str(exc)}
+            project_files.write_atomic(path, after)
+            got = self.run(ref.rel)
+            if not got["ok"] and path.read_text(encoding="utf-8") == after:
+                project_files.write_atomic(path, before)
+                self.run(ref.rel)
+                got.update(put_back=True, numbers=self.numbers(ref))
+        return got
 
     def pose(self, design, values, shapes=False) -> dict:
         import llm
@@ -448,6 +506,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         what, designs, design = route[0], self.server.designs, sent.get("design", "")
         if what == "api/run":
             self._answer(lambda: designs.run(design))
+        elif what == "api/set":
+            self._answer(lambda: designs.set(design, sent.get("values"), sent.get("was")))
         elif what == "api/pose":
             self._answer(lambda: designs.pose(design, sent.get("pose"), sent.get("shapes")))
         elif what == "api/check":
@@ -585,7 +645,7 @@ _PARTS: dict[str, list[str]] = {}
 
 def relay(project: Path, what: str, send: dict | None) -> str:
     """One question of a page shown in a conversation, asked of the project's
-    page server: `run`, `pose`, `check`, `save`, `designs`, `status`, or `part`
+    page server: `run`, `set`, `pose`, `check`, `save`, `designs`, `status`, or `part`
     (the next piece of an answer too long for one reply). JSON text."""
     send = send if isinstance(send, dict) else {}
     if what == "part":
@@ -594,7 +654,7 @@ def relay(project: Path, what: str, send: dict | None) -> str:
         if not parts:
             _PARTS.pop(str(send.get("id")), None)
         return json.dumps({"ok": bool(text), "part": text, "left": len(parts)})
-    if what not in ("run", "pose", "check", "save", "designs", "status"):
+    if what not in ("run", "set", "pose", "check", "save", "designs", "status"):
         return json.dumps({"ok": False, "text": "not here"})
     try:
         url = ensure(project)
