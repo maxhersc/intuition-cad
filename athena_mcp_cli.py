@@ -515,7 +515,7 @@ def _uvx_for(t, entry: dict):
     own = t is None or any(u is not None and u.path == t.path for u in
                            (mcp_clients.target(c) for c in mcp_clients.FILE_CLIENTS))
     if own and (command == "uvx"
-                or (path.name == "uvx" and path.is_absolute() and not path.exists())):
+                or (path.name in ("uvx", "uvx.exe") and path.is_absolute() and not path.exists())):
         return _find_uvx() or command
     return command
 

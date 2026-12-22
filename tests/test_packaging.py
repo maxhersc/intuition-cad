@@ -331,7 +331,7 @@ check("latest, and Claude Code runs it: says so and changes nothing",
       and not calls, (code, out, calls))
 ADDED = "mcp add-json -s user intuition-cad "
 if uvx_on_path:
-    for said, old in (("only `uvx`", "uvx"), ("a uvx that is gone", "/gone/bin/uvx")):
+    for said, old in (("only `uvx`", "uvx"), ("a uvx that is gone", "C:\\gone\\uvx.exe" if os.name == "nt" else "/gone/bin/uvx")):
         claude_has("--from", f"intuition-cad=={HERE}", "intuition-cad", "serve", command=old)
         code, out, calls = update_calls()
         sent = next((json.loads(c[len(ADDED):]) for c in calls if c.startswith(ADDED)), {})
