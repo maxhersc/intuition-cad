@@ -39,11 +39,11 @@ in by GitHub's own token for the workflow); if that job fails, `mcp-publisher
 publish` from this folder does it by hand. Many directories (PulseMCP
 among them) read from the registry, so this one comes first.
 
-### 2. Glama (glama.ai/mcp/servers)
+### 2. Glama (glama.ai/mcp/servers/maxhersc/intuition-cad)
 
-Sign in with GitHub and press **Add Server** with the repository URL. Its
-submission page was not readable from outside a login, so follow what it asks.
-The awesome-mcp-servers list (3) wants a link to this listing.
+Already listed (Glama found the repository itself, seen 2026-12-22). Claim it
+from its **Admin** tab by signing in with GitHub as the repository's owner; that
+opens the profile (description, categories), re-syncs and the container build.
 
 ### 3. awesome-mcp-servers (github.com/punkpeye/awesome-mcp-servers)
 
@@ -58,6 +58,13 @@ Open an issue with the submission template: the repository URL,
 `logo-400.png`, and a reason (the paragraph from `pitch.md`). They ask that
 Cline can set the server up from the README and `llms-install.md` alone, so try
 that in Cline first.
+
+### HOL (github.com/hashgraph-online/awesome-ai-plugins, shown at hol.org/registry/plugins)
+
+A pull request adding the line from `pitch.md` under **Tools & Integrations**,
+alphabetically. Its author must have starred that repository, and HOL's own
+scan of ours must score 75 or more. HOL's other route, its agent registry
+(`/api/v1/register`), is for hosted agents and is not used.
 
 ### 5. Smithery (smithery.ai)
 
