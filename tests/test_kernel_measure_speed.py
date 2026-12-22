@@ -227,7 +227,8 @@ check("the five solids were all compared", len(rays) == 5, reply.get("error"))
 # ═════════════════════════════════════════════════════════════════════════════
 section("A wall's whole answer is the same")
 
-reply = ok(OLD + '''
+# the old code beside the new: minutes on a slow machine
+reply = ok(timeout=600, script=OLD + '''
 import json, time
 out = {}
 for name in ("Plate", "Ball", "Gear", "Wedge", "Mug", "Sieve"):

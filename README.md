@@ -1,11 +1,24 @@
-# Intuition CAD
-
 <!-- mcp-name: io.github.maxhersc/intuition-cad -->
 
-**Real CAD for your coding agent.** Describe a part in plain English and
-Claude Code (or Cursor, VS Code, Windsurf, Codex) designs it as exact,
-parametric solids, then measures it, simulates it and checks it against your
-numbers until it's right.
+<div align="center">
+
+<h1><img src="https://raw.githubusercontent.com/maxhersc/intuition-cad/main/docs/brand/icon.svg" width="24" height="24" alt="">&ensp;&nbsp;Intuition CAD</h1>
+
+### Real CAD for your coding agent.<br>Plain English in, checked parametric solids out.
+
+[![PyPI](https://img.shields.io/pypi/v/intuition-cad?label=PyPI&color=2f6feb)](https://pypi.org/project/intuition-cad/)
+[![Python](https://img.shields.io/badge/Python-3.14-3776ab?logo=python&logoColor=white)](pyproject.toml)
+[![MCP](https://img.shields.io/badge/MCP-server-6f42c1)](https://modelcontextprotocol.io)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555)](#get-started)
+[![Licence](https://img.shields.io/badge/licence-PolyForm%20Shield-2f6feb)](LICENSE.md)
+
+[**Get started**](#get-started) · [**Examples**](#examples) · [**How it works**](#how-it-works) · [**Docs**](docs/DEVELOPMENT.md) · [**Website**](https://ai-cad-website.vercel.app) · [**Privacy**](PRIVACY.md)
+
+</div>
+
+**Intuition CAD** is a local MCP server that lets Claude Code, Cursor, VS Code,
+Windsurf or Codex design parts as exact, parametric solids, then measure,
+simulate and check them against your numbers until they're right.
 
 ```bash
 uvx intuition-cad install
@@ -51,7 +64,7 @@ CAD gives it an engineer's workbench.
 
 ## Get started
 
-**1. Install it.** On macOS or Linux, with [uv](https://docs.astral.sh/uv/):
+**1. Install it.** On macOS, Linux or Windows, with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uvx intuition-cad install
@@ -98,12 +111,13 @@ every example passes.
 
 | | |
 |---|---|
-| **Build** | Parts and assemblies as Python files: profiles, extrusions, revolves, lofts, holes of every kind, shells, fillets, patterns, text, threads, springs, gears that mesh, hinges and joints. |
+| **Build** | Parts and assemblies as Python files: constrained sketches, profiles, extrusions, revolves, lofts, holes of every kind, shells, fillets, patterns, text, threads, springs, gears that mesh, hinges and joints. |
 | **See** | Renders from any side, cross-sections, the design posed at any joint angle. |
 | **Measure** | Distance, clearance, interference, wall thickness, sections, fits. |
 | **Simulate** | FEA stress, modes and buckling; mass, balance and joint loads; motion sweeps with collision detection; beams and columns; time-stepped dynamics with motors, servos and your own controller code; thrust and drag; 3D-print and CNC checks. |
 | **Check** | An acceptance list measured on every build; project-wide requirements in `project.toml`; whether the assembly holds together and comes apart; interfaces and envelopes between parts. |
 | **Source** | A parts library with cited dimensions; web search and fetch, with facts checked against the page they came from. |
+| **Adjust by hand** | A design page beside your agent: turn the part, move its joints, and type a new size to rebuild it, with no tokens used. |
 | **Deliver** | STEP, STL and 3MF export; print-ready plates, laid out and opened in your slicer; a bill of materials split into make, buy and cut; an electrical record checked for power budget and wiring; a review packet for a second agent to read cold. |
 | **Bring your own** | Import a STEP from any CAD and check, measure or simulate it, or design around it. |
 

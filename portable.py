@@ -155,6 +155,23 @@ def replace(source, target, nt: bool | None = None) -> None:
             time.sleep(0.02)
 
 
+def read_text(path, nt: bool | None = None) -> str | None:
+    """A file's text, or None when there is none. Not `exists()` and then a read: on
+    Windows `exists()` answers False for a file another program is holding, and a record
+    taken to be absent is then written over."""
+    nt = (os.name == "nt") if nt is None else nt
+    until = time.monotonic() + REPLACE_SECONDS
+    while True:
+        try:
+            return Path(path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            if not nt or time.monotonic() > until:
+                raise
+            time.sleep(0.02)
+
+
 # ── an exclusive lock on an open file ────────────────────────────────────────
 
 def try_lock(handle, nt: bool | None = None, msvcrt=None) -> bool:

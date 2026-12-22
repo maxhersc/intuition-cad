@@ -68,6 +68,8 @@ MAT = dict(E_gpa=200, E_source=SRC, poisson=0.3, poisson_source=SRC, yield_mpa=2
 
 
 def ask(query="stress", timeout=300, **args):
+    if query == "stress":
+        args.setdefault("time_limit_s", 100)       # a slow machine takes over the usual 45
     reply = K.request("measure", query=query, args=args, timeout=timeout)
     if reply["status"] != "success":
         return None, (reply["error"] or "?").strip().splitlines()[-1]

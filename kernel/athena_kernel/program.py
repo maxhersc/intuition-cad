@@ -67,6 +67,8 @@ def namespace():
     names["ops"] = ops
     from . import topology
     names["topology"] = topology.topology
+    from . import sketch
+    names.update(sketch.API)
     return names
 
 

@@ -184,4 +184,36 @@ stretch = [(p[0] / 100.0, 0.0, 0.0) for p in pts]
 check("so is a stretch", fem.rigid_residual(pts, stretch) > 0.5, fem.rigid_residual(pts, stretch))
 check("no motion at all reads as rigid (0)", fem.rigid_residual(pts, [(0, 0, 0)] * len(pts)) == 0.0)
 
-raise SystemExit(report(min_checks=23))
+section("a solver that dies, and one that refuses")
+from types import SimpleNamespace  # noqa: E402
+
+real_run = fem._run
+
+
+def runs(*answers):
+    """fem._run answering in turn (exit code, what it printed); how often it was asked."""
+    left, asked = list(answers), []
+
+    def fake(argv, cwd, limit_s, what):
+        asked.append(limit_s)
+        code, said = left.pop(0)
+        return SimpleNamespace(returncode=code, stdout=said, stderr=""), 2.0
+    fem._run = fake
+    return asked
+
+
+try:
+    asked = runs((3221225477, "You are using an executable made on"), (0, "Job finished"))
+    done, seconds = fem._run_ccx("ccx", ".", 45.0)
+    check("one that dies without a word is run once more, in what is left of the limit",
+          done.returncode == 0 and asked == [45.0, 43.0] and seconds == 4.0, (asked, seconds))
+    asked = runs((201, "*ERROR in e_c3d: nonpositive jacobian"))
+    done, _ = fem._run_ccx("ccx", ".", 45.0)
+    check("one that says what is wrong is not", done.returncode == 201 and len(asked) == 1)
+    asked = runs((1, ""))
+    fem._run_ccx("ccx", ".", 2.5)
+    check("nor when no time is left", len(asked) == 1)
+finally:
+    fem._run = real_run
+
+raise SystemExit(report(min_checks=26))

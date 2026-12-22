@@ -30,6 +30,8 @@ from pathlib import Path
 from _harness import ROOT, check, report, section
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-clients-test-"))
+if os.name == "nt":
+    TMP = TMP.resolve()       # TEMP can be a short (8.3) name, which a program started there does not see
 
 
 def fresh_home(name: str) -> tuple[Path, dict]:

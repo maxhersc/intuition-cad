@@ -592,6 +592,18 @@ def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
     return mesh
 
 
+def _run_ccx(exe: str, workdir: str, limit_s: float):
+    """Run ccx on `job.inp`. One that stops with no *ERROR of its own has died rather than
+    refused (seen once on Windows, 2026-12-22; the same deck then ran 600 times), so it is
+    run once more. A refusal is the deck's and is not."""
+    done, seconds = _run([exe, "-i", "job"], workdir, limit_s, "ccx")
+    if done.returncode != 0 and "*ERROR" not in done.stdout + done.stderr \
+            and limit_s - seconds > 1.0:
+        again, more = _run([exe, "-i", "job"], workdir, limit_s - seconds, "ccx")
+        return again, seconds + more
+    return done, seconds
+
+
 def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
               limit_s: float) -> Fields:
     """`solve(mesh, boundary, material) -> Fields` by CalculiX."""
@@ -602,13 +614,12 @@ def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
     started = time.monotonic()          # writing a large deck takes seconds of the limit
     with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
         handle.write(write_inp(mesh, boundary, material))
-    done, seconds = _run([exe, "-i", "job"], workdir,
-                         limit_s - (time.monotonic() - started), "ccx")
+    done, seconds = _run_ccx(exe, workdir, limit_s - (time.monotonic() - started))
     frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
     if done.returncode != 0 or not os.path.isfile(frd):
         tail = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-3:]
-        raise Unavailable("ccx could not solve it: " + (" | ".join(t.strip() for t in tail)
-                                                          or "no message"))
+        raise Unavailable(f"ccx could not solve it (exit {done.returncode}): "
+                          + (" | ".join(t.strip() for t in tail) or "no message"))
     with open(frd, encoding="utf-8", errors="replace") as handle:
         u, s = parse_frd(handle.read(), len(mesh.nodes))
     with open(dat, encoding="utf-8", errors="replace") as handle:
@@ -624,12 +635,12 @@ def _run_deck(deck: str, workdir: str, limit_s: float):
                           "not installed here, or was stripped from this build)")
     with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
         handle.write(deck)
-    done, seconds = _run([exe, "-i", "job"], workdir, limit_s, "ccx")
+    done, seconds = _run_ccx(exe, workdir, limit_s)
     frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
     if done.returncode != 0 or not os.path.isfile(frd) or not os.path.isfile(dat):
         tail = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-3:]
-        raise Unavailable("ccx could not solve it: " + (" | ".join(t.strip() for t in tail)
-                                                          or "no message"))
+        raise Unavailable(f"ccx could not solve it (exit {done.returncode}): "
+                          + (" | ".join(t.strip() for t in tail) or "no message"))
     with open(frd, encoding="utf-8", errors="replace") as handle:
         frd_text = handle.read()
     with open(dat, encoding="utf-8", errors="replace") as handle:

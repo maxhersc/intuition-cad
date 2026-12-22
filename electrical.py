@@ -75,6 +75,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import integrate_checks
+import portable
 import project_contract
 import project_files
 
@@ -516,10 +517,11 @@ def path(project) -> Path:
 def read_raw(project) -> tuple[dict | None, str]:
     """(the file's data, '') or (None, why not). A missing file is ({}, '')."""
     target = path(project)
-    if not target.exists():
-        return {}, ""
     try:
-        data = json.loads(target.read_text(encoding="utf-8"))
+        text = portable.read_text(target)
+        if text is None:
+            return {}, ""
+        data = json.loads(text)
     except (OSError, UnicodeDecodeError) as exc:
         return None, f"{FILE} could not be read: {exc}"
     except ValueError as exc:
