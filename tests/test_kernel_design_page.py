@@ -124,6 +124,36 @@ try:
     check("a file with no code is said to have none, so Run is greyed out",
           page.status(D)["code"] is False and D in page.listing()["empty"])
 
+    section("A number typed on the page")
+    TWO = GATE.replace('P = {"arm": 80.0}', '''P = {
+    "arm": 80.0,   # how far the gate reaches
+    "w": 10, "h": 10,   # both of these
+}''')
+    FILE.write_text(TWO)
+    page.run(D)
+    ns = page.run(D)["data"]["numbers"]
+    check("the page is given every number in `P`, with the comment beside it",
+          [(n["name"], n["value"], n["note"]) for n in ns]
+          == [("arm", 80, "how far the gate reaches"), ("w", 10, ""), ("h", 10, "")], ns)
+    got = page.set(D, {"arm": 95}, {"arm": 80})
+    bar = next(b for b in got["data"]["bodies"] if b["name"] == "Bar")
+    check("a new value is built", got["ok"] and bar["size_mm"] == [95, 10, 10], bar["size_mm"])
+    check("  ...and is in the file, the rest of it untouched",
+          FILE.read_text() == TWO.replace("80.0", "95"))
+    check("  ...so nothing is left to run", page.status(D)["changed"] is False)
+    got = page.set(D, {"arm": 60}, {"arm": 80})
+    check("a number changed elsewhere since is not written over", not got["ok"] and got["moved"]
+          and "arm" in got["text"] and "95" in FILE.read_text(), got)
+    kept = FILE.read_text()
+    got = page.set(D, {"arm": -1}, {"arm": 95})
+    check("a value that does not build puts the file back, and says why", not got["ok"]
+          and got["put_back"] and FILE.read_text() == kept and got["text"], got)
+    check("  ...and the design that did build is the one held", page.pose(D, {"Swing": 0})["ok"]
+          and page.status(D)["changed"] is False)
+    check("a name `P` lacks, and no number, are sentences",
+          "arn" in page.set(D, {"arn": 3})["text"] and not page.set(D, {"arm": "9"})["ok"]
+          and not page.set(D, {"arm": float("nan")})["ok"] and FILE.read_text() == kept)
+
     section("One file")
     FILE.write_text(GATE)
     page.run(D)
@@ -147,4 +177,4 @@ try:
 finally:
     page.engine.close()
 
-raise SystemExit(report(min_checks=21))
+raise SystemExit(report(min_checks=29))
