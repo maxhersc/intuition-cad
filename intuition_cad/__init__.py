@@ -10,7 +10,7 @@ the tree.
 """
 from pathlib import Path
 
-__version__ = "0.6.20"
+__version__ = "0.6.21"
 
 #: The package on PyPI, where every version is installed from since
 #: 2026-12-16 (the GitHub release repository was folded into the source one,
