@@ -55,7 +55,7 @@ VIEWER = HERE / "viewer"
 #: The server stops when no page has asked anything for this long.
 IDLE_SECONDS = 60 * 60.0
 #: How long `ensure` waits for a started server to answer.
-START_SECONDS = 30.0
+START_SECONDS = 60.0
 
 #: A body kind as the page shows it, and its colour when its material gives
 #: none: bought and hardware parts read apart from what is made here.

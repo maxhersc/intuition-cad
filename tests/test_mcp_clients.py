@@ -47,6 +47,13 @@ def fake_claude(home: Path) -> Path:
     exe.write_text(f"#!/bin/sh\necho \"$PWD|$@\" >> {home / 'claude.log'}\n"
                    "[ \"$2\" = get ] && exit 1\nexit 0\n")
     exe.chmod(0o755)
+    if os.name == "nt":
+        (home / "bin" / "claude.py").write_text(
+            "import os, sys\na = sys.argv[1:]\n"
+            f"open({str(home / 'claude.log')!r}, 'a').write(os.getcwd() + '|' + ' '.join(a) + '\\n')\n"
+            "sys.exit(1 if a[1:2] == ['get'] else 0)\n")
+        (home / "bin" / "claude.cmd").write_text(
+            f'@"{sys.executable}" "{home / "bin" / "claude.py"}" %*\n')
     return home / "claude.log"
 
 
