@@ -29,7 +29,7 @@ SLOW = []
 
 def run(script, **extra):
     started = time.monotonic()
-    reply = K.request("execute_script", script=script, timeout=120, **extra)
+    reply = K.request("execute_script", script=script, **{"timeout": 120, **extra})
     took = time.monotonic() - started
     if took > SLOW_SECONDS:
         SLOW.append((round(took, 1), script[:90]))
