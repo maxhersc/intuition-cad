@@ -1,0 +1,54 @@
+# The full test suite on Windows with the real kernel (docs/WINDOWS.md). Run by
+# hand, and on pushes to a branch named claude/windows*. It publishes nothing.
+name: windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/windows*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SHARDS: 8
+  PYTHONUTF8: "1"
+  AI_CAD_TELEMETRY: "0"
+
+jobs:
+  shard:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
+      - name: Packages
+        run: python -m pip install -q -r requirements.txt
+      - name: The kernel, as `intuition-cad install` downloads it
+        run: python -c "import kernel_fetch; print(kernel_fetch.fetch())"
+      - name: This share of the test suite
+        shell: bash
+        run: |
+          set -o pipefail
+          python tests/run_tests.py --shard "${{ matrix.shard }}/$SHARDS" \
+            --report "shard-${{ matrix.shard }}.json" 2>&1 | tee "suite-${{ matrix.shard }}.log"
+      - name: Keep the log and the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-shard-${{ matrix.shard }}
+          path: |
+            suite-${{ matrix.shard }}.log
+            shard-${{ matrix.shard }}.json
+          overwrite: true
