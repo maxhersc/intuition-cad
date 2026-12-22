@@ -32,6 +32,8 @@ if kernel_client.find_kernel() is None:
     raise SystemExit(0)
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-first-run-"))
+if os.name == "nt":
+    TMP = TMP.resolve()       # the runner's TEMP is a short (8.3) name
 PROJECT = TMP / "sample"
 env = {k: v for k, v in os.environ.items()
        if k not in ("ATHENA_ARM", "AI_CAD_AUTHORING", "ATHENA_BRIEF")}

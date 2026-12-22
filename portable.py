@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 #: `CreateProcess`'s CREATE_NO_WINDOW: a console program started by a process
@@ -130,6 +131,28 @@ def _pid_alive_windows(pid: int, kernel32=None, last_error=None) -> bool | None:
         return code.value == STILL_ACTIVE
     finally:
         kernel32.CloseHandle(handle)
+
+
+# ── putting a finished file in place ─────────────────────────────────────────
+
+#: Seconds a replace waits for another program to let go of the file.
+REPLACE_SECONDS = 5.0
+
+
+def replace(source, target, nt: bool | None = None) -> None:
+    """`os.replace`, which on Windows fails while any other program has *target* open,
+    if only to read it (another server, an editor, a virus scan): it is tried again
+    until it is let go."""
+    nt = (os.name == "nt") if nt is None else nt
+    until = time.monotonic() + REPLACE_SECONDS
+    while True:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if not nt or time.monotonic() > until:
+                raise
+            time.sleep(0.02)
 
 
 # ── an exclusive lock on an open file ────────────────────────────────────────

@@ -44,6 +44,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import portable
+
 PARTS = "parts"
 ASSEMBLIES = "assemblies"
 BUILD = "build"
@@ -165,7 +167,7 @@ def write_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        os.replace(tmp, path)
+        portable.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

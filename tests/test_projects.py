@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a path that is a file", raises(lambda: projects.export_run(run, plain), "not a folder"))
     check("a run folder that does not exist",
           raises(lambda: projects.export_run(tmp / "nope", project), "does not exist"))
-    if os.geteuid() != 0:
+    if os.name != "nt" and os.geteuid() != 0:
         locked = tmp / "Locked"
         locked.mkdir()
         locked.chmod(stat.S_IRUSR | stat.S_IXUSR)

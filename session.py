@@ -40,6 +40,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import portable
+
 import research
 
 #: Bumped when a field changes meaning. A context.json from another schema is
@@ -258,7 +260,7 @@ def _atomic_write(path: Path, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        portable.replace(tmp, path)
     except BaseException:
         try:
             tmp.unlink()

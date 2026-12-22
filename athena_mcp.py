@@ -2869,7 +2869,7 @@ class AthenaServer(StdioServer):
                 lines.append(f"{one.upper()}: not written: {exc}")
                 bad = True
                 continue
-            shown = path.relative_to(root) if root is not None and path.is_relative_to(root) \
+            shown = path.relative_to(root).as_posix() if root is not None and path.is_relative_to(root) \
                 else path
             lines.append(f"{one.upper()}: {shown} ({reply['bytes']:,} bytes)")
         # as the kernel's export: a library part placed as a `reference` is left
@@ -2915,7 +2915,7 @@ class AthenaServer(StdioServer):
             return [text_block("\n".join([*lines, f"no print file: {exc}"]))], True
         paths = [Path(p["path"]) for p in reply["plates"]]
         for number, (plate, path) in enumerate(zip(reply["plates"], paths), 1):
-            shown = path.relative_to(root) if root is not None and path.is_relative_to(root) \
+            shown = path.relative_to(root).as_posix() if root is not None and path.is_relative_to(root) \
                 else path
             lines.append(f"Plate {number}: {shown} ({path.stat().st_size:,} bytes)")
             for piece in plate["pieces"]:
@@ -3091,7 +3091,7 @@ class AthenaServer(StdioServer):
         words = drawn_words(drawn, options, reply.get("drawn"))
         if root is not None and slot.file is not None:
             words.append("kept as " + ", ".join(
-                str(p.relative_to(root)) for v, p in paths.items() if v in drawn))
+                p.relative_to(root).as_posix() for v, p in paths.items() if v in drawn))
         return [text_block("; ".join(words) + ".")] + images, False
 
     def _review(self, slot: _Slot, arguments: dict):
@@ -3132,7 +3132,7 @@ class AthenaServer(StdioServer):
             return [text_block(f"The packet could not be written: {exc}")], True
         shown = packet.folder
         if root is not None and shown.is_relative_to(root):
-            shown = shown.relative_to(root)
+            shown = shown.relative_to(root).as_posix()
         text = packet.text
         if len(text) > project_files.BIG_ANSWER_CHARS:
             text = text[:project_files.BIG_ANSWER_CHARS] + "\n... (cut here)"

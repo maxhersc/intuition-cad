@@ -43,6 +43,9 @@ _MAC = ("PrusaSlicer.app/Contents/MacOS/PrusaSlicer",
         "OrcaSlicer.app/Contents/MacOS/OrcaSlicer",
         "BambuStudio.app/Contents/MacOS/BambuStudio")
 APP_FOLDERS = ("/Applications", "~/Applications")
+#: Where the three install themselves on Windows, under Program Files.
+_WINDOWS = (("Prusa3D", "PrusaSlicer", "prusa-slicer-console.exe"),
+            ("OrcaSlicer", "orca-slicer.exe"), ("Bambu Studio", "bambu-studio.exe"))
 
 #: Seconds all bodies' slicing may take unless asked otherwise, and the most it will.
 DEFAULT_SECONDS = 120.0
@@ -83,7 +86,7 @@ def _runnable(path):
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
-def find(environ=None, folders=APP_FOLDERS):
+def find(environ=None, folders=APP_FOLDERS, nt=None):
     """(the slicer's path, "") or (None, why there is none). `AI_CAD_SLICER` wins, and
     one that names nothing runnable is said rather than passed over."""
     environ = os.environ if environ is None else environ
@@ -105,8 +108,14 @@ def find(environ=None, folders=APP_FOLDERS):
             path = os.path.join(os.path.expanduser(folder), tail)
             if _runnable(path):
                 return path, ""
+    nt = os.name == "nt" if nt is None else nt
+    for root in ("PROGRAMFILES", "PROGRAMFILES(X86)") if nt else ():
+        for tail in _WINDOWS:
+            path = os.path.join(environ.get(root, ""), *tail)
+            if environ.get(root) and _runnable(path):
+                return path, ""
     return None, (f"no slicer was found: PrusaSlicer, OrcaSlicer or BambuStudio in "
-                  f"Applications or on PATH, or {ENV} naming one. None is downloaded")
+                  f"{'Program Files' if nt else 'Applications'} or on PATH, or {ENV} naming one. None is downloaded")
 
 
 def _call(argv, cwd, limit_s):

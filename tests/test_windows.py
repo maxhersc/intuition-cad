@@ -141,8 +141,8 @@ with as_windows():
     check("  ...and a name that has .exe keeps it", portable.exe("ccx.EXE") == "ccx.EXE")
     check("a file with no execute bit is runnable on Windows", portable.runnable(plain))
     check("  ...a missing one is not", not portable.runnable(WORK / "nothing.exe"))
-check("off Windows the name is unchanged", portable.exe("gmsh") == "gmsh")
-check("  ...and the execute bit is still needed", not portable.runnable(plain))
+check("off Windows the name is unchanged", os.name == "nt" or portable.exe("gmsh") == "gmsh")
+check("  ...and the execute bit is still needed", os.name == "nt" or not portable.runnable(plain))
 check("no console window: CREATE_NO_WINDOW on Windows",
       portable.popen_flags(nt=True) == {"creationflags": 0x08000000})
 check("  ...nothing elsewhere (POSIX refuses creationflags)", portable.popen_flags(nt=False) == {})
@@ -176,7 +176,7 @@ try:
         newer = touch(WORK / "PF" / "FreeCAD 1.2" / "bin" / "freecadcmd.exe")
         check("  ...the newest name first", kernel_client.find_kernel() == newer)
         pathbin = WORK / "pathbin"
-        on_path = pathbin / "freecadcmd"
+        on_path = pathbin / ("freecadcmd.exe" if os.name == "nt" else "freecadcmd")
         touch(on_path).chmod(0o755)        # shutil.which on this host needs the bit
         with Env(PATH=f"{pathbin}{os.pathsep}{empty_bin}"):
             check("freecadcmd on PATH comes before an installer's",
@@ -442,4 +442,32 @@ sys.platform = REAL_PLATFORM
 check("Linux is unchanged", got == Path.home() / ".config" / "Claude" / "claude_desktop_config.json")
 
 check("ctypes is importable here, as the Windows route needs", ctypes.c_ulong is not None)
+section("putting a file in place while another program has it open")
+one, two = WORK / "new.txt", WORK / "old.txt"
+one.write_text("new")
+two.write_text("old")
+REAL_REPLACE, tries = os.replace, []
+
+
+def held_twice(a, b):
+    tries.append(1)
+    if len(tries) < 3:
+        raise PermissionError(13, "in use", str(b))
+    REAL_REPLACE(a, b)
+
+
+os.replace = held_twice
+try:
+    portable.replace(one, two, nt=True)
+    check("it is tried again until it is let go", two.read_text() == "new" and len(tries) == 3)
+    tries.clear()
+    one.write_text("newer")
+    try:
+        portable.replace(one, two, nt=False)
+        check("elsewhere a refusal is a refusal", False)
+    except PermissionError:
+        check("elsewhere a refusal is a refusal", len(tries) == 1)
+finally:
+    os.replace = REAL_REPLACE
+
 raise SystemExit(report(min_checks=60))

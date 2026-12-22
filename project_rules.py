@@ -41,10 +41,11 @@ Rules that are load-bearing:
 """
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+import portable
 
 
 RULES_FILE = "ATHENA.md"
@@ -257,7 +258,7 @@ def remember(project: str | Path | None, question: str, answer: str) -> bool:
     tmp = root / (ANSWERS_FILE + ".tmp")
     try:
         tmp.write_text(body, encoding="utf-8")
-        os.replace(tmp, path)
+        portable.replace(tmp, path)
     except OSError:
         try:
             tmp.unlink()

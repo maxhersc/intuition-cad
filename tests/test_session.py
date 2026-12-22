@@ -81,7 +81,7 @@ first.add_note("wall 3 mm")
 S.save_current(first, logs)
 check("a note made before any run survives a restart",
       S.load("before-any-run", logs).note_texts() == ["wall 3 mm"])
-check("save_current never raises", S.save_current(s, Path("/dev/null/x")) is False)
+check("save_current never raises", S.save_current(s, Path(__file__) / "x") is False)
 
 section("a session file written before it carried the state still loads")
 S.pointer_path("legacy", logs).write_text(json.dumps({"session": "legacy", "run": "run_leg"}))
@@ -104,7 +104,7 @@ check("a pointer to another session's run is refused",
 check("an id with path characters becomes a safe filename",
       "/" not in S.safe_id("../../etc") and S.safe_id("../../etc"))
 check("save never raises, even into an impossible directory",
-      S.save(s, Path("/dev/null/x")) is False)
+      S.save(s, Path(__file__) / "x") is False)
 
 section("a write that dies part way leaves the previous session readable")
 # Simulated crash: any file opened for writing under the log directory gets

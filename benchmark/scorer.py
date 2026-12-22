@@ -672,7 +672,8 @@ def measure(jobs: list[dict], *, timeout: float = 900.0) -> list[dict]:
         env["FREECAD_USER_HOME"] = str(tmp / "home")
         proc = subprocess.run([str(exe), str(MEASURE)], env=env,
                               capture_output=True, timeout=timeout,
-                              cwd=str(tmp))
+                              # never the caller's: over MCP that is the protocol
+                              stdin=subprocess.DEVNULL, cwd=str(tmp))
         if not out_path.exists():
             tail = (proc.stderr or b"").decode("utf-8", "replace")[-2000:]
             raise RuntimeError(f"the measuring process wrote nothing "

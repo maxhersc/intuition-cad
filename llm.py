@@ -40,6 +40,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import portable
+
 import kernel_client
 import paths
 import providers
@@ -757,7 +759,7 @@ def export_part(path: str | Path, bodies: list[str] | None = None,
             error = error.strip().splitlines()[-1] if error.strip() else error
             raise PipelineError("The part could not be exported: "
                                 + re.sub(r"^\w+Error: ", "", error))
-        os.replace(written, path)
+        portable.replace(written, path)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return {**reply, "path": str(path), "bytes": path.stat().st_size}
@@ -784,7 +786,7 @@ def print_plates(folder: str | Path, stem: str, **asked) -> dict:
                 path.unlink()
         for plate in reply["plates"]:
             written = Path(plate["path"])
-            os.replace(written, folder / written.name)
+            portable.replace(written, folder / written.name)
             plate["path"] = str(folder / written.name)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

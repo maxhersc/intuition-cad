@@ -32,6 +32,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+if os.name == "nt":
+    print("SKIP  the stand-in kernels here are shell scripts; the Windows workflow downloads "
+          "and unpacks the real one before the suite")
+    raise SystemExit(0)
+
 TMP = Path(tempfile.mkdtemp(prefix="intuition-cad-fetch-"))
 HOME = TMP / "home"
 HOME.mkdir()
