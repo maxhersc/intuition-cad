@@ -4,7 +4,7 @@
 
 <h1><img src="https://raw.githubusercontent.com/maxhersc/intuition-cad/main/docs/brand/icon.svg" width="24" height="24" alt="">&ensp;&nbsp;Intuition CAD</h1>
 
-### Real CAD for your coding agent.<br>Plain English in, checked parametric solids out.
+### Real CAD for your coding agent.<br>Sim tools and checks so designs actually work .
 
 [![PyPI](https://img.shields.io/pypi/v/intuition-cad?label=PyPI&color=2f6feb)](https://pypi.org/project/intuition-cad/)
 [![Python](https://img.shields.io/badge/Python-3.14-3776ab?logo=python&logoColor=white)](pyproject.toml)
