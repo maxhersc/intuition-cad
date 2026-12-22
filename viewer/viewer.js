@@ -829,6 +829,7 @@
     $("run").disabled = $("check").disabled = working || none;
     $("run").title = none ? "There is no code to run yet" : "";
     $("design").disabled = working || !d;
+    document.querySelectorAll("#numbers input, #numbers button").forEach(function (b) { b.disabled = working; });
     return !none;
   }
   function busy(on, which) {
@@ -850,6 +851,7 @@
     });
     motions();
     if (!sameView) fit("home");
+    listNumbers(data.numbers);
     document.title = data.design + " - Intuition CAD";
     askPose();
   }
@@ -866,6 +868,54 @@
       if (!quiet || !$("results").dataset.kind) results(null);
     });
   }
+  // ── the design's own numbers (`P`): typed here, written to its file, rebuilt ──
+  var undo = [];
+  function listNumbers(list) {
+    var ul = $("numberList"), at = document.activeElement && document.activeElement.name;
+    list = (live && list) || [];
+    show("numbersBtn", !!list.length);
+    if (!list.length) numbers(false);
+    ul.textContent = "";
+    list.forEach(function (n) {
+      var li = el("li"), label = el("label"), name = el("span", "", n.name), box = el("input");
+      if (n.note) name.append(el("span", "note", n.note));
+      box.type = "number"; box.step = "any"; box.name = n.name; box.value = n.value; box.autocomplete = "off";
+      box.onchange = function () {
+        var v = box.valueAsNumber;
+        if (!isFinite(v)) { box.value = n.value; return; }
+        if (v !== n.value) setNumber(n.name, v, n.value);
+      };
+      box.onkeydown = function (e) { if (e.key === "Escape") { box.value = n.value; box.blur(); } };
+      label.append(name, box); li.append(label); ul.append(li);
+      if (at === n.name) box.focus();
+    });
+    show("numberUndo", undo.length > 0 && undo[undo.length - 1].design === data.design);
+  }
+  function numbers(on) { show("numbers", on); $("numbersBtn").setAttribute("aria-expanded", String(on)); }
+  function numberSaid(text) { $("numberSaid").textContent = text || ""; show("numberSaid", !!text); }
+  function setNumber(name, to, from, undoing) {
+    if (working) { listNumbers(data.numbers); return; }
+    var values = {}, was = {}, design = data.design;
+    values[name] = to; was[name] = from;
+    numberSaid(""); busy(true, "run");
+    api("set", { design: design, values: values, was: was }).then(function (got) {
+      busy(false);
+      if (gone) return;
+      if (!got.ok) {
+        if (got.numbers) data.numbers = got.numbers;
+        listNumbers(data.numbers);
+        var why = (String(got.text).match(/^\w*Error\w*: (.*)$/m) || [])[1] || "";
+        numberSaid(got.put_back ? name + " = " + to + " does not build, so it is back to " + from + "." + (why && why.length <= 120 ? " " + why : "") : got.text);
+        return;
+      }
+      if (undoing) undo.pop(); else undo.push({ design: design, name: name, to: from, from: to });
+      take(got.data); changed(false); results(null);
+    });
+  }
+  $("numbersBtn").onclick = function () { numbers($("numbers").hidden); };
+  $("numbers").onsubmit = function (e) { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); };
+  $("numberUndo").onclick = function () { var u = undo[undo.length - 1]; if (u) setNumber(u.name, u.to, u.from, true); };
+
   function check() {
     if (working || !ready()) return;
     busy(true, "check");
@@ -953,12 +1003,12 @@
   $("design").onchange = function () {
     agentAt = null; results(null); stop();
     data = null; epoch++; bodies = []; byName = {}; empty(world); empty(overlaps); clearMarks(); select(-1);
-    clearJoints(); $("bodies").textContent = "";
+    clearJoints(); $("bodies").textContent = ""; numbers(false); numberSaid(""); show("numbersBtn", false);
     run();
   };
   window.addEventListener("keydown", function (e) {
     if (/INPUT|SELECT/.test((e.target && e.target.tagName) || "") || e.metaKey || e.ctrlKey) return;
-    if (e.key === "Escape") { if (measuring) setMeasuring(false); else if (!$("menu").hidden) menu(false); else { pin(null); select(-1); } }
+    if (e.key === "Escape") { if (measuring) setMeasuring(false); else if (!$("menu").hidden) menu(false); else if (!$("numbers").hidden) numbers(false); else { pin(null); select(-1); } }
     else if (e.key === "f" || e.key === "F") fit("home");
   });
 

@@ -56,8 +56,15 @@ button.quiet { color: var(--muted); padding: 0 8px; margin-left: -8px; }
 select.bare { font-weight: 500; min-width: 0; max-width: 50%; text-overflow: ellipsis; padding: 0 6px; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
 main canvas:focus-visible { outline: none; }
-#menu, #info, #readout { background: var(--raised); border: .5px solid var(--line); box-shadow: var(--lift); }
+#menu, #info, #readout, #numbers { background: var(--raised); border: .5px solid var(--line); box-shadow: var(--lift); }
 #menu { position: absolute; top: 42px; right: 8px; width: min(300px, calc(100% - 16px)); max-height: calc(100% - 50px); overflow-y: auto; border-radius: 12px; padding: 8px; z-index: 3; }
+#numbers { position: absolute; top: 42px; left: 8px; width: min(260px, calc(100% - 16px)); max-height: calc(100% - 90px); overflow-y: auto; border-radius: 12px; padding: 8px; z-index: 3; }
+#numbers label { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 8px; }
+#numbers label span { flex: 1; min-width: 0; }
+#numbers .note { display: block; font-size: 12px; line-height: 1.3; color: var(--muted); }
+#numbers input { width: 84px; text-align: right; background: var(--hover); font-variant-numeric: tabular-nums; }
+#numbers p { margin: 6px 8px; color: var(--red); overflow-wrap: anywhere; }
+#numbers button.quiet { margin: 4px 0 0; }
 #menu .row { display: flex; gap: 2px; flex-wrap: wrap; align-items: center; padding-bottom: 6px; margin-bottom: 6px; border-bottom: .5px solid var(--line); }
 #menu .row button, #menu .row select { padding: 0 8px; }
 #menu label { padding-left: 8px; }

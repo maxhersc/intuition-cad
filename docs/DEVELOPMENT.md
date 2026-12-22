@@ -195,7 +195,10 @@ its subagents, its own file tools and git) decides the order.
 - **The design page** is for you, beside the agent: turn the design, drag
   a part or its handle to move its joint (click the handle to type a value or play
   it; what runs into what turns red, with how much), press Run to rebuild
-  from the file and Check to measure the agent's own list again. Ask your agent
+  from the file and Check to measure the agent's own list again. **Sizes** lists the
+  numbers at the top of the design's file (`P = {...}`, with the comment beside
+  each): type a new one and it is written to the file and rebuilt. A value that
+  does not build is put back, and Undo steps back. Ask your agent
   for it and it gives you a link that Claude Code can show in its side panel, or
   run `uvx intuition-cad open` in the project folder. It opens only when you
   open it, works in a CAD engine of its own, and Run and Check use no tokens.
