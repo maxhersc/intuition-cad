@@ -562,33 +562,58 @@ def _run(argv, cwd, limit_s, what):
     return done, time.monotonic() - started
 
 
+def folded(mesh: Mesh) -> list:
+    """The elements turned inside out somewhere CalculiX looks (it refuses the whole mesh
+    for one: "nonpositive jacobian"): a coarse element whose mid-side node, put on a
+    tightly curved face, bends past its own far side."""
+    import numpy as np
+    nodes, tets = np.asarray(mesh.nodes, float), np.asarray(mesh.tets, int)
+    bad = np.zeros(len(tets), bool)
+    for _, *slopes in _TET_SHAPES:
+        a, b, c = (np.einsum("n,enk->ek", np.asarray(d, float), nodes[tets]) for d in slopes)
+        bad |= np.einsum("ek,ek->e", a, np.cross(b, c)) <= 0
+    return np.flatnonzero(bad).tolist()
+
+
 def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
               straight: bool = False) -> Mesh:
     """Mesh the solid in *brep_path* with `gmsh` into second-order tetrahedra of
     about *mesh_mm*. Needs a closed solid. *straight* puts the mid-side nodes on
     the straight edges (`Mesh.SecondOrderLinear`), which is exact for a FACETED
     body and keeps its thousands of small flats from folding an element inside
-    out (a topology result failed with "nonpositive jacobian" without it)."""
+    out (a topology result failed with "nonpositive jacobian" without it).
+
+    A mesh with an element folded on a curved face is made again with gmsh's own
+    high-order optimiser, which slides the mid-side nodes along the faces (none
+    leaves its face) until none is. It is not used otherwise: it takes longer and
+    a good mesh stays as it was."""
     exe = find_tool("gmsh")
     if exe is None:
         raise Unavailable("`gmsh` was not found beside the kernel or on PATH (it is not "
                           "installed here, or was stripped from this build)")
-    geo = os.path.join(workdir, "model.geo")
-    with open(geo, "w", encoding="utf-8") as handle:
-        handle.write(f'Merge "{brep_path}";\n'
-                     f"Mesh.MshFileVersion = 2.2;\nMesh.SaveAll = 1;\nMesh.ElementOrder = 2;\n"
-                     f"Mesh.MeshSizeMax = {mesh_mm:.9g};\nMesh.MeshSizeMin = {mesh_mm / 4:.9g};\n"
-                     f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n"
-                     + ("Mesh.SecondOrderLinear = 1;\n" if straight else ""))
-    msh = os.path.join(workdir, "model.msh")
-    done, seconds = _run([exe, geo, "-3", "-o", msh, "-format", "msh2", "-v", "1"],
-                         workdir, limit_s, "gmsh")
-    if done.returncode != 0 or not os.path.isfile(msh):
-        tail = (done.stdout + done.stderr).strip().splitlines()[-2:]
-        raise Unavailable("gmsh could not mesh the shape: " + (" ".join(tail) or "no message"))
-    with open(msh, encoding="utf-8") as handle:
-        mesh = parse_msh2(handle.read())
-    mesh.seconds, mesh.tool = seconds, "gmsh"
+    msh, spent = os.path.join(workdir, "model.msh"), 0.0
+
+    def make(more: str) -> Mesh:
+        nonlocal spent
+        geo = os.path.join(workdir, "model.geo")
+        with open(geo, "w", encoding="utf-8") as handle:
+            handle.write(f'Merge "{brep_path}";\n'
+                         f"Mesh.MshFileVersion = 2.2;\nMesh.SaveAll = 1;\nMesh.ElementOrder = 2;\n"
+                         f"Mesh.MeshSizeMax = {mesh_mm:.9g};\nMesh.MeshSizeMin = {mesh_mm / 4:.9g};\n"
+                         f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n{more}")
+        done, seconds = _run([exe, geo, "-3", "-o", msh, "-format", "msh2", "-v", "1"],
+                             workdir, limit_s - spent, "gmsh")
+        spent += seconds
+        if done.returncode != 0 or not os.path.isfile(msh):
+            tail = (done.stdout + done.stderr).strip().splitlines()[-2:]
+            raise Unavailable("gmsh could not mesh the shape: " + (" ".join(tail) or "no message"))
+        with open(msh, encoding="utf-8") as handle:
+            return parse_msh2(handle.read())
+
+    mesh = make("Mesh.SecondOrderLinear = 1;\n" if straight else "")
+    if not straight and folded(mesh):
+        mesh = make("Mesh.HighOrderOptimize = 1;\n")
+    mesh.seconds, mesh.tool = spent, "gmsh"
     return mesh
 
 

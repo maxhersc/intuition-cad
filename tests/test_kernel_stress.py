@@ -535,4 +535,19 @@ r = judge(id="s", says="converges", kind="fem_stress", max_stress_mpa=100, limit
 check("with `converge` the stress away from the supports is shown to be converged and then judged",
       r.status == acceptance.PASS and "not checked" not in r.measured, (r.status, r.measured))
 
-raise SystemExit(report(min_checks=112))
+section("a mesh that folds an element on a tight curve is mended")
+# a 6 mm rod with a 2 mm bore, meshed at 2 to 2.6 mm: gmsh folds one to four elements
+# there (which size does so depends on its version), and CalculiX refused the whole mesh
+fresh()
+ok('add_body("thin", Part.makeCylinder(3, 30, App.Vector(0, 0, 0), App.Vector(1, 0, 0))'
+   '.cut(Part.makeCylinder(1, 30, App.Vector(0, 0, 0), App.Vector(1, 0, 0))))')
+AREA = math.pi * (3 ** 2 - 1 ** 2)
+for h in (2.0, 2.3, 2.6):
+    m = stress(body="thin", fixed='faces(at="min x")', mesh_mm=h,
+               loads=[{"faces": 'faces(at="max x")', "force_n": [AREA * 10, 0, 0]}],
+               probes=[{"point": [20, 0, 2.5], "label": "mid"}])
+    # 10 MPa of plain tension; one element through a 2 mm wall reads -0.8, -0.1, -1.1 %
+    check(f"{h:g} mm: it is solved, and reads 10 MPa in the middle within 1.5 %",
+          abs(probe(m, "mid")["s_xx_mpa"] / 10 - 1) < 0.015, probe(m, "mid"))
+
+raise SystemExit(report(min_checks=115))
