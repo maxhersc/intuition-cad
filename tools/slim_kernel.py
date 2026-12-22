@@ -28,7 +28,7 @@ from pathlib import Path
 
 PROGRAMS = ("freecadcmd", "FreeCADCmd", "gmsh", "ccx", "python", "python3.11")
 MODULES = ("Part", "Mesh", "MeshPart", "Import", "Material", "Measure", "Sketcher", "Points",
-           "PartDesign", "Materials")
+           "PartDesign", "_PartDesign", "Materials")
 PACKAGES = ("numpy", "numpy.libs", "scipy", "scipy.libs", "shapely", "shapely.libs", "PIL",
             "pillow", "pillow.libs", "freecad")
 DATA = ("share/opencascade", "share/OpenCASCADE", "share/licenses", "fonts", "ssl", "Ext/freecad",
@@ -80,7 +80,7 @@ def named(path: Path) -> list[str]:
 def python_dirs(root: Path) -> tuple[Path, Path]:
     """(the standard library, site-packages)."""
     for lib in [*sorted((root / "lib").glob("python3.*")), root / "bin" / "Lib"]:
-        if (lib / "site-packages").is_dir():
+        if (lib / "site-packages").is_dir() and not lib.is_symlink():
             return lib, lib / "site-packages"
     raise SystemExit(f"no Python in {root}")
 
