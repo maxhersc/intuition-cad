@@ -15,7 +15,6 @@ have few cores and a timing assertion would be a flaky one.
 SKIPS when no kernel is installed.
 """
 import os
-import subprocess
 import threading
 import time
 from pathlib import Path

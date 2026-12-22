@@ -41,7 +41,10 @@ jobs:
         with:
           python-version: "3.14"
       - uses: astral-sh/setup-uv@v6
-      - run: python -m pip install -q -r requirements.txt pefile
+      # MuJoCo has no Python 3.14 build for Intel Macs (pyproject.toml leaves it out there)
+      - run: |
+          if [ "${{ matrix.name }}" = macos-x86_64 ]; then sed -i '' '/^mujoco/d; /^coacd/d' requirements.txt; fi
+          python -m pip install -q -r requirements.txt pefile
       - name: FreeCAD's own release, checked
         run: python -c "import kernel_fetch; kernel_fetch.fetch(); print(kernel_fetch.target_dir())" | tee fetch.log
       - name: Cut it down, and take the full one away
@@ -49,6 +52,7 @@ jobs:
           python tools/slim_kernel.py "$(tail -1 fetch.log)" slim --licences tools/licences \
             --archive "intuition-cad-kernel-1.1.4-${{ matrix.name }}.tar.xz"
           python -c "import kernel_fetch; kernel_fetch.remove()"
+          git checkout -q requirements.txt
           sha256sum *.tar.xz 2>/dev/null || shasum -a 256 *.tar.xz
       - uses: actions/upload-artifact@v4
         with:

@@ -64,10 +64,18 @@ def named(path: Path) -> list[str]:
             return []
         pe.parse_data_directories(directories=[
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
-            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"]])
+            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
+            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]])
         found = [e.dll.decode() for key in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT")
                  for e in getattr(pe, key, [])]
+        # a library that only passes calls on (libcblas.dll to openblas.dll) names the
+        # other in what it exports, not in what it imports
+        for symbol in getattr(getattr(pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", []):
+            if symbol.forwarder:
+                other = symbol.forwarder.decode().rsplit(".", 1)[0]
+                found.append(other if other.lower().endswith(".dll") else other + ".dll")
         pe.close()
+        found = list(dict.fromkeys(found))
         return found
     if sys.platform == "darwin":
         out = subprocess.run(["otool", "-L", str(path)], capture_output=True, text=True).stdout
@@ -75,6 +83,14 @@ def named(path: Path) -> list[str]:
                 if not line.strip().startswith(("/usr/lib/", "/System/"))]
     out = subprocess.run(["readelf", "-d", str(path)], capture_output=True, text=True).stdout
     return [line.split("[")[1].split("]")[0] for line in out.splitlines() if "(NEEDED)" in line]
+
+
+def fonts(root: Path, site: Path) -> list[Path]:
+    """The font labels are drawn in (`surface.font_path`): with no fonts folder, as in the
+    Windows release, matplotlib's copy of the same one."""
+    if any((root / "fonts").glob("DejaVuSans*.ttf")):
+        return []
+    return [p for p in [site / "matplotlib/mpl-data/fonts/ttf/DejaVuSans.ttf"] if p.is_file()]
 
 
 def python_dirs(root: Path) -> tuple[Path, Path]:
@@ -108,6 +124,7 @@ def wanted(root: Path) -> set[Path]:
         stem = entry.name.split("-")[0].lower()
         if stem in {p.lower() for p in PACKAGES}:
             keep += files_in(entry) if entry.is_dir() else [entry]
+    keep += fonts(root, site)
     for name in MODULES:
         for folder in (root / "Mod" / name, root / "share" / "Mod" / name,
                        root / "data" / "Mod" / name):

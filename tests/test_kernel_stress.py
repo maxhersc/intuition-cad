@@ -112,7 +112,8 @@ LOAD_TIP = [{"faces": 'faces(at="max x")', "force_n": [0, 0, -F]}]
 
 
 def cantilever(h=4.0, **over):
-    args = dict(body="bar", fixed='faces(at="min x")', loads=LOAD_TIP, mesh_mm=h, probes=PROBES)
+    args = dict(body="bar", fixed='faces(at="min x")', loads=LOAD_TIP, mesh_mm=h, probes=PROBES,
+                time_limit_s=100)      # the 1 mm mesh takes a slow machine over the usual 45
     args.update(over)
     return ask("stress", **{**MAT, **args})
 
