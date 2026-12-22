@@ -1020,7 +1020,7 @@ class Family:
 #: check this part's proportions", this answers "does this file know what the
 #: object IS".
 #:
-#: THE ABSENCE IS THE SIGNAL, which is what this exists for. `research.py` asks
+#: THE ABSENCE IS THE SIGNAL, which is what this exists for. `web_facts.py` asks
 #: it the question the system never used to ask — the brief names an object,
 #: and nothing here has an entry for it — and researches the object instead of
 #: letting the planner invent its dimensions. So the cost of a missing entry is
@@ -1053,7 +1053,7 @@ def describes(text: str) -> bool:
     "pull" out of "pulley", and answering "yes, the table covers that" for an
     object it has never heard of is the direction that does damage — it is what
     sends a plan off to invent dimensions with nothing to reason from, which is
-    the failure `research.py` exists to end.
+    the failure `web_facts.py` exists to end.
 
     ...except inside a compound, because the logged record contains "make a
     waterbottle" twice and a word boundary does not find `bottle` in it. The
@@ -1102,7 +1102,7 @@ FAMILIES: dict[str, Family] = {
     #
     # ELEVEN OF THE 28 WORDS IN `KNOWN_OBJECTS` RESOLVED TO NOTHING, and that
     # combination is a hole rather than a gap: `describes()` says yes, so
-    # `research.py` does not research the object, and `resolve_family` says no,
+    # `web_facts.py` does not research the object, and `resolve_family` says no,
     # so not one family check runs on it. A third of the vocabulary this file
     # claims to describe reached the builder with no arithmetic floor under it
     # at all.

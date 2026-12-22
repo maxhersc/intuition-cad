@@ -6,7 +6,7 @@ in what order it is built, and waits for approval before any code.*
 
 ## 1. The decision and the evidence behind it
 
-The research (`research/REPORT.md`, Sonnet 5.5, 95 runs, two experiments) found:
+The research (`benchmark/research/REPORT.md`, Sonnet 5.5, 95 runs, two experiments) found:
 
 - An agent writing **one whole-design program** in a library it already knows did
   as well as or better than the typed action tools: about +0.07 of checklist
@@ -59,7 +59,7 @@ Importing build123d takes about 1.6 s. The research ran one process per call;
 the product keeps **one build123d worker per design session** alive. It
 restarts on a crash and is killed after a time limit per program. The worker
 imports only `build123d` and `math` for the program (the runner's restricted
-builtins, `research/b123d_runner.py`).
+builtins, `benchmark/research/b123d_runner.py`).
 
 ### 3.3 The recipe is the program
 

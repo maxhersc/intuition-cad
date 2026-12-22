@@ -4,8 +4,8 @@
 branch `claude/output-quality-research-b92973`. Every design was made by Claude
 Sonnet 5.5 through `claude -p` on the owner's subscription. Raw runs are in
 `/Users/Shared/athena-bench/exp1` and `exp2`. The analyses are
-`research/exp1_analysis.json` and `exp2_analysis.json`, from
-`research/analyze.py`. The method is in `CAD_RESEARCH.md`.*
+`benchmark/research/exp1_analysis.json` and `exp2_analysis.json`, from
+`benchmark/research/analyze.py`. The method is in `CAD_RESEARCH.md`.*
 
 ## Summary
 
@@ -69,7 +69,7 @@ most working mechanical assemblies?
 
 ## 2. Sources and related work
 
-The full survey is in `research/related_work.md`. In short:
+The full survey is in `benchmark/research/related_work.md`. In short:
 - **No published study holds the harness fixed and varies the authoring
   interface.** CADSmith, CADTestBench and Hephaestus-CCX use CadQuery in their
   own harnesses. Parametric CAD Bench v3 uses FreeCAD scripts.
@@ -128,7 +128,7 @@ characters (#6). Typed tools were left out at the owner's direction.
 |---|---|
 | `freecad-python` | the baseline (FreeCAD `Part`) |
 | `freecad-sim` | plus the `simulate` tool, used when and how the agent chooses (#3) |
-| `freecad-plus` | plus frames, `joint(moving=, fixed=)`, measurements by name, `require(id, expr, says)` re-checked after every script, `done` refused while one fails, and a list of brief terms no check names (`kernel/athena_kernel/plus.py`, `brief_terms.py`) |
+| `freecad-plus` | plus frames, `joint(moving=, fixed=)`, measurements by name, `require(id, expr, says)` re-checked after every script, `done` refused while one fails, and a list of brief terms no check names (`kernel/athena_kernel/plus.py`, `benchmark/brief_terms.py`) |
 | `freecad-gate` | freecad-plus, and `done` refused while any brief number or direction has no check, unless the agent `waive`s it with a reason |
 | `b123d-python` | the build123d arm |
 | `build123d-mcp` | the competitor |
@@ -246,7 +246,7 @@ the most, build123d the least.
 
 The scorer now reads planes, circles and cones made of B-splines (FIX_PLAN B2).
 Both experiments were rescored with it: **no run's result changed**, so the
-tables above stand. `research/analyze.py` now also prints full-sheet passes,
+tables above stand. `benchmark/research/analyze.py` now also prints full-sheet passes,
 `done` claimed on a failed sheet, and the same table without the two items
 whose brief reads two ways (hinged-box `hinge-axis`, robot arm `reach`).
 That view is for sensitivity only: it shows the ranking does not hinge on
@@ -298,7 +298,7 @@ some failed sheets.
   - `arm-payload`: 180 mm reach, 50 g at the tip, must not tip, 9 g / 0.15 N·m servos;
   - `gearbox`: two-stage 9:1, shafts out ≥ 10 mm, real meshes, half a turn with no collision;
   - `shelf-bracket-load`: 5 kg at 200 mm, ≤ 2 mm deflection, under half the yield stress.
-- Batch: `/Users/Shared/athena-bench/exp3`. Table: `research/exp3_table.txt`. Analysis: `research/exp3_analysis.json`. One run per cell: `research/renders/exp3.png`.
+- Batch: `/Users/Shared/athena-bench/exp3`. Table: `benchmark/research/exp3_table.txt`. Analysis: `benchmark/research/exp3_analysis.json`. One run per cell: `benchmark/research/renders/exp3.png`.
 
 **Runs left out and rerun.**
 - 21 runs were cut by the weekly usage limit.
@@ -306,7 +306,7 @@ some failed sheets.
 
 All 49 were rerun. The final 60 are all valid.
 
-**Recovered, not rerun.** Two `gearbox/program-review` runs lost `joints.json` when the end-of-run export timed out at 60 s. Five of their items therefore read "could not measure", which scored them 4/9. Each run's last accepted program was rebuilt in a fresh kernel (`research/replay_joints.py`). The rebuilt bodies matched the run's `state.json` by name and volume, and both runs score 9/9. The export now waits 180 s.
+**Recovered, not rerun.** Two `gearbox/program-review` runs lost `joints.json` when the end-of-run export timed out at 60 s. Five of their items therefore read "could not measure", which scored them 4/9. Each run's last accepted program was rebuilt in a fresh kernel (`benchmark/research/replay_joints.py`). The rebuilt bodies matched the run's `state.json` by name and volume, and both runs score 9/9. The export now waits 180 s.
 
 **Results** (items passed per run, by brief; pooled mean with a 95% bootstrap CI):
 
@@ -411,5 +411,5 @@ python3 -m benchmark.experiment run --root /Users/Shared/athena-bench/exp3 \
   --briefs hinged-box quad-frame-open robot-arm-4 \
   --arms freecad-python freecad-plus b123d-python --reps 3 --prompt compact
 python3 -m benchmark.experiment score --root /Users/Shared/athena-bench/exp3
-python3 research/analyze.py /Users/Shared/athena-bench/exp3
+python3 benchmark/research/analyze.py /Users/Shared/athena-bench/exp3
 ```

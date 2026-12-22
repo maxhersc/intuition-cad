@@ -1,8 +1,8 @@
 # Fix plan: everything the CAD-interface research found
 
 *Written 2026-11-26 for myself, to survive a context compaction. Keep this file
-whole. Results are in `research/REPORT.md`, the method in `CAD_RESEARCH.md`,
-related work in `research/related_work.md`.*
+whole. Results are in `benchmark/research/REPORT.md`, the method in `CAD_RESEARCH.md`,
+related work in `benchmark/research/related_work.md`.*
 
 ## NOW: the exp3 plan (written 2026-11-27 evening, before a /compact; keep whole)
 
@@ -21,9 +21,9 @@ The owner used a banked reset of the weekly limit. Two jobs were running when th
 
 **Update 2026-11-27 night.** Suite: 172/176, the four fixed in cb80694 (arm run tests pinned to actions, dispatch fake, fake DNS in one research check). exp3b FINISHED with no limit, but a DNS outage killed 28 runs after 1 turn ("API Error: Can't reach the API server (ENOTFOUND)"); the runner now cuts those as `apierror` (cut_reason, own commit) and they were moved to `exp3_excluded/apierror`; rerun log `/Users/Shared/athena-bench/exp3c.log`. Opus cell failed: `claude` 2.1.241 is too old for Opus (needs 2.1.280+, `claude update`, owner's call); its 4 runs are in `exp3opus_excluded/apierror`. Scored so far (32 valid runs): no item fails in every run; one gearbox run has no joints.json because `run_output.joints` timed out at 60 s (raise it AFTER the rerun ends, not mid-batch). Owner ratings: 6 of 30 (p30 4: "should look sleek and optimized for weight and strength"). Proposed to the owner: generative design as FEA `stress` -> `optimize` over P -> topology as guidance (card task_bd04b2c0).
 
-**Update 2026-11-27 late.** All 60 exp3 runs valid (28 outage reruns done, log exp3c.log); scored; table in research/exp3_table.txt. Headline: program >= build123d on every brief (jewellery-box 0.90 vs 0.70; shelf 1.00 vs 0.98); program-review no better than program and 1.5-2.5x the tokens (gearbox 0.78 vs 1.00). joints timeout raised to 180 s (a043116). Looks judge hit the 5-hour session limit (resets 6:30pm Toronto) partway: rerun `python3 -m benchmark.looks judge --root /Users/Shared/athena-bench/exp3` (it skips parts already judged unless --force; check that judged-but-cut parts are not kept as verdicts). Still to do: steps 5 (rest), 6, 7, 8; Opus cell waits on `claude update` (owner asked).
+**Update 2026-11-27 late.** All 60 exp3 runs valid (28 outage reruns done, log exp3c.log); scored; table in benchmark/research/exp3_table.txt. Headline: program >= build123d on every brief (jewellery-box 0.90 vs 0.70; shelf 1.00 vs 0.98); program-review no better than program and 1.5-2.5x the tokens (gearbox 0.78 vs 1.00). joints timeout raised to 180 s (a043116). Looks judge hit the 5-hour session limit (resets 6:30pm Toronto) partway: rerun `python3 -m benchmark.looks judge --root /Users/Shared/athena-bench/exp3` (it skips parts already judged unless --force; check that judged-but-cut parts are not kept as verdicts). Still to do: steps 5 (rest), 6, 7, 8; Opus cell waits on `claude update` (owner asked).
 
-**Update 2026-11-28.** Steps 1, 2, 3, 5 (judge), 6, 7 done: 60 valid runs, judge re-run on the 32 limit-cut parts (looks.judge_run now re-judges a saved error), two gearbox runs recovered by research/replay_joints.py, REPORT section "exp3". Program 0.97 (0.95-0.98), review 0.94, build123d 0.91; review costs 1.65x tokens for nothing; looks 1.8/5 everywhere (uncalibrated). Step 4 done after `claude update` (owner said yes; 2.1.332): Opus program-review 3/4 full sheets, $0.64 a run, looks 2/5, in REPORT. Left: calibration (owner 6/30 rated).
+**Update 2026-11-28.** Steps 1, 2, 3, 5 (judge), 6, 7 done: 60 valid runs, judge re-run on the 32 limit-cut parts (looks.judge_run now re-judges a saved error), two gearbox runs recovered by benchmark/research/replay_joints.py, REPORT section "exp3". Program 0.97 (0.95-0.98), review 0.94, build123d 0.91; review costs 1.65x tokens for nothing; looks 1.8/5 everywhere (uncalibrated). Step 4 done after `claude update` (owner said yes; 2.1.332): Opus program-review 3/4 full sheets, $0.64 a run, looks 2/5, in REPORT. Left: calibration (owner 6/30 rated).
 
 **Steps, in order**
 1. **Suite.** Read `suite_final.log`: every module PASS. Fix any failure (likely a pin on a
@@ -44,16 +44,16 @@ The owner used a banked reset of the weekly limit. Two jobs were running when th
    ratings: `ArtifactData list` on https://claude.ai/artifact/XqCvdhimUX8ghdpRnrqjjB collection
    `ratings` (5 of 30 rated at writing: p01 4, p02 2, p03 2, p04 2, p05 4, notes about real motor
    mounts, rounded corners, a finger cutout). With 20 or more rated: write them to
-   `research/looks/owner_ratings.json` as `{part: {score, recognisable?, ...}}` and run
-   `python3 -m benchmark.looks calibrate research/looks/owner_ratings.json
-   research/looks/rating_key.json`; it writes `research/looks/calibration.json` (trusted when
+   `benchmark/research/looks/owner_ratings.json` as `{part: {score, recognisable?, ...}}` and run
+   `python3 -m benchmark.looks calibrate benchmark/research/looks/owner_ratings.json
+   benchmark/research/looks/rating_key.json`; it writes `benchmark/research/looks/calibration.json` (trusted when
    Spearman >= 0.6 and mean difference <= 1). Do not call judge scores findings until trusted.
-6. **Analyze.** `python3 research/analyze.py /Users/Shared/athena-bench/exp3 --json
-   research/exp3_analysis.json` (items, full sheets, done-on-failed-sheet, looks). Render a contact
-   sheet of one run per brief x setup (the script pattern in `research/renders/exp3_first.png`'s
+6. **Analyze.** `python3 benchmark/research/analyze.py /Users/Shared/athena-bench/exp3 --json
+   benchmark/research/exp3_analysis.json` (items, full sheets, done-on-failed-sheet, looks). Render a contact
+   sheet of one run per brief x setup (the script pattern in `benchmark/research/renders/exp3_first.png`'s
    commit: render via a kernel with AI_CAD_KERNEL_UNFENCED=1, iso + front) and save it to
-   `research/renders/exp3.png`.
-7. **REPORT.** Add an exp3 section to `research/REPORT.md`: the question (program vs review vs
+   `benchmark/research/renders/exp3.png`.
+7. **REPORT.** Add an exp3 section to `benchmark/research/REPORT.md`: the question (program vs review vs
    build123d; person-voice briefs; looks), exact conditions (Sonnet 5.5, compact prompt for
    build123d, product prompt + review note for program arms, n per cell), results with
    uncertainty, the two scorer fixes made from agent behaviour (`outside` two readings; any more),
@@ -110,10 +110,10 @@ Not done: B7 (competitor joint records, low priority).
   programs (`library_part`; SG90 / horn numbers / NEMA 17 sourced by a subagent, merged), the
   design review gate (`AI_CAD_DESIGN_REVIEW=1`, intent + look + critique), and the looks judge
   (`benchmark/looks.py`). Rating page for the owner: https://claude.ai/artifact/XqCvdhimUX8ghdpRnrqjjB
-  (db collection `ratings`, docs p01..p30, keyed by `research/looks/rating_key.json`; 5 rated at
-  13:30). When most are rated: dump them to `research/looks/owner_ratings.json` as
+  (db collection `ratings`, docs p01..p30, keyed by `benchmark/research/looks/rating_key.json`; 5 rated at
+  13:30). When most are rated: dump them to `benchmark/research/looks/owner_ratings.json` as
   {part: {score, marks...}} and run `python3 -m benchmark.looks calibrate
-  research/looks/owner_ratings.json research/looks/rating_key.json` (about $0.22 a part).
+  benchmark/research/looks/owner_ratings.json benchmark/research/looks/rating_key.json` (about $0.22 a part).
 - **Program-as-recipe:** 0960c98 (+6eaca85 library parts). Default `AI_CAD_AUTHORING=program`.
 - **exp3:** product arms `program`, `program-review` (3409d54). Pilot `/Users/Shared/athena-bench/exp3pilot`
   (2 runs, both done; review 7/8, plain 5/8). Batch `/Users/Shared/athena-bench/exp3`:
@@ -125,7 +125,7 @@ Not done: B7 (competitor joint records, low priority).
   (rerun with `--retry-cut` after the reset). Done: arm-payload r1 x 3 setups (12/12 each);
   jewellery-box r1-r2 x 3 setups (program 0.94, review 0.81, build123d 0.81 after the
   two-reading `outside` fix f419aa0). Review costs 2-3x the tokens; no gain seen in 9 runs.
-  Picture: `research/renders/exp3_first.png`. Blocked until the reset: the remaining runs,
+  Picture: `benchmark/research/renders/exp3_first.png`. Blocked until the reset: the remaining runs,
   gearbox and shelf-bracket-load runs, the Opus cell, and the looks judge (it uses claude -p).
 - Untracked `one_agent 2.py` and three `* 2.png` in the worktree are old sync duplicates, not ours:
   never commit them (use explicit `git add` paths).
@@ -184,7 +184,7 @@ Not done: B7 (competitor joint records, low priority).
 python3 -m benchmark.experiment run --root /Users/Shared/athena-bench/expN --briefs B... --arms A... --reps 3 --parallel 4 --prompt compact
 python3 -m benchmark.experiment score --root ... [--force]     # rescore after any scorer change
 python3 -m benchmark.experiment table --root ...
-python3 research/analyze.py /Users/Shared/athena-bench/expN --json research/expN_analysis.json
+python3 benchmark/research/analyze.py /Users/Shared/athena-bench/expN --json benchmark/research/expN_analysis.json
 python3 -m benchmark.scorer benchmark/sheets/<brief>.json --run <run folder>
 caffeinate -is python3 tests/run_tests.py           # the full suite: NOT YET RUN on HEAD
 python -m ruff check . --select F,E9
@@ -200,7 +200,7 @@ python -m ruff check . --select F,E9
 
 ## 1. What is built (do not rebuild)
 
-**Arms** (`research_arms.py`; `ATHENA_ARM` selects one in `athena_mcp.py`; with
+**Arms** (`benchmark/arms.py`; `ATHENA_ARM` selects one in `athena_mcp.py`; with
 none set, the server is the product)
 - exp1 arms: `typed`, `kernel-python`, `geom-python`, `freecad-python`,
   `b123d-python`, `geom-layout`, `geom-feedback`.
@@ -208,7 +208,7 @@ none set, the server is the product)
   `waive` tool).
 - The competitor `build123d-mcp` is launched by `benchmark/experiment.py`
   (`_competitor`).
-- `ATHENA_PROMPT=compact` gives the shared exp2 prompt (`research_arms.COMPACT`).
+- `ATHENA_PROMPT=compact` gives the shared exp2 prompt (`arms.COMPACT`).
   `ATHENA_BRIEF` carries the brief text for the nudge and the gate.
 
 **Kernel**
@@ -221,8 +221,8 @@ none set, the server is the product)
   lists those names.
 
 **Other modules**
-- `research/b123d_runner.py`: the build123d process.
-- `brief_terms.py`: numbers and directions in a brief, found with no model.
+- `benchmark/research/b123d_runner.py`: the build123d process.
+- `benchmark/brief_terms.py`: numbers and directions in a brief, found with no model.
 - `benchmark_launch.launch(..., extra_env=, system=)`: the arm's whole prompt
   goes in as the system prompt.
 
@@ -241,7 +241,7 @@ none set, the server is the product)
 `quad-frame`, `robot-arm`, `robot-arm-4`, `quad-frame-open`.
 
 **Tests added**
-- `test_kernel_geom` (22), `test_kernel_research_arms` (65),
+- `test_kernel_geom` (22), `test_kernel_arms` (65),
   `test_kernel_freecad_plus` (30);
 - `test_robot_arm_sheet`, `test_robot_arm_4_sheet`, `test_kernel_robot_arm_run`,
   `test_kernel_robot_arm_4_run`;
@@ -324,7 +324,7 @@ expectation (brand name and revert), fix the code or the test, and say which.
   builtins in `server.handle_execute_script`.
 - If the owner says merge: take the fence as the default for agent scripts, keep
   `geom.safe_builtins` for programs, drop the env switch or make it alias the
-  fence, and re-run `test_kernel_research_arms`, `test_kernel_freecad_plus` and
+  fence, and re-run `test_kernel_arms`, `test_kernel_freecad_plus` and
   the fence's own test.
 
 **P8. Authoring path for the product** *(owner decision; do not start without it)*
@@ -455,8 +455,8 @@ Most are acceptable. Note them in `BENCHMARK.md` §3.1–3.2 if not already ther
 
 ## 5. Housekeeping
 
-- **CLAUDE.md Layout lines** for the new modules: `research_arms.py`,
-  `brief_terms.py`, `kernel/athena_kernel/geom.py` and `plus.py`,
+- **CLAUDE.md Layout lines** for the new modules: `benchmark/arms.py`,
+  `benchmark/brief_terms.py`, `kernel/athena_kernel/geom.py` and `plus.py`,
   `benchmark/experiment.py`, `research/` (`b123d_runner.py`, `analyze.py`,
   REPORT, FIX_PLAN), and the `ATHENA_ARM` research mode in `athena_mcp`.
   `test_contracts` reads CLAUDE.md, so run it after.

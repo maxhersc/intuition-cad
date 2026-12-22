@@ -38,7 +38,7 @@ lever in this system that a text editor cannot pull.
 
 Four properties this file is built around.
 
-**No model and no Fusion**, like `design_checks.py` and `research.py`. The
+**No model and no Fusion**, like `design_checks.py` and `web_facts.py`. The
 resolution is arithmetic and string matching over the parameter table the
 bridge already exports. Asking a model which parameter to change would spend
 the 60–1000 s this exists to avoid, on a question the document answers.
@@ -50,8 +50,8 @@ different session, and a part the user built by hand.
 
 **Refusing is the normal outcome and must stay cheap.** `plan_edit` returns a
 `Refusal` — never a guess — the moment anything is ambiguous, and the caller
-falls back to the full pipeline. The dangerous direction here is the same one
-`research.targets` guards: a false POSITIVE silently rewrites a dimension of
+falls back to the full pipeline. The dangerous direction here is a
+false POSITIVE, which silently rewrites a dimension of
 the user's part on a misread, and unlike a wasted replan there is no review
 stage downstream to catch it. Everything below is biased toward refusing.
 
@@ -407,8 +407,7 @@ def looks_like_edit(request: str) -> bool:
     """Is this request even shaped like a dimension change?
 
     THE TRIGGER, and it costs nothing — no model, no Fusion, no file. That is
-    the same discipline `research.should_research` follows and for the same
-    reason: this runs on every message the user types, including "hello", so
+    because this runs on every message the user types, including "hello", so
     anything it needs is something chat now needs too.
 
     It decides two things. Whether to read the Fusion state at all, and

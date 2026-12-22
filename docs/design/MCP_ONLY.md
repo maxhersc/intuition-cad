@@ -31,7 +31,7 @@ is the product from now on.
 checkout (top-level and function-level `import` / `from ... import`, and
 `importlib.import_module` with a literal) gave the importers of each module.
 The keep set is everything reachable from the roots the task names:
-`athena_mcp.py`, `athena_mcp_cli.py`, `agent_tools.py`, `research_arms.py`,
+`athena_mcp.py`, `athena_mcp_cli.py`, `agent_tools.py`, `benchmark/arms.py`,
 `benchmark/`, `research/`, `kernel/` and `tools/cloud_setup.sh`'s Python. That
 pass, followed blindly, keeps nearly everything, because three edges carry
 the whole app in with them:
@@ -86,7 +86,7 @@ the kept code instead (section 4, commit 5).
 | `delegate.py` | 653 | `one_agent` (a tool added only by `turn`), `agent_tree`, `reviewer` | condition B2: workers on the app's key |
 | `agent_tree.py` | 1,284 | `one_agent` (attached in `_Run`, tools added only by `turn`) | condition T: a tree of model loops on the app's key |
 | `reviewer.py` | 396 | `one_agent` (a tool added only by `turn`) | the app's reviewer (a `delegate` worker). The MCP `review` tool and `review_packet.py` STAY |
-| `research_pass.py` | 1,461 | `pipeline` (re-export), callers in `library_add` and `face_edit` | the model-driven research pass behind `/part`; `research.py` (the fetch / verify the MCP `search`, `fetch`, `facts` tools use) STAYS |
+| `research_pass.py` | 1,461 | `pipeline` (re-export), callers in `library_add` and `face_edit` | the model-driven research pass behind `/part`; `web_facts.py` (the fetch / verify the MCP `search`, `fetch`, `facts` tools use) STAYS |
 | `agents/researchAgent.py` | 368 | `agents/__init__`, `research_pass` | that pass's prompt |
 | the model client in `llm.py` (`_get_client`, `call_text_model`, `call_anthropic_text`, the OpenAI-compatible `CLOUD` provider's call path) | — | the loop and the research pass above | nothing kept calls a model; what the ledger and the budget read (the usage counters, `MODEL`) is decided in commit 5, and anything still read STAYS |
 | `tools/stage_bundle.py`, `tools/make_appcast.py`, `tools/trace_character.py`, `tools/character.png` | 586 | `gui/make-release.sh`; the character is drawn only by the app | the release build and the app's mascot |
@@ -107,9 +107,9 @@ The tests that only test these go with them (each commit names them).
 | `kernel/`, `kernel_client.py`, `kernel_pool.py`, `backend.py`, `paths.py`, `motor_settings.py` | the CAD |
 | `acceptance.py`, `design_checks.py`, `guarded_script.py`, `program_recipe.py`, `study.py`, `ranges.py`, `print_settings.py`, `fusion_actions.py` | the one agent's tools |
 | `project_files.py`, `assembly_files.py`, `project_contract.py`, `contract.py`, `integrate_checks.py`, `project_check.py`, `bom.py`, `electrical.py`, `project_rules.py`, `review_packet.py`, `render_args.py`, `run_output.py` | the project tools over MCP |
-| `parts_library.py`, `parts/`, `research.py`, `brief_terms.py`, `agents/design_knowledge.py` | the parts library, research, `part`'s board and connector answers |
+| `parts_library.py`, `parts/`, `web_facts.py`, `benchmark/brief_terms.py`, `agents/design_knowledge.py` | the parts library, research, `part`'s board and connector answers |
 | `budget.py`, `ledger.py`, `lessons.py`, `providers.py` (what `ledger` and `llm` still read) | the run's record; `providers.py` loses what only the app used (section 6) |
-| `research_arms.py`, `athena_research.py`, `benchmark/`, `baseline_run.py`, `benchmark_launch.py`, `research/` | the research arms and the benchmark (run through `claude -p` and the MCP server) |
+| `benchmark/arms.py`, `benchmark/dev_tools.py`, `benchmark/`, `baseline_run.py`, `benchmark_launch.py`, `research/` | the research arms and the benchmark (run through `claude -p` and the MCP server) |
 | `design_file.py`, `design_store.py`, `exports.py`, `projects.py` | `.athena` design files: KEPT, see "For the owner" |
 | `git_repo.py`, `github_api.py` | `agent_tools.git_action`; see "For the owner" |
 | `tools/cloud_setup.sh` | the Linux and cloud setup |
@@ -259,7 +259,7 @@ again from its start. The times are the sum of the modules' own times.
   `test_tui_shell`. No module was added.
 - **15 kept modules run fewer assertions**, each because a section's subject
   was deleted (the commit that cut it says which): `test_contracts` 571 to 486,
-  `test_research` 407 to 369, `test_pause` 48 to 12, `test_revise` 145 to 128,
+  `test_web_facts` 407 to 369, `test_pause` 48 to 12, `test_revise` 145 to 128,
   `test_one_agent` 116 to 103, `test_providers` 27 to 11, `test_export` 72 to
   58, `test_image_kind` 27 to 15, `test_backend` 117 to 108, `test_projects`
   37 to 29, `test_budget` 56 to 50, `test_git_repo` 64 to 58, `test_agent_tools`

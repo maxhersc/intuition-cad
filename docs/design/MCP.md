@@ -59,7 +59,7 @@ guarded way to model, and none of the following, all of which the app has:
 | Hand edits: a parameter, one slot, move, rotate (no model) | `hand_edit.py`, bridge `hand_edit` | no |
 | Parts library: browse, add, previews | `parts_library.py`, `library_page.py`, `library_add.py`, bridge `library*` | `part` (lookup) only |
 | Components (a part a project reuses) | `components.py`, `workspace_tools.py`, bridge `workspace` | no |
-| Research: fetch a page, verify a fact by quote | `research.py` | no |
+| Research: fetch a page, verify a fact by quote | `web_facts.py` | no |
 | Git / GitHub: status, history, commit, branch, push, PR | `git_repo.py`, `github_api.py`, `git_bridge.py` | no |
 | Project rules (`ATHENA.md`) and remembered answers | `project_rules.py` | no |
 | Doc / notes in the project | `workspace_tools.py` | no |
@@ -202,7 +202,7 @@ so an install has to carry them. Cheapest: ship them (they are small). Cleaner:
 lazy-import them in `llm.py`. Proposal: ship them for now, lazy-import later.
 
 ### 5.3 Research and "add a part" use a model today
-`research.py` extracts facts with a model call, then **verifies each by a quote
+`web_facts.py` extracts facts with a model call, then **verifies each by a quote
 found in the fetched page**. `library_add` then has a model *pick* verified
 facts by index; the harness writes the entry, so the model never writes a
 number. For a client:

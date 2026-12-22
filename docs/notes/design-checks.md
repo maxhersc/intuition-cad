@@ -1877,7 +1877,7 @@ as "no rules apply" is the actual defect. That row was removed again; what
 follows replaced it.
 
 **A cache miss now triggers research, which is the mechanism that was already
-here and was never reachable from a brief like this one.** `research.py`
+here and was never reachable from a brief like this one.** `web_facts.py`
 exists precisely because "no rule in `design_knowledge` can say how tall *that*
 vase is" — and its trigger fired only on a link or a proper noun, so *"design a
 tape dispenser"* had neither and went straight to the planner. `KNOWN_OBJECTS`

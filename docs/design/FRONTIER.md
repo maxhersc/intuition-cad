@@ -424,7 +424,7 @@ waits.
 | `fit(reference)` | the parts placed from §6.9 | Clearance, interference, keep-outs and port access against real geometry |
 | `manufacture(process)` | new: overhangs, minimum wall, hole sizes, fit tolerances | A part that prints on the first try; arithmetic, so Intuition CAD's to own |
 | `render(views)` | review sheet, front/right/top, section, dimensions drawn on | Perception from several angles, beside the numbers, never instead |
-| `research(question)` | `research.py`, fixed per §6.4 | Real dimensions with sources |
+| `research(question)` | `web_facts.py`, fixed per §6.4 | Real dimensions with sources |
 | `snapshot` / `rewind(n)` / `undo` | session, rewind | Cheap exploration and recovery; branching (§6.2) |
 | `edit(param, value)` | the parametric fast path | Changes without a rebuild |
 | `ask_user(question)` | `pipeline.ask_user` | Clarify instead of guess |

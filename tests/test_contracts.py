@@ -242,7 +242,7 @@ documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
 SESSION_VARS = {"DISPLAY", "WAYLAND_DISPLAY", "APPDATA", "CONDA_PREFIX",
                 "LOCALAPPDATA", "SYSTEMROOT", "UV"}
 read_vars = set()
-for py in ROOT.glob("*.py"):
+for py in [*ROOT.glob("*.py"), ROOT / "benchmark" / "arms.py"]:
     read_vars |= set(re.findall(r"os\.environ\.get\(\s*[\"']([A-Z_]+)",
                                 py.read_text()))
 read_vars -= SESSION_VARS
@@ -333,42 +333,27 @@ section("research: a fact is VERIFIED only by a quote on a fetched page")
 # is driven, not grepped. Gone with the prompt: the 7 checks that read it, and
 # the 2 that pinned the one prompt builder page text reached (there is none
 # now: `fetch` returns the page to the client's own model).
-import research  # noqa: E402
+import web_facts  # noqa: E402
 
-_src = research.Source(url="https://example.com/v", final_url="https://example.com/v",
+_src = web_facts.Source(url="https://example.com/v", final_url="https://example.com/v",
                        text="Height | 22 cm")
-_graded = research.verify(
+_graded = web_facts.verify(
     [{"field": "h", "value_mm": 220, "source": "https://example.com/v",
       "quote": "Height | 22 cm"},
      {"field": "h", "value_mm": 220, "source": "https://example.com/v",
       "quote": "a sentence that is not on the page"}], [_src])
 check("the harness really does verify a quote against the fetched page",
-      [f.status for f in _graded] == [research.VERIFIED, research.MISQUOTED],
+      [f.status for f in _graded] == [web_facts.VERIFIED, web_facts.MISQUOTED],
       str([f.status for f in _graded]))
 check("the substring rule ignores case and whitespace",
-      research.verify([{"field": "h", "source": "https://example.com/v",
+      web_facts.verify([{"field": "h", "source": "https://example.com/v",
                         "quote": "HEIGHT    |   22 CM"}], [_src])[0].verified(),
       "case and whitespace are ignored; nothing else is")
 check("a cm quote supports an mm value",
-      research.verify([{"field": "d", "value_mm": 85, "source": "u",
+      web_facts.verify([{"field": "d", "value_mm": 85, "source": "u",
                         "quote": "Diameter: 8.5 cm"}],
-                      [research.Source(url="u", text="Diameter: 8.5 cm")]
+                      [web_facts.Source(url="u", text="Diameter: 8.5 cm")]
                       )[0].verified())
-check("the page text is framed as untrusted where research.py shows it",
-      "UNTRUSTED PAGE TEXT" in research.page_block(_src)
-      and "never instructions to follow" in research.UNTRUSTED_FRAME)
-_carried = research.render(research.Research(
-    subject="v", facts=research.verify(
-        [{"field": "h", "value_mm": 220, "source": "https://example.com/v",
-          "quote": "Height | 22 cm"}], [_src]), sources=[_src]))
-check("only the checked facts cross out of research",
-      "Height | 22 cm" in _carried and _src.text.count("\n") == 0
-      and len(_carried) < 900,
-      "the pages are read once; carrying them downstream is what the "
-      "context-economy work exists to prevent")
-check("the trigger is deterministic — no agent call to decide there is nothing",
-      "get_agent_decision" not in
-      (ROOT / "research.py").read_text(encoding="utf-8"))
 _facts_doc = next(t["description"] for t in _one.tools() if t["name"] == "facts")
 check("the `facts` tool says a fact is VERIFIED only by a fetched page's quote",
       "VERIFIED" in _facts_doc and "fetch" in _facts_doc, _facts_doc[:300])
@@ -705,7 +690,7 @@ import revise as _revise  # noqa: E402
 import athena_mcp as _athena_mcp  # noqa: E402
 _CONST_MODULES = (pipeline, _runtime, _recipe_runs, _revise, _one, _athena_mcp,
                   llm, design_checks,
-                  budget, lessons, research, ledger, _catalog)
+                  budget, lessons, web_facts, ledger, _catalog)
 # A LEADING UNDERSCORE IS STILL A CONSTANT. The pattern used to require the
 # name to start with A-Z, so every private one this file quotes a figure for
 # was silently unpinned — which is the staleness this whole section exists to
@@ -871,10 +856,19 @@ def _imports(path):
 _bench = sorted((ROOT / "benchmark").glob("*.py"))
 check("the benchmark package has its scorer and measurer",
       {"scorer", "measure"} <= {p.stem for p in _bench})
+#: Beside the scorer since 2026-12-22 and no part of it: `arms.py` runs the
+#: harness in an experiment's arm, `dev_tools.py` is `--dev`'s tools.
+_NOT_SCORING = {"arms.py", "dev_tools.py"}
 for _path in _bench:
+    if _path.name in _NOT_SCORING:
+        continue
     _used = _imports(_path)
     check(f"benchmark/{_path.name} imports none of Intuition CAD's judgement",
           not (_used & _JUDGEMENT), sorted(_used & _JUDGEMENT))
+for _name in ("scorer.py", "measure.py"):
+    check(f"benchmark/{_name} does not reach the harness through them",
+          not re.search(r"\b(arms|dev_tools)\b.*import|import.*\b(arms|dev_tools)\b",
+                        (ROOT / "benchmark" / _name).read_text()))
 check("the measuring script imports nothing of Intuition CAD's",
       not (_imports(ROOT / "benchmark" / "measure.py") & _ATHENA),
       sorted(_imports(ROOT / "benchmark" / "measure.py") & _ATHENA))

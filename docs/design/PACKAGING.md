@@ -92,7 +92,7 @@ person's own) nothing collides. The checkout keeps working exactly as now.
 
 **Left out of the wheel:** `tests/`, `benchmark/`, `research/`, `docs/`,
 `gui/`, `tools/`, `step9_arm/`, the design notes, and the research tools
-(`athena_research.py`, `--dev`). `athena_mcp.py` imports `athena_research`
+(`benchmark/dev_tools.py`, `--dev`). `athena_mcp.py` imported `athena_research` (now `benchmark/dev_tools.py`, left out of the wheel since 2026-12-22)
 at the top (line 177), so that import becomes lazy, and in an installed copy
 `--dev` says the research tools need a checkout.
 

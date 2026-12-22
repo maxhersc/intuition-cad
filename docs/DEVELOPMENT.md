@@ -316,10 +316,8 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_MAX_RUN_CALLS` | off | Model-call ceiling for one run; recorded, and never reached over MCP. |
 | `AI_CAD_FAST_EDIT` | `1` | The parametric fast path ("make it 20 mm taller" as one number changed). Its caller went with the app, so the server does not reach it (`MCP_ONLY.md`). |
 | `AI_CAD_FRESH_DOCUMENT` | `1` | Start a new design in a new, empty kernel document when the open one is not empty. Nothing is deleted. |
-| `AI_CAD_RESEARCH` | `auto` | `off` / `auto` / `always`, read by `research.should_research`, the trigger of the research pass that went with the app; nothing in the server calls it (`search`, `fetch` and `facts` run when called). |
 | `AI_CAD_SEARCH_URL` | DuckDuckGo lite, then its HTML endpoint, then Bing | The search endpoint, `{q}` the url-encoded query. Set it and only that one is tried. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
-| `AI_CAD_RESEARCH_IMAGES` | `1` | Read into `research.IMAGES`, which nothing reads since the research pass went; `photo` does not consult it. |
 | `AI_CAD_LESSONS` | `1` | `lessons.py`, which counts failures that recurred across earlier runs' logs (the `--dev` `lessons` tool). `0` turns it off. |
 
 **Files, logs and the kernel**

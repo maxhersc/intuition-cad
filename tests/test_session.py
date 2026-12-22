@@ -227,7 +227,7 @@ _pipeline._sessions.pop("durable", None)
 
 
 section("research survives the trip, without the page text")
-import research as R
+import web_facts as R
 found = R.Research(subject="Pi 5", summary="board",
                    facts=[R.Fact(field="width", value="85 mm", value_mm=85.0,
                                  status=R.VERIFIED, profile_mm=[(1.0, 2.0)])],

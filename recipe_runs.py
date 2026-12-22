@@ -857,8 +857,7 @@ def try_parametric_edit(request: str,
     if not FAST_EDIT:
         return None
 
-    # THE TRIGGER IS DETERMINISTIC AND TOUCHES NOTHING, the discipline
-    # `research.should_research` already follows. It runs on EVERY message
+    # THE TRIGGER IS DETERMINISTIC AND TOUCHES NOTHING. It runs on EVERY message
     # including "hello", so it must not need Fusion, a model, or a file — and
     # for a while it did: calling `ensure_fusion_ready()` before this check
     # made every chat message raise PipelineError on a machine with no add-in
@@ -872,7 +871,7 @@ def try_parametric_edit(request: str,
         ensure_fusion_ready()
         state = get_fusion_state().get("state", {})
     except PipelineError:
-        # An enhancement, never a dependency — the bargain research.py and
+        # An enhancement, never a dependency — the bargain web_facts.py and
         # filepicker.py already make here. The full pipeline calls
         # `ensure_fusion_ready` itself and reports the same problem with the
         # instructions attached, at the point where it is actually fatal.

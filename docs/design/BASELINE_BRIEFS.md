@@ -313,7 +313,7 @@ vetoed** before the first run.
 
 ## 8. Reference numbers and where they came from
 
-**How they were obtained.** The project's research stage (`research.py`,
+**How they were obtained.** The project's research stage (`web_facts.py`,
 driven through `pipeline._run_research`, which reads pages, asks the research
 model for facts, and **verifies** each by finding its quote in the fetched
 text and its number in the quote) was run on the questions below on

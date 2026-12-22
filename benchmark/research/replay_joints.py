@@ -1,4 +1,4 @@
-"""Usage: python3 research/replay_joints.py RUN_DIR (from the checkout root).
+"""Usage: python3 benchmark/research/replay_joints.py RUN_DIR (from the checkout root).
 
 Rebuild a run's last accepted program in a fresh kernel and write its
 joints.json (the run's own export timed out). Checks the rebuilt bodies

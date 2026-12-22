@@ -129,8 +129,8 @@ was run again on its own and passed. A second full run was not made.
 | `test_kernel_parts_set_screws` | Stopped by hand after 30 min; it was not hung. Every script re-renders the whole design (more views each time) with the kernel's pure-Python rasteriser, and 21 sizes pile up in one design. About 1.5 ms per triangle on this 2.3 GHz Xeon; conda's numpy is no slower than pip's on the same work. | Passes run alone: 74 assertions in **29.6 min**. |
 | `test_kernel_stress` | Two Lamé checks missed: a figure that differs on Linux's build (below). | The radial-stress tolerances were widened on 2026-12-15 (the owner's choice, so the release gate runs on Linux); not re-run on Linux since. |
 
-One SKIP, a section of `test_kernel_research_arms`: "build123d's environment
-is not installed" (`research_arms.B123D_PYTHON`, a venv of its own). The setup
+One SKIP, a section of `test_kernel_arms`: "build123d's environment
+is not installed" (`arms.B123D_PYTHON`, a venv of its own). The setup
 script now installs it; the section runs and the module passes, 65 assertions.
 
 ### A figure that differs: the thick tube under pressure (Lamé)

@@ -11,7 +11,7 @@ variables, the `Athena` support folders, `.athena`, `ATHENA.md`,
 `com.athena.app`, `kernel/athena_kernel`, `athena_mcp.py`, `Athena-Auto`, the
 bridge's `*_fusion` function names, `FUSION_SCRIPT_GLOBALS`, the MCP server's
 registered name `athena`) is left alone. `docs/notes/*.md`,
-`research/REPORT.md` and `benchmark/` run records are not touched.
+`benchmark/research/REPORT.md` and `benchmark/` run records are not touched.
 
 **How it was found:** grep over every non-test `.py`, every top-level `*.md`,
 `docs/`, `.env.example`, `requirements.txt` and the session hooks for the three
@@ -170,7 +170,7 @@ it", run by `library_add.py` for `/part` and the Library page. Both went on
 the folder.
 
 **`requirements.txt`**: Pillow's comment says "Without it, reviewers fall back
-to the single ISO render". The reviewers went; Pillow is read by `research.py`
+to the single ISO render". The reviewers went; Pillow is read by `web_facts.py`
 (the product photo), `llm.py` (the review sheet, unreached) and the kernel's
 render. **Change** the comment.
 
@@ -198,7 +198,7 @@ pipeline's stages or the model loop as current: `one_agent.py:797`, `:808`,
 `:234`, `:258` (the lead, `gui_bridge.py`'s worker), `project_rules.py:10`
 ("given to the lead and the one agent"), `review_packet.py:15`, `:38`,
 `components.py:36`, `:79`, `:403` ("the shelf, `@`"), `acceptance.py:1359`,
-`ranges.py:181`, `program_recipe.py:275`, `athena_research.py:3-15` ("a view
+`ranges.py:181`, `program_recipe.py:275`, `benchmark/dev_tools.py:3-15` ("a view
 of the app"), `workspace.py:9`, `kernel_client.py:103`, `:152`,
 `llm.py:465-470`, `:2160`, `kernel/athena_kernel/mesh.py:216`, `:226`,
 `render.py:6`, `sandbox.py:3`, `server.py:5`, `:36`, `:603`, `state.py:4`,

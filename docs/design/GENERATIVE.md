@@ -371,7 +371,7 @@ code with the tools, arms that differ in one thing.
   test.
 - **Cost and timing**: **not before exp3 finishes**, and not with the owner's usage
   limit shared; runs are the owner's to start. This note starts none. The runner
-  would reuse `research/b123d_runner.py`'s shape.
+  would reuse `benchmark/research/b123d_runner.py`'s shape.
 
 ## 10. Order, tests, how each is broken
 

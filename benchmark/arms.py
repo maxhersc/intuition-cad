@@ -261,7 +261,7 @@ def instructions(arm: str) -> str:
     base = one_agent.SYSTEM
     for needle in (_BUILD, _SCRIPT, _REWIND):
         if needle not in base:
-            raise RuntimeError("one_agent.SYSTEM changed; research_arms needs updating")
+            raise RuntimeError("one_agent.SYSTEM changed; arms needs updating")
     if arm == "typed":
         return base
     build = {"kernel-python": _KERNEL_SCRIPT, "geom-python": _PROGRAM,
@@ -598,7 +598,7 @@ def _brief_nudge(rows) -> str:
     brief = os.environ.get("ATHENA_BRIEF", "")
     if not brief:
         return ""
-    import brief_terms
+    from benchmark import brief_terms
     texts = [f"{r.get('says', '')} {r.get('expr', '')}" for r in rows or []]
     left = brief_terms.uncovered(brief, texts)
     if not left:
@@ -612,7 +612,7 @@ def uncovered_terms(ast_, run) -> list:
     brief = os.environ.get("ATHENA_BRIEF", "")
     if not brief:
         return []
-    import brief_terms
+    from benchmark import brief_terms
     rows, _ = plus_requirements()
     texts = [f"{r.get('says', '')} {r.get('expr', '')}"
              for r in _with_expr(rows) + _accept_rows(run)]

@@ -153,7 +153,7 @@ whose `state` is a plain dict. Measured on this checkout:
 | | lines | `adsk` references |
 |---|---|---|
 | `design_checks.py` | 6,427 | 0 |
-| `revise.py`, `session.py`, `ledger.py`, `lessons.py`, `budget.py`, `research.py` | 4,142 | 0 |
+| `revise.py`, `session.py`, `ledger.py`, `lessons.py`, `budget.py`, `web_facts.py` | 4,142 | 0 |
 | `agents/design_knowledge.py` | 1,423 | 0 |
 | `pipeline.py` | 6,825 | 3 |
 

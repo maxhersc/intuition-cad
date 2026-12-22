@@ -22,7 +22,7 @@ from _harness import ROOT, check, report, section
 os.environ["AI_CAD_AUTHORING"] = "actions"
 
 import athena_mcp
-import athena_research
+from benchmark import dev_tools
 import runtime
 import fusion_actions
 import mcp_stdio
@@ -117,7 +117,7 @@ dev_names = {t["name"] for t in athena_mcp.mcp_tools(dev=True)}
 check("--dev adds the research tools, and `brief`",
       {"briefs", "brief", "score", "runs", "run", "compare", "lessons",
        "script_shapes", "edit_summary", "swarm", "tests", "job"} <= dev_names)
-check("  ...and nothing else", dev_names - set(offered) == set(athena_research.NAMES))
+check("  ...and nothing else", dev_names - set(offered) == set(dev_tools.NAMES))
 # Defence in depth behind the tool list: a research tool called by name on a
 # server not started with --dev is refused, not run. (Over the protocol the
 # list already says "unknown tool", so only a direct call reaches this.)
@@ -321,9 +321,9 @@ all_names = [t["name"] for t in all_list]
 core_names = [t["name"] for t in core_list]
 check("every tool any mode lists has its OWN line in TOOL_TIER (a new tool is one line there), "
       "and each line is core or engineering",
-      (named - {"begin"} - set(athena_research.NAMES) | set(all_names)) <= set(athena_mcp.TOOL_TIER)
+      (named - {"begin"} - set(dev_tools.NAMES) | set(all_names)) <= set(athena_mcp.TOOL_TIER)
       and set(athena_mcp.TOOL_TIER.values()) == {"core", "engineering"},
-      sorted((named | set(all_names)) - set(athena_mcp.TOOL_TIER) - {"begin"} - set(athena_research.NAMES)))
+      sorted((named | set(all_names)) - set(athena_mcp.TOOL_TIER) - {"begin"} - set(dev_tools.NAMES)))
 check("`all` is today's list, in today's order: mcp_tools' default, and every tool of 2026-12-13",
       athena_mcp.mcp_tools() == all_list and TODAY <= set(all_names), sorted(TODAY - set(all_names)))
 check("the core list is roughly 15: the essential tools, and none marked engineering",
@@ -471,7 +471,7 @@ check("`--tools all` lists every tool of today, with today's instructions",
 dev_server = athena_mcp.AthenaServer(session_id="mcp-dev", dev=True)
 check("`--dev` lists exactly what it listed before tiers (all, and the research tools)",
       dev_server.tool_list() == athena_mcp.mcp_tools(dev=True)
-      and set(athena_research.NAMES) <= {t["name"] for t in dev_server.tool_list()})
+      and set(dev_tools.NAMES) <= {t["name"] for t in dev_server.tool_list()})
 os.environ["ATHENA_RUN_DIR"] = str(proj / "run")
 runner = athena_mcp.AthenaServer(session_id="mcp-runner")
 os.environ.pop("ATHENA_RUN_DIR")

@@ -13,7 +13,7 @@ through JSON exactly and a restarted bridge picks a design back up from disk.
 Two files: every run's `context.json` records the session as that run left it
 and is never written again, and `sessions/<id>.json` holds the latest state,
 including anything changed between runs (`save_current`). The live objects a run needs (`PipelineContext`, `BuildOutcome`,
-`research.Research`) are built FROM a session at the start of a run and folded
+`web_facts.Research`) are built FROM a session at the start of a run and folded
 back INTO it at the end, in `pipeline`, which owns those types.
 
 No model and no Fusion here, like `ledger.py`: the two functions that need a
@@ -42,7 +42,7 @@ from pathlib import Path
 
 import portable
 
-import research
+import web_facts
 
 #: Bumped when a field changes meaning. A context.json from another schema is
 #: read as "no saved design" rather than guessed at.
@@ -76,7 +76,7 @@ class DesignSession:
     requirements: dict | None = None
     plan: dict | None = None
     materials_plan: dict | None = None
-    #: `research.Research` as a dict, without the fetched page text: the pages
+    #: `web_facts.Research` as a dict, without the fetched page text: the pages
     #: never leave the stage that read them (CLAUDE.md, Research), and a
     #: session file is not a way round that.
     research: dict | None = None
@@ -358,7 +358,7 @@ def load(session_id: str, log_dir: Path) -> DesignSession | None:
 # Research as plain data
 # ═══════════════════════════════════════════════════════════════════════════
 
-def research_to_dict(found: "research.Research | None") -> dict | None:
+def research_to_dict(found: "web_facts.Research | None") -> dict | None:
     """A research result without the page text it was checked against."""
     if found is None:
         return None
@@ -373,7 +373,7 @@ def research_to_dict(found: "research.Research | None") -> dict | None:
     }
 
 
-def research_from_dict(data: dict | None) -> "research.Research | None":
+def research_from_dict(data: dict | None) -> "web_facts.Research | None":
     if not isinstance(data, dict):
         return None
     facts = []
@@ -386,22 +386,22 @@ def research_from_dict(data: dict | None) -> "research.Research | None":
             item["profile_mm"] = [tuple(p) for p in profile
                                   if isinstance(p, (list, tuple)) and len(p) == 2]
         try:
-            facts.append(research.Fact(**item))
+            facts.append(web_facts.Fact(**item))
         except TypeError:
             continue
     sources = []
     for item in data.get("sources") or []:
         if isinstance(item, dict) and item.get("url"):
-            sources.append(research.Source(
+            sources.append(web_facts.Source(
                 url=item["url"], final_url=item.get("final_url", ""),
                 title=item.get("title", ""), error=item.get("error", "")))
     photos = []
     for item in data.get("photos") or []:
         try:
-            photos.append(research.Photo(**item))
+            photos.append(web_facts.Photo(**item))
         except TypeError:
             continue
-    return research.Research(subject=data.get("subject", ""),
+    return web_facts.Research(subject=data.get("subject", ""),
                              facts=facts, sources=sources, photos=photos,
                              summary=data.get("summary", ""),
                              skipped=data.get("skipped", ""))

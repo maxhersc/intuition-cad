@@ -524,7 +524,7 @@ def run(code, layout=None):
 
 def file_breps(manifest, layout=None, used=()):
     """File a design built OUTSIDE the kernel (the `b123d-python` arm: a
-    build123d program run in its own process, `research/b123d_runner.py`):
+    build123d program run in its own process, `benchmark/research/b123d_runner.py`):
     each body a BREP file, plus the parts and joints, exactly as `run` files
     a program's. The kernel reads only the files the manifest names."""
     d = _Design()

@@ -4,10 +4,10 @@ python-dotenv
 rich
 # Optional, and the code degrades rather than failing when it is missing.
 # pillow draws the kernel's pictures (`render`), reads a fetched product photo
-# (`photo`, research.py) and stitches the review sheet. Without it the kernel
+# (`photo`, web_facts.py) and stitches the review sheet. Without it the kernel
 # answers without a picture and says so.
 pillow>=10.1
-# certifi is the CA bundle research.py verifies https with when Python's own
+# certifi is the CA bundle web_facts.py verifies https with when Python's own
 # store is empty — which it is on a python.org macOS install until "Install
 # Certificates.command" has been run. Without it the system bundle is used,
 # and without either a web lookup fails its certificate check and says so.

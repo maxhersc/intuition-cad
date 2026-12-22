@@ -1,5 +1,5 @@
 """The `freecad-plus` and `freecad-sim` arms (`kernel/athena_kernel/plus.py`,
-`research_arms.py`, `brief_terms.py`) through the REAL MCP server and kernel.
+`benchmark/arms.py`, `benchmark/brief_terms.py`) through the REAL MCP server and kernel.
 
 What exp2 relies on:
   * FreeCAD's own API builds, and the plus layer adds frames, explicit joints
@@ -30,8 +30,8 @@ if kernel_client.find_kernel() is None:
     raise SystemExit(0)
 
 sys.path.insert(0, str(ROOT))
-import research_arms  # noqa: E402
-import brief_terms  # noqa: E402
+from benchmark import arms  # noqa: E402
+from benchmark import brief_terms  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-plus-test-"))
 BRIEF = ("A two-link arm. With every joint at its starting position the arm points "
@@ -81,7 +81,7 @@ class Client:
 section("prompts and tools")
 for arm in ("freecad-python", "freecad-sim", "freecad-plus", "b123d-python"):
     os.environ["ATHENA_PROMPT"] = "compact"
-    text = research_arms.instructions(arm)
+    text = arms.instructions(arm)
     check(f"{arm}: the compact prompt fits under 2,000 characters", len(text) < 2000, len(text))
 os.environ.pop("ATHENA_PROMPT", None)
 check("brief terms: the direction and the reach are found",
@@ -90,7 +90,7 @@ check("brief terms: a requirement naming 150 covers it",
       "150 mm" not in brief_terms.uncovered(BRIEF, ["reach >= 150 mm"]))
 run = type("R", (), {"items": [{"id": "reach", "says": "tip far out", "kind": "size",
                                 "axis": "x", "lo": 150, "hi": None}]})()
-texts = [f"{r['says']} {r['expr']}" for r in research_arms._accept_rows(run)]
+texts = [f"{r['says']} {r['expr']}" for r in arms._accept_rows(run)]
 check("an acceptance item counts as naming a brief number (exp2 pilot)",
       "150 mm" not in brief_terms.uncovered(BRIEF, texts), texts)
 
@@ -98,7 +98,7 @@ c = Client("freecad-sim", "sim")
 try:
     got = set(c.tools())
     check("freecad-sim offers script and simulate beside the harness",
-          got == set(research_arms.HARNESS) | {"script", "simulate"}, sorted(got))
+          got == set(arms.HARNESS) | {"script", "simulate"}, sorted(got))
 finally:
     c.close()
 
@@ -118,7 +118,7 @@ c = Client("freecad-plus", "plus")
 try:
     got = set(c.tools())
     check("freecad-plus offers script and simulate beside the harness",
-          got == set(research_arms.HARNESS) | {"script", "simulate"}, sorted(got))
+          got == set(arms.HARNESS) | {"script", "simulate"}, sorted(got))
     check("its prompt explains require and the gate", "require(id, expr, says)" in c.instructions)
     bad, text = c.call("script", code=ARM)
     check("FreeCAD's API with the plus layer builds an arm", not bad, text[-500:])
@@ -187,7 +187,7 @@ section("freecad-gate: done waits on every brief term")
 c = Client("freecad-gate", "gate")
 try:
     got = set(c.tools())
-    check("freecad-gate adds waive", got == set(research_arms.HARNESS) | {"script", "simulate", "waive"},
+    check("freecad-gate adds waive", got == set(arms.HARNESS) | {"script", "simulate", "waive"},
           sorted(got))
     check("its prompt fits", len(c.instructions) < 2000, len(c.instructions))
     two = ("add_body('base', Part.makeBox(40, 40, 10, App.Vector(-20, -20, 0)))\n"

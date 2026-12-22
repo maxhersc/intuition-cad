@@ -1,6 +1,6 @@
 """`use_photo` — a photo the research found, adopted as the reference photo.
 
-`research.fetch_reference_photo` is the one place an AGENT-named image URL
+`web_facts.fetch_reference_photo` is the one place an AGENT-named image URL
 becomes a file the vision stages read, so the checks here are the refusals:
 every one of them must leave the photo already attached exactly as it was.
 They run against a real HTTP server on this machine (no network): the address
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from _harness import check, report, section
 
-import research
+import web_facts
 
 try:
     from PIL import Image
@@ -55,7 +55,7 @@ ROUTES = {
     "/page": ("text/html", b"<html>hello</html>"),
     "/fake.png": ("image/png", b"this is not an image at all, honest"),
     "/bad.png": ("image/png", b"\x89PNG\r\n\x1a\n" + b"garbage" * 20),
-    "/big.png": ("image/png", png() + b"\0" * (research.REFERENCE_MAX_BYTES + 10)),
+    "/big.png": ("image/png", png() + b"\0" * (web_facts.REFERENCE_MAX_BYTES + 10)),
     "/huge.png": ("image/png", png((4000, 3000)) if Image is not None else png()),
 }
 
@@ -91,7 +91,7 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_address[1]}"
 
-_real_check = research._check_address
+_real_check = web_facts._check_address
 
 
 def _allow_loopback(host):
@@ -118,12 +118,12 @@ def untouched(dest: Path) -> bool:
 section("fetch_reference_photo — the guards are the page fetcher's")
 # ═══════════════════════════════════════════════════════════════════════════
 dest = fresh_dest("loopback.png")
-shot = research.fetch_reference_photo(BASE + "/ok.png", dest)
+shot = web_facts.fetch_reference_photo(BASE + "/ok.png", dest)
 check("a loopback server is refused as a private address (guard ON)",
       not shot.ok and "private address" in shot.error, shot.error)
 check("  ...and the attached photo is untouched", untouched(dest))
 
-research._check_address = _allow_loopback
+web_facts._check_address = _allow_loopback
 try:
     for label, url, want in (
             ("a file: URL", "file:///etc/passwd", "only http/https"),
@@ -136,15 +136,15 @@ try:
             ("an image the server only claims to be", BASE + "/fake.png", "not an image"),
             ("an image past 5 MB", BASE + "/big.png", "larger than 5 MB")):
         dest = fresh_dest("refused.png")
-        shot = research.fetch_reference_photo(url, dest)
+        shot = web_facts.fetch_reference_photo(url, dest)
         check(f"{label} is refused with a reason",
               not shot.ok and want in shot.error, shot.error)
         check(f"  ...and writes nothing ({label})", untouched(dest))
 
-    check("the cap is about 5 MB", research.REFERENCE_MAX_BYTES == 5_000_000)
+    check("the cap is about 5 MB", web_facts.REFERENCE_MAX_BYTES == 5_000_000)
 
     dest = fresh_dest("good.png")
-    shot = research.fetch_reference_photo(BASE + "/ok.png", dest)
+    shot = web_facts.fetch_reference_photo(BASE + "/ok.png", dest)
     check("a real PNG is fetched and saved", shot.ok and Path(shot.path).exists(),
           shot.error)
     check("  ...as a PNG at the destination", Path(shot.path) == dest
@@ -152,22 +152,22 @@ try:
     check("  ...and it replaced the old file", dest.read_bytes() != SENTINEL)
 
     dest = fresh_dest("redir.png")
-    shot = research.fetch_reference_photo(BASE + "/to-ok", dest)
+    shot = web_facts.fetch_reference_photo(BASE + "/to-ok", dest)
     check("a redirect to a public-looking image is followed",
           shot.ok and shot.url.endswith("/ok.png"), shot.error)
 
     dest = fresh_dest("jpg.png")
-    shot = research.fetch_reference_photo(BASE + "/ok.jpg", dest)
+    shot = web_facts.fetch_reference_photo(BASE + "/ok.jpg", dest)
     check("a JPEG is accepted", shot.ok, shot.error)
 
     if Image is not None:
         dest = fresh_dest("huge.png")
-        shot = research.fetch_reference_photo(BASE + "/huge.png", dest)
+        shot = web_facts.fetch_reference_photo(BASE + "/huge.png", dest)
         check("with Pillow an oversized photo is downscaled",
-              shot.ok and max(shot.width, shot.height) == research.IMAGE_MAX_EDGE,
+              shot.ok and max(shot.width, shot.height) == web_facts.IMAGE_MAX_EDGE,
               f"{shot.width}x{shot.height}")
         dest = fresh_dest("bad.png")
-        shot = research.fetch_reference_photo(BASE + "/bad.png", dest)
+        shot = web_facts.fetch_reference_photo(BASE + "/bad.png", dest)
         check("with Pillow a PNG header over garbage fails to decode",
               not shot.ok and "could not decode" in shot.error, shot.error)
         check("  ...and writes nothing", untouched(dest))
@@ -178,25 +178,25 @@ try:
         sys.modules[name] = None
     try:
         dest = fresh_dest("nopil.png")
-        shot = research.fetch_reference_photo(BASE + "/ok.jpg", dest)
+        shot = web_facts.fetch_reference_photo(BASE + "/ok.jpg", dest)
         check("without Pillow a JPEG is checked by its magic bytes and kept as is",
               shot.ok and shot.path.endswith(".jpg")
               and Path(shot.path).read_bytes()[:3] == b"\xff\xd8\xff", shot.error)
-        shot = research.fetch_reference_photo(BASE + "/ok.png", fresh_dest("nopil2.png"))
+        shot = web_facts.fetch_reference_photo(BASE + "/ok.png", fresh_dest("nopil2.png"))
         check("  ...and a PNG as a PNG", shot.ok and shot.path.endswith(".png"),
               shot.error)
         dest = fresh_dest("nopil3.png")
-        shot = research.fetch_reference_photo(BASE + "/fake.png", dest)
+        shot = web_facts.fetch_reference_photo(BASE + "/fake.png", dest)
         check("without Pillow, bad magic bytes behind an image content type are refused",
               not shot.ok and "not an image" in shot.error, shot.error)
         check("  ...and write nothing", untouched(dest))
     finally:
         sys.modules.update(saved)
 finally:
-    research._check_address = _real_check
+    web_facts._check_address = _real_check
 
 check("the guard is still written once (this adds no second address check)",
-      Path(research.__file__).read_text().count("_validate(url)") == 1)
+      Path(web_facts.__file__).read_text().count("_validate(url)") == 1)
 
 server.shutdown()
 # 19 checks of the lead's use_photo were deleted with the lead (PIPELINE_REMOVAL.md).

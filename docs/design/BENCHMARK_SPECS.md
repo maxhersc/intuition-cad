@@ -74,7 +74,7 @@ They stay in the repository for what they were for: the agent tree, and the Fusi
 - **Old runs aren't comparable on changed briefs.**
   - exp1–exp4 and today's A/B used the old texts; git keeps them.
   - A table that pools old and new runs of one brief would be wrong, so `experiment.py` will record a brief version in every run folder and the table will keep versions apart.
-- **The research report** (`research/REPORT.md`) is left exactly as it is.
+- **The research report** (`benchmark/research/REPORT.md`) is left exactly as it is.
 - **The torque check assumes the servo drives its joint directly.**
   - A geared or belt-driven joint is judged against the servo's rating at the joint. With a reduction, that is conservative: it may fail a design that would hold.
   - The brief says nothing about transmission, so this is stated in the sheet's note and in the answer, not fixed.

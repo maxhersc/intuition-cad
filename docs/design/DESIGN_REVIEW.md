@@ -12,7 +12,7 @@
   sealed in solid plastic, a "plain servo block" given a shaft). 35 were
   measurable faults the builder never asked about, and every picture it got was
   one view of the outside.
-- `research/REPORT.md`, exp3, arm `program-review`: the **builder** stated an
+- `benchmark/research/REPORT.md`, exp3, arm `program-review`: the **builder** stated an
   intent, looked, critiqued itself, and `done` waited for the critique. 1.65x
   the tokens and 1.3x the dollars for no gain in checklist items or looks (0.94
   against 0.97; 1.8 against 1.9). The agents filled in both lists and built much

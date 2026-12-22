@@ -1,6 +1,6 @@
 """Analyse an experiment folder (CAD_RESEARCH.md §4) into tables and JSON.
 
-    python3 research/analyze.py /Users/Shared/athena-bench/exp1 [--json out.json]
+    python3 benchmark/research/analyze.py /Users/Shared/athena-bench/exp1 [--json out.json]
 
 Primary measure: the share of a run's countable items that pass (items a sheet
 blocks, and items for a person, are left out). Each brief weighs the same when
@@ -17,7 +17,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
 from benchmark.experiment import rows  # noqa: E402

@@ -1,7 +1,7 @@
 """The design review: say what a real one has, look, critique, then `done`.
 
 The research's parts passed their checklists and looked like diagrams
-(research/renders/results_r1.png); agents looked at their own work at most
+(benchmark/research/renders/results_r1.png); agents looked at their own work at most
 once a run. `AI_CAD_DESIGN_REVIEW=1` adds two tools: `intent` (before the
 first build: what a real version of the object has) and `critique` (after
 LOOKING at the latest build: every intent feature present or why not, every

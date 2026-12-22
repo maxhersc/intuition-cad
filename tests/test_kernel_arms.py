@@ -1,4 +1,4 @@
-"""The experiment's arms (`research_arms.py`) through the REAL MCP server and
+"""The experiment's arms (`benchmark/arms.py`) through the REAL MCP server and
 the REAL kernel, over stdio, the way `claude -p` drives them.
 
 What the comparison relies on, pinned:
@@ -32,7 +32,7 @@ if kernel_client.find_kernel() is None:
     raise SystemExit(0)
 
 sys.path.insert(0, str(ROOT))
-import research_arms  # noqa: E402
+from benchmark import arms  # noqa: E402
 import one_agent  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-arms-test-"))
@@ -94,7 +94,7 @@ ITEMS = [{"id": "three", "says": "three bodies", "kind": "bodies", "count": 3}]
 
 # ── tool lists and prompts ──────────────────────────────────────────────────
 section("each arm offers the harness tools and its own build tools only")
-harness = set(research_arms.HARNESS)
+harness = set(arms.HARNESS)
 expected = {"kernel-python": harness | {"script"}, "geom-python": harness | {"program"},
             "freecad-python": harness | {"script"},
             "geom-layout": harness | {"program", "layout"},
@@ -124,16 +124,16 @@ finally:
     c.close()
 
 for arm in expected:
-    a = research_arms.instructions(arm)
+    a = arms.instructions(arm)
     rest = a
-    for piece in (research_arms._PROGRAM, research_arms._KERNEL_SCRIPT, research_arms._FREECAD,
-                  research_arms._LAYOUT, research_arms._FEEDBACK, research_arms._B123D):
+    for piece in (arms._PROGRAM, arms._KERNEL_SCRIPT, arms._FREECAD,
+                  arms._LAYOUT, arms._FEEDBACK, arms._B123D):
         rest = rest.replace(piece, "")
     rest = rest.split("THE GEOMETRY API")[0].split("THE KERNEL OPERATIONS")[0].rstrip() + "\n"
     base = one_agent.SYSTEM
-    for piece in (research_arms._BUILD, research_arms._SCRIPT, research_arms._REWIND):
+    for piece in (arms._BUILD, arms._SCRIPT, arms._REWIND):
         base = base.replace(piece, "")
-    base = base.replace(research_arms._CHECK_STEP, "Every build reports how many items pass.")
+    base = base.replace(arms._CHECK_STEP, "Every build reports how many items pass.")
     check(f"{arm}: apart from the build paragraphs the prompt is the product's word for word",
           rest == base)
 
@@ -235,7 +235,7 @@ check("its joint reaches joints.json", [j["name"] for j in joints.get("joints", 
 
 # ── b123d-python ────────────────────────────────────────────────────────────
 section("b123d-python: a build123d program in its own process, filed in the kernel")
-if not os.path.exists(research_arms.B123D_PYTHON):
+if not os.path.exists(arms.B123D_PYTHON):
     print("SKIP  build123d's environment is not installed")
 else:
     c = Client("b123d-python", "b123d")

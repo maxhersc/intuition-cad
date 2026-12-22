@@ -1,6 +1,6 @@
 """Run one agent-written build123d program in its OWN Python process.
 
-    <venv>/bin/python research/b123d_runner.py program.py OUT_DIR
+    <venv>/bin/python benchmark/research/b123d_runner.py program.py OUT_DIR
 
 The research arm `b123d-python` (CAD_RESEARCH.md). build123d's OpenCascade
 binding (OCP) cannot share a process with FreeCAD's, so the program runs here,

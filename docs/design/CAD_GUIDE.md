@@ -6,7 +6,7 @@ question (item 4 of `OVERNIGHT.md`): "Apple has developer guidelines for making
 apps for Apple devices; what if we give the agent instructions with the same
 idea but for CAD." It relates to `LOOKS.md` (its principles 1 to 5 are the same
 rule applied to looks), `PART_KINDS.md` (the agent is told facts, not recipes),
-`ENGINEERING_MCP.md` (tools, `ATHENA.md`) and `research/REPORT.md`.
+`ENGINEERING_MCP.md` (tools, `ATHENA.md`) and `benchmark/research/REPORT.md`.
 
 ## 0. The question and the short answer
 
@@ -395,5 +395,5 @@ read the logs for whether it is called at all; (3) only then more topics.
 - Apple, Human Interface Guidelines, "Accessibility",
   `https://developer.apple.com/design/human-interface-guidelines/accessibility`,
   read 2026-12-04, same route.
-- In the repo: `OVERNIGHT.md`, `research/REPORT.md`, `PART_KINDS.md`,
+- In the repo: `OVERNIGHT.md`, `benchmark/research/REPORT.md`, `PART_KINDS.md`,
   `LOOKS.md`, `ENGINEERING_MCP.md`, `OUTPUT_QUALITY.md`.

@@ -1,7 +1,7 @@
 """Details that make a part look made, for design programs (`program.py`).
 
 The research's parts were boxes and bars: correct to the checklist and nothing
-a person would mistake for a product (`research/renders/results_r1.png`). Part
+a person would mistake for a product (`benchmark/research/renders/results_r1.png`). Part
 of the reason is that each detail costs several lines of raw `Part` code and a
 fillet that fails raises from deep in OpenCascade. These are those details, one
 call each, every size stated (nothing is defaulted that decides a size), and

@@ -1,7 +1,7 @@
 """How real and finished a built part LOOKS: a judged score and measured signals.
 
 The research's parts passed their checklists and looked like diagrams
-(research/renders/results_r1.png). The checklist scores function only, so
+(benchmark/research/renders/results_r1.png). The checklist scores function only, so
 nothing rewarded a part that looks made. This adds a second score, kept apart
 from the checklist:
 
@@ -17,11 +17,11 @@ from the checklist:
   the part.
 
 A judge is trusted only once `calibrate` shows it agrees with the owner on the
-rated parts (research/looks/). Until then its scores are reported as UNCALIBRATED.
+rated parts (benchmark/research/looks/). Until then its scores are reported as UNCALIBRATED.
 
     python3 -m benchmark.looks judge --run <run folder> [--brief <id>]
     python3 -m benchmark.looks judge --root /Users/Shared/athena-bench/exp3
-    python3 -m benchmark.looks calibrate research/looks/owner_ratings.json research/looks/rating_key.json
+    python3 -m benchmark.looks calibrate benchmark/research/looks/owner_ratings.json benchmark/research/looks/rating_key.json
 
 Rendering and the signals use the CAD kernel (as the rating page did); the
 judge's words are its own. Nothing here is part of the product.
@@ -205,7 +205,7 @@ def judge_run(folder: Path, brief: str | None, kernel: _Kernel,
     return result
 
 
-CALIBRATION = ROOT / "research" / "looks" / "calibration.json"
+CALIBRATION = ROOT / "benchmark" / "research" / "looks" / "calibration.json"
 
 
 def calibrated() -> bool:

@@ -116,7 +116,8 @@ imported = subprocess.run(
      " and pathlib.Path(m.__file__).resolve().is_relative_to(root)})))", str(ROOT)],
     capture_output=True, text=True, env={**os.environ, "HOME": str(HOME)}, timeout=120)
 needed = [n for n in imported.stdout.split() if n.endswith(".py")]
-missing = [n for n in needed if n not in app]
+# (`benchmark/` holds the experiments; an installed server never imports it)
+missing = [n for n in needed if n not in app and not n.startswith("benchmark/")]
 check(f"every one of the {len(needed)} checkout modules the server imports is in it",
       len(needed) > 40 and not missing, missing[:5] or imported.stderr[-400:])
 

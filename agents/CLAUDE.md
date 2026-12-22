@@ -9,10 +9,9 @@ One file stays, because live code reads it:
 - **`design_knowledge.py`** — the published board and connector tables
   (`BOARDS`, `CONNECTORS`, `board_named`, `board_answer`), read by
   `agent_tools.board_or_connector` (the `part` tool's answer for a board or a
-  connector the parts library has no entry for) and `research.py`. The
+  connector the parts library has no entry for). The
   known-object list (`KNOWN_OBJECTS`, `describes`) decided which briefs the
-  research pass skipped; its only reader now is `research.targets`, behind
-  `research.should_research`, which nothing in the server calls. Most of the
+  removed research pass skipped and has no reader left. Most of the
   rest of its prose (families, finishing, the D1–D9 rubric,
   `PROPORTION_LIBRARY`) was the removed planner's, reviewers' and research
   prompt's and is read by nothing now; trimming it is a separate change.
