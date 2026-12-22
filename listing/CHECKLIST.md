@@ -41,9 +41,9 @@ among them) read from the registry, so this one comes first.
 
 ### 2. Glama (glama.ai/mcp/servers/maxhersc/intuition-cad)
 
-Already listed (Glama found the repository itself, seen 2026-12-22). Claim it
-from its **Admin** tab by signing in with GitHub as the repository's owner; that
-opens the profile (description, categories), re-syncs and the container build.
+Listed, and claimed on 2026-12-22 (rated A). Its **Admin** tab holds the
+profile (description, categories), re-syncs and the container build. The badge
+in the README is the backlink awesome-mcp-servers checks for.
 
 ### 3. awesome-mcp-servers (github.com/punkpeye/awesome-mcp-servers)
 
