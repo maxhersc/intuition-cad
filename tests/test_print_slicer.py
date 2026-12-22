@@ -245,7 +245,7 @@ with tempfile.TemporaryDirectory() as folder:
     there.write_text("")
     there.chmod(0o755)
     check("on Windows, one in Program Files", ps.find(
-        {"PATH": "", "PROGRAMFILES": folder + "/Programs"}, folders=(), nt=True) == (str(there), ""))
+        {"PATH": "", "PROGRAMFILES": str(there.parent.parent)}, folders=(), nt=True) == (str(there), ""))
 
 
 FAKE = '''#!%s

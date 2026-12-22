@@ -117,7 +117,7 @@ venv = TMP / "venv"
 VBIN = venv / ("Scripts" if os.name == "nt" else "bin")
 made = subprocess.run([UV, "venv", "-q", "--python", "3.14", str(venv)],
                       capture_output=True, text=True, timeout=300)
-put = subprocess.run([UV, "pip", "install", "-q", "--python", str(VBIN / "python"),
+put = subprocess.run([UV, "pip", "install", "-q", "--python", str(VBIN / ("python.exe" if os.name == "nt" else "python")),
                       str(WHEEL)], capture_output=True, text=True, timeout=900)
 if not check("the wheel installs with its dependencies", made.returncode == 0
              and put.returncode == 0, (made.stderr + put.stderr)[-800:]):

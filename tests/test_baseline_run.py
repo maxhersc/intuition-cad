@@ -29,6 +29,10 @@ from pathlib import Path
 
 from _harness import ROOT, check, report, section
 
+if os.name == "nt":
+    print("SKIP  the stand-in `claude` here is a script Windows cannot start as a program")
+    raise SystemExit(0)
+
 import baseline_run as br
 import ledger
 

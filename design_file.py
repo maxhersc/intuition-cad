@@ -30,6 +30,8 @@ import re
 import uuid
 from pathlib import Path
 
+import portable
+
 #: The file's extension, beside the hidden `.athena/` folder of run papers.
 EXTENSION = ".athena"
 
@@ -138,7 +140,7 @@ def write(path: str | Path, data: dict) -> Path:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        portable.replace(tmp, path)
     except OSError as exc:
         raise DesignFileError(f"{path.name} could not be written: {exc}")
     finally:

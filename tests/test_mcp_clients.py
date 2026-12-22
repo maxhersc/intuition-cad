@@ -37,7 +37,8 @@ def fresh_home(name: str) -> tuple[Path, dict]:
     (home / "bin").mkdir(parents=True)
     env = {k: v for k, v in os.environ.items()
            if k not in ("AI_CAD_KERNEL", "CODEX_HOME", "COPILOT_HOME")}
-    env.update(HOME=str(home), PATH=str(home / "bin"))
+    env.update(HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "AppData" / "Roaming"),
+               PATH=str(home / "bin"))
     return home, env
 
 

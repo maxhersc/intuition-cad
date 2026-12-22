@@ -47,6 +47,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import portable
+
 HERE = Path(__file__).resolve().parent
 VIEWER = HERE / "viewer"
 
@@ -532,7 +534,7 @@ def serve(project: Path, idle: float = IDLE_SECONDS) -> int:
               encoding="utf-8") as out:
         json.dump({"url": server.url, "pid": os.getpid(), "project": str(project),
                    "version": _version()}, out)
-    os.replace(draft, note)
+    portable.replace(draft, note)
     server.stop_when_idle(idle)
     try:
         server.serve_forever(poll_interval=0.5)

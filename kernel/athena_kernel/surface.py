@@ -17,6 +17,7 @@ Every operation checks its own outcome and raises, the rule `ops.py` states.
 """
 import math
 import os
+import sys
 
 import FreeCAD as App
 import Part
@@ -966,7 +967,11 @@ def font_path():
             path = os.path.join(folder, name)
             if os.path.isfile(path):
                 return path
-    return None
+    # FreeCAD's Windows release has no fonts folder; the same DejaVu comes with matplotlib
+    more = [os.path.join(p, "matplotlib", "mpl-data", "fonts", "ttf", "DejaVuSans.ttf")
+            for p in sys.path if p]
+    more.append(os.path.join(os.environ.get("WINDIR", ""), "Fonts", "arial.ttf"))
+    return next((p for p in more if os.path.isfile(p)), None)
 
 
 def _letters(label, size, font):
