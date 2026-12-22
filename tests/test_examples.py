@@ -116,9 +116,9 @@ check("the 400 x 400 logo is a PNG of that size",
       logo[:8] == b"\x89PNG\r\n\x1a\n"
       and int.from_bytes(logo[16:20], "big") == 400 and int.from_bytes(logo[20:24], "big") == 400)
 readme = (ROOT / "README.md").read_text()
-check("the README has Examples and Where to find it, linking examples/ and the checklist",
+check("the README has Examples and Where to find it, linking examples/ and the Glama listing",
       "## Examples" in readme and "## Where to find it" in readme
-      and "(examples/)" in readme and "(listing/CHECKLIST.md)" in readme)
+      and "(examples/)" in readme and "(https://glama.ai/mcp/servers/maxhersc/intuition-cad)" in readme)
 check("  ...and shows every example's picture",
       all(f"examples/{n}/picture.png" in readme for n in NAMES))
 
