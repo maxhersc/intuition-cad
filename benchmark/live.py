@@ -30,6 +30,7 @@ import os
 import shutil
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -187,11 +188,13 @@ def command(claude: str, arm: str, model: str, folder: Path, max_turns: int) -> 
             "--max-turns", str(max_turns)]
 
 
-def one(brief, arm, model, folder: Path, max_turns, max_seconds) -> None:
+def one(brief, arm, model, folder: Path, max_turns, max_seconds) -> bool:
+    """Run it; True when the plan's usage limit cut it (its folder is moved
+    aside as `<rep>.cut-<time>`, so it can be run again)."""
     where = "/".join(folder.parts[-4:])
     if folder.exists():
         print(f"skip  {where} (already there)", flush=True)
-        return
+        return False
     project = folder / "project"
     project.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items()
@@ -235,6 +238,10 @@ def one(brief, arm, model, folder: Path, max_turns, max_seconds) -> None:
           f"{run.elapsed:.0f}s step={final.is_file()} cost={result.get('total_cost_usd')} "
           f"{'ERROR ' + str(result.get('result'))[:200] if result.get('is_error') else ''}",
           flush=True)
+    if result.get("is_error") and "limit" in str(result.get("result")).lower():
+        folder.rename(folder.with_name(f"{folder.name}.cut-{int(time.time())}"))
+        return True
+    return False
 
 
 def main(argv=None) -> int:
@@ -261,12 +268,17 @@ def main(argv=None) -> int:
 
 
 def _safe(*job):
+    """One run, again every ten minutes for as long as the usage limit cuts it."""
     try:
-        if job[1] == "fusion":
-            with _ONE_FUSION:
-                one(*job)
-        else:
-            one(*job)
+        for _ in range(60):
+            if job[1] == "fusion":
+                with _ONE_FUSION:
+                    cut = one(*job)
+            else:
+                cut = one(*job)
+            if not cut:
+                return
+            time.sleep(600)
     except Exception as exc:   # noqa: BLE001 — one run never stops the rest
         print(f"FAIL  {job[3]}: {type(exc).__name__}: {exc}", flush=True)
 
