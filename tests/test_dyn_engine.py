@@ -131,7 +131,7 @@ for amp in (90.0, 170.0):
 
 section("energy over 100 periods at the default step")
 long = E.simulate(PENDULUM, {"dt_s": DT, "duration_s": 100 * T0, "collisions": False,
-                             "start": {"Pivot": 60.0}})
+                             "start": {"Pivot": 60.0}, "time_limit_s": 100})
 drift = long["energy"]["drift_fraction"]
 print(f"   100 periods, 30 deg, dt 0.2 ms: drift {drift:.3e} of the peak kinetic energy, "
       f"{long['wall_s']} s")
