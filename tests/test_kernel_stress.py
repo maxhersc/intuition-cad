@@ -81,6 +81,8 @@ def stress(**args):
 
 
 def probe(m, label):
+    if "probes" not in m:
+        raise SystemExit(f"FAIL  no answer to read `{label}` from: {m.get('summary')}")
     return next(p for p in m["probes"] if p["label"] == label)
 
 
