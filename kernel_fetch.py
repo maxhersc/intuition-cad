@@ -26,10 +26,12 @@ the protocol; this runs from the command line). No model, no project.
 from __future__ import annotations
 
 import hashlib
+import lzma
 import os
 import platform
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import urllib.request
 from dataclasses import dataclass
@@ -79,6 +81,15 @@ ASSETS = {
         "FreeCAD_1.1.4-Windows-x86_64-py311.7z", 418088341,
         "4828741fc91ee37fafcdb97a1abacb18b04ba451ac4372d9ff7a7349b36f4d6d"),
 }
+
+#: The SLIM kernel: FreeCAD's own files for that platform with what Intuition CAD never
+#: opens left out (`tools/slim_kernel.py`, built and tested by `.github/workflows/
+#: kernel.yml`), a tenth of the download. Tried first; anything wrong with it falls back
+#: to FreeCAD's own file above. A platform with none listed uses FreeCAD's.
+SLIM_URL = f"https://github.com/maxhersc/intuition-cad/releases/download/kernel-{RELEASE}/"
+SLIM: dict[tuple[str, str], Asset] = {}
+#: An .tar.xz of the slim kernel unpacks to about five times its size.
+SLIM_SPACE_FACTOR = 7.0
 
 #: Free space asked for, as a multiple of the download: on macOS arm64 the
 #: 650 MB disk image unpacked to 2.6 GB (measured 2026-12-09), and the image
@@ -257,6 +268,15 @@ def _unpack_7z(archive: Path, into: Path) -> None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _unpack_tar(archive: Path, into: Path) -> None:
+    into.mkdir(parents=True)
+    try:
+        with tarfile.open(archive, "r:xz") as tar:
+            tar.extractall(into, filter="tar")
+    except (tarfile.TarError, lzma.LZMAError, EOFError, OSError) as exc:
+        raise FetchError(f"{archive.name} could not be unpacked: {exc}") from None
+
+
 def command_in(folder: Path) -> Path | None:
     """The `freecadcmd` inside a folder this module unpacked, or None."""
     if not folder.is_dir():
@@ -269,8 +289,10 @@ def command_in(folder: Path) -> Path | None:
 
 
 def fetch(say=print, base_url: str | None = None, key: tuple[str, str] | None = None,
-          opener=None, replace: bool = False) -> Path:
-    """Download, check and unpack the pinned FreeCAD; return its `freecadcmd`.
+          opener=None, replace: bool = False, full: bool = False) -> Path:
+    """Download, check and unpack the pinned FreeCAD; return its `freecadcmd`. The slim
+    kernel is used where there is one (`SLIM`), FreeCAD's own whole release when there is
+    not, when the slim one fails, or when *full*.
 
     A working kernel already in `target_dir()` is kept and returned, unless
     `replace`; then the new one is downloaded and unpacked FIRST and the old
@@ -278,27 +300,53 @@ def fetch(say=print, base_url: str | None = None, key: tuple[str, str] | None = 
     no kernel. Raises FetchError, having changed nothing, on any failure."""
     key = key or machine()
     asset = asset_for(key)
-    home = kernel_home()
-    target = target_dir()
-    have = command_in(target)
+    have = command_in(target_dir())
     if have and not replace:
         say(f"FreeCAD {RELEASE} is already installed: {have}")
         return have
+    slim = SLIM.get(key)
+    if slim is not None and not full:
+        try:
+            return _install(slim, base_url or SLIM_URL, key, say, opener, slim=True)
+        except FetchError as exc:
+            say(f"The small kernel could not be used ({exc}) Getting FreeCAD's own instead.")
+    return _install(asset, base_url or BASE_URL, key, say, opener)
+
+
+def _starts(program: Path) -> None:
+    """The slim kernel has to run HERE before it replaces anything."""
+    try:
+        done = subprocess.run([str(program), "-c", "import Part, Mesh; print('READY')"],
+                              capture_output=True, text=True, timeout=180, errors="replace",
+                              stdin=subprocess.DEVNULL)
+        if "READY" in done.stdout:
+            return
+        why = (done.stderr or done.stdout).strip().splitlines()[-1:] or [f"exit {done.returncode}"]
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        why = [str(exc)]
+    raise FetchError(f"it does not start on this machine: {why[0]}.")
+
+
+def _install(asset: Asset, base: str, key, say, opener, slim: bool = False) -> Path:
+    home, target = kernel_home(), target_dir()
     home.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(home).free
-    factor = space_factor(key)
+    factor = SLIM_SPACE_FACTOR if slim else space_factor(key)
     if free < asset.size * factor:
         raise FetchError(f"{_human(free)} free in {home}; the kernel needs about "
                          f"{_human(int(asset.size * factor))} while it is unpacked.")
-    url = (base_url or BASE_URL) + asset.name
+    url = base + asset.name
     say(f"Downloading FreeCAD {RELEASE} ({_human(asset.size)}) from {url}")
     part = home / (asset.name + ".part")
     download(url, part, asset, say=say, opener=opener)
-    say("Checked against FreeCAD's published SHA-256. Unpacking...")
+    say("Checked against its published SHA-256. Unpacking..." if slim else
+        "Checked against FreeCAD's published SHA-256. Unpacking...")
     staging = home / f".unpacking-{RELEASE}"
     shutil.rmtree(staging, ignore_errors=True)
     try:
-        if key[0] == "darwin":
+        if slim:
+            _unpack_tar(part, staging)
+        elif key[0] == "darwin":
             _unpack_dmg(part, staging)
         elif key[0] == "win32":
             _unpack_7z(part, staging)
@@ -307,6 +355,8 @@ def fetch(say=print, base_url: str | None = None, key: tuple[str, str] | None = 
         if command_in(staging) is None:
             raise FetchError(f"FreeCAD was unpacked but no `freecadcmd` is in it "
                              f"({sorted(p.name for p in staging.iterdir())}).")
+        if slim:
+            _starts(command_in(staging))
         old = None
         if target.exists():
             old = home / f".replaced-{RELEASE}"

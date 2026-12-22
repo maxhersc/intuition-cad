@@ -158,6 +158,46 @@ check("  ...and the installed kernel is still the working one",
       subprocess.run([str(kf.command_in(kf.target_dir()))], capture_output=True,
                      text=True).stdout.strip() == "two")
 
+section("the slim kernel first")
+
+
+def slim_archive(name, body):
+    """A .tar.xz holding squashfs-root/usr/bin/freecadcmd, a script of *body*."""
+    import io
+    import tarfile
+    data = ("#!/bin/sh\n" + body).encode()
+    info = tarfile.TarInfo("squashfs-root/usr/bin/freecadcmd")
+    info.size, info.mode = len(data), 0o755
+    with tarfile.open(SERVE / name, "w:xz") as tar:
+        tar.addfile(info, io.BytesIO(data))
+    raw = (SERVE / name).read_bytes()
+    return kf.Asset(name, len(raw), hashlib.sha256(raw).hexdigest())
+
+
+def says(program):
+    return subprocess.run([str(program)], capture_output=True, text=True).stdout.strip()
+
+
+use(LINUX, good)
+kf.SLIM[LINUX] = slim_archive("slim.tar.xz", "echo READY slim\n")
+said = []
+got = kf.fetch(say=said.append, base_url=BASE, key=LINUX, replace=True)
+check("where there is a slim kernel it is what is installed", says(got) == "READY slim"
+      and not any("AppImage" in s for s in said), said)
+check("  ...and `full` still gets FreeCAD's own",
+      says(kf.fetch(say=quiet, base_url=BASE, key=LINUX, replace=True, full=True)) == "two")
+for what, asset in (("does not start here", slim_archive("dead.tar.xz", "echo no >&2; exit 1\n")),
+                    ("is not the file pinned", kf.Asset("slim.tar.xz", 5, "0" * 64)),
+                    ("is not there", kf.Asset("gone.tar.xz", 10, "0" * 64))):
+    kf.SLIM[LINUX] = asset
+    said = []
+    got = kf.fetch(say=said.append, base_url=BASE, key=LINUX, replace=True)
+    check(f"one that {what} falls back to FreeCAD's own, and says so", says(got) == "two"
+          and any("could not be used" in s for s in said), said)
+check("  ...leaving nothing behind", sorted(p.name for p in kf.kernel_home().iterdir())
+      == [kf.target_dir().name], sorted(p.name for p in kf.kernel_home().iterdir()))
+kf.SLIM.clear()
+
 section("disk space")
 use(LINUX, good)
 factor = kf.SPACE_FACTOR
