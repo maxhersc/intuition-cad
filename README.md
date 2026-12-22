@@ -9,8 +9,9 @@
 [![PyPI](https://img.shields.io/pypi/v/intuition-cad?label=PyPI&color=2f6feb)](https://pypi.org/project/intuition-cad/)
 [![Python](https://img.shields.io/badge/Python-3.14-3776ab?logo=python&logoColor=white)](pyproject.toml)
 [![MCP](https://img.shields.io/badge/MCP-server-6f42c1)](https://modelcontextprotocol.io)
-[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555)](#get-started)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-555)](#get-started)
 [![Licence](https://img.shields.io/badge/licence-PolyForm%20Shield-2f6feb)](LICENSE.md)
+[![Glama](https://glama.ai/mcp/servers/maxhersc/intuition-cad/badges/score.svg)](https://glama.ai/mcp/servers/maxhersc/intuition-cad)
 
 [**Get started**](#get-started) · [**Examples**](#examples) · [**How it works**](#how-it-works) · [**Docs**](docs/DEVELOPMENT.md) · [**Website**](https://ai-cad-website.vercel.app) · [**Privacy**](PRIVACY.md)
 
@@ -165,8 +166,10 @@ The full tool reference, settings and internals are in
 - **Releases:** every version's wheel is attached to a
   [GitHub release](https://github.com/maxhersc/intuition-cad/releases).
 - **Website:** [ai-cad-website.vercel.app](https://ai-cad-website.vercel.app).
-- **MCP directories:** the listings are ready in [`listing/`](listing/), and
-  [`listing/CHECKLIST.md`](listing/CHECKLIST.md) tracks where each one goes.
+- **MCP directories:** the official MCP Registry
+  (`io.github.maxhersc/intuition-cad`) and
+  [Glama](https://glama.ai/mcp/servers/maxhersc/intuition-cad), where you can
+  browse its tools and see its quality score.
 
 ---
 
