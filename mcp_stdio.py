@@ -10,7 +10,7 @@ dicts: name, description, inputSchema, annotations) and
 `call_tool(name, arguments)`, which returns `(content_blocks, is_error)`, and
 may override `close()`.
 
-CONCURRENCY (ENGINEERING_MCP.md section 6; measured in `research/mcp_probe/`):
+CONCURRENCY (ENGINEERING_MCP.md section 6; measured in `benchmark/research/mcp_probe/`):
 Claude Code's subagents call one server at once on the shared connection, and
 its own session's parallel calls overlap for tools that carry
 `annotations.readOnlyHint`. So `serve` answers `tools/call` concurrently:

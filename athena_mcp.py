@@ -72,10 +72,10 @@ SEVERAL AGENTS AT ONCE (`SWARM.md`). Two ways, and they combine:
   * one server shared by agents that each name their own `design`: every
     design is a run of its own, so subagents of one Claude Code session do not
     build on one another's part.
-`--dev` adds the research tools (`athena_research.py`): the briefs, the real
+`--dev` adds the research tools (`benchmark/dev_tools.py`): the briefs, the real
 scorer, the ledger, the run logs and the test suite.
 
-CONCURRENCY (ENGINEERING_MCP.md section 6; measured in `research/mcp_probe/`:
+CONCURRENCY (ENGINEERING_MCP.md section 6; measured in `benchmark/research/mcp_probe/`:
 Claude Code's subagents call one server at once, and its own parallel calls
 overlap for tools carrying `readOnlyHint`). What runs at once and what waits:
 
@@ -177,8 +177,7 @@ import one_agent  # noqa: E402
 import pipeline  # noqa: E402
 import runtime  # noqa: E402
 from mcp_stdio import StdioServer, text_block  # noqa: E402
-import athena_research  # noqa: E402
-import research_arms  # noqa: E402
+import paths  # noqa: E402
 import acceptance  # noqa: E402
 import updates  # noqa: E402
 import telemetry  # noqa: E402
@@ -200,6 +199,19 @@ import run_output  # noqa: E402
 import server_icon  # noqa: E402
 from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  # noqa: E402,F401
                          drawn_words, render_request)
+
+# The experiments' arms (`ATHENA_ARM`) and the `--dev` tools live in
+# `benchmark/`, which an installed package does not carry.
+if paths.is_installed():
+    arms = dev_tools = None
+else:
+    from benchmark import arms, dev_tools  # noqa: E402
+
+
+def current_arm() -> str | None:
+    """The experiment arm this server runs as; None is the product."""
+    return arms.current() if arms else None
+
 
 #: The tools the model has in `one_agent` that a client cannot offer, or that
 #: this server offers in MCP's own shape (`look` is `render` here: an MCP
@@ -266,7 +278,7 @@ REVIEW = {
 def review_listed() -> bool:
     """`review` is the product's, never a research arm's (`AI_CAD_REVIEWER=0`
     hides it)."""
-    return research_arms.current() is None and review_packet.switched(True)
+    return current_arm() is None and review_packet.switched(True)
 
 
 BUILD = {
@@ -952,9 +964,9 @@ def instructions(tools: str = ALL) -> str:
     """What a client reads first. `tools` as `mcp_tools`: `all` (the default
     here: the benchmark reads it in its own process) or `core`, which names
     only core tools and says in one line how to have the rest."""
-    arm = research_arms.current()
+    arm = current_arm()
     if arm:
-        return research_arms.instructions(arm).replace(_ASK, _ASK_HERE)
+        return arms.instructions(arm).replace(_ASK, _ASK_HERE)
     held = _HELD if one_agent.held_gate() else ""
     product = _PRODUCT
     if tools == CORE:
@@ -1195,7 +1207,7 @@ def tool_set(named: str | None = None, *, dev: bool = False, run_dir=None) -> st
     changes none of them); else `AI_CAD_TOOLS`, else `core`."""
     if named:
         return named if named in TOOL_SETS else CORE
-    if research_arms.current() or dev or run_dir:
+    if current_arm() or dev or run_dir:
         return ALL
     value = os.environ.get("AI_CAD_TOOLS", "").strip().lower()
     return value if value in TOOL_SETS else CORE
@@ -1236,20 +1248,20 @@ def _with_design(tool: dict, core: bool = False) -> dict:
 
 def mcp_tools(dev: bool = False, tools: str = ALL) -> list[dict]:
     """`one_agent.tools()` in MCP's shape, plus `begin` and `render`, and with
-    `dev` the research tools (`athena_research.py`). Every design-level tool
+    `dev` the research tools (`benchmark/dev_tools.py`). Every design-level tool
     takes an optional `design` and every tool carries its `annotations`.
     `tools` is the set (`TOOL_TIER`): `all` (the default here, so every caller
     in this process, the benchmark's included, sees what it always saw) or
     `core`, the product's default, chosen by the server (`tool_set`), with the
     core tools' tighter descriptions. A research arm ignores it."""
     listed = _all_tools(dev)
-    if tools != CORE or research_arms.current():
+    if tools != CORE or current_arm():
         return [_with_design(t) for t in listed]
     return [_with_design(t, core=True) for t in listed if tier_of(t["name"]) == "core"]
 
 
 def _all_tools(dev: bool) -> list[dict]:
-    arm = research_arms.current()
+    arm = current_arm()
     # `begin` (the run ceremony) is gone from the product: a run opens at the
     # first call and is recorded per change. A research arm is measured as it
     # was, with `begin` and without the project tools.
@@ -1273,9 +1285,9 @@ def _all_tools(dev: bool) -> list[dict]:
     if arm:
         # A research arm (CAD_RESEARCH.md): the harness tools plus the arm's
         # own way to build. Never with the research tools.
-        tools = research_arms.tools(arm, tools)
+        tools = arms.tools(arm, tools)
     elif dev:
-        tools += athena_research.TOOLS
+        tools += dev_tools.TOOLS if dev_tools else []
     return tools
 
 
@@ -1346,7 +1358,7 @@ class _Slot:
         self.run = None
         self.ctx = None
         self.brief_name: str | None = None
-        self.arm = research_arms.ArmState()
+        self.arm = arms.ArmState() if arms else None
         #: One call at a time on a session, whatever calls it. The lane in
         #: `mcp_stdio` already queues them in arrival order; this is what keeps
         #: a caller that bypasses it (`handle` from two threads) honest.
@@ -1473,7 +1485,7 @@ class AthenaServer(StdioServer):
         if method == "initialize":
             self.usage.started(params.get("clientInfo"))
             extensions = (params.get("capabilities") or {}).get("extensions") or {}
-            self.views = VIEWS in extensions and self.run_dir is None and not research_arms.current()
+            self.views = VIEWS in extensions and self.run_dir is None and not current_arm()
         if not self.views or message.get("id") is None:
             return super().handle(message)
         # a client that shows a tool's page inside the conversation (MCP Apps)
@@ -1595,7 +1607,7 @@ class AthenaServer(StdioServer):
         """The speed-ups apply: a person's server. A research arm and a runner's
         `--run-dir` are measured as they were."""
         return (kernel_reads.enabled() and self.run_dir is None
-                and research_arms.current() is None)
+                and current_arm() is None)
 
     def copy_pool(self) -> kernel_pool.KernelPool:
         """The kernels that hold copies of designs for reads, up to
@@ -1653,7 +1665,7 @@ class AthenaServer(StdioServer):
         slot.state.file = slot.file         # the design's file, if it has one
         # ...and decides when it is done. A research ARM is measured as it was
         # (its `done` still refuses), so only the product reports.
-        slot.state.client_decides = research_arms.current() is None
+        slot.state.client_decides = current_arm() is None
         one_agent.start_stage(pl, ctx)
 
     def _close(self, slot: _Slot | None = None) -> None:
@@ -1678,12 +1690,12 @@ class AthenaServer(StdioServer):
     def _write_output(self, slot: _Slot, state, ctx) -> None:
         """The finished design for a runner (`run_output.py`). Never a tool."""
         folder = self.run_dir if slot.name == MAIN else self.run_dir / slot.label
-        arm = research_arms.current()
+        arm = current_arm()
         if arm:
             import json
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "arm.json").write_text(json.dumps(
-                research_arms.summary(arm, slot.arm)) + "\n", encoding="utf-8")
+                arms.summary(arm, slot.arm)) + "\n", encoding="utf-8")
         run_output.write(folder, session=slot.name, design_id=slot.design_id,
                          finished=bool(state is not None and state.finished),
                          brief=getattr(ctx, "brief", "") or "")
@@ -1706,7 +1718,7 @@ class AthenaServer(StdioServer):
 
     def _branded(self) -> bool:
         """A person's server carries the logo; a runner's or `--dev` is sent as it was."""
-        return self.run_dir is None and not self.dev and not research_arms.current()
+        return self.run_dir is None and not self.dev and not current_arm()
 
     def _for_runner(self, tools: list[dict]) -> list[dict]:
         if self.run_dir is not None:
@@ -1725,7 +1737,7 @@ class AthenaServer(StdioServer):
     def lane_key(self, name: str, arguments: dict):
         """Calls on one design queue; different designs, and the tools that
         need no design, do not (see CONCURRENCY above)."""
-        if self._is_stateless(name, arguments) and not research_arms.current():
+        if self._is_stateless(name, arguments) and not current_arm():
             return None
         if self._scoped_check(name, arguments):
             # it walks several designs, taking each one's lock in turn
@@ -1758,7 +1770,7 @@ class AthenaServer(StdioServer):
     @staticmethod
     def _scoped_check(name: str, arguments) -> bool:
         """`check` with a `scope`: the project-level check (`_check_scope`)."""
-        return (name == "check" and not research_arms.current()
+        return (name == "check" and not current_arm()
                 and (arguments or {}).get("scope") not in (None, ""))
 
     def cancelled_call(self, name: str, arguments: dict, started: bool) -> None:
@@ -1797,7 +1809,7 @@ class AthenaServer(StdioServer):
         slot_name, ref, error = self._named(arguments)
         if error:
             return [text_block(error)], True
-        arm = research_arms.current()
+        arm = current_arm()
         if name == "page_call":
             return self._page_call(arguments)
         if stateless and not arm:
@@ -1970,11 +1982,11 @@ class AthenaServer(StdioServer):
             return self._begin(arguments)
         if name == "brief":
             return self._brief(arguments)
-        if name in athena_research.HANDLERS:
+        if dev_tools and name in dev_tools.HANDLERS:
             if not self.dev:
                 return [text_block(f"`{name}` is a research tool: start the "
                                    "server with --dev.")], True
-            text, bad = athena_research.HANDLERS[name](arguments, slot)
+            text, bad = dev_tools.HANDLERS[name](arguments, slot)
             return [text_block(text)], bad
         if arm and not any(t["name"] == name for t in self.tool_list()):
             return [text_block(f"There is no tool `{name}`.")], True
@@ -1983,7 +1995,7 @@ class AthenaServer(StdioServer):
         state = slot.state
         state.calls += 1
         file = slot.file
-        answer = research_arms.handle(arm, slot.arm, state, name, arguments) if arm else None
+        answer = arms.handle(arm, slot.arm, state, name, arguments) if arm else None
         if name == "build" and not arm:
             text, bad = self._build(slot, state)
         elif answer is not None:
@@ -1992,7 +2004,7 @@ class AthenaServer(StdioServer):
             text, bad = state.dispatch(
                 SimpleNamespace(name=name, input=arguments))
             if arm:
-                research_arms.after_product_tool(arm, state, name, bad)
+                arms.after_product_tool(arm, state, name, bad)
             if file is not None and not bad:
                 if name in ("program", "program_edit", "undo", "rewind"):
                     self._record_build(slot, state)
@@ -3035,7 +3047,7 @@ class AthenaServer(StdioServer):
             return [text_block("`brief` is a research tool: start the server "
                                "with --dev.")], True
         name = str(arguments.get("name") or "").strip()
-        held = athena_research._briefs()
+        held = dev_tools._briefs()
         if name not in held:
             return [text_block(f"No brief named {name!r}. `briefs` lists "
                                "them.")], True

@@ -34,7 +34,7 @@ is why the outcome below is a third word rather than either of those.
 Five properties this file is built around.
 
 **No model and no Fusion**, like `design_checks.py`, `revise.py` and
-`research.py`'s verifier. Deciding whether a run has spent its budget is
+`web_facts.py`'s verifier. Deciding whether a run has spent its budget is
 arithmetic over three integers. Asking a model would spend the very thing
 being rationed.
 

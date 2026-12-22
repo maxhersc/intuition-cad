@@ -1,6 +1,6 @@
 """The MCP server answers calls concurrently (ENGINEERING_MCP.md section 6).
 
-Measured 2026-11-29 (`research/mcp_probe/`, Claude Code 2.1.332): subagents'
+Measured 2026-11-29 (`benchmark/research/mcp_probe/`, Claude Code 2.1.332): subagents'
 `tools/call`s reach ONE server on the shared connection at the same time, and
 the main session's own parallel calls overlap for tools carrying
 `readOnlyHint`. `mcp_stdio.StdioServer.serve` used to answer one message at a

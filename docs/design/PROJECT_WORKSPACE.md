@@ -109,7 +109,7 @@ Proposed:
   project: `<project>/parts/<id>.json` with its recipe, so it is in the
   project folder and in git, merged with the built-in set (the project `parts/`
   mechanism that exists).
-- **Honest numbers.** The component agent researches dimensions (`research.py`,
+- **Honest numbers.** The component agent researches dimensions (`web_facts.py`,
   verified by a quote found in a fetched page) or uses numbers the user gave.
   A part whose numbers nobody backs is published but marked **unverified**
   on its card and in what the lead is told, so no chat quietly designs around

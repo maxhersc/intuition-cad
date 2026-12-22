@@ -2,7 +2,7 @@
 what agents got wrong (research arm `freecad-plus`, CAD_RESEARCH.md exp2).
 
 The geometry vocabulary is FreeCAD's, which models know from training. The
-experiment (research/REPORT.md) found that a NEW vocabulary does not beat a
+experiment (benchmark/research/REPORT.md) found that a NEW vocabulary does not beat a
 familiar one, and that failures came from requirements nobody checked, joints
 declared backwards and fit defaults nobody set. So this layer adds only:
 

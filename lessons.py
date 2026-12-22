@@ -38,7 +38,7 @@ fluently, whether or not anything was learned, and a false lesson here is worse
 than none: it is a confident instruction to every future build, with no review
 stage downstream.
 
-So the adaptation is `research.py`'s, one tier up. **There, the harness fetches
+So the adaptation is `web_facts.py`'s, one tier up. **There, the harness fetches
 the page and checks the quote against it. Here, the harness does the reading
 and there is no claim to check, because no model is asked.** A lesson is a
 count over facts the harness itself recorded: Fusion's own error strings, and

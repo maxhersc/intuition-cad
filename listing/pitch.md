@@ -25,9 +25,14 @@ own machine with no API key.
 
 ## awesome-mcp-servers line
 
-(punkpeye/awesome-mcp-servers format; the legend: 🐍 Python, 🏠 local, 🍎 macOS, 🐧 Linux.
-Add 🪟 once it has run on a real Windows machine, `docs/WINDOWS.md`.)
+(punkpeye/awesome-mcp-servers format; the legend: 🐍 Python, 🏠 local, 🍎 macOS, 🪟 Windows, 🐧 Linux.)
 
 ```markdown
-- [maxhersc/intuition-cad](https://github.com/maxhersc/intuition-cad) 🐍 🏠 🍎 🐧 - Real CAD for coding agents: parametric solids in a local kernel, checked by measurement, FEA, motion sweeps and a print check; exports STEP.
+- [maxhersc/intuition-cad](https://github.com/maxhersc/intuition-cad) 🐍 🏠 🍎 🪟 🐧 - Real CAD for coding agents: parametric solids in a local kernel, checked by measurement, FEA, motion sweeps and a print check; exports STEP.
+```
+
+## HOL line
+
+```markdown
+- [Intuition CAD](https://github.com/maxhersc/intuition-cad) - MCP server: lets Claude Code, Codex, Cursor and other coding agents design parametric CAD parts and assemblies in a local kernel, then measure, simulate and check them, with STEP, STL and 3MF export.
 ```

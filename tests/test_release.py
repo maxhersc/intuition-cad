@@ -82,7 +82,7 @@ naming = set()
 needles = (f"releases/download/v{cur}", f'"{cur}"', f"version {cur}", f"intuition-cad@{cur}", f"intuition-cad=={cur}")
 for rel in tracked:
     path = ROOT / rel
-    if rel.startswith(("research/", "tests/")) or not path.is_file():
+    if rel.startswith(("benchmark/", "tests/")) or not path.is_file():
         continue
     try:
         body = path.read_text()

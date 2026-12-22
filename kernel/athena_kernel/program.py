@@ -17,7 +17,7 @@ It is fenced exactly like an agent's script (`sandbox.py`).
 The numbers a person might change are stated in a top-level `P = {...}`; each
 is recorded as a design parameter, so the state lists it and the parametric
 fast path can change it (`program_recipe.py` rewrites `P`, the program runs
-again). Research behind it: `research/REPORT.md`, 2026-11-26.
+again). Research behind it: `benchmark/research/REPORT.md`, 2026-11-26.
 """
 from __future__ import annotations
 

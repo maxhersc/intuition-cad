@@ -27,7 +27,7 @@ os.environ.setdefault("AI_CAD_LOG_DIR", tempfile.mkdtemp(prefix="athena-agent-to
 
 import agent_tools  # noqa: E402
 import one_agent  # noqa: E402
-import research  # noqa: E402
+import web_facts  # noqa: E402
 
 section("the tools, as the one agent and a client see them")
 names = [t["name"] for t in agent_tools.SPECS]
@@ -57,15 +57,15 @@ def fake_run():
 
 
 section("research, with the network stubbed")
-real = (research.search, research.fetch, research.fetch_reference_photo)
+real = (web_facts.search, web_facts.fetch, web_facts.fetch_reference_photo)
 PAGE = ("Raspberry Pi 5 mechanical drawing. The mounting holes are 58 mm apart "
         "along the long edge and 49 mm across.")
 try:
-    research.search = lambda q: [("Pi 5 drawing", "https://example.org/pi5")]
+    web_facts.search = lambda q: [("Pi 5 drawing", "https://example.org/pi5")]
     run = fake_run()
     text, bad = agent_tools.search(run, {"query": "raspberry pi 5 mechanical drawing"})
     check("search lists titles and URLs", not bad and "https://example.org/pi5" in text, text)
-    research.fetch = lambda url, focus="": research.Source(url=url, final_url=url,
+    web_facts.fetch = lambda url, focus="": web_facts.Source(url=url, final_url=url,
                                                            title="Pi 5", text=PAGE)
     text, bad = agent_tools.fetch(run, {"url": "https://example.org/pi5"})
     check("fetch returns the page's text and keeps the page for the quote check",
@@ -88,18 +88,18 @@ try:
 
     png = Path(tempfile.mkdtemp()) / "ref.png"
     png.write_bytes(b"\x89PNG\r\n\x1a\n")
-    research.fetch_reference_photo = lambda url, dest: research.Photo(url=url, path=str(png))
+    web_facts.fetch_reference_photo = lambda url, dest: web_facts.Photo(url=url, path=str(png))
     run = fake_run()
     text, bad = agent_tools.photo(run, {"url": "https://example.org/pi5.png"})
     check("photo makes the image the design's reference photo, marked as researched",
           not bad and run.sess.reference_image == str(png) and run.sess.photo_is_researched)
     check("  ...and leaves it for the model to see (an image in the tool result)",
           run.picture == png)
-    research.fetch_reference_photo = lambda url, dest: research.Photo(url=url, error="404")
+    web_facts.fetch_reference_photo = lambda url, dest: web_facts.Photo(url=url, error="404")
     text, bad = agent_tools.photo(fake_run(), {"url": "https://example.org/x.png"})
     check("a photo that cannot be read is an error with the reason", bad and "404" in text)
 finally:
-    research.search, research.fetch, research.fetch_reference_photo = real
+    web_facts.search, web_facts.fetch, web_facts.fetch_reference_photo = real
 
 section("what the prompts carried, and the catalog")
 uno = agent_tools.board_or_connector("a case for an Arduino Uno")

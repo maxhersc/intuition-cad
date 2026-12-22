@@ -19,7 +19,7 @@ THE NUMBERS ARE HONEST OR MARKED. This project's rule is that no dimension
 comes from memory (PARTS_LIBRARY.md). A component's stated dimensions each say
 where they came from, and the harness checks the claim instead of trusting it:
 
-    research  a fact `research.py` VERIFIED in this chat (its quote was found
+    research  a fact `web_facts.py` VERIFIED in this chat (its quote was found
               on the page it was fetched from); named by the fact's field,
               and the value must be that fact's number
     user      the user's own words: the quote must appear in what the user

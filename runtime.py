@@ -47,10 +47,10 @@ import workspace_tools
 import session as design_session
 # Imported by name as well as by module, because `PipelineContext.research`
 # shadows the module inside its own annotation: in a class body the ASSIGNMENT
-# is executed before the annotation is evaluated, so `research: research.X`
+# is executed before the annotation is evaluated, so `research: web_facts.X`
 # looks the name up after `research` has already been bound to None and fails
 # at import time with "NoneType has no attribute".
-from research import Research
+from web_facts import Research
 from llm import (
     PipelineCancelled,
     console,
@@ -173,7 +173,7 @@ class PipelineContext:
     plan: dict | None = None
     materials_plan: dict | None = None
     # What the researchAgent found out about the real object, already graded by
-    # `research.verify`. None when the stage never ran, which is the ordinary
+    # `web_facts.verify`. None when the stage never ran, which is the ordinary
     # case: a generic brief has nothing to look up.
     research: Research | None = None
     #: A research pass running beside requirements (`stage_research`'s
@@ -345,7 +345,7 @@ class PipelineContext:
         So this reports what the HARNESS holds rather than what the plan says:
         a research fact checked against the page text the harness fetched
         itself, a claim read off a photograph it downloaded and decoded in this
-        run, or an image the user attached. That is `research.py`'s discipline
+        run, or an image the user attached. That is `web_facts.py`'s discipline
         one tier up — VERIFIED and OBSERVED are the two statuses the harness
         can stand behind, and RECALLED is deliberately not among them, because
         a remembered number carrying a URL is worse than an admitted guess.

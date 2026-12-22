@@ -63,10 +63,10 @@ With `import` and `view` merged: core = 19 tools, 26,903 description characters 
 
 **No per-tool call counts are in this checkout.** Benchmark run folders live on the
 owner's Mac (`/Users/Shared/athena-bench`), the checkout has no
-`self_correction_logs/`, and the analysis files (`research/exp*_analysis.json`) keep
+`self_correction_logs/`, and the analysis files (`benchmark/research/exp*_analysis.json`) keep
 scores, turns and tokens, not tool names. What is recorded:
 
-- `research/REPORT.md`: "Agents do not use checks they are offered"; `simulate`
+- `benchmark/research/REPORT.md`: "Agents do not use checks they are offered"; `simulate`
   was used 2-5 times a run when offered; `require` was never used unforced (0 of 9).
 - `docs/notes/research.md`: every research turn ever logged, 5, called neither
   `fetch` nor `search` (the app's research agent; over MCP the client has its own

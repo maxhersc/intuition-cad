@@ -175,8 +175,8 @@ def _tool(ident: str, client: str, tool: str, calls: int, errors: int, seconds: 
 def _post(events: list[dict]) -> None:
     ctx = None
     try:
-        import research
-        ctx = research.tls_context()
+        import web_facts
+        ctx = web_facts.tls_context()
     except Exception:   # noqa: BLE001 — the system's own store then
         ctx = None
     request = urllib.request.Request(

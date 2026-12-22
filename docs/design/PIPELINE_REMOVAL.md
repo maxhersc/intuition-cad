@@ -19,11 +19,11 @@ reasons in section 8.
 | what | lines | used by the one agent or the app? |
 |---|---|---|
 | `pipeline.py` | 11,312 (9,884 of top-level code) | about 2,400 lines of it (section 2) |
-| `agents/` (ten prompts, `design_knowledge.py`) | 4,309 | `one_agent.core_tools` reads one name from `leadAgent`; `research.py` reads `design_knowledge`'s board table |
+| `agents/` (ten prompts, `design_knowledge.py`) | 4,309 | `one_agent.core_tools` reads one name from `leadAgent`; `web_facts.py` reads `design_knowledge`'s board table |
 | `design_checks.py` | 9,941 | `physical_findings` (25 lines); `shadow.py` still runs `check_geometry`; `project_rules.py` reads `MIN_WALL`, `MIN_OPENING`, `resolve_family`; `rewind_edit.py` reads `_dim_name` |
 | `plan_repair.py`, `plan_diff.py`, `convergence.py` | 575, 335, 99 | `rewind_edit.py` uses `plan_diff.apply` to edit the PLAN beside the recipe; a one-agent design has no plan |
 | `revise.py` (the parametric fast path) | 610 | runs before every turn (`try_parametric_edit`), reading `sess.requirements`, which only the pipeline writes |
-| `lessons.py`, `model_bench.py` | 382, 687 | `lessons` by `athena_research.py`; `model_bench` by nothing |
+| `lessons.py`, `model_bench.py` | 382, 687 | `lessons` by `benchmark/dev_tools.py`; `model_bench` by nothing |
 | tests | 55 modules reference the stages, the lead or the rulebook | each to be sorted: deleted with what it tests, or pointed at the moved code |
 
 How it was measured: a reachability pass over `pipeline.py`'s top-level names

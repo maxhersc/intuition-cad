@@ -2,6 +2,8 @@
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 
+**`research.py` is `web_facts.py` since 2026-12-22**, and everything here about the trigger (`targets`, `should_research`), relevance and source ranking (`screen`, `source_rank`), `cross_check` and `render` is history: that code had no caller left and was deleted. The fetcher, the text and PDF readers, the search and `verify` are unchanged.
+
 Sections in this file:
 - Research — the only source of numbers that describes THIS object
 - A vague word was searched for, three times — 2026-10-10
@@ -35,7 +37,7 @@ dimensions answers from memory unless something stops it, and a remembered
 number carrying a URL is *worse* than an admitted guess, because everything
 downstream then treats it as looked up — the same failure this file already
 records for the design gate, where 12 of 12 plans were approved by a reviewer
-running the same weights that wrote them. So `research.py` is `design_checks.py`
+running the same weights that wrote them. So `web_facts.py` is `design_checks.py`
 one stage earlier and for a different claim: the harness fetches the pages
 itself, the agent must answer with a `source` and a verbatim `quote`, and
 `verify()` checks the quote is in the fetched text and the number is in the

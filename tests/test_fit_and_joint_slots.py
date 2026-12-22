@@ -1,6 +1,6 @@
 """Fit numbers have no default, and a joint says which part moves.
 
-Both came out of the CAD-interface research (research/REPORT.md, 2026-11-26):
+Both came out of the CAD-interface research (benchmark/research/REPORT.md, 2026-11-26):
 
 * both typed hinged-box runs took `hinge`'s 0.35 mm-per-side default without
   stating it and failed the brief's 0.2–0.5 mm diametral pin fit. A number

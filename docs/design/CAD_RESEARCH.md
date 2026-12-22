@@ -1,9 +1,9 @@
 # Which CAD interface makes an AI agent design working assemblies best?
 
 **Status: run, 2026-11-26.** 44 scored Sonnet 5.5 runs. The report is
-`research/REPORT.md`. The research plan this follows is
+`benchmark/research/REPORT.md`. The research plan this follows is
 `OUTPUT_QUALITY.md` (E9, E10 and the feedback factor); the related work is
-`research/related_work.md`. Results go in §7 once they exist; nothing below is a
+`benchmark/research/related_work.md`. Results go in §7 once they exist; nothing below is a
 result.
 
 ## 1. Question and hypotheses
@@ -37,7 +37,7 @@ HARNESS tools:
 
 It has the same `done` gate (refused while a measured acceptance item or a blocking
 check fails) and the product prompt (`one_agent.SYSTEM`) word for word, except
-its build paragraphs (`research_arms.instructions`; `test_kernel_research_arms`
+its build paragraphs (`arms.instructions`; `test_kernel_arms`
 pins it). They differ only in how geometry is written:
 
 | Arm | Build tools | Vocabulary |
@@ -46,7 +46,7 @@ pins it). They differ only in how geometry is written:
 | `kernel-python` | `script` | Python calling `ops.<action>(...)`, the same functions the typed tools call; the reference is generated from the catalog |
 | `geom-python` | `program` | ONE whole-design Python program on about 15 explicit calls (`kernel/athena_kernel/geom.py`); every call replaces the design |
 | `freecad-python` | `script` | FreeCAD's own `Part` API, plus `make_part` / `make_joint` |
-| `b123d-python` | `program` | a whole-design build123d 0.13 program, run in its own Python (`research/b123d_runner.py`), its BREPs filed into the kernel |
+| `b123d-python` | `program` | a whole-design build123d 0.13 program, run in its own Python (`benchmark/research/b123d_runner.py`), its BREPs filed into the kernel |
 | `geom-layout` | `layout`, `program` | geom-python, with joint axes and part envelopes declared first; every program is held to them inside its transaction |
 | `geom-feedback` | `program` | geom-python, and every program is answered with measured part overlaps and a sweep of every joint |
 | `build123d-mcp` | its own 47 tools | the open-source competitor (github.com/pzfreo/build123d-mcp, Apache-2.0) as it ships, asked to export `final.step` |
@@ -86,7 +86,7 @@ reads `joints.json` and `state.json` for joint items.
 | `robot-arm` | 3 revolute joints, servos, reach, sweeps | 10 | `benchmark/briefs.py`, `sheets/robot-arm.json` |
 
 **Positive control.** A hand-written robot arm in the `geom-python` vocabulary
-(`research/reference/robot_arm_geom.py`) goes through the real server, run folder
+(`benchmark/research/reference/robot_arm_geom.py`) goes through the real server, run folder
 and scorer and passes 10/10. So the sheet can be met, and the chain from server to
 score works.
 
@@ -117,8 +117,8 @@ python3 -m benchmark.experiment table --root ~/athena-bench/exp1
 
 ## 6. Built, and how it is tested
 
-- `kernel/athena_kernel/geom.py`, `research_arms.py`, `research/b123d_runner.py`:
-  `tests/test_kernel_geom.py` (22 checks) and `tests/test_kernel_research_arms.py`
+- `kernel/athena_kernel/geom.py`, `benchmark/arms.py`, `benchmark/research/b123d_runner.py`:
+  `tests/test_kernel_geom.py` (22 checks) and `tests/test_kernel_arms.py`
   (63), real kernel over real stdio.
 - Robot-arm scoring: `tests/test_robot_arm_sheet.py` (109) and
   `tests/test_kernel_robot_arm_run.py`, by a subagent.
@@ -126,7 +126,7 @@ python3 -m benchmark.experiment table --root ~/athena-bench/exp1
 
 ## 7. Results
 
-In `research/REPORT.md`: exp1 (44 runs, rescored after the scorer fixes) and
+In `benchmark/research/REPORT.md`: exp1 (44 runs, rescored after the scorer fixes) and
 exp2 (51 runs: freecad-sim, freecad-plus, freecad-gate against freecad-python,
 build123d and the competitor, on the hinged box and the two open briefs).
 

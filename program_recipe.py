@@ -3,7 +3,7 @@
 The one agent builds a design as ONE FreeCAD `Part` program (`program` tool,
 `kernel/athena_kernel/program.py`): every call rebuilds the whole design from
 the program, so the program IS the design and the recipe entry is its code.
-The research behind it (`research/REPORT.md`, 2026-11-26): an agent writing one
+The research behind it (`benchmark/research/REPORT.md`, 2026-11-26): an agent writing one
 whole-design program did as well as the typed actions at about half the cost.
 
 A program states the numbers a person might change in one top-level dict,

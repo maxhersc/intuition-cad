@@ -19,7 +19,7 @@
 #                                  which also runs the dynamics engine
 #                                  (kernel_client sets ATHENA_ENGINE_PYTHON to it).
 #   ~/athena-bench/_venvs/b123d    build123d on Python 3.13, for the research
-#                                  arm b123d-python (research_arms.B123D_PYTHON).
+#                                  arm b123d-python (arms.B123D_PYTHON).
 #   ~/.local/bin/python3, micromamba
 #                                  `python3` is a wrapper that runs the
 #                                  venv's Python, so
@@ -123,9 +123,9 @@ else
 fi
 
 # ── build123d, for the research arm b123d-python ──────────────────────────
-# research_arms.B123D_PYTHON runs a build123d program in a Python of its own
+# arms.B123D_PYTHON runs a build123d program in a Python of its own
 # (never beside FreeCAD's OpenCascade): ~/athena-bench/_venvs/b123d unless
-# ATHENA_BD_PYTHON names one. Without it test_kernel_research_arms SKIPS that
+# ATHENA_BD_PYTHON names one. Without it test_kernel_arms SKIPS that
 # section. Python 3.13: build123d's OpenCascade wheels (cadquery-ocp) are what
 # decide the version, and 3.13 is the one that installed here.
 BD="$HOME/athena-bench/_venvs/b123d"

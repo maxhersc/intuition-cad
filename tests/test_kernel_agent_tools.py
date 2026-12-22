@@ -156,19 +156,19 @@ import workspace  # noqa: E402
 workspace.apply(TMP / "ws-inproc")
 os.chdir(PROJECT)
 import athena_mcp  # noqa: E402
-import research  # noqa: E402
+import web_facts  # noqa: E402
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhf"
                        "DwAChwGA60e6kgAAAABJRU5ErkJggg==")
 shot = TMP / "found.png"
 shot.write_bytes(PNG)
-real = research.fetch_reference_photo
-research.fetch_reference_photo = lambda url, dest: research.Photo(url=url, path=str(shot))
+real = web_facts.fetch_reference_photo
+web_facts.fetch_reference_photo = lambda url, dest: web_facts.Photo(url=url, path=str(shot))
 server = athena_mcp.AthenaServer(session_id="photo-test")
 try:
     reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": "photo", "arguments": {"url": "https://example.org/pi5.png"}}})
 finally:
-    research.fetch_reference_photo = real
+    web_facts.fetch_reference_photo = real
 content = reply.get("result", {}).get("content", [])
 images = [b for b in content if b.get("type") == "image"]
 check("photo answers with the text and an MCP image of what it fetched",

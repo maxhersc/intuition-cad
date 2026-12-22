@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import research
+import web_facts
 
 API = os.environ.get("ATHENA_GITHUB_API", "https://api.github.com")
 UPLOADS = os.environ.get("ATHENA_GITHUB_UPLOADS", "https://uploads.github.com")
@@ -76,9 +76,9 @@ def request(method: str, path: str, body=None, *, base: str = API,
     if payload is not None:
         req.add_header("Content-Type", content_type or "application/json")
     try:
-        # research.py's context: python.org's Python verifies against an empty
+        # web_facts.py's context: python.org's Python verifies against an empty
         # store, so every HTTPS call fails without it.
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=research.tls_context()) as resp:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=web_facts.tls_context()) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
         raise GitHubError(_refusal(exc)) from None

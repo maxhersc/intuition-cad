@@ -16,7 +16,7 @@ Where each agent's tools went (PIPELINE_REMOVAL.md, section 3):
                     recipe, undo, git, component, doc, start_chat (app only);
                     inspect is `state`, part is `part`, rewind is `rewind`,
                     review is `look` / `render`, amend is `program_edit`
-    researchAgent   search, fetch, facts (the quote check, `research.verify`)
+    researchAgent   search, fetch, facts (the quote check, `web_facts.verify`)
     geometryAgent   the whole action catalog, inside a program as `ops.<id>()`
                     (`catalog` gives each one's slots); get_state is `state`
     materials       `ops.set_material(material, [bodies])` in a program
@@ -37,7 +37,7 @@ from pathlib import Path
 
 import fusion_actions
 import llm
-import research
+import web_facts
 import rewind_edit
 import workspace_tools
 import runtime
@@ -177,9 +177,9 @@ def search(run, args):
     query = " ".join(str(args.get("query") or "").split())
     if not query:
         return "`search` needs a `query`.", True
-    hits = research.search(query)
+    hits = web_facts.search(query)
     if not hits:
-        why = research.unreachable()
+        why = web_facts.unreachable()
         return (f"No results{': ' + why if why else ''}."), not hits
     return "\n".join(f"- {title} — {url}" for title, url in hits), False
 
@@ -188,7 +188,7 @@ def fetch(run, args):
     url = str(args.get("url") or "").strip()
     if not url:
         return "`fetch` needs a `url`.", True
-    got = research.fetch(url, focus=str(args.get("focus") or ""))
+    got = web_facts.fetch(url, focus=str(args.get("focus") or ""))
     if not got.ok:
         return f"Could not read {url}: {got.error or 'no text'}", True
     run.sources = [s for s in run.sources if s.url != got.url][-(MAX_SOURCES - 1):] + [got]
@@ -203,7 +203,7 @@ def facts(run, args):
     if not run.sources:
         return ("No page has been fetched this run, so no quote can be checked: "
                 "`fetch` the page first."), True
-    graded = research.verify(raw, run.sources)
+    graded = web_facts.verify(raw, run.sources)
     run.facts = (run.facts + graded)[-60:]
     lines = []
     for f in graded:
@@ -218,7 +218,7 @@ def photo(run, args):
     url = str(args.get("url") or "").strip()
     if not url:
         return "`photo` needs a `url`.", True
-    shot = research.fetch_reference_photo(url, llm.REFERENCE_PATH)
+    shot = web_facts.fetch_reference_photo(url, llm.REFERENCE_PATH)
     if not shot.ok:
         return f"No photo: {shot.error or 'nothing was read'}", True
     try:

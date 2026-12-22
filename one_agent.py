@@ -171,7 +171,7 @@ HOW YOU WORK
 """
 
 
-#: How the one agent builds (2026-11-27, research/REPORT.md): `program`, one
+#: How the one agent builds (2026-11-27, benchmark/research/REPORT.md): `program`, one
 #: FreeCAD `Part` program that IS the design (the default), or `actions`, the
 #: typed catalog and `script` as before. `AI_CAD_AUTHORING` picks it.
 AUTHORING_ENV = "AI_CAD_AUTHORING"

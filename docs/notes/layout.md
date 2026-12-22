@@ -27,7 +27,7 @@ Sections in this file:
 - `pipeline.py` — multi-agent harness (drives agents, review loops, events, pauses)
 - `design_checks.py` — the design rules as arithmetic, not prose: pure functions
   over a plan dict and a state dict, no Fusion and no model. See below.
-- `research.py` — the internet, reduced to facts the harness can check. Fetch
+- `web_facts.py` — the internet, reduced to facts the harness can check. Fetch
   (stdlib only), extract, and **verify**: every fact the researcher reports is
   checked against the page text the harness itself fetched. See **Research**
   below. No model and no Fusion, like `design_checks.py`.

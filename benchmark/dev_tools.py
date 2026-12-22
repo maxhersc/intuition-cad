@@ -35,7 +35,7 @@ from pathlib import Path
 
 import workspace
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 
 #: A reply longer than this is cut from the front (what matters is last).
 CLIP = 6000

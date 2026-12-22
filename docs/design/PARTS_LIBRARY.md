@@ -16,7 +16,7 @@ screw, `ports` as `(connector, edge, along)`) and `CONNECTORS` (11 `Connector`s:
 `min_mm`, `size_mm`, `above_board_mm`, `entry`, `round`). Numbers only. Readers:
 `design_checks.py`, `plan_repair.py` (`_board_case_layout`, being removed under
 `OBJECT_TOOLS.md` step 1 — not touched here), `pipeline.py`,
-`research.py`, `agents/requirementsAgent.py`, `tests/test_design_checks.py`.
+`web_facts.py`, `agents/requirementsAgent.py`, `tests/test_design_checks.py`.
 
 ## 2. The entry format
 
@@ -109,7 +109,7 @@ ranked). Returns, as numbers: params with tolerance, interfaces (named, in the
 part frame), keep-outs, per-value sources and status, revision. More than one
 match returns the candidates and asks, never picks silently between
 revisions (a Pi 5 is not a Pi 4). No match says so, and the lead offers
-research (`research.py`), whose output is a *proposed* entry, never verified.
+research (`web_facts.py`), whose output is a *proposed* entry, never verified.
 
 **`place(part, at, mate, as)`** — builds the solid on the kernel and puts it in
 the design as a **reference** (for fit, not exported) or a **component**

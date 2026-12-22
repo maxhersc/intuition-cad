@@ -12,7 +12,7 @@ here each came from a real loss in the 2026-11-26 experiments:
 * a run with no score.json is not a zero;
 * the competitor-with-checks arm differs from the competitor by one sentence.
 
-And `research/analyze.py`'s sensitivity view drops the named ambiguous items
+And `benchmark/research/analyze.py`'s sensitivity view drops the named ambiguous items
 only, and counts full-sheet passes and `done` claims on failed sheets.
 """
 import contextlib
@@ -30,7 +30,7 @@ from benchmark import experiment  # noqa: E402
 
 # research/ is a folder of scripts, not a package: load analyze.py by path.
 _spec = importlib.util.spec_from_file_location(
-    "research_analyze", Path(__file__).resolve().parent.parent / "research" / "analyze.py")
+    "research_analyze", Path(__file__).resolve().parent.parent / "benchmark" / "research" / "analyze.py")
 analyze = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(analyze)
 

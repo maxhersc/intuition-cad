@@ -1952,7 +1952,7 @@ blend), two were approximate (the flutes, the lip bead), three worked.
 Two further things were not about the catalog at all. Every rule in
 `design_knowledge` is written to design an ORIGINAL member of a family, so the
 knowledge argued the planner out of the very features a replica is about. And
-`research.py` — the one stage that exists to describe a specific real object —
+`web_facts.py` — the one stage that exists to describe a specific real object —
 could report the object's height and never its shape.
 
 The six sections below are those six ends. They are in the order the work went
@@ -2178,7 +2178,7 @@ photograph it downloaded and decoded in this run, or an image the user
 attached. `ctx.has_reference_evidence()` reports what the RUN holds and
 `check_plan` takes it as `evidenced`, so a plan declaring `replica` into an
 empty run buys nothing — **which means there is no incentive to declare it
-falsely and no need to block it.** That is `research.py`'s discipline one tier
+falsely and no need to block it.** That is `web_facts.py`'s discipline one tier
 up, and it is why RECALLED is deliberately not among the statuses that count: a
 remembered number wearing a URL is worse than an admitted guess, and counting
 it would make the escape purchasable with a sentence.

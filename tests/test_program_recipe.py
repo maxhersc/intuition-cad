@@ -3,7 +3,7 @@
 Since 2026-11-27 the one agent builds with `program` by default (one FreeCAD
 `Part` program that IS the design, `program_recipe.py`), on the research's
 finding that a whole-design program did as well as the typed actions at about
-half the cost (research/REPORT.md). This module covers the parts with no
+half the cost (benchmark/research/REPORT.md). This module covers the parts with no
 kernel: reading and rewriting `P`, a rewind that changes a number in it, the
 replay hook, and which tools and prompt each authoring mode offers.
 `test_kernel_program.py` runs programs on the real kernel.

@@ -124,12 +124,12 @@ def system_prompt(arm: str, prompt: str = "full") -> str:
     characters) fit, so it runs as it ships."""
     import athena_mcp
     import benchmark_launch
-    import research_arms
+    from benchmark import arms
     if prompt == "compact":
         os.environ["ATHENA_PROMPT"] = "compact"
     else:
         os.environ.pop("ATHENA_PROMPT", None)
-    text = research_arms.instructions(arm).replace(athena_mcp._ASK, athena_mcp._ASK_HERE)
+    text = arms.instructions(arm).replace(athena_mcp._ASK, athena_mcp._ASK_HERE)
     return benchmark_launch.SYSTEM_LINE + "\n\n" + text
 
 

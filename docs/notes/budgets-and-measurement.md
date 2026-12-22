@@ -642,7 +642,7 @@ we learn?" will answer whether or not anything was learned**, and a false
 lesson is a confident instruction to every future build with no review stage
 downstream.
 
-So it is `research.py`'s discipline one tier up: **there the harness fetches
+So it is `web_facts.py`'s discipline one tier up: **there the harness fetches
 the page and checks the quote against it; here the harness does the reading and
 there is no claim to check, because no model is asked.** A lesson is a count
 over what the harness itself recorded — Fusion's own error strings and
@@ -1020,7 +1020,7 @@ are driven explicitly in `test_design_checks`, and `test_design_gate` drives
 the call site — but the sweep cannot say so, and a sweep whose membership can
 change silently must not be read as a census. Check the printed list, not the
 number. So are the
-same-shaped rules in `research.py` (`_name_like`,
+same-shaped rules in `web_facts.py` (`_name_like`,
 `_capitals_mean_something`, `_quote_supports`) and `revise.py` (`_literal`),
 driven the same way. Sixteen mutations, sixteen caught.
 

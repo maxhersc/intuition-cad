@@ -7,6 +7,6 @@ prompt and tools are in `one_agent.py`. The research pass's prompt
 One file stays:
 
     design_knowledge  the published board and connector tables and the
-                      known-object list, read by `research.py` and
+                      known-object list, read by `web_facts.py` and
                       `agent_tools.board_or_connector`
 """

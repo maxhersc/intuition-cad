@@ -21,7 +21,7 @@ engineering reason. That is the point this note is built on.
 
 ## 1. What is measured today
 
-From exp3 (`research/REPORT.md`, 2026-11-27): looks score **1.8 of 5** in every
+From exp3 (`benchmark/research/REPORT.md`, 2026-11-27): looks score **1.8 of 5** in every
 setup, judged by Sonnet on the owner's rubric (`benchmark/looks.py`), and
 **uncalibrated**: the owner has rated 6 of the 30 parts on the rating page,
 and calibration needs about 20.

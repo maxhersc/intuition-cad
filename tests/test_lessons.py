@@ -3,7 +3,7 @@
 The dangerous direction here is admission, not omission. A lesson reaches the
 builder's prompt as a statement about how this system fails, ahead of any
 script it writes, and there is no review stage downstream of it — the same
-asymmetry `revise.plan_edit` guards, and the reason `research.verify` exists at
+asymmetry `revise.plan_edit` guards, and the reason `web_facts.verify` exists at
 all. A missed lesson costs nothing anyone will notice; a wrong one is a
 confident instruction to every future build. So most of this module drives
 inputs that must produce SILENCE.
@@ -319,7 +319,7 @@ check("...and speaks with it left on, so the switch is what silenced it",
 
 
 # The section driving the builder's prompt went with the builder
-# (PIPELINE_REMOVAL.md); `athena_research.py` still reads the lessons.
+# (PIPELINE_REMOVAL.md); `benchmark/dev_tools.py` still reads the lessons.
 shutil.rmtree(ROOT_TMP, ignore_errors=True)
 
 # 6 checks of the lessons in the builder's prompt were deleted with the builder.
