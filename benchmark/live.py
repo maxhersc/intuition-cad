@@ -50,6 +50,15 @@ _ONE_FUSION = threading.Lock()
 VENV = Path(os.environ.get("ATHENA_BD_VENV",
                            os.path.expanduser("~/athena-bench/_venvs/b123d")))
 TAIL = "\n\nSave the finished design in this folder as final.step."
+MACHINES = ("robot-dog", "winch-gearbox", "robot-arm-gripper")
+MACHINE_TAIL = (
+    " Every separate piece is its own solid in it. Beside it, write joints.json: a "
+    "list with one entry per moving joint, {\"name\", \"type\": \"revolute\" or "
+    "\"slider\", \"point\": [x, y, z] on the axis, \"axis\": [x, y, z], \"min\", "
+    "\"max\" (degrees or mm, 0 is the pose in final.step), \"follows\": null or "
+    "{\"joint\": name, \"ratio\": its movement per unit of that joint}, \"moves\": "
+    "[[x, y, z], ...] the centre of volume of every solid it carries, everything "
+    "further out included}.")
 #: Fusion is a person's own signed-in app, with their cloud designs in it.
 FUSION_TAIL = (" Work in a new Fusion document of your own, leave it unsaved, and do "
                "not open, change, save or delete anything else in Fusion.")
@@ -88,12 +97,52 @@ BRIEFS = {
         "the strip's cable at one end and for the plugs' cables along one side, "
         "and some air so it doesn't get warm. No supports. Give me one file I can "
         "slice and print."),
+    # Machines (2026-12-22: the five above separated nobody). `MACHINE_TAIL`
+    # asks every arm for its joints, so one independent sweep reads them all.
+    "robot-dog": (
+        "A small four-legged walking robot, 3D printed in PLA, with two SG90 servos "
+        "per leg (hip and knee, eight in all). The body carries a Raspberry Pi Zero "
+        "2 W, a PCA9685 servo driver board and a 2S 18650 battery holder, each held "
+        "down with screws and each removable without taking the legs off. It stands "
+        "about 120 mm tall. Each hip swings at least 35° forwards and backwards and "
+        "each knee bends at least 60°, with no leg hitting the body or another leg "
+        "anywhere in that range. With one foot lifted, it must be able to stand on "
+        "the other three without tipping over. Every servo can be replaced with a "
+        "screwdriver, and there is a way for its cable to reach the driver board. "
+        "Every printed part fits a 180 × 180 mm bed. Include the servos, boards, "
+        "battery holder and screws in the model."),
+    "winch-gearbox": (
+        "A hand-sized winch driven by a NEMA 17 stepper (0.4 N·m, 5 mm shaft) through "
+        "a two-stage spur gearbox, 3D printed in PETG. The drum is 30 mm across and "
+        "must lift 8 kg on a cord. Choose the ratio yourself and leave a margin of at "
+        "least 1.5 on the motor torque, taking 85 % efficiency for the whole gearbox. "
+        "Every shaft runs in two 608 or 625 ball bearings and no shaft can slide out. "
+        "The gear teeth must be strong enough for the load: use 50 MPa for PETG with "
+        "a safety factor of 2. The housing splits so the gears can be put in and "
+        "taken out, closes with M3 screws, and bolts to a flat plate with four M5 "
+        "screws. The cord has a way out and cannot get into the gears. No part may be "
+        "larger than 180 × 180 × 150 mm. Include the motor, bearings and screws in "
+        "the model."),
+    "robot-arm-gripper": (
+        "A desktop robot arm with a turning base, shoulder, elbow, wrist pitch and a "
+        "two-finger gripper, 3D printed in PLA. The base, shoulder and elbow use "
+        "MG996R servos (0.9 N·m, 55 g each), the wrist and the gripper use SG90s "
+        "(0.15 N·m, 9 g each). It must hold a 100 g object in the gripper with the arm "
+        "stretched straight out, 250 mm from the base's axis, with no servo over 70 % "
+        "of its torque. The base turns at least 90° each way, the shoulder and elbow "
+        "move at least 90°, the wrist at least 60° each way, and the gripper opens to "
+        "at least 40 mm; nothing may collide over those ranges, one joint at a time "
+        "from the straight-out pose. The turning base carries its load on a bearing or "
+        "a wide sliding ring, not on the servo's shaft. It must not tip over: it may "
+        "be screwed to the desk. Every servo can be fitted and removed with a "
+        "screwdriver. Every printed part fits a 200 × 200 mm bed. Show it stretched "
+        "out. Include the servos and screws in the model."),
     "shelf-bracket-load": None,      # benchmark/briefs.py's own words and sheet
 }
 
 
 def brief_text(name: str, arm: str = "") -> str:
-    tail = TAIL + (FUSION_TAIL if arm == "fusion" else "")
+    tail = TAIL + (MACHINE_TAIL if name in MACHINES else "") + (FUSION_TAIL if arm == "fusion" else "")
     if BRIEFS[name] is None:
         from benchmark.briefs import BRIEFS as held
         return held[name] + tail
