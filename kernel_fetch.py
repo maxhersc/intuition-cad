@@ -1,12 +1,16 @@
-"""Fetch Intuition CAD's CAD kernel: FreeCAD 1.1, from FreeCAD's own release
+"""Fetch Intuition CAD's CAD kernel: FreeCAD 1.1, cut down to the files it uses
+(`SLIM`, from Intuition CAD's own GitHub release), else FreeCAD's own whole release
 (PACKAGING.md section 5).
 
 `intuition-cad install` (and `intuition-cad kernel`) call `fetch()` when
 `kernel_client.find_kernel()` finds nothing. One release is PINNED
 (`RELEASE`), each platform's file with its size and SHA-256 as GitHub
 publishes them; a download that does not match is deleted and nothing is
-installed. Intuition CAD redistributes none of FreeCAD (LGPL) or the gmsh and
-CalculiX inside it (GPL): the person's machine downloads them from FreeCAD.
+installed. The small files are FreeCAD's (LGPL), gmsh's and CalculiX's (GPL) unchanged:
+their licences are inside and their source is beside them on the same release page
+(`tools/slim_kernel.py`, `tools/kernel_sources.py`).
+
+FreeCAD's own, when the small one is not used:
 
     macOS   the .dmg for this architecture, mounted read-only with `hdiutil`,
             FreeCAD.app copied out with `ditto` into
@@ -87,7 +91,23 @@ ASSETS = {
 #: kernel.yml`), a tenth of the download. Tried first; anything wrong with it falls back
 #: to FreeCAD's own file above. A platform with none listed uses FreeCAD's.
 SLIM_URL = f"https://github.com/maxhersc/intuition-cad/releases/download/kernel-{RELEASE}/"
-SLIM: dict[tuple[str, str], Asset] = {}
+SLIM: dict[tuple[str, str], Asset] = {
+    ("darwin", "arm64"): Asset(
+        "intuition-cad-kernel-1.1.4-macos-arm64.tar.xz", 80524844,
+        "f9dedf60e8a921e23237d42736a0fdcb031f896d2e67942c6e41ce47bf5a593d"),
+    ("darwin", "x86_64"): Asset(
+        "intuition-cad-kernel-1.1.4-macos-x86_64.tar.xz", 96838416,
+        "848de92685f1928b9b27d33891910b528eac2342010f953e31de87ce4caaa9b1"),
+    ("linux", "x86_64"): Asset(
+        "intuition-cad-kernel-1.1.4-linux-x86_64.tar.xz", 126442256,
+        "bda9122312b2d385e957d3d3b2dadcfddcbc7f2afcbd81e431249cf96339cbd3"),
+    ("linux", "aarch64"): Asset(
+        "intuition-cad-kernel-1.1.4-linux-aarch64.tar.xz", 103786572,
+        "906c3370df7862435277d6ab45988119902ffaf79179baf208c7379ef8c732ae"),
+    ("win32", "x86_64"): Asset(
+        "intuition-cad-kernel-1.1.4-windows-x86_64.tar.xz", 82544888,
+        "343735765dd6dc1560e4b7e8028b4b0d9a975a5e0c429ac5b93c6607556d1e07"),
+}
 #: An .tar.xz of the slim kernel unpacks to about five times its size.
 SLIM_SPACE_FACTOR = 7.0
 

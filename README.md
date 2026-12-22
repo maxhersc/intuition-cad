@@ -71,9 +71,10 @@ uvx intuition-cad install
 ```
 
 It finds your coding agents (Claude Code, Cursor, VS Code, Windsurf, Codex) and
-registers with each one, and downloads the CAD kernel the first time (about
-650 MB). No uv yet? `curl -fsSL https://ai-cad-website.vercel.app/install.sh | sh`
-installs it as well.
+registers with each one, and downloads the CAD kernel the first time (80 to
+130 MB). No uv yet? `curl -fsSL https://ai-cad-website.vercel.app/install.sh | sh`
+installs it as well (on Windows, in PowerShell:
+`irm https://ai-cad-website.vercel.app/install.ps1 | iex`).
 
 **2. See it work.**
 
@@ -176,5 +177,7 @@ study it, change it and share it, at home or at work, as long as you don't use
 it to build a competing product.
 
 FreeCAD (LGPL), gmsh and CalculiX (GPL) are not part of this repository:
-Intuition CAD downloads FreeCAD from FreeCAD's own release and runs all three
-as separate programs, each under its own licence.
+Intuition CAD runs all three as separate programs, each under its own licence.
+The install downloads FreeCAD's own files, unchanged and cut down to the ones it
+uses, from [this release](https://github.com/maxhersc/intuition-cad/releases/tag/kernel-1.1.4),
+where their source is too.

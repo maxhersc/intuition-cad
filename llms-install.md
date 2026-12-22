@@ -5,8 +5,8 @@ Intuition CAD is a local stdio MCP server, published on PyPI as
 
 1. Make sure `uv` is installed (`uvx --version`). If it is not:
    `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS or Linux).
-2. Download the CAD kernel once (about 650 MB; FreeCAD 1.1 from FreeCAD's own
-   release):
+2. Download the CAD kernel once (80 to 130 MB; FreeCAD 1.1, cut down to the
+   files it uses):
    ```bash
    uvx intuition-cad kernel
    ```
