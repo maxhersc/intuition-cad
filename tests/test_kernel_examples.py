@@ -118,8 +118,8 @@ for name in names:
     project = TMP / name
     shutil.copytree(src, project, ignore=shutil.ignore_patterns("build", "*.png"))
     stated = tomllib.loads((src / "project.toml").read_text())["requirement"]
-    designs = sorted(str(p.relative_to(project)) for p in project.glob("parts/*.py")) \
-        + sorted(str(p.relative_to(project)) for p in project.glob("assemblies/*.py"))
+    designs = sorted(p.relative_to(project).as_posix() for p in project.glob("parts/*.py")) \
+        + sorted(p.relative_to(project).as_posix() for p in project.glob("assemblies/*.py"))
     started = time.monotonic()
     c = Client(project, TMP / f"ws-{name}")
     try:

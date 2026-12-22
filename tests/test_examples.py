@@ -105,7 +105,7 @@ pitch = (LISTING / "pitch.md").read_text()
 check("the pitch has one paragraph, three bullets and the awesome-list line",
       pitch.count("\n- **") == 3 and "- [maxhersc/intuition-cad](" in pitch)
 checklist = (LISTING / "CHECKLIST.md").read_text()
-listed = sorted(str(p.relative_to(LISTING)) for p in LISTING.rglob("*") if p.is_file()
+listed = sorted(p.relative_to(LISTING).as_posix() for p in LISTING.rglob("*") if p.is_file()
                 and p.name != "CHECKLIST.md")
 check("CHECKLIST.md names every listing file", all(f"`{f}`" in checklist for f in listed), listed)
 check("  ...and lists the registry first, by the name the README proves is ours",

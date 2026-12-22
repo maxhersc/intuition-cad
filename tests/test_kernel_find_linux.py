@@ -28,6 +28,11 @@ from _harness import check, report, section
 
 import kernel_client
 
+if os.name == "nt":
+    print("SKIP  the Linux layouts are links and executable bits, which Windows has none of "
+          "(tests/test_windows.py is Windows' own)")
+    raise SystemExit(0)
+
 
 def _exe(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -107,7 +107,7 @@ def note_path(project: str | Path | None, raw: str, write: bool = True) -> tuple
                       "Put your note in notes/ and tell them what you would add")
     if HISTORY_FOLDER in resolved.relative_to(root).parts:
         return None, "the history of notes is kept by the harness, not written"
-    return resolved, str(resolved.relative_to(root))
+    return resolved, resolved.relative_to(root).as_posix()
 
 
 def list_notes(project: str | Path | None) -> list[dict]:
@@ -127,7 +127,7 @@ def list_notes(project: str | Path | None) -> list[dict]:
             continue
         title = next((line.lstrip("#").strip() for line in head.splitlines() if line.startswith("#")),
                      path.stem)
-        out.append({"path": str(rel), "title": title[:80], "by_agent": head.startswith(AGENT_MARK),
+        out.append({"path": rel.as_posix(), "title": title[:80], "by_agent": head.startswith(AGENT_MARK),
                     "bytes": path.stat().st_size, "protected": str(rel) in PROTECTED})
     return out
 

@@ -114,15 +114,16 @@ check(f"every one of the {len(needed)} checkout modules the server imports is in
 
 section("installed into a fresh environment")
 venv = TMP / "venv"
+VBIN = venv / ("Scripts" if os.name == "nt" else "bin")
 made = subprocess.run([UV, "venv", "-q", "--python", "3.14", str(venv)],
                       capture_output=True, text=True, timeout=300)
-put = subprocess.run([UV, "pip", "install", "-q", "--python", str(venv / "bin" / "python"),
+put = subprocess.run([UV, "pip", "install", "-q", "--python", str(VBIN / "python"),
                       str(WHEEL)], capture_output=True, text=True, timeout=900)
 if not check("the wheel installs with its dependencies", made.returncode == 0
              and put.returncode == 0, (made.stderr + put.stderr)[-800:]):
     raise SystemExit(report())
-PY = venv / "bin" / "python"
-EXE = venv / "bin" / "intuition-cad"
+PY = VBIN / "python"
+EXE = VBIN / "intuition-cad"
 SITE_APP = Path(subprocess.run(
     [str(PY), "-c", "import intuition_cad; print(intuition_cad.APP)"],
     capture_output=True, text=True, cwd=str(TMP)).stdout.strip())

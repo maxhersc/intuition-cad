@@ -18,7 +18,8 @@ from _harness import ROOT, check, report, section
 TMP = Path(tempfile.mkdtemp(prefix="athena-cli-test-"))
 HOME = TMP / "home"
 HOME.mkdir()
-ENV = {**os.environ, "HOME": str(HOME)}
+ENV = {**os.environ, "HOME": str(HOME), "USERPROFILE": str(HOME),
+       "APPDATA": str(HOME / "AppData" / "Roaming")}
 ENV.pop("AI_CAD_KERNEL", None)
 
 
