@@ -1,0 +1,77 @@
+# The slim CAD kernel (tools/slim_kernel.py): FreeCAD's own release for each platform with
+# what Intuition CAD never opens left out, tested, and kept as this run's artifacts. It
+# publishes nothing.
+name: kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/slim-kernel*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: macos-arm64, os: macos-15}
+          - {name: macos-x86_64, os: macos-15-intel}
+          - {name: linux-x86_64, os: ubuntu-latest}
+          - {name: linux-aarch64, os: ubuntu-24.04-arm}
+          - {name: windows-x86_64, os: windows-latest}
+    env:
+      PYTHONUTF8: "1"
+      AI_CAD_TELEMETRY: "0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
+      - run: python -m pip install -q -r requirements.txt pefile
+      - name: FreeCAD's own release, checked
+        run: python -c "import kernel_fetch; kernel_fetch.fetch(); print(kernel_fetch.target_dir())" | tee fetch.log
+      - name: The licence texts
+        run: |
+          mkdir licences
+          for f in gpl-2.0 gpl-3.0 lgpl-2.1 lgpl-3.0; do
+            curl -fsSL --retry 3 -o "licences/$f.txt" "https://www.gnu.org/licenses/old-licenses/$f.txt" \
+              || curl -fsSL --retry 3 -o "licences/$f.txt" "https://www.gnu.org/licenses/$f.txt"
+            grep -q "GENERAL PUBLIC LICENSE" "licences/$f.txt"
+          done
+      - name: Cut it down, and take the full one away
+        run: |
+          python tools/slim_kernel.py "$(tail -1 fetch.log)" slim --licences licences \
+            --archive "intuition-cad-kernel-1.1.4-${{ matrix.name }}.tar.xz"
+          python -c "import kernel_fetch; kernel_fetch.remove()"
+          sha256sum *.tar.xz 2>/dev/null || shasum -a 256 *.tar.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ matrix.name }}
+          path: "*.tar.xz"
+          compression-level: 0
+      - name: Every kernel test on the slim one
+        run: |
+          set -o pipefail
+          mkdir unpacked && python -c "import sys, tarfile; tarfile.open(sys.argv[1]).extractall('unpacked', filter='tar')" *.tar.xz
+          exe=$(find unpacked -path "*bin/freecadcmd*" -type f | head -1)
+          export AI_CAD_KERNEL="$PWD/$exe"
+          python tests/run_tests.py kernel examples 2>&1 | tee suite.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-${{ matrix.name }}
+          path: suite.log
