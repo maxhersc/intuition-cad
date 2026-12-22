@@ -98,7 +98,7 @@ every example passes.
 
 | | |
 |---|---|
-| **Build** | Parts and assemblies as Python files: profiles, extrusions, revolves, lofts, holes of every kind, shells, fillets, patterns, text, threads, springs, gears that mesh, hinges and joints. |
+| **Build** | Parts and assemblies as Python files: constrained sketches, profiles, extrusions, revolves, lofts, holes of every kind, shells, fillets, patterns, text, threads, springs, gears that mesh, hinges and joints. |
 | **See** | Renders from any side, cross-sections, the design posed at any joint angle. |
 | **Measure** | Distance, clearance, interference, wall thickness, sections, fits. |
 | **Simulate** | FEA stress, modes and buckling; mass, balance and joint loads; motion sweeps with collision detection; beams and columns; time-stepped dynamics with motors, servos and your own controller code; thrust and drag; 3D-print and CNC checks. |
