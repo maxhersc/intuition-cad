@@ -542,12 +542,15 @@ fresh()
 ok('add_body("thin", Part.makeCylinder(3, 30, App.Vector(0, 0, 0), App.Vector(1, 0, 0))'
    '.cut(Part.makeCylinder(1, 30, App.Vector(0, 0, 0), App.Vector(1, 0, 0))))')
 AREA = math.pi * (3 ** 2 - 1 ** 2)
+STRETCH = 10 * 30 / 200e3            # 10 MPa of plain tension over 30 mm of steel
 for h in (2.0, 2.3, 2.6):
     m = stress(body="thin", fixed='faces(at="min x")', mesh_mm=h,
-               loads=[{"faces": 'faces(at="max x")', "force_n": [AREA * 10, 0, 0]}],
-               probes=[{"point": [20, 0, 2.5], "label": "mid"}])
-    # 10 MPa of plain tension; one element through a 2 mm wall reads -0.8, -0.1, -1.1 %
-    check(f"{h:g} mm: it is solved, and reads 10 MPa in the middle within 1.5 %",
-          abs(probe(m, "mid")["s_xx_mpa"] / 10 - 1) < 0.015, probe(m, "mid"))
+               loads=[{"faces": 'faces(at="max x")', "force_n": [AREA * 10, 0, 0]}])
+    # the stretch, not the stress at one node: with one element through a 2 mm wall that
+    # moves by some per cent with where the mesher puts the node
+    got = m.get("max_displacement_mm")
+    check(f"{h:g} mm: it is solved, and stretches {STRETCH:g} mm within 1.5 % (the clamped end "
+          "is a little stiffer)", got is not None and abs(got / STRETCH - 1) < 0.015,
+          got or m.get("summary"))
 
 raise SystemExit(report(min_checks=115))
