@@ -96,8 +96,9 @@ def files_in(folder: Path, skip: tuple = ()) -> list[Path]:
 def wanted(root: Path) -> set[Path]:
     """Every file to keep. A link and what it points to are both kept."""
     std, site = python_dirs(root)
-    keep = [p for name in PROGRAMS for p in (root / "bin" / name, root / "bin" / f"{name}.exe")
-            if p.exists()]
+    # by listing: on a disk that ignores case, asking for FreeCADCmd finds freecadcmd
+    # under a name that is not its own
+    keep = [p for p in (root / "bin").iterdir() if p.name.removesuffix(".exe") in PROGRAMS]
     keep += [p for p in files_in(std, ("site-packages",))
              if not p.name.startswith(SKIP_EXTENSIONS)]
     if (root / "bin" / "DLLs").is_dir():
@@ -135,7 +136,7 @@ def wanted(root: Path) -> set[Path]:
             if to.exists():
                 todo.append(Path(os.path.normpath(to)))
             continue
-        if not (is_binary(p) or p.parent == root / "bin" and p.name in PROGRAMS):
+        if not (is_binary(p) or p.parent == root / "bin"):
             continue
         for name in named(p):
             beside = p.parent / name
@@ -187,12 +188,11 @@ def main() -> int:
         else:
             shutil.copy2(p, to)
     # a library is often asked for by a link's name: keep each link to a kept file
+    real = {Path(os.path.realpath(p)) for p in keep}
     for where in (root / "lib", root / "bin"):
         for p in where.iterdir() if where.is_dir() else ():
             to = into / p.relative_to(root)
-            if p.is_symlink() and not os.path.lexists(to) \
-                    and Path(os.path.realpath(p)) in {k for k in keep if k.name == Path(
-                        os.path.realpath(p)).name}:
+            if p.is_symlink() and not os.path.lexists(to) and Path(os.path.realpath(p)) in real:
                 to.symlink_to(os.readlink(p))
     (into / "THIRD_PARTY.txt").write_text(third_party(root, keep), encoding="utf-8")
     if args.licences:
