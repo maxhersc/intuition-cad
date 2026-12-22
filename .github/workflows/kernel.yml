@@ -46,7 +46,7 @@ jobs:
           if [ "${{ matrix.name }}" = macos-x86_64 ]; then sed -i '' '/^mujoco/d; /^coacd/d' requirements.txt; fi
           python -m pip install -q -r requirements.txt pefile
       - name: FreeCAD's own release, checked
-        run: python -c "import kernel_fetch; kernel_fetch.fetch(); print(kernel_fetch.target_dir())" | tee fetch.log
+        run: python -c "import kernel_fetch; kernel_fetch.fetch(full=True); print(kernel_fetch.target_dir())" | tee fetch.log
       - name: Cut it down, and take the full one away
         run: |
           python tools/slim_kernel.py "$(tail -1 fetch.log)" slim --licences tools/licences \

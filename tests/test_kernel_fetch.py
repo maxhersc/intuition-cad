@@ -48,6 +48,14 @@ from _harness import check, report, section  # noqa: E402
 import kernel_fetch as kf  # noqa: E402
 
 REAL_ASSETS = dict(kf.ASSETS)
+section("the small kernels published")
+check("every platform with a FreeCAD release has a small one", set(kf.SLIM) == set(kf.ASSETS),
+      set(kf.ASSETS) - set(kf.SLIM))
+check("  ...each pinned by name, size and SHA-256, and far smaller", all(
+    a.name.startswith(f"intuition-cad-kernel-{kf.RELEASE}-") and a.name.endswith(".tar.xz")
+    and re.fullmatch(r"[0-9a-f]{64}", a.sha256) and 5e7 < a.size < kf.ASSETS[key].size / 3
+    for key, a in kf.SLIM.items()), kf.SLIM)
+kf.SLIM.clear()         # the rest is FreeCAD's own release until "the slim kernel first"
 SERVE = TMP / "release"
 SERVE.mkdir()
 BASE = SERVE.as_uri() + "/"
@@ -416,4 +424,4 @@ finally:
 kf.ASSETS.clear()
 kf.ASSETS.update(REAL_ASSETS)
 shutil.rmtree(TMP, ignore_errors=True)
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=42))

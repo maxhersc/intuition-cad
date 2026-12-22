@@ -166,11 +166,18 @@ already.
 - **Where it goes:** `<support>/kernel/FreeCAD-<version>/`. That is where
   `kernel_client.find_kernel` already looks on macOS. On Linux,
   `linux_kernel_dir()` gains the unpacked AppImage's `freecadcmd`.
-- **Why download instead of shipping it:** it keeps the wheel small (FreeCAD is
-  several hundred MB). And Intuition CAD then redistributes neither FreeCAD
-  (LGPL) nor the GPL `gmsh` and `ccx` inside it. The person gets them from
-  FreeCAD's own release. That settles, for this route, the release question
-  `GENERATIVE.md` §2.1 left open for the app.
+- **Why download instead of shipping it:** it keeps the wheel small.
+- **The small kernel (2026-12-22, the owner's decision).** `kernel_fetch.SLIM`:
+  FreeCAD's own files for each platform with what Intuition CAD never opens left
+  out (`tools/slim_kernel.py`; 81 to 126 MB instead of 418 to 821), published on
+  this repository's release `kernel-1.1.4` and tried first; if it fails its
+  checksum or does not start on the machine, FreeCAD's own release is used as
+  before. So Intuition CAD now DOES redistribute FreeCAD (LGPL) and the GPL
+  `gmsh` and `ccx`, unchanged and run as separate programs: each archive carries
+  the licence texts and a list of its packages, and the source of FreeCAD and of
+  every GPL and LGPL package is on the same release page, listed in `SOURCES.txt`
+  (`tools/kernel_sources.py`). A new FreeCAD release needs all of it made again.
+  That release is marked not latest: the update check reads the latest one.
 - **gmsh and ccx:** on macOS they are in FreeCAD's bundle `bin/`, where
   `fem.py` finds them today. In the Linux AppImage: **not checked**. Step 3
   checks it. If they are not there, `doctor` says `simulate stress` reads NOT

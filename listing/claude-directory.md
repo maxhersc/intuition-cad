@@ -57,8 +57,8 @@ What it can do:
 - It calls no model and needs no API key: the client's own model is the
   intelligence.
 - Network use: the first `install` (or `intuition-cad kernel`) downloads
-  FreeCAD 1.1 from FreeCAD's own GitHub release and checks its size and
-  SHA-256; an installed copy asks PyPI at most once a day whether a newer
+  FreeCAD 1.1, cut down to the files it uses, from this repository's GitHub
+  release (else FreeCAD's own) and checks its size and SHA-256; an installed copy asks PyPI at most once a day whether a newer
   release exists and installs it for the next session (`uvx intuition-cad
   auto-update off` stops the install, `AI_CAD_UPDATE_CHECK=0` the check); the
   `search` and `fetch` tools reach the web only when the client calls them, to
