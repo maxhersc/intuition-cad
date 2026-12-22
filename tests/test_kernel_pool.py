@@ -15,7 +15,6 @@ have few cores and a timing assertion would be a flaky one.
 SKIPS when no kernel is installed.
 """
 import os
-import subprocess
 import threading
 import time
 from pathlib import Path
@@ -30,9 +29,9 @@ import kernel_pool  # noqa: E402
 
 
 def alive(pid):
-    out = subprocess.run(["ps", "-p", str(pid), "-o", "pid="],
-                         capture_output=True, text=True).stdout.strip()
-    return bool(out)
+    # os.kill(pid, 0) ends the process on Windows
+    import portable
+    return portable.pid_alive(pid) is not False
 
 
 def build(kernel, design, script, **extra):

@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="intuition-cad-updates-"))
-os.environ["HOME"] = str(TMP)
+os.environ["HOME"] = os.environ["LOCALAPPDATA"] = str(TMP)
 os.environ.pop("AI_CAD_UPDATE_CHECK", None)
 os.environ.pop("AI_CAD_RELEASES_API", None)
 for name in ("AI_CAD_AUTO_UPDATE", "CI", "ATHENA_RUN_DIR"):

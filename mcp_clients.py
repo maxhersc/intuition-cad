@@ -60,6 +60,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+import portable
+
 #: The clients this module writes a file for, in the order `auto` tries them.
 FILE_CLIENTS = ("cursor", "vscode", "windsurf", "codex")
 LABELS = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop",
@@ -174,7 +176,7 @@ def _write(path: Path, text: str) -> None:
         shutil.copy2(path, path.with_name(path.name + ".bak"))
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    portable.replace(tmp, path)
 
 
 # ── TOML (Codex) ──────────────────────────────────────────────────────────

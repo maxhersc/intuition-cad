@@ -55,6 +55,14 @@ CALLS = TMP / "claude-calls.txt"
     "if [ \"$1 $2 $3\" = 'mcp get athena' ]; then echo 'athena: ...'; exit 0; fi\n"
     "exit 0\n")
 (BIN / "claude").chmod(0o755)
+if os.name == "nt":                 # what npm installs there is a .cmd that starts a script
+    (BIN / "claude.py").write_text(
+        "import os, sys\n"
+        f"a = sys.argv[1:]\nopen({str(CALLS)!r}, 'a').write(' '.join(a) + '\\n')\n"
+        "sys.exit(1 if a[1:2] == ['add-json'] and os.environ.get('REFUSE') == '1' else 0)\n")
+    (BIN / "claude.cmd").write_text(f'@"{sys.executable}" "{BIN / "claude.py"}" %*\n')
+SUPPORT_RUN = {"darwin": "Library/Application Support/Athena/run",
+               "win32": "AppData/Local/Athena/run"}.get(sys.platform, ".local/share/Athena/run")
 FAKE_KERNEL = TMP / "freecadcmd"
 FAKE_KERNEL.write_text("#!/bin/sh\nexit 1\n")
 FAKE_KERNEL.chmod(0o755)
@@ -114,15 +122,16 @@ check(f"every one of the {len(needed)} checkout modules the server imports is in
 
 section("installed into a fresh environment")
 venv = TMP / "venv"
+VBIN = venv / ("Scripts" if os.name == "nt" else "bin")
 made = subprocess.run([UV, "venv", "-q", "--python", "3.14", str(venv)],
                       capture_output=True, text=True, timeout=300)
-put = subprocess.run([UV, "pip", "install", "-q", "--python", str(venv / "bin" / "python"),
+put = subprocess.run([UV, "pip", "install", "-q", "--python", str(VBIN / ("python.exe" if os.name == "nt" else "python")),
                       str(WHEEL)], capture_output=True, text=True, timeout=900)
 if not check("the wheel installs with its dependencies", made.returncode == 0
              and put.returncode == 0, (made.stderr + put.stderr)[-800:]):
     raise SystemExit(report())
-PY = venv / "bin" / "python"
-EXE = venv / "bin" / "intuition-cad"
+PY = VBIN / "python"
+EXE = VBIN / "intuition-cad"
 SITE_APP = Path(subprocess.run(
     [str(PY), "-c", "import intuition_cad; print(intuition_cad.APP)"],
     capture_output=True, text=True, cwd=str(TMP)).stdout.strip())
@@ -130,7 +139,9 @@ SITE_APP = Path(subprocess.run(
 RELEASE_JSON = TMP / "latest-release.json"
 RELEASE_JSON.write_text(json.dumps({"tag_name": f"v{intuition_cad.__version__}", "assets": [],
                                     "body": "", "html_url": ""}))
-ENV = {**os.environ, "HOME": str(HOME), "PATH": f"{BIN}{os.pathsep}{os.environ['PATH']}",
+ENV = {**os.environ, "HOME": str(HOME), "USERPROFILE": str(HOME),
+       "LOCALAPPDATA": str(HOME / "AppData" / "Local"),
+       "APPDATA": str(HOME / "AppData" / "Roaming"), "PATH": f"{BIN}{os.pathsep}{os.environ['PATH']}",
        "AI_CAD_TELEMETRY": "0", "AI_CAD_KERNEL": str(FAKE_KERNEL), "AI_CAD_RELEASES_API": RELEASE_JSON.as_uri()}
 for var in ("AI_CAD_RUNTIME_DIR", "AI_CAD_LOG_DIR", "AI_CAD_KERNEL_HOME",
             "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"):
@@ -164,8 +175,7 @@ probe = subprocess.run(
     capture_output=True, text=True, env=ENV, cwd=str(TMP))
 lines = probe.stdout.splitlines()
 check("the installed tree knows it is installed", lines[:1] == ["True"], probe.stdout + probe.stderr)
-expected = HOME / ("Library/Application Support/Athena/run" if sys.platform == "darwin"
-                   else ".local/share/Athena/run")
+expected = HOME / SUPPORT_RUN
 check("  ...and writes its runtime files to the support folder",
       len(lines) > 1 and Path(lines[1]) == expected, lines)
 
@@ -204,7 +214,8 @@ else:
           entry and entry["args"][:3] == ["-m", "intuition_cad", "serve"], entry)
 # An app opened from the Dock has no shell PATH: `uvx` alone may not be found there
 # (2026-12-19), so a person's own entry names it by its full path.
-BARE = {**ENV, "PATH": "/usr/bin:/bin"}
+BARE = {**ENV, "PATH": os.path.join(os.environ["SYSTEMROOT"], "System32") if os.name == "nt"
+        else "/usr/bin:/bin"}
 if uvx_on_path:
     started = subprocess.run([entry["command"], "--version"], env=BARE, capture_output=True)
     check("  ...by its full path, which starts with none of the shell's PATH",
@@ -216,7 +227,7 @@ if uvx_on_path:
     got = json.loads((shared / ".cursor" / "mcp.json").read_text())["mcpServers"]["intuition-cad"]
     check("  ...but a project's shared file says only `uvx`, with no path of this machine",
           code == 0 and got["command"] == "uvx", got)
-if not shutil.which("uvx", path=BARE["PATH"]):
+if os.name != "nt" and not shutil.which("uvx", path=BARE["PATH"]):
     def printed(env):
         return json.loads(run("install", "--client", "print", env=env)[1])[
             "mcpServers"]["intuition-cad"]["command"]
@@ -234,7 +245,7 @@ if not shutil.which("uvx", path=BARE["PATH"]):
     (local / "uvx").unlink()
 code, out, _ = run("install", "--client", "print", "--spec", str(WHEEL))
 check("`--spec` names what uvx installs it from (a wheel, for a test)",
-      code == 0 and str(WHEEL) in out, out[-300:])
+      code == 0 and json.dumps(str(WHEEL))[1:-1] in out, out[-300:])
 code, out, _ = run("install", "--dev")
 check("`install --dev` is refused, saying it needs a checkout", code == 2 and "checkout" in out, out)
 CALLS.write_text("")
@@ -264,8 +275,7 @@ code, out, _ = run("doctor")
 check("doctor asks PyPI for the latest version and names the newer one with its command",
       f"{NEWER} is released" in out and f"uvx intuition-cad@{NEWER} install" in out,
       out[-600:])
-cached = HOME / ("Library/Application Support/Athena/run" if sys.platform == "darwin"
-                 else ".local/share/Athena/run") / "update-check.json"
+cached = HOME / SUPPORT_RUN / "update-check.json"
 check("  ...and keeps the answer in the support folder", cached.is_file(), cached)
 probe = subprocess.run(
     [str(PY), "-c", "import sys, intuition_cad; sys.path.insert(0, str(intuition_cad.source_root()));"
@@ -321,7 +331,7 @@ check("latest, and Claude Code runs it: says so and changes nothing",
       and not calls, (code, out, calls))
 ADDED = "mcp add-json -s user intuition-cad "
 if uvx_on_path:
-    for said, old in (("only `uvx`", "uvx"), ("a uvx that is gone", "/gone/bin/uvx")):
+    for said, old in (("only `uvx`", "uvx"), ("a uvx that is gone", "C:\\gone\\uvx.exe" if os.name == "nt" else "/gone/bin/uvx")):
         claude_has("--from", f"intuition-cad=={HERE}", "intuition-cad", "serve", command=old)
         code, out, calls = update_calls()
         sent = next((json.loads(c[len(ADDED):]) for c in calls if c.startswith(ADDED)), {})

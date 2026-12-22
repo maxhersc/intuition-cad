@@ -147,18 +147,20 @@ found = print_settings.slicer.find
 print_settings.slicer.find = lambda: (None, "no slicer was found")
 said = print_settings.open_in_slicer([TMP / "p1.3mf"])
 check("with no slicer it says so, and what opens the file", "Not opened" in said and "any slicer" in said)
-fake = TMP / "fake-slicer"
-fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{TMP}/args.tmp"; mv "{TMP}/args.tmp" "{TMP}/args"\n')
-fake.chmod(0o755)
-print_settings.slicer.find = lambda: (str(fake), "")
-said = print_settings.open_in_slicer([TMP / "p1.3mf"])
-import time
-for _ in range(50):
-    if (TMP / "args").exists():
-        break
-    time.sleep(0.1)
-check("with one, it is started on the file", "Opening in fake-slicer" in said
-      and (TMP / "args").read_text().strip() == str(TMP / "p1.3mf"), said)
+import os
+if os.name != "nt":            # the stand-in is a shell script
+    fake = TMP / "fake-slicer"
+    fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{TMP}/args.tmp"; mv "{TMP}/args.tmp" "{TMP}/args"\n')
+    fake.chmod(0o755)
+    print_settings.slicer.find = lambda: (str(fake), "")
+    said = print_settings.open_in_slicer([TMP / "p1.3mf"])
+    import time
+    for _ in range(50):
+        if (TMP / "args").exists():
+            break
+        time.sleep(0.1)
+    check("with one, it is started on the file", "Opening in fake-slicer" in said
+          and (TMP / "args").read_text().strip() == str(TMP / "p1.3mf"), said)
 print_settings.slicer.find = found
 
-raise SystemExit(report(min_checks=35))
+raise SystemExit(report(min_checks=34))

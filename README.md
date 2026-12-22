@@ -64,7 +64,7 @@ CAD gives it an engineer's workbench.
 
 ## Get started
 
-**1. Install it.** On macOS or Linux, with [uv](https://docs.astral.sh/uv/):
+**1. Install it.** On macOS, Linux or Windows, with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uvx intuition-cad install

@@ -3,9 +3,17 @@
 Most people who use CAD use Windows. Until 2026-12-13 `kernel_fetch` covered
 only macOS and Linux, and several pieces of the server assumed POSIX. This note
 says what was changed so that `uvx --from <wheel URL> intuition-cad install`
-can work on Windows 10 and 11 (x86_64), **what has not been verified (all of it
-on a real Windows machine: none was available)**, and how the owner can verify
-it on one.
+can work on Windows 10 and 11 (x86_64).
+
+**Tested since 2026-12-22 on GitHub's Windows Server machines**
+(`.github/workflows/windows.yml`): the whole suite, with the real FreeCAD
+archive downloaded and unpacked as an install does it, the real server over
+stdio, gmsh, CalculiX and MuJoCo. That found and fixed: a save lost when another
+program had the file open (`portable.replace`), labels with no font, an entry
+naming a `uvx.exe` that is gone, and paths shown with `\\`. **Still not tried: a
+person's own Windows 10 or 11 PC, a real Claude Code or other client there, and
+a slicer opened on a print file.** Where the text below says something was not
+verified on Windows, it was written before that.
 
 ## 1. What was changed
 

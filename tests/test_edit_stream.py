@@ -168,7 +168,7 @@ check("AI_CAD_EDIT_STREAM=0 writes nothing",
       edit_stream.log_changes(s6, {}, log_dir=LOG) == 0 and len(rows()) == n)
 del os.environ["AI_CAD_EDIT_STREAM"]
 check("an unwritable folder is a quiet 0, not a raise",
-      edit_stream.log_changes(s6, {}, log_dir=Path("/dev/null/x")) == 0)
+      edit_stream.log_changes(s6, {}, log_dir=Path(__file__) / "x") == 0)
 check("a session that is not one is a quiet 0",
       edit_stream.log_changes(object(), {}) == 0)
 

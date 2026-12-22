@@ -43,6 +43,8 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+import portable
+
 import edit_record
 import ledger
 import llm
@@ -218,7 +220,7 @@ def delete(design: str | None = None, log_dir: Path | None = None) -> int:
             tmp = target.with_suffix(".tmp")
             tmp.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in keep),
                            encoding="utf-8")
-            os.replace(tmp, target)
+            portable.replace(tmp, target)
     except OSError:
         return 0
     return gone

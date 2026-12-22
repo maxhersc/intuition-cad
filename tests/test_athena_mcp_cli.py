@@ -18,7 +18,8 @@ from _harness import ROOT, check, report, section
 TMP = Path(tempfile.mkdtemp(prefix="athena-cli-test-"))
 HOME = TMP / "home"
 HOME.mkdir()
-ENV = {**os.environ, "HOME": str(HOME)}
+ENV = {**os.environ, "HOME": str(HOME), "USERPROFILE": str(HOME),
+       "APPDATA": str(HOME / "AppData" / "Roaming")}
 ENV.pop("AI_CAD_KERNEL", None)
 
 
@@ -47,6 +48,8 @@ section("install --client claude-desktop: not supported, said, nothing written")
 target = (HOME / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
           if sys.platform == "darwin"
           else HOME / ".config" / "Claude" / "claude_desktop_config.json")
+if os.name == "nt":
+    target = HOME / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
 target.parent.mkdir(parents=True)
 before = json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"})
 target.write_text(before)

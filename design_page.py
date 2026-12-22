@@ -49,13 +49,15 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import portable
+
 HERE = Path(__file__).resolve().parent
 VIEWER = HERE / "viewer"
 
 #: The server stops when no page has asked anything for this long.
 IDLE_SECONDS = 60 * 60.0
 #: How long `ensure` waits for a started server to answer.
-START_SECONDS = 30.0
+START_SECONDS = 60.0
 
 #: A body kind as the page shows it, and its colour when its material gives
 #: none: bought and hardware parts read apart from what is made here.
@@ -592,7 +594,7 @@ def serve(project: Path, idle: float = IDLE_SECONDS) -> int:
               encoding="utf-8") as out:
         json.dump({"url": server.url, "pid": os.getpid(), "project": str(project),
                    "version": _version()}, out)
-    os.replace(draft, note)
+    portable.replace(draft, note)
     server.stop_when_idle(idle)
     try:
         server.serve_forever(poll_interval=0.5)

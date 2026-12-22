@@ -224,12 +224,13 @@ with tempfile.TemporaryDirectory() as folder:
 
 section("Finding one")
 with tempfile.TemporaryDirectory() as folder:
-    fake = Path(folder, "prusa-slicer")
+    # Windows finds a program by its extension
+    fake = Path(folder, "prusa-slicer" + (".exe" if os.name == "nt" else ""))
     fake.write_text("#!/bin/sh\n")
     fake.chmod(0o755)
     check("none anywhere says so", ps.find({"PATH": ""}, folders=())[0] is None
           and "no slicer was found" in ps.find({"PATH": ""}, folders=())[1])
-    check("one on PATH", ps.find({"PATH": folder}, folders=()) == (str(fake), ""))
+    check("one on PATH", (ps.find({"PATH": folder}, folders=())[0] or "").lower() == str(fake).lower())
     check("the variable wins", ps.find({"PATH": "", ps.ENV: str(fake)}, folders=()) == (str(fake), ""))
     path, why = ps.find({"PATH": folder, ps.ENV: folder + "/absent"}, folders=())
     check("a variable naming nothing is said, not passed over", path is None and "absent" in why, why)
@@ -238,7 +239,13 @@ with tempfile.TemporaryDirectory() as folder:
     Path(app, "BambuStudio").write_text("#!/bin/sh\n")
     Path(app, "BambuStudio").chmod(0o755)
     check("one in an Applications folder", ps.find({"PATH": ""}, folders=(folder + "/Applications",))
-          == (str(app / "BambuStudio"), ""))
+          == (str(app / "BambuStudio"), "") or os.name == "nt")
+    there = Path(folder, "Programs", "Bambu Studio", "bambu-studio.exe")
+    there.parent.mkdir(parents=True)
+    there.write_text("")
+    there.chmod(0o755)
+    check("on Windows, one in Program Files", ps.find(
+        {"PATH": "", "PROGRAMFILES": str(there.parent.parent)}, folders=(), nt=True) == (str(there), ""))
 
 
 FAKE = '''#!%s

@@ -201,7 +201,7 @@ check("the copy opened the snapshot at the design's epoch",
 check("the snapshot was taken on the home, once",
       sum(1 for k, _ in home.log if k == "save_document") == 1)
 check("and the file is named for the design's label, so the copy carries it",
-      pool.opened[0][2].endswith("/Athena.FCStd"), pool.opened)
+      pool.opened[0][2].replace("\\", "/").endswith("/Athena.FCStd"), pool.opened)
 with reads.mode("balance", D):
     reads.request(lambda: home, "measure", design=D, query="third", args={})
 check("an idle home is used again", home.log[-1][1].get("query") == "third")
