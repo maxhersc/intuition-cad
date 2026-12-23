@@ -68,7 +68,7 @@ So `fem.solve_buckling_scaled` solves twice. The first solve, at a 1 N reference
   - `E_gpa` is the modulus along the layers, and `yield_mpa` the strength along them.
   - The answer's `print` block gives the **tension across the layers** (n·σ·n, positive pulling layers apart). It is judged against `interlayer_mpa`.
   - It gives the **stress within the layers** (the von Mises stress of P σ P) apart. That is judged against `yield_mpa`.
-  - It gives the **shear on the layer plane**, judged against nothing.
+  - It gives the **shear on the layer plane**, judged only against a stated `interlayer_shear_mpa`.
   - Each figure comes as the peak and as the figure away from the constraints. Each says which strength judged it, with that strength's source.
   - If no shear modulus across is stated, it is calculated as E_across / 2(1+ν), and the answer says so.
   - The same `Poisson` value is used in every plane.

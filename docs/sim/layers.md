@@ -40,6 +40,9 @@ lie at an angle to the member).
    `[print.up]` by body name;
 3. as the body stands in the design, +z.
 
+A body with its own entry in `materials` is left out of this; one that `[print.up]` does
+not name beside one it does is taken the same way up, and the answer says so.
+
 It is the body's own direction, in the design's axes. `layers.oriented(frame,
 direction)` gives the frame for another one, for a caller that turns the body. A
 section given by its sizes (`{"rect": [10, 10]}`) has no body, so `up` must be
@@ -61,11 +64,24 @@ as given, `softest`, `weakest`, `criteria`, `governs`, `safety_factor`, `critica
 whether it lies across the layers), `layer_at_critical`, `export`, and with an
 infill `core`.
 
-- **Three strengths, judged apart**: tension across the layers against
-  `interlayer_mpa`, the von Mises stress within the layers against `yield_mpa`, the
-  shear on the layers against `interlayer_shear_mpa`. The lowest safety factor
-  governs. One that has no strength is NOT MEASURED, and then what governs is NOT
-  MEASURED too, naming it; the ones judged are still given. No combined criterion.
+- **Judged apart**: tension across the layers against `interlayer_mpa`, the von Mises
+  stress within the layers against `yield_mpa`, the shear on the layers against
+  `interlayer_shear_mpa`, and pressing across the layers against `yield_mpa` too, the
+  strength within them, taken for want of one of its own and said so. The lowest safety
+  factor governs. Without `interlayer_mpa` or `yield_mpa` what governs is NOT MEASURED,
+  naming it; the ones judged are still given. Without `interlayer_shear_mpa` the others
+  are still compared, and a shear over a hundredth of the largest stress is named beside
+  what governs as one that could govern instead (`not_judged`). No combined criterion.
+- **The safety factor to read is `print.safety_factor`.** The one `stress` has always
+  given (the whole von Mises stress against `yield_mpa`) knows no layers, so the summary
+  introduces it with "were it as strong across its layers as along them". `beam` gives
+  the layers' own as its `safety_factor` and the other as `safety_factor_if_alike`.
+- `buckling` with a strength missing gives `safety_factor_at_most`, and no safety factor.
+  `buckle` on a column too stocky for Euler says its factor is at most that.
+- `beam` reads both signs of the bending and of the shear over the depth of the section,
+  and says how much deflection the formula leaves out as shear, with the modulus the
+  member meets (a rectangle or a round bar; else NOT MEASURED, and so is the shear on
+  the layers).
 - `stress` judges away from the constraints, or at the peak when it has no such
   figure. `buckling` reads the stress at the critical load, from one more static
   solve: a strength reached before that load governs instead, and the summary says
@@ -111,6 +127,9 @@ unless said.
 | Column, layers across it, `buckling` | 102.81 N | 102.79 | -0.02 % |
 | Column, layers along it | 179.91 N | 179.87 | -0.03 % |
 | Column, layers at 45 degrees | 106.22 N | 106.46 | +0.22 % |
+| Bar pulled across the layers, E across 0.3 GPa | 0.3 GPa | 0.3000 | under 0.05 % |
+| Cantilever, G across 0.2 GPa: `beam`'s tip and the shear it says it leaves out | 2.4057 mm | within 1 % | |
+| A 10 x 10 post pressed by 5000 N across its layers, yield 40 MPa, safety factor | 0.800 | 0.797 | -0.4 % |
 | The three columns by `buckle` | as above | the same | under 0.001 % |
 | Square bar twisted about its build direction, G 0.4 GPa, 3 mm mesh | 5.3352e-3 rad/mm | 5.2871e-3 | -0.90 % |
 | The same, 2 mm mesh | 5.3352e-3 rad/mm | 5.3203e-3 | -0.28 % |
@@ -128,15 +147,22 @@ the way it is printed: upright, tension across the layers at a safety factor und
 1; on its side, the stress within the layers at one over 1
 (`tests/test_kernel_layers.py`).
 
+The material is stable when `1 - nu - 2 nu^2 E_across / E_along > 0`; one that is not is NOT
+MEASURED. Until 2026-12-23 the ratio was upside down, and a print under about an eighth as
+stiff across its layers as along them (at a ratio of 0.35) was turned away.
+
 ## Not verified
 
 - Against a coupon, a printed part or a real datasheet. Every case above is
   arithmetic or a closed form.
-- Three strengths judged apart: tension and shear together on one layer part it
+- Pressing across the layers against `yield_mpa`: no strength of its own is asked for.
+- On a face shared by a printed body and one with its own material, a node's stress is the
+  average of both.
+- The strengths are judged apart: tension and shear together on one layer part it
   sooner than either alone, and no combined criterion is applied.
 - The core's constants. Only its bending inside stiff walls is checked, where it
   carries little.
-- `buckle` leaves out shear, which a low `G_across` makes larger; `buckling`
+- `buckle` leaves out shear, which a low `G_across` makes larger, and says so; `buckling`
   includes it.
 - `infill` is not taken by `modal` or `buckling`, and `thermal` with `print_frame`
   is still NOT MEASURED.
