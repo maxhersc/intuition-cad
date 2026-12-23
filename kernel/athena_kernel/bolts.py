@@ -426,7 +426,7 @@ def analyse(bolts, axis=None, interface_at=None, preload_n=None, preload_source=
     head = []
     if ranked:
         margin, key = ranked[0]
-        head.append(f"{words[key].upper()} governs: margin {margin:.3g} (capacity / demand) "
+        head.append(f"closest to its limit: {words[key]}, margin {margin:.3g} (capacity / demand) "
                     f"at {checks[key]['bolt']}"
                     + (f", among what was measured ({', '.join(words[k] for k in unmeasured)} "
                        f"was not)" if unmeasured else ""))

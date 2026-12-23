@@ -68,7 +68,7 @@ check("slip margin is 0.2 x 5000 / 911.99 = 1.0965, at bolt 1",
       near(margin(got, "slip"), 1000 / worst) and got["checks"]["slip"]["bolt"] == "bolt 1"
       and got["checks"]["slip"]["status"] == "holds", got["checks"]["slip"])
 check("slip governs and the summary says so first",
-      got["governs"] == "slip" and got["summary"].startswith("SLIP governs: margin 1.1"),
+      got["governs"] == "slip" and got["summary"].startswith("Closest to its limit: slip, margin 1.1"),
       got["summary"][:200])
 check("no bolt is pulled, so separation holds with no margin",
       got["checks"]["separation"]["status"] == "holds" and margin(got, "separation") is None
@@ -175,7 +175,7 @@ section("Separation governs")
 got = joint(RECT, axis=(0, 0, 1), preload_n=1000, mu=0.3, force_n=(40, 0, 3600), at=(0, 0, 0))
 check("separation 1.111 governs over slip 3",
       got["governs"] == "separation" and near(margin(got, "separation"), 1000 / 900)
-      and near(margin(got, "slip"), 3.0) and got["summary"].startswith("SEPARATION governs"),
+      and near(margin(got, "slip"), 3.0) and got["summary"].startswith("Closest to its limit: separation"),
       got["summary"][:200])
 
 # ═════════════════════════════════════════════════════════════════════════════
