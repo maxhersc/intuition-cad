@@ -1676,12 +1676,13 @@ def buckle(section, E_gpa, source, length_mm=None, end="pinned", k=None,
     return out
 
 
-def held(pose=None, move_mm=1.5, bonded=None, snap=None):
+def held(pose=None, move_mm=1.5, bonded=None, snap=None, time_limit_s=None):
     """Which bodies can slide out of their part, which joints can slide
     apart, and whether it can be taken apart (`held.py`, which reads this
     module's Scene)."""
     from . import held as _held
-    return _held.held(pose=pose, move_mm=move_mm, bonded=bonded, snap=snap)
+    return _held.held(pose=pose, move_mm=move_mm, bonded=bonded, snap=snap,
+                      time_limit_s=time_limit_s)
 
 
 def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, poisson=None,

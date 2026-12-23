@@ -295,6 +295,8 @@ def _parts(query: str, a: dict) -> list[str]:
         return got("hottest", "max_temp_c", " C") + got("coldest", "min_temp_c", " C")
     if query == "held":
         loose = len(a.get("loose") or [])
+        if a.get("ok") is None and not loose:
+            return ["not finished"]
         return ["held" if a.get("ok") else f"{loose} loose"]
     if query == "distance":
         return got("distance", "distance_mm", " mm")

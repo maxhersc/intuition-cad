@@ -686,6 +686,15 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             wait = max(wait, min(float(args.get("time_limit_s", 30.0)), 120.0) + 80.0)
         except (TypeError, ValueError):
             wait = max(wait, 200.0)
+    if which == "held":
+        # the limit is sent, so the kernel's and the wait cannot differ
+        if args.get("time_limit_s") is None:
+            args["time_limit_s"] = HELD_SECONDS
+        try:
+            limit = min(float(args["time_limit_s"]), HELD_MOST_SECONDS)
+        except (TypeError, ValueError):
+            limit = HELD_SECONDS          # the kernel refuses it in words
+        wait = max(wait, limit + HELD_MARGIN_SECONDS)
     if which in ("stress", "print", "drive", "cnc", "thermal"):
         # these keep their own time limit (`time_limit_s`, at most 100 s, default
         # 45): the wait is that, and a margin, never less than the rest
@@ -709,6 +718,14 @@ def measure(query: str, design: str | None = None, **args) -> dict:
 
 #: A wall measurement stops itself at 20 s, and the other four are quicker.
 MEASURE_TIMEOUT_SECONDS = 60.0
+
+#: `held` stops itself at its own limit (`time_limit_s`, this unless the call
+#: says, at most `HELD_MOST_SECONDS`; `held.py` holds the same two) and answers
+#: with what it measured, so the wait is that limit and a margin for the one
+#: operation running when it passes.
+HELD_SECONDS = 120.0
+HELD_MOST_SECONDS = 600.0
+HELD_MARGIN_SECONDS = 60.0
 
 
 #: The formats `export_part` writes, by the extension it is asked for: STEP
