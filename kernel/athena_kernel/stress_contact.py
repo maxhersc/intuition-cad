@@ -57,7 +57,7 @@ class Contacts:
                 raise NotMeasured(f"{mdl.names[a]} and {mdl.names[b]} are in contact and also "
                                   f"bonded to each other through another analysed body: state the "
                                   f"contact with that body too, or leave it out")
-        if mdl.joints.modelled:
+        if self.specs and mdl.joints.modelled:
             raise NotMeasured("`contact` with a joint modelled as free or held is not taken: the "
                               "two together have not been checked against anything. State one")
 
