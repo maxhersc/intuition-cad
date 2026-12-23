@@ -2553,9 +2553,9 @@ reply = K.request("mesh", path=str(TMP / "mesh.json"))
 scene = json.loads((TMP / "mesh.json").read_text())
 part = scene["bodies"][0]
 check("the mesh names the body it is of", part["name"] == "Mug", part["name"])
-check("an unassigned body is drawn in the first tint, the one the review "
-      "pictures use",
-      part["colour"] == [172, 186, 204] and part["material"] is None, part["colour"])
+check("a body with no colour or material of its own is drawn in the first of the "
+      "set's colours (looks.PALETTE), as the pictures draw it",
+      part["colour"] == [238, 239, 241] and part["material"] is None, part["colour"])
 check("it has triangles, and a normal for every vertex",
       len(part["triangles"]) > 300 and len(part["triangles"]) % 3 == 0
       and len(part["normals"]) == len(part["vertices"]),
