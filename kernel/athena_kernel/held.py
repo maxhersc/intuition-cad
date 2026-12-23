@@ -55,6 +55,20 @@ meshes first and the exact booleans after, fewest faces first, stopping at
 the first hit; what two bodies share at rest is asked only when the moved
 overlap could gain; a fastener cluster's `near` distances are measured only
 when read. Cold, on the 2026-12-04 benchmark gearboxes, about half the time.
+
+Speed (2026-12-23), for a design of many bodies (an 85-body robot dog took
+55 s cold and ran past its caller's 60 s wait): each body's box is read once
+rather than on every pair of every step (`_Scene.box`); a pair whose boxes
+cannot meet at a distance is not asked there (`_Scene.window`); and the pair
+that blocked a unit in a direction blocks it in every later round while the
+obstacle is still there, so the take-apart does not slide into it again
+(`_Apart.blocked`). None of the three changes what is measured.
+
+The time limit: the whole of `held` runs under one limit (`HELD_SECONDS`, or
+`time_limit_s`), and the kernel stops itself at it: the slide tests run first,
+then the take-apart, and what was measured is reported while each piece, joint
+or body that was not is named as NOT MEASURED. Running out of time never reads
+as held. The caller waits longer than the limit (`llm.measure`).
 """
 import time
 import functools
@@ -77,8 +91,17 @@ NEAR_MM = 0.6
 #: step over a wall.
 APART_STEP_MM = 2.0
 APART_MIN_STEP_MM = 0.25
-#: How long the take-apart may run before it says it did not finish, s.
-APART_SECONDS = 120.0
+#: How long the whole of `held` (the slide tests and the take-apart) may run
+#: before it stops and says what it did not measure, s; `time_limit_s` asks for
+#: another, at most `MOST_SECONDS`.
+HELD_SECONDS = 120.0
+MOST_SECONDS = 600.0
+#: The clock the limit is read from (a test counts its readings instead).
+_clock = time.monotonic
+#: A pair is passed over at a distance only when its boxes there are farther
+#: apart than this, mm: far more than a box can differ between a shape and a
+#: moved copy of it, so only pairs that share nothing are passed over.
+BOX_MARGIN_MM = 1.0
 #: A body whose lowest point is within this of z = 0 (mm) rests on the table, so
 #: it cannot be slid down. Z is up and the table is the plane z = 0, as in every
 #: brief of this project; a body hovering above it or sunk below it is not
@@ -123,6 +146,15 @@ def _refuse(fn):
         except ValueError as exc:
             raise KernelError(str(exc)) from None
     return run
+
+
+class _OutOfTime(Exception):
+    """The time limit passed. From `_Scene.free`: the directions already found
+    free and those not tested."""
+
+    def __init__(self, free=(), untested=()):
+        super().__init__()
+        self.free, self.untested = list(free), list(untested)
 
 
 def category(obj):
@@ -177,7 +209,9 @@ def _bonded(raw, names):
 class _Scene:
     """The posed shapes, the rest overlaps (cached) and the fasteners."""
 
-    def __init__(self, pose, move_mm):
+    def __init__(self, pose, move_mm, deadline=math.inf):
+        self.deadline = deadline
+        self._boxes = {}
         scene = mechanics.Scene()
         self.scene = scene
         self.shapes = scene.at(pose or {}).shapes()
@@ -191,10 +225,48 @@ class _Scene:
         # kept across queries and edits (`contact.py`).
         self.meshes = contact.Meshes()
 
+    def tick(self):
+        """Stop here when the time limit has passed. Asked before anything
+        that can take long, so what is running is the only overrun."""
+        if _clock() >= self.deadline:
+            raise _OutOfTime
+
+    def box(self, name):
+        """The body's box where it sits, as (xmin, ymin, zmin, xmax, ymax,
+        zmax). Read once: OCCT computes it on every ask, which was two thirds
+        of an 85-body take-apart. Read again once the body has been meshed,
+        since a shape's box is then taken from its mesh."""
+        meshed = name in self.meshes._base
+        got = self._boxes.get(name)
+        if got is None or got[0] != meshed:
+            b = self.shapes[name].BoundBox
+            got = self._boxes[name] = (meshed, (b.XMin, b.YMin, b.ZMin,
+                                                b.XMax, b.YMax, b.ZMax))
+        return got[1]
+
+    def window(self, m, o, d):
+        """(low, high): the distances *m* can be moved along *d* at which its
+        box meets *o*'s (within `BOX_MARGIN_MM`), or None when there are
+        none. Outside it the two share nothing."""
+        a, b = self.box(m), self.box(o)
+        low, high = -math.inf, math.inf
+        for k in range(3):
+            near = b[k] - a[k + 3] - BOX_MARGIN_MM
+            far = b[k + 3] - a[k] + BOX_MARGIN_MM
+            c = d[k]
+            if abs(c) < 1e-12:
+                if near > 0 or far < 0:
+                    return None
+                continue
+            lo, hi = (near / c, far / c) if c > 0 else (far / c, near / c)
+            low, high = max(low, lo), min(high, hi)
+        return (low, high) if low <= high else None
+
     def overlap(self, a, b, shape_a=None, defer=False):
         """The volume *a* (at *shape_a*, else where it sits) shares with *b*.
         With *defer*, None instead of an answer that needs the exact boolean,
         so the caller can ask the cheaper pairs first (`gains`)."""
+        self.tick()
         sa = shape_a if shape_a is not None else self.shapes[a]
         sb = self.shapes[b]
         slack = 1e-6 if shape_a is None else 0.0
@@ -251,10 +323,10 @@ class _Scene:
         return self._faces[a] + self._faces[b]
 
     def gains(self, pairs, shape_of):
-        """Whether any (mover, obstacle) pair in *pairs*, the mover at
+        """The first (mover, obstacle) pair found in *pairs* that, the mover at
         `shape_of(mover)`, overlaps more than `HIT_MM3` beyond what the two
-        overlapped at rest. The answer is the same in any order, so what is
-        already known, or settled by the boxes and meshes, is asked first,
+        overlapped at rest, else None. Whether there is one is the same in any
+        order, so what is already known, or settled by the boxes and meshes, is asked first,
         and the exact booleans after, cheapest first, stopping at a hit."""
         later = []
         for m, o in pairs:
@@ -262,11 +334,11 @@ class _Scene:
             if now is None:
                 later.append((self.cost(m, o), len(later), m, o))
             elif self._gained(m, o, now):
-                return True
+                return m, o
         for _, _, m, o in sorted(later):
             if self._gained(m, o, self.overlap(m, o, shape_of(m))):
-                return True
-        return False
+                return m, o
+        return None
 
     def _gained(self, m, o, now):
         # what they shared at rest is never negative, so an overlap of no
@@ -295,6 +367,7 @@ class _Scene:
         return self._rest[key]
 
     def near(self, a, b):
+        self.tick()
         sa, sb = self.shapes[a], self.shapes[b]
         if not measure._boxes_meet(sa.BoundBox, sb.BoundBox, NEAR_MM):
             return False
@@ -335,12 +408,21 @@ class _Scene:
         out = []
         pairs = [(m, o) for m in movers for o in obstacles]
         down = bool(self.on_table(set(movers)))
-        for label, d in directions:
+        for i, (label, d) in enumerate(directions):
             if down and d[0] == 0 and d[1] == 0 and d[2] < 0:
                 continue
-            v = App.Vector(*d) * self.move
-            if not self.gains(pairs, _Shifted(self.shapes, v)):
-                out.append(label)
+            try:
+                self.tick()
+                live = []
+                for m, o in pairs:
+                    w = self.window(m, o, d)
+                    if w and w[0] <= self.move <= w[1]:
+                        live.append((m, o))
+                v = App.Vector(*d) * self.move
+                if not self.gains(live, _Shifted(self.shapes, v)):
+                    out.append(label)
+            except _OutOfTime:
+                raise _OutOfTime(out, [k for k, _ in directions[i:]]) from None
         return out
 
 
@@ -381,9 +463,9 @@ class _Cluster(dict):
         if key != "near" or self._ask is None:
             raise KeyError(key)
         sc, others = self._ask
-        self._ask = None
         self["near"] = {o for f in self["fasteners"] for o in others
                         if o not in self["in"] and sc.near(f, o)}
+        self._ask = None
         return self["near"]
 
 
@@ -449,9 +531,9 @@ def _snaps(raw, names):
 
 
 def _span(box, d):
-    """(low, high) of a box along an axis direction."""
+    """(low, high) of a box (`_Scene.box`) along an axis direction."""
     i = next(k for k in range(3) if d[k])
-    lo, hi = ((box.XMin, box.XMax), (box.YMin, box.YMax), (box.ZMin, box.ZMax))[i]
+    lo, hi = box[i], box[i + 3]
     return (lo, hi) if d[i] > 0 else (-hi, -lo)
 
 
@@ -459,10 +541,11 @@ class _Apart:
     """Take the design apart: fasteners out, then any unit that slides clear
     of what is left, until none can."""
 
-    def __init__(self, sc, units, snaps, deadline):
-        self.sc, self.units, self.deadline = sc, units, deadline
+    def __init__(self, sc, units, snaps):
+        self.sc, self.units = sc, units
+        # (unit, direction) -> (mover, obstacle, distance) that blocked it
+        self.blocked = {}
         self.pass_through = {frozenset((x["a"], x["b"])) for x in snaps}
-        self.cut_short = False
 
     def _clear(self, unit, rest):
         """The direction *unit* slides clear of *rest* by, or None. Kept by
@@ -478,25 +561,30 @@ class _Apart:
             hit, kept = diskcache.get("held", key)
             if hit and (kept is None or kept in _AXES):
                 return kept
-        way = self._clear_now(unit, rest)
-        # a search the time limit cut short says nothing about the pair
-        if key is not None and not self.cut_short:
+        way = self._clear_now(unit, rest)     # raises at the time limit: not kept
+        if key is not None:
             diskcache.put("held", key, way)
         return way
 
     def _clear_now(self, unit, rest):
         sc = self.sc
-        boxes = {n: sc.shapes[n].BoundBox for n in unit}
+        boxes = {n: sc.box(n) for n in unit}
         pairs = [(m, o) for m in unit for o in rest
                  if frozenset((m, o)) not in self.pass_through]
+        others = set(rest)
         tried = []
         for label, d in _AXES.items():
             u_lo = min(_span(boxes[n], d)[0] for n in unit)
-            o_hi = max((_span(sc.shapes[o].BoundBox, d)[1] for o in rest), default=u_lo)
+            o_hi = max((_span(sc.box(o), d)[1] for o in rest), default=u_lo)
             tried.append((o_hi - u_lo, label, d))
         for travel, label, d in sorted(tried):
             if travel <= 0:
                 return label
+            # The obstacle that blocked this unit this way in an earlier round
+            # is still there: the same pair at the same distance, so blocked.
+            hit = self.blocked.get((tuple(unit), label))
+            if hit and hit[1] in others and hit[2] < travel:
+                continue
             thin = min(_span(boxes[n], d)[1] - _span(boxes[n], d)[0] for n in unit)
             step = max(APART_MIN_STEP_MM, min(APART_STEP_MM, thin / 2))
             n_steps = int(math.ceil(travel / step))
@@ -506,13 +594,18 @@ class _Apart:
             # collision there that the steps would pass over is not missed.
             at = [sc.move] if sc.move < travel else []
             at += [min(k * step, travel + 0.01) for k in range(1, n_steps + 1)]
+            windows = [(m, o, w) for m, o in pairs
+                       for w in (sc.window(m, o, d),) if w]
             blocked = False
             for x in at:
-                if time.monotonic() > self.deadline:
-                    self.cut_short = True
-                    return None
+                sc.tick()
+                live = [(m, o) for m, o, w in windows if w[0] <= x <= w[1]]
+                if not live:
+                    continue
                 v = App.Vector(*d) * x
-                if sc.gains(pairs, _Shifted(sc.shapes, v)):
+                got = sc.gains(live, _Shifted(sc.shapes, v))
+                if got:
+                    self.blocked[(tuple(unit), label)] = (*got, x)
                     blocked = True
                     break
             if not blocked:
@@ -522,25 +615,31 @@ class _Apart:
     def run(self):
         left = [list(u) for u in self.units]
         order = []
+        cut = False
         vol = {n: abs(self.sc.shapes[n].Volume) for u in left for n in u}
-        while len(left) > 1 and not self.cut_short:
-            taken = None
-            for unit in sorted(left, key=lambda u: sum(vol[n] for n in u)):
-                rest = [n for other in left if other is not unit for n in other]
-                way = self._clear(unit, rest)
-                if way is not None:
-                    taken = (unit, way)
+        try:
+            while len(left) > 1:
+                self.sc.tick()
+                taken = None
+                for unit in sorted(left, key=lambda u: sum(vol[n] for n in u)):
+                    rest = [n for other in left if other is not unit for n in other]
+                    way = self._clear(unit, rest)
+                    if way is not None:
+                        taken = (unit, way)
+                        break
+                if taken is None:
                     break
-                if self.cut_short:
-                    break
-            if taken is None:
-                break
-            order.append({"bodies": taken[0], "out": taken[1]})
-            left.remove(taken[0])
-        if self.cut_short:
+                order.append({"bodies": taken[0], "out": taken[1]})
+                left.remove(taken[0])
+        except _OutOfTime:
+            cut = True
+        if cut:
+            untried = sorted(n for u in left for n in u)
+            first = ", ".join(f"{'+'.join(o['bodies'])} {o['out']}" for o in order)
             return {"ok": None, "order": order, "sealed": [],
-                    "text": f"the take-apart did not finish in {APART_SECONDS:g} s, "
-                            f"so whether it can be put together is NOT MEASURED"}
+                    "text": f"the take-apart stopped at the time limit, so whether "
+                            f"{', '.join(untried)} can be put together is NOT MEASURED"
+                            + (f" (taken out before that: {first})" if first else "")}
         if len(left) == 1:
             order.append({"bodies": left[0], "out": "last"})
             left = []
@@ -650,8 +749,18 @@ def _phrase(free):
     return ", ".join(free)
 
 
+def _not_taken_apart(apart):
+    return ([{"id": "apart", "what": "apart", "text": apart["text"]}]
+            if apart["ok"] is None else [])
+
+
+def _rest_untested(untested):
+    return (f" ({_phrase(untested)} not tested: the time limit passed)"
+            if untested else "")
+
+
 @_refuse
-def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
+def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None, time_limit_s=None):
     """Which bodies can slide out of their part, which joints can slide
     apart, and whether it can be taken apart at all. Changes nothing."""
     try:
@@ -660,11 +769,16 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
         raise ValueError("move_mm is a number of millimetres") from None
     if not 0.05 <= move <= 20:
         raise ValueError("move_mm is between 0.05 and 20 mm")
-    sc = _Scene(pose, move)
+    try:
+        limit = HELD_SECONDS if time_limit_s is None else float(time_limit_s)
+    except (TypeError, ValueError):
+        raise ValueError("time_limit_s is a number of seconds") from None
+    if not 0 <= limit <= MOST_SECONDS:
+        raise ValueError(f"time_limit_s is between 0 and {MOST_SECONDS:g} s")
+    sc = _Scene(pose, move, _clock() + limit)
     names = list(sc.shapes)
     bonds = _bonded(bonded, set(names))
     snaps = _snaps(snap, set(names))
-    deadline = time.monotonic() + APART_SECONDS
     # A solid turned inside out (negative volume) or not closed answers every
     # boolean with nonsense: it is a failure of its own, named, and left out
     # of the slides (exp4 gearbox r4, 2026-11-28: three such gears passed done).
@@ -707,33 +821,46 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
     for b in bonds:
         if b["a"] in bond_sets.up and b["b"] in bond_sets.up:
             bond_sets.join(b["a"], b["b"])
-    apart = _Apart(sc, bond_sets.groups(loose_bodies), snaps, deadline).run() \
-        if len(loose_bodies) > 1 else {"ok": True, "order": [], "sealed": [], "text": ""}
-    base["apart"] = apart
-    apart_loose = [{"id": "apart", "what": "apart", "text": apart["text"]}] \
-        if apart["ok"] is False else []
-    if len(others) < 2 and not broken and not apart_loose:
-        # `untested`: the bodies (fasteners aside) that could have been slid
-        # against each other had they been filed in parts. Two or more means
-        # the slide test had something to test and tested none of it, which
-        # acceptance reads as NOT MEASURED, never a pass (live run,
-        # 2026-12-09: a bracket and its wall in no part read PASS held).
-        return {**base, "ok": True, "pieces": [], "joints": [], "loose": [],
-                "untested": loose_bodies if len(loose_bodies) > 1 else [],
-                "summary": "fewer than two bodies filed in parts: nothing claims "
-                           "to be held together"
-                           + (f" ({', '.join(unfiled)} in no part, each an object "
-                              f"of its own)" if len(unfiled) > 1 else "")
-                           + (f". {apart['text']}" if apart["ok"] is None else "")
-                           + paper}
+
+    def take_apart():
+        apart = _Apart(sc, bond_sets.groups(loose_bodies), snaps).run() \
+            if len(loose_bodies) > 1 else {"ok": True, "order": [], "sealed": [], "text": ""}
+        base["apart"] = apart
+        return apart, ([{"id": "apart", "what": "apart", "text": apart["text"]}]
+                       if apart["ok"] is False else [])
+
+    if len(others) < 2 and not broken:
+        apart, apart_loose = take_apart()
+        if not apart_loose:
+            # `untested`: the bodies (fasteners aside) that could have been slid
+            # against each other had they been filed in parts. Two or more means
+            # the slide test had something to test and tested none of it, which
+            # acceptance reads as NOT MEASURED, never a pass (live run,
+            # 2026-12-09: a bracket and its wall in no part read PASS held).
+            missed = _not_taken_apart(apart)
+            return {**base, "ok": None if missed else True, "pieces": [], "joints": [],
+                    "loose": [], "not_measured": missed,
+                    "cut_short": [x["id"] for x in missed],
+                    "untested": loose_bodies if len(loose_bodies) > 1 else [],
+                    "summary": "fewer than two bodies filed in parts: nothing claims "
+                               "to be held together"
+                               + (f" ({', '.join(unfiled)} in no part, each an object "
+                                  f"of its own)" if len(unfiled) > 1 else "")
+                               + (f". {apart['text']}" if apart["ok"] is None else "")
+                               + paper}
+    else:
+        apart = None            # after the slide tests, which are the quicker half
     sets = _Sets(others)
     for b in bonds:
         if b["a"] in sets.up and b["b"] in sets.up:
             sets.join(b["a"], b["b"])
-    fast = _Fasteners(sc, others)
+    try:
+        fast = _Fasteners(sc, others)
+    except _OutOfTime:
+        fast = None             # nothing that depends on the fasteners is measured
     members = mechanics._members(sc.scene)
 
-    pieces, loose = [], list(broken)
+    pieces, loose, missed = [], list(broken), []
     if len(others) < 2:
         others = []
     groups = {}
@@ -747,18 +874,28 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
             continue
         for unit in units:
             m, f = set(unit), set(bodies) - set(unit)
-            go, stay, both = fast.split(m, f)
-            free = [] if both else sc.free(sorted(m) + go, sorted(f) + stay,
-                                           _directions())
             ident = "+".join(unit)
             where = f"in part {part}"
+            both, untested = [], []
+            try:
+                if fast is None:
+                    raise _OutOfTime
+                go, stay, both = fast.split(m, f)
+                free = [] if both else sc.free(sorted(m) + go, sorted(f) + stay,
+                                               _directions())
+            except _OutOfTime as late:
+                free, untested = late.free or None, late.untested
             row = {"id": ident, "bodies": unit, "part": part, "free": free,
                    "screwed": [c["fasteners"] for c in both]}
             pieces.append(row)
             if free:
                 loose.append({"id": ident, "what": "body",
                               "text": f"{ident} {where} can slide out "
-                                      f"{_phrase(free)}"})
+                                      f"{_phrase(free)}" + _rest_untested(untested)})
+            elif free is None:
+                missed.append({"id": ident, "what": "body",
+                               "text": f"{ident} {where} was not tested before the "
+                                       f"time limit"})
 
     joints = []
     mounted_bodies = set()
@@ -780,39 +917,58 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
         slides = record.get("motion") in ("slider", "cylindrical")
         dirs = _directions(extra_axis=None if slides else axis,
                            skip_axis=axis if slides else None)
-        go, stay, both = fast.split(m, f)
         bonded_across = [b for b in bonds if (b["a"] in m) != (b["b"] in m)]
-        free = [] if (both or bonded_across) else sc.free(
-            sorted(m) + go, sorted(f) + stay, dirs)
+        both, untested, alone = [], [], None
+        try:
+            if fast is None:
+                raise _OutOfTime
+            go, stay, both = fast.split(m, f)
+            free = [] if (both or bonded_across) else sc.free(
+                sorted(m) + go, sorted(f) + stay, dirs)
+        except _OutOfTime as late:
+            free, untested = late.free or None, late.untested
+        if record.get("mount") and free == [] and not bonded_across and not both:
+            # the mounted body's own bodies, without what hangs from it
+            own = {b for b in m if sc.scene.part.get(b) == sc.scene.part.get(record.get("body"))}
+            if own and own != m:
+                try:
+                    alone = sc.free(sorted(own), sorted(f), dirs)
+                except _OutOfTime:
+                    free = None     # whether it is held at all is not known
         joints.append({"joint": name, "moves": sorted(parts_m), "free": free,
                        "slides_along_axis": slides,
                        "screwed": [c["fasteners"] for c in both],
                        "bonded": bonded_across})
-        if record.get("mount"):
-            alone = None
-            if not free and not bonded_across and not both:
-                # the mounted body's own bodies, without what hangs from it
-                own = {b for b in m if sc.scene.part.get(b) == sc.scene.part.get(record.get("body"))}
-                if own and own != m:
-                    alone = sc.free(sorted(own), sorted(f), dirs)
+        if free is None:
+            missed.append({"id": name, "what": "joint",
+                           "text": f"joint {name} was not tested before the time limit"})
+            if record.get("mount"):
+                mounted_bodies.add(record.get("body"))
+        elif record.get("mount"):
             mrow = _mount_row(record, sc, fast, m, f, free, alone)
             joints[-1]["mount"] = mrow
             mounted_bodies.add(record.get("body"))
             if free or mrow.get("only_by_hanging"):
                 loose.append({"id": name, "what": "joint", "mount": True,
-                              "text": f"{mrow['says']}. A library fastener is counted as "
+                              "text": f"{mrow['says']}{_rest_untested(untested)}. A library fastener is counted as "
                                       f"held by its thread; `mount(..., by=[...])` names "
                                       f"the screws that hold a mounted body"})
         elif free:
             loose.append({"id": name, "what": "joint",
                           "text": f"joint {name} can come apart: "
                                   f"{', '.join(sorted(parts_m))} slides off "
-                                  f"{_phrase(free)}"})
+                                  f"{_phrase(free)}" + _rest_untested(untested)})
 
+    if apart is None:
+        apart, apart_loose = take_apart()
     n_body = sum(1 for p in pieces if p["free"]) + len(broken)
     n_joint = sum(1 for j in joints if j["free"])
     slid = list(loose)
     loose += apart_loose
+    late = ""
+    if missed:
+        late = (f"NOT MEASURED, the time limit of {limit:g} s passed first: "
+                + ", ".join(x["id"] for x in missed))
     if slid:
         n_all = len(pieces) + len(broken)
         summary = (f"NOT HELD: {n_body} of {n_all} bod{'y' if n_all == 1 else 'ies'}"
@@ -820,6 +976,14 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
                    f"broken, and {n_joint} of {len(joints)} joint(s) can come apart, moved "
                    f"{move:g} mm. " + "; ".join(x["text"] for x in slid[:8])
                    + f". {COUNTS}")
+        if late:
+            summary += ". " + late
+    elif late:
+        done_p = sum(1 for p in pieces if p["free"] is not None)
+        done_j = sum(1 for j in joints if j["free"] is not None)
+        summary = (f"{late}. Of what was tested ({done_p} of {len(pieces)} bodies in "
+                   f"multi-body parts, {done_j} of {len(joints)} joints) none can "
+                   f"slide {move:g} mm")
     else:
         summary = (f"held: {len(pieces)} bod{'y' if len(pieces) == 1 else 'ies'} in "
                    f"multi-body parts and {len(joints)} joint(s), none can slide "
@@ -852,17 +1016,21 @@ def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
     if snaps:
         summary += (". STATED snap, not measured: " + "; ".join(
             f"{b['a']} past {b['b']} ({b['why']})" for b in snaps))
-    return {**base, "ok": not loose, "pieces": pieces, "joints": joints,
-            "loose": loose, "summary": summary, "unmounted_bought": unmounted}
+    missed += _not_taken_apart(apart)
+    return {**base, "ok": False if loose else None if missed else True,
+            "pieces": pieces, "joints": joints, "loose": loose,
+            "not_measured": missed, "cut_short": [x["id"] for x in missed],
+            "summary": summary, "unmounted_bought": unmounted}
 
 
-def held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
+def held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None, time_limit_s=None):
     """Which bodies can slide out of their part, which joints can slide
     apart, and whether it can be taken apart at all. Changes nothing. The
     answer's `kept` says how many exact answers were reused from earlier
-    queries (`contact.cached`) and how many were computed."""
+    queries (`contact.cached`) and how many were computed. `ok` is None when
+    nothing was found loose and something was not measured in time (`not_measured`)."""
     before = dict(contact.STATS)
-    out = _held(pose, move_mm, bonded, snap)
+    out = _held(pose, move_mm, bonded, snap, time_limit_s)
     out["kept"] = {"reused": contact.STATS["hits"] - before["hits"],
                    "measured": contact.STATS["misses"] - before["misses"]}
     return out

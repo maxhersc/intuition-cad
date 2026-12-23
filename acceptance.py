@@ -1410,14 +1410,21 @@ def _held_results(item, measure) -> list[Result]:
     except Exception as exc:    # noqa: BLE001 — a check that could not run is not a fail
         return one(UNMEASURED, f"could not be measured: {exc}")
     # A take-apart cut short by its time limit proves nothing: NOT MEASURED,
-    # never passed with the rest.
+    # never passed with the rest. Nor does a slide test the limit left out:
+    # what was found loose fails, and what was not tested is named.
     apart = got.get("apart") or {}
     unfinished = [Result(f"{item['id']}:apart", "it comes apart with the fasteners "
                          "out, so it can be put together", "held", UNMEASURED,
                          str(apart.get("text") or "not finished"))] \
         if apart.get("ok", True) is None else []
+    missed = [str(x.get("text") or x.get("id")) for x in got.get("not_measured") or []
+              if x.get("what") != "apart"]
+    # Nothing found loose: `ok` True, or None when the limit left something out.
+    clean = not got.get("loose") and got.get("ok") is not False
     untested = [str(n) for n in got.get("untested") or []]
-    if got.get("ok") and untested:
+    if clean and missed:
+        return one(UNMEASURED, f"{'; '.join(missed)}. {got.get('summary', '')}") + unfinished
+    if clean and untested:
         # Several bodies, none filed in a part: the slide test had nothing it
         # was asked to hold together, so it says nothing either way.
         return one(UNMEASURED, f"{', '.join(untested)} are in no part, so none was "
@@ -1425,7 +1432,7 @@ def _held_results(item, measure) -> list[Result]:
                                f"File the bodies that must stay together in one part "
                                f"(`make_part`) and they are slid against each other") \
             + unfinished
-    if got.get("ok"):
+    if clean:
         return one(PASS, str(got.get("summary", ""))) + unfinished
     out = []
     for piece in got.get("loose") or []:
@@ -1436,6 +1443,9 @@ def _held_results(item, measure) -> list[Result]:
                                     "it can be put together"}.get(
                               piece.get("what"), f"joint {piece['id']} holds together"),
                           "held", FAIL, piece.get("text", "")))
+    if missed:
+        out.append(Result(f"{item['id']}:not_measured", "the rest is held", "held",
+                          UNMEASURED, "; ".join(missed)))
     return (out or one(FAIL, str(got.get("summary", "")))) + unfinished
 
 
