@@ -546,7 +546,8 @@ SIMULATE_HELP = (
     "frequencies), buckling (load factors), thermal (heat), thrust (from a stated table), drag "
     "(area), topology (stiffest shape; topology() builds it), make (draft, undercut, tool "
     "reach), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
-    "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")
+    "weaker across), infill, thermal. stress, modal and buckling take pose and joints "
+    "({name: free | held}; unsaid, bodies that touch are welded). For these, args {\"help\": true} gives the full arguments.")
 
 
 #: Every query this description states in a line of its own answers that line to
@@ -580,6 +581,22 @@ SIMULATE_DETAIL["stress"] += (
     "rho^1.5) and named so; the answer gives the wall's and the core's peak stress apart "
     "and the core's safety factor. One body; not with print_frame. thermal {...}: the "
     "stress from temperatures, alone or with loads; its fields are in `thermal`'s own help")
+#: `pose` and `joints`, the same on all three (docs/sim/fem-joints.md).
+for _query in ("stress", "modal", "buckling"):
+    SIMULATE_DETAIL[_query] = SIMULATE_DETAIL[_query].rstrip(". ") + (
+        ". pose {joint: deg or mm}: the bodies where that pose has them. Loads, supports, "
+        "gravity and the answer's positions are in WORLD axes at the pose; face selectors, "
+        "probe points and print_frame.build_axis name the body AS BUILT and go with it "
+        "(faces(at=\"min x\") is the face at min x as built). joints {name: \"free\" (a pin: "
+        "it turns or slides freely) | \"held\" (its motor or lock holds it) | \"welded\" | {as, "
+        "faces, stiffness_nm_per_rad or stiffness_n_per_mm + source}}: a joint record between "
+        "two of the analysed bodies as what it is; their parts are then not bonded to each "
+        "other, and the answer gives the force and moment it carries (stress). The faces that "
+        "carry it are read off the solids (a shaft in its bore on the axis; a slide's facing "
+        "faces) or named: faces [\"Body:faces(...)\", ...] for each side. A joint not named is "
+        "WELDED where the bodies touch, and the summary says so. With a free joint "
+        "that nothing else stops there is no resting shape: the answer names it (modal sets "
+        "its motion at zero apart)")
 del _line, _query
 
 STUDY_HELP = (

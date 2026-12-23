@@ -234,7 +234,7 @@ DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
 FEM_ARGS = ("body", "fixed", "loads", "gravity", "E_gpa", "E_source", "poisson",
             "poisson_source", "yield_mpa", "yield_source", "source", "density_g_cm3",
             "density_source", "mesh_mm", "converge", "away_mm", "time_limit_s", "supports",
-            "bodies", "materials", "thermal")
+            "bodies", "materials", "thermal", "pose", "joints")
 
 #: What a temperature item carries to `simulate thermal`, the query's own arguments.
 THERMAL_ARGS = ("body", "k_w_mk", "k_source", "temperatures", "heat", "convection", "source",

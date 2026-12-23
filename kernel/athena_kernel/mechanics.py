@@ -1688,7 +1688,7 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
            poisson_source=None, yield_mpa=None, yield_source=None, source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
            away_mm=None, probes=None, time_limit_s=45.0, bodies=None, supports=None,
-           print_frame=None, materials=None, infill=None, thermal=None):
+           print_frame=None, materials=None, infill=None, thermal=None, pose=None, joints=None):
     """A linear-static finite-element analysis (`stress.py`, GENERATIVE.md section 5):
     `gmsh` and `ccx` as separate programs on a copy of the solid. `fixed`: face
     selectors held in all three translations; `supports`: [{faces, directions}] held in
@@ -1700,7 +1700,9 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
     across them and the interlayer strength, each sourced). `infill`: a printed body's
     walls solid and its core a fraction of the material (`infill.py`). `thermal`: the
     `thermal` query's own arguments with `expansion_per_k` and `reference_c`, whose
-    temperatures then load the solid. `E_gpa`, `poisson`,
+    temperatures then load the solid. `pose` {joint: deg or mm}: the bodies where that
+    pose has them, on copies; `joints` {name: "free" | "held" | "welded" | {...}}: a joint
+    between them as what it is instead of a weld (`fem_pose.py`). `E_gpa`, `poisson`,
     `yield_mpa` each with its source (`E_source`, ...; or one `source` for all; none or
     `guess` is the caller's own estimate, used and listed): none is looked up. A point
     load, a missing number, a solver that is not here or that fails are answered NOT
@@ -1712,7 +1714,8 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
         yield_source=yield_source, source=source, density_g_cm3=density_g_cm3,
         density_source=density_source, mesh_mm=mesh_mm, converge=converge, away_mm=away_mm,
         probes=probes, time_limit_s=time_limit_s, bodies=bodies, supports=supports,
-        print_frame=print_frame, materials=materials, infill=infill, thermal=thermal)
+        print_frame=print_frame, materials=materials, infill=infill, thermal=thermal,
+        pose=pose, joints=joints)
 
 
 def joint_records():

@@ -6,7 +6,7 @@ This covers section 6 of `SIMULATION_DYNAMICS.md`: strength beyond one body. Wha
 - several bodies bonded where they touch;
 - printed parts that are weaker across their layers.
 
-Contact between bodies was **not** built (see the end).
+Contact between bodies was **not** built (see the end). Since 2026-12-23 all three take a `pose`, and a joint between the bodies can be modelled as one instead of a weld: [fem-joints.md](fem-joints.md).
 
 Everything runs inside the existing boundary. `gmsh` and `ccx` (CalculiX) are separate programs. They run on files: copies of the solids in a temporary folder, removed afterwards. Both are GPL, and the release decision is still the owner's. `fem.py` imports no FreeCAD. Every query reads and never writes: the tests compare the design's fingerprint and the temporary folders before and after.
 

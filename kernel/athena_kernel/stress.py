@@ -46,6 +46,7 @@ again at half the size.
 
 Units: millimetres, newtons, megapascals (the modulus arrives in GPa).
 """
+import dataclasses
 import math
 import shutil
 import tempfile
@@ -54,7 +55,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import fem, infill as _infill, model, pick, structural
+from . import fem, fem_joints, fem_pose, infill as _infill, model, pick, structural
 from .model import KernelError
 
 V = App.Vector
@@ -75,9 +76,10 @@ def _pt(p):
 
 class _Model:
     """The bodies an analysis meshes: the first is `body`, the rest are `bodies`
-    BONDED to it where they touch. Each shape is a copy in world coordinates."""
+    BONDED to it where they touch, except across a joint `joints` models as one. Each
+    shape is a copy in world coordinates, at the `pose` asked for (`fem_pose.py`)."""
 
-    def __init__(self, body, bodies=None):
+    def __init__(self, body, bodies=None, pose=None, joints=None):
         if not isinstance(body, str) or not body.strip():
             raise NotMeasured("`body` is the name of the body to analyse")
         names = [body]
@@ -90,7 +92,8 @@ class _Model:
             names += [b for b in bodies if b not in names]
         self.names = names
         self.objs = [model.get_body(n) for n in names]      # a KernelError lists the bodies
-        self.shapes = [model.shape_of(o) for o in self.objs]
+        self.placing = fem_pose.Placing(names, self.objs, pose)
+        self.shapes = self.placing.shapes           # where the pose has them, in the world
         for name, shape in zip(names, self.shapes):
             if not shape.Solids or not shape.isValid():
                 raise NotMeasured(f"{name!r} is not a valid closed solid, so it cannot be meshed")
@@ -107,6 +110,7 @@ class _Model:
                     v = a.common(b).Volume
                     if v > 1e-6:
                         self.overlaps.append((names[i], names[j], v))
+        self.joints = fem_pose.Joints(self, joints)
 
     @property
     def several(self):
@@ -126,12 +130,21 @@ class _Model:
         """One BREP to mesh. Several bodies are FRAGMENTED together (a general fuse of
         the copies), so a face two bodies share is one face in the file and gmsh meshes
         both sides of it with the same nodes: the bodies are bonded there exactly,
-        with no tie tolerance and no gap."""
+        with no tie tolerance and no gap. Across a modelled joint they are not: each
+        bonded group is fragmented on its own and they stand side by side in the file."""
         if not self.several:
             self.shapes[0].exportBrep(path)
             return
-        fused, _ = self.shapes[0].generalFuse(self.shapes[1:])
-        fused.exportBrep(path)
+        done = []
+        self.region_group = {}
+        for g, bodies in enumerate(self.joints.groups):
+            shape = self.shapes[bodies[0]]
+            if len(bodies) > 1:
+                shape, _ = shape.generalFuse([self.shapes[b] for b in bodies[1:]])
+            for _ in shape.Solids:
+                self.region_group[len(self.region_group) + 1] = g
+            done.append(shape)
+        (done[0] if len(done) == 1 else Part.makeCompound(done)).exportBrep(path)
 
     def assign_regions(self, mesh):
         """Which body each meshed solid (gmsh volume) belongs to, by where its first
@@ -144,7 +157,12 @@ class _Model:
             c = [sum(mesh.nodes[n][k] for n in tet[:4]) / 4.0 for k in range(3)]
             owner = 0
             if self.several:
-                for b, shape in enumerate(self.shapes):
+                # bodies on two sides of a modelled joint may lie in one another
+                group = self.region_group.get(region) if len(self.joints.groups) > 1 else None
+                mine = range(len(self.shapes)) if group is None else self.joints.groups[group]
+                owner = mine[0]
+                for b in mine:
+                    shape = self.shapes[b]
                     try:
                         if shape.isInside(V(*c), 1e-6, True):
                             owner = b
@@ -156,7 +174,8 @@ class _Model:
     def faces(self, expressions, who):
         """[(body index, face index)] the selectors pick. With several bodies a selector
         may start with a body's name and a colon (`Plate:faces(at="max z")`); one
-        without names `body`."""
+        without names `body`. They are read on the body AS BUILT: a pose moves the faces
+        and does not renumber them."""
         refs: list = []
         for expression in expressions:
             b, text = 0, expression
@@ -170,7 +189,7 @@ class _Model:
                                       f"which is not one of the analysed bodies "
                                       f"{self.names}")
             try:
-                sel = pick.resolve(self.shapes[b], text, "faces", self.objs[b], who=who)
+                sel = pick.resolve(self.placing.built[b], text, "faces", self.objs[b], who=who)
             except KernelError as exc:
                 raise NotMeasured(str(exc)) from None
             for i in sel.ids:
@@ -314,6 +333,8 @@ class Setup:
         bb = mdl.bbox()
         tol = max(1e-3, 1e-4 * math_diag(bb))
         self._tol, self._straight, self._deadline = tol, straight, deadline
+        self.model, self.mesh, self.h = mdl, mesh, h
+        self._surface_group = None
         tests = {("fix", r): _FaceTest(mdl.face(r), tol) for r in fixed}
         for refs, _ in held:
             for r in refs:
@@ -321,7 +342,7 @@ class Setup:
         for _, refs, _, _ in loads:
             for r in refs:
                 tests.setdefault(("load", r), _FaceTest(mdl.face(r), tol))
-        hits = _face_triangles(mesh, tests, straight, deadline)
+        hits = self._hits(tests)
         fixed_nodes = set()
         for r in fixed:
             for t in hits[("fix", r)]:
@@ -365,14 +386,17 @@ class Setup:
         if gravity:
             weight[2] = -sum(shape.Volume * densities[b] * 1e-9 * 9806.65
                              for b, shape in enumerate(mdl.shapes))
-        self.model, self.mesh, self.h = mdl, mesh, h
         self.fixed_nodes, self.held_nodes = fixed_nodes, held_nodes
         self.boundary = fem.Boundary(fixed=fixed_nodes, forces=forces, held=held_nodes,
                                      gravity=(0.0, 0.0, -9806.65) if gravity else None)
         self.applied = [total[k] + weight[k] for k in range(3)]
         self.areas = areas
         self.pieces = self.pieces_with(set(fixed_nodes) | set(held_nodes))
-        if need_support:
+        #: how many ways the pieces can still move past their joints and supports
+        self.free_motions = 0
+        if mdl.joints.modelled:
+            self._join(need_support)
+        elif need_support:
             for members, supported in self.pieces:
                 if not supported:
                     names = sorted({mdl.names[mdl.region_body[r]] for r in members})
@@ -380,12 +404,100 @@ class Setup:
                         f"{', '.join(names)} touches nothing that is held: "
                         + ("it shares no face with a supported body, so it would move as a "
                            "rigid body (bodies are bonded only where they touch)"
-                           if mdl.several else "it would move as a rigid body"))
+                           if mdl.several else "it would move as a rigid body")
+                        + self._joint_hint(names))
+
+    def _joint_hint(self, names):
+        """The joint that would connect these bodies, when a record does."""
+        mdl = self.model
+        mine = {mdl.names.index(n) for n in names}
+        found = [n for n, (one, two) in mdl.joints.between.items()
+                 if bool(mine & set(one)) != bool(mine & set(two))]
+        if not found:
+            return ""
+        return (f". The joint {found[0]!r} connects it: pass joints {{\"{found[0]}\": \"free\"}} "
+                f"for a pin, \"held\" for one its motor holds")
+
+    def _join(self, need_support):
+        """The modelled joints' equations on this mesh; NotMeasured when the machine can
+        still move (counted on rigid pieces, before the solver meets a singular matrix)."""
+        mdl, mesh = self.model, self.mesh
+        ties = self.boundary.ties = [j.tie(self) for j in mdl.joints.modelled]
+        node_piece = {}
+        for q, (members, _) in enumerate(self.pieces):
+            for e, region in enumerate(mesh.regions):
+                if region in members:
+                    node_piece.update(dict.fromkeys(mesh.tets[e], q))
+        self.node_piece = node_piece
+        held: dict = {}
+        for nodes, dofs_of in ((self.fixed_nodes, lambda n: (1, 2, 3)),
+                               (self.held_nodes, self.held_nodes.get)):
+            nodes = sorted(nodes)
+            for n in nodes[::max(1, len(nodes) // 200)]:
+                held.setdefault(node_piece[n], []).extend((mesh.nodes[n], d) for d in dofs_of(n))
+        piece_of = {(k, side): node_piece[getattr(tie, side).nodes[0]]
+                    for k, tie in enumerate(ties) for side in ("moving", "fixed")}
+        bb = mdl.bbox()
+        centre, length = tuple(bb.Center), 0.5 * math_diag(bb)
+        found = fem_joints.motions(len(self.pieces), held, ties, piece_of, centre, length)
+        self.free_motions = len(found)
+        if not found or not need_support:
+            return
+        loose = fem_joints.moving_joints(found, ties, piece_of, centre, length)
+        if loose:
+            raise NotMeasured(
+                f"the machine can move: {' and '.join(repr(n) for n in loose)} "
+                f"{'is' if len(loose) == 1 else 'are'} free and nothing else stops "
+                f"{'it' if len(loose) == 1 else 'them'}, so there is no resting shape to analyse "
+                f"(a linkage in a straight line can move too, by a hair). Pass joints "
+                f"{{\"{loose[0]}\": \"held\"}} if its motor or a lock holds it, or hold another "
+                f"part")
+        names = sorted({mdl.names[mdl.region_body[r]] for q, (members, _) in enumerate(self.pieces)
+                        for r in members if max(abs(v) for way in found for v in way[q]) > 1e-4})
+        raise NotMeasured(f"{', '.join(names)}: not held well enough; it can still move as a rigid "
+                          f"body past its supports and joints" + self._joint_hint(names))
+
+    def together(self, one, two):
+        """Whether bodies *one* and *two* are in one bonded piece."""
+        body = self.model.region_body
+        sides = [{q for q, (members, _) in enumerate(self.pieces)
+                  if any(body[r] in side for r in members)} for side in (one, two)]
+        return bool(sides[0] & sides[1])
+
+    def _hits(self, tests):
+        """`_face_triangles`, and with modelled joints only those of the face's own body:
+        the faces of a pin and its hole lie on one another and are meshed apart."""
+        hits = _face_triangles(self.mesh, tests, self._straight, self._deadline)
+        groups = self.model.joints.groups
+        if len(groups) < 2:
+            return hits
+        if self._surface_group is None:
+            one = {s: t for t, s in enumerate(self.mesh.surfaces)}
+            sides = fem.element_faces(self.mesh, one.values())
+            self._surface_group = {
+                s: self.model.joints.group_of(self.model.region_body[
+                    self.mesh.regions[sides[t][0][0]]]) for s, t in one.items() if sides[t]}
+        out = {}
+        for key, tris in hits.items():
+            ref = key[1] if key[0] in ("fix", "held", "load") else key
+            want = self.model.joints.group_of(ref[0])
+            out[key] = [t for t in tris if self._surface_group.get(self.mesh.surfaces[t]) == want]
+        return out
+
+    def node_bodies(self):
+        """The body each node belongs to (the first, where bonded bodies share it)."""
+        owner = [0] * len(self.mesh.nodes)
+        if self.model.several:
+            for e in range(len(self.mesh.tets) - 1, -1, -1):
+                b = self.model.region_body[self.mesh.regions[e]]
+                for n in self.mesh.tets[e]:
+                    owner[n] = b
+        return owner
 
     def triangles(self, refs):
         """The surface triangles lying on the faces *refs*, on this mesh."""
         tests = {r: _FaceTest(self.model.face(r), self._tol) for r in refs}
-        hits = _face_triangles(self.mesh, tests, self._straight, self._deadline)
+        hits = self._hits(tests)
         return sorted({t for tris in hits.values() for t in tris})
 
     def pieces_with(self, known):
@@ -565,18 +677,21 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None,
            poisson=None, poisson_source=None, yield_mpa=None, yield_source=None, source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
            away_mm=None, probes=None, time_limit_s=DEFAULT_SECONDS, bodies=None,
-           supports=None, print_frame=None, materials=None, infill=None, thermal=None):
+           supports=None, print_frame=None, materials=None, infill=None, thermal=None,
+           pose=None, joints=None):
     started = time.monotonic()
     try:
         return _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson,
                        poisson_source, yield_mpa, yield_source, source, density_g_cm3,
                        density_source, mesh_mm, converge, away_mm, probes, time_limit_s,
-                       bodies, supports, print_frame, materials, infill, thermal)
+                       bodies, supports, print_frame, materials, infill, thermal, pose, joints)
     except NotMeasured as exc:
         return not_measured(exc.args[0] if exc.args else "the setup cannot be solved")
     except fem.Unavailable as exc:
         return not_measured(str(exc), solver_failed=True)
     except KernelError as exc:
+        if getattr(exc, "refusal", False):
+            raise
         return not_measured(str(exc))
     except ValueError as exc:
         return not_measured(str(exc))
@@ -616,13 +731,13 @@ def body_densities(mdl, density, need, own=None):
     return out
 
 
-def common_inputs(body, bodies, fixed, supports, time_limit_s, started):
+def common_inputs(body, bodies, fixed, supports, time_limit_s, started, pose=None, joints=None):
     """The model, its fixed refs and its partial supports, and the deadline."""
     try:
         limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), MAX_SECONDS)
     except ValueError as exc:
         raise NotMeasured(str(exc)) from None
-    mdl = _Model(body, bodies)
+    mdl = _Model(body, bodies, pose, joints)
     fixed_refs = mdl.faces(selectors(fixed, "fixed"), "`fixed`")
     held = [(mdl.faces(sel, "a support's `faces`"), dofs) for sel, dofs in parse_supports(supports)]
     mdl.deadline = started + limit
@@ -645,9 +760,9 @@ def mesh_size(mdl, mesh_mm):
 def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, poisson_source,
             yield_mpa, yield_source, source, density_g_cm3, density_source, mesh_mm,
             converge, away_mm, probes, time_limit_s, bodies, supports, print_frame,
-            materials=None, infill=None, thermal=None):
+            materials=None, infill=None, thermal=None, pose=None, joints=None):
     mdl, fixed_ids, held, deadline = common_inputs(body, bodies, fixed, supports, time_limit_s,
-                                                   started)
+                                                   started, pose, joints)
     material_stamp = model.stamp_of(mdl.objs[0], "material") or {}
     mat, yld, density = parse_material(
         E_gpa, E_source, poisson, poisson_source, yield_mpa, yield_source, source,
@@ -679,6 +794,9 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
             raise NotMeasured("`thermal` with `print_frame` or `infill` is not modelled (layers "
                               "and infill change how heat flows and how the part expands, and no "
                               "figure for that is taken): leave one out")
+        if mdl.joints.modelled:
+            raise NotMeasured("`thermal` with a modelled joint is not taken: how much heat crosses "
+                              "a pin or a slide is not known here. Leave one out")
         from .thermal import StressCase
         heat = StressCase(mdl, thermal, source)
     if not fixed_ids and not held:
@@ -693,7 +811,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         raise NotMeasured("nothing loads the body: give `loads`, `gravity: true` or `thermal`")
     h, mesh_said = mesh_size(mdl, mesh_mm)
     constrained = list(dict.fromkeys(list(fixed_ids) + [r for refs, _ in held for r in refs]
-                                     + [r for _, ids, _, _ in load_specs for r in ids]))
+                                     + [r for _, ids, _, _ in load_specs for r in ids]
+                                     + [r for j in mdl.joints.modelled for f in j.faces for r in f]))
     # "Away from the constraints" means one DEPTH of the body in (the distance over
     # which the disturbance of a fixed or loaded face dies away, Saint-Venant), never
     # less than two mesh sizes; it does not move with the mesh, so a refinement series
@@ -714,12 +833,15 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
             row["E_gpa"] = {"value": m["E"][0], "source": m["E"][2]}
             row["poisson"] = {"value": m["nu"][0], "source": m["nu"][2]}
     if frame is not None:
-        _print_answer(out, mdl, setup, fields, frame, constrained, away, yld)
+        _print_answer(out, mdl, setup, in_body_axes(mdl, setup, fields), frame, constrained, away,
+                      yld)
     if fill is not None:
         _infill_answer(out, setup, fields, fill, yld, h, solver_mats.last)
     _more_estimates(out, mdl, mats, own, frame)
     if heat is not None:
         heat.words(out, mdl, setup, setup.heat)
+    _as_built(out, mdl, setup)
+    mdl.joints.words(out, mdl, setup, fields)
     if converge:
         out["convergence"] = _converge(mdl, out, h, fixed_ids, held, load_specs, solver_mats,
                                        densities, bool(gravity), constrained, away, deadline, heat)
@@ -727,6 +849,41 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         out["warnings"].append(out["convergence"]["summary"])
     out["seconds"] = _r(time.monotonic() - started, 2)
     return out
+
+
+def in_body_axes(mdl, setup, fields):
+    """*fields* with each node's stress in the axes its body had AS BUILT: a print's layers
+    are the body's, and go with it when a pose turns it. The same fields with no pose."""
+    if all(m is None for m in mdl.placing.moves):
+        return fields
+    import numpy as np
+    owner = setup.node_bodies()
+    turn = [np.array([mdl.placing.turned(b, e) for e in ((1, 0, 0), (0, 1, 0), (0, 0, 1))])
+            for b in range(len(mdl.names))]
+    out = []
+    for n, (xx, yy, zz, xy, yz, zx) in enumerate(fields.s):
+        r = turn[owner[n]]
+        s = r @ np.array([[xx, xy, zx], [xy, yy, yz], [zx, yz, zz]]) @ r.T
+        out.append((s[0, 0], s[1, 1], s[2, 2], s[0, 1], s[1, 2], s[2, 0]))
+    return dataclasses.replace(fields, s=out)
+
+
+def _as_built(out, mdl, setup):
+    """Under a pose, where the answer's own places are on the bodies as built."""
+    if mdl.placing.values is None:
+        return
+    owner = setup.node_bodies()
+    mesh = setup.mesh
+
+    def back(p):
+        n = min(range(len(mesh.nodes)), key=lambda i: math.dist(mesh.nodes[i], p))
+        return {"body": mdl.names[owner[n]], "at_mm": _pt(mdl.placing.as_built(owner[n], p))}
+
+    away = out.get("peak_away_from_constraints")
+    out["as_built_places"] = {
+        "max_von_mises": back(out["max_von_mises_at_mm"]),
+        "max_displacement": back(out["max_displacement_at_mm"]),
+        "peak_away_from_constraints": back(away["at_mm"]) if away else None}
 
 
 def _infill_answer(out, setup, fields, fill, yld, h, last):
@@ -869,7 +1026,8 @@ def _materials(mdl, mats, densities, frame):
         nu = mat["nu"][0]
         rho = None if not densities or densities[b] is None else densities[b] * 1e-9
         if frame is not None:
-            out.append(fem.Material(E, nu, rho, ortho=frame["constants"], axes=frame["axes"]))
+            out.append(fem.Material(E, nu, rho, ortho=frame["constants"],
+                                    axes=tuple(mdl.placing.turned(b, a) for a in frame["axes"])))
         else:
             out.append(fem.Material(E, nu, rho))
     return out
@@ -1119,7 +1277,8 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
     if said:
         out["assumptions"].append(said)
     if probes:
-        out["probes"] = _probes(mesh, fields, vm, probes, h)
+        out["probes"] = (_probes(mesh, fields, vm, probes, h) if mdl.placing.values is None
+                         else _posed_probes(mesh, fields, vm, probes, h, mdl))
     first = (f"max von Mises {peak:.2f} MPa at {out['max_von_mises_at_mm']}"
              + (" (at a constraint: mesh-dependent, not a yield prediction)" if at_constraint else "")
              + (f"; away from constraints {vm[away_node]:.2f} MPa" if away_node is not None else "")
@@ -1156,8 +1315,13 @@ def _bonded_words(out, mdl, setup, fields, vm):
     out["bodies"] = rows
     out["assumptions"].append(
         "the bodies are BONDED where they touch (meshed through with shared nodes, as one "
-        "glued or fused piece): no sliding, no separation, no contact")
+        "glued or fused piece): no sliding, no separation, no contact"
+        + ("; not across the joints modelled as joints" if mdl.joints.modelled else ""))
     for a, b, v in mdl.overlaps:
+        if mdl.joints.pairs_apart(mdl.names.index(a), mdl.names.index(b)):
+            out["warnings"].append(f"{a} and {b} overlap by {v:.4g} mm3 across a modelled joint: "
+                                   f"each is meshed whole")
+            continue
         out["warnings"].append(f"{a} and {b} overlap by {v:.4g} mm3: the overlap is meshed "
                                f"once, as {a}'s material")
 
@@ -1195,6 +1359,19 @@ def _probes(mesh, fields, vm, probes, h):
                      "displacement_mm": [_r(x, 6) for x in fields.u[node]],
                      "reads_the_nearest_node": True,
                      "near": d <= h})
+    return rows
+
+
+def _posed_probes(mesh, fields, vm, probes, h, mdl):
+    """Under a pose a probe's point is on the body AS BUILT (the one it is in or nearest)
+    and goes with it."""
+    place, asked, there = mdl.placing, probe_nodes(mesh, probes), []
+    for label, p, _, _ in asked:
+        b = place.nearest_body(p)
+        there.append((b, {"point": list(place.carried(b, p)), "label": label}))
+    rows = _probes(mesh, fields, vm, [q for _, q in there], h)
+    for row, (_, p, _, _), (b, _) in zip(rows, asked, there):
+        row.update(as_built_mm=_pt(p), body=mdl.names[b])
     return rows
 
 
