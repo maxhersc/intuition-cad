@@ -59,11 +59,6 @@ IDLE_SECONDS = 60 * 60.0
 #: How long `ensure` waits for a started server to answer.
 START_SECONDS = 60.0
 
-#: A body kind as the page shows it, and its colour when its material gives
-#: none: bought and hardware parts read apart from what is made here.
-KIND_TINT = {"bought": (120, 128, 140), "hardware": (150, 150, 156),
-             "reference": (210, 214, 220), "stock": (190, 176, 150)}
-
 
 def _b64(fmt: str, values) -> str:
     values = list(values)
@@ -117,8 +112,6 @@ def payload(mesh: dict, state: dict, records: dict | None = None, *, design: str
         tris = one.get("triangles") or []
         kind = info.get("kind") or "made"
         colour = list(one.get("colour") or [180, 186, 196])
-        if not one.get("material") and kind in KIND_TINT:
-            colour = list(KIND_TINT[kind])
         edges = _segments(one.get("edges"))
         bodies.append({
             "name": name,
@@ -127,6 +120,7 @@ def payload(mesh: dict, state: dict, records: dict | None = None, *, design: str
             "material": one.get("material") or info.get("material"),
             "part": one.get("component") or info.get("component"),
             "colour": colour,
+            "finish": one.get("finish"),
             "size_mm": _dims(info.get("bounding_box_mm")),
             "box_mm": info.get("bounding_box_mm"),
             "volume_cm3": info.get("volume_cm3"),

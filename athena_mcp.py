@@ -116,6 +116,7 @@ import atexit
 import base64
 import contextlib
 import copy
+import io
 import json
 import os
 import re
@@ -197,6 +198,7 @@ import project_rules  # noqa: E402
 import review_packet  # noqa: E402
 import run_output  # noqa: E402
 import server_icon  # noqa: E402
+import visuals  # noqa: E402
 from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  # noqa: E402,F401
                          drawn_words, render_request)
 
@@ -1080,6 +1082,7 @@ ANNOTATIONS = {
     "simulate": {"readOnlyHint": True},
     "study": {"readOnlyHint": True},
     "render": {"readOnlyHint": True},
+    "show": {"readOnlyHint": True},     # writes under build/show/, as `render` its picture
     "review": {"readOnlyHint": True},
     "check": {"readOnlyHint": False, "destructiveHint": False},
     "bom": {"readOnlyHint": True},
@@ -1154,6 +1157,7 @@ TOOL_TIER = {
     "program_edit": "engineering",  # part of it, likewise
     "state": "core",            # the numbers of what was built
     "render": "core",           # the only way to see it
+    "show": "core",             # the pictures and videos a person is given
     "measure": "core",          # gaps, overlaps, walls, sections: the commonest questions
     "simulate": "core",         # every machine and strength question (2-5 calls a run, REPORT.md)
     "check": "core",            # the acceptance list and the project's requirements, measured
@@ -1279,7 +1283,7 @@ def _all_tools(dev: bool) -> list[dict]:
                       "inputSchema": schema})
     tools.append(RENDER)
     if not arm:
-        tools += [EXPORT, PAGE]
+        tools += [visuals.SHOW, EXPORT, PAGE]
     if review_listed():
         tools.append(REVIEW)
     if arm:
@@ -1725,7 +1729,7 @@ class AthenaServer(StdioServer):
             # a benchmark run (`--run-dir`) is measured as it was, with no
             # tool that writes a part file: the run folder's own `part.step`
             # is written when the run ends, through no tool
-            tools = [t for t in tools if t["name"] not in ("export", "import", "page")]
+            tools = [t for t in tools if t["name"] not in ("export", "import", "page", "show")]
         return tools
 
     def _known(self, name) -> bool:
@@ -1968,6 +1972,8 @@ class AthenaServer(StdioServer):
     def _call_on(self, slot: _Slot, name: str, arguments: dict, arm):
         if name == "render":
             return self._render(arguments)
+        if name == "show" and self.run_dir is None:
+            return self._show(slot, arguments)
         if name == "integrate":
             return self._integrate(slot, arguments)
         if name == "harness":
@@ -3105,6 +3111,59 @@ class AthenaServer(StdioServer):
             words.append("kept as " + ", ".join(
                 p.relative_to(root).as_posix() for v, p in paths.items() if v in drawn))
         return [text_block("; ".join(words) + ".")] + images, False
+
+    def _show(self, slot: _Slot, arguments: dict | None):
+        """`show`: a picture or a video for the person (`visuals.py`). Reads the
+        design; writes one file under `build/show/`."""
+        kind, options, problem = visuals.request(arguments)
+        if problem:
+            return [text_block(f"nothing shown: {problem}")], True
+        if slot.state is None:
+            self._open("(no request given; opened by a tool call)")
+        root = project_files.project_root(self._project_folder())
+        folder = project_files.build_dir(root) / "show" if root is not None \
+            else slot.tmp / "show"
+        folder.mkdir(parents=True, exist_ok=True)
+        note = self._staleness(slot.file) if slot.file is not None and slot.file.built else ""
+        with tempfile.TemporaryDirectory(prefix="athena-show-") as scratch:
+            reply = llm.send_request_to_fusion("visual", what=kind, folder=scratch,
+                                               options=options, timeout=visuals.TIMEOUT_S)
+            got = reply.get("visual")
+            if not got:
+                why = str(reply.get("error") or "the kernel drew nothing").strip().splitlines()[-1]
+                return [text_block(f"nothing shown: {re.sub(r'^[A-Za-z]+Error: ', '', why)}")], True
+            frames = [Path(p) for p in got["frames"]]
+            tag = "".join(f"-{w}" for w in (
+                "cut" if options.get("section") else "", "posed" if options.get("pose") else "",
+                "apart" if options.get("explode") else "", "still" if options.get("still") else "",
+                options["view"] if isinstance(options.get("view"), str) else "") if w)
+            stem = folder / f"{slot.label}-{kind}{tag}"
+            if got["still"]:
+                path = stem.with_suffix(".png")
+                shutil.copyfile(frames[0], path)
+                seen = frames[0]
+            else:
+                path = visuals.write_video(frames, got["order"], got["fps"], stem)
+                # the middle of it: opened, bent or mid-swing
+                seen = frames[got["order"][len(got["order"]) // 2]]
+            from PIL import Image
+            small = Image.open(seen).convert("RGB")
+            small.thumbnail((1000, 1000))
+            data = io.BytesIO()
+            small.save(data, "JPEG", quality=88)
+        shown = path.relative_to(root).as_posix() if root is not None else path
+        what = "Picture" if got["still"] else \
+            f"Video, {len(got['order']) / got['fps']:.1f} s at {got['fps']} frames a second"
+        lines = [f"{what}: {shown} ({got['size'][0]} x {got['size'][1]}, "
+                 f"{path.stat().st_size / 1e6:.1f} MB). It is for the person: give them the file.",
+                 *got["says"]]
+        if path.suffix == ".gif":
+            lines.append("A GIF, because PyAV (`av`), which writes MP4, is not installed here.")
+        if note:
+            lines.append(note)
+        return [text_block("\n".join(lines)),
+                {"type": "image", "mimeType": "image/jpeg",
+                 "data": base64.b64encode(data.getvalue()).decode("ascii")}], False
 
     def _review(self, slot: _Slot, arguments: dict):
         """`review`: the packet of one design for a reader who did not build it

@@ -60,6 +60,8 @@ def namespace():
              "body": model.shape_of, "remove_body": model.remove_body}
     names.update({k: plus.API[k] for k in _PLUS if k in plus.API})
     names.update(finish.API)
+    from . import looks
+    names.update(looks.API)
     # The catalog's operations (gears, gear trains, hinges, threads, shells,
     # patterns, text, materials: everything the pipeline's builder had), each
     # acting on bodies by name, as `ops.<id>(...)` (2026-11-29).
@@ -198,7 +200,8 @@ def _stamping_add(made, specs=None, guessed=None, claimed=None):
     claimed = set() if claimed is None else claimed
 
     def add_body(name, shape, kind=None, library=None, length_mm=None,
-                 mass_g=None, mass_source=None, process=None):
+                 mass_g=None, mass_source=None, process=None, colour=None, finish=None,
+                 color=None):
         try:
             stated = None if kind is None else kinds.check(kind)
             made_by = manufacture.check_process(process, "add_body(process=)")
@@ -227,6 +230,9 @@ def _stamping_add(made, specs=None, guessed=None, claimed=None):
         _note_invalid(name, shape)
         if made_by is not None:
             model.stamp(obj, "process", made_by)
+        if colour is not None or color is not None or finish is not None:
+            from . import looks
+            looks.set_look(obj, colour if colour is not None else color, finish)
         seen = made.get(id(shape))
         if seen is not None and seen[0] is shape:
             parts.stamp_library(obj, seen[3])
@@ -324,7 +330,7 @@ def _rotation(rotate, axis, angle):
 #: Body stamps a placed design keeps (a material is what gives a body mass; a
 #: library stamp is what makes a screw held by its thread). A `placed` stamp
 #: belongs to the mates of the design it was made in and is not carried.
-CARRIED_STAMPS = ("material", "library", "kind", "imported", "process")
+CARRIED_STAMPS = ("material", "library", "kind", "imported", "process", "look")
 
 
 class Placed(str):

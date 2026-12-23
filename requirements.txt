@@ -21,3 +21,6 @@ certifi
 # reads NOT MEASURED and the engine's tests SKIP.
 mujoco
 coacd
+# av (PyAV, BSD-3; its wheels carry FFmpeg) writes the videos `show` makes
+# (visuals.py) as MP4. Without it they are GIFs, and the answer says so.
+av

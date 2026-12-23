@@ -54,7 +54,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import fem, infill as _infill, model, pick, structural
+from . import fem, infill as _infill, kept_results, model, pick, structural
 from .model import KernelError
 
 V = App.Vector
@@ -726,6 +726,10 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         out["warnings"] = [w for w in out["warnings"] if not w.startswith("mesh not converged")]
         out["warnings"].append(out["convergence"]["summary"])
     out["seconds"] = _r(time.monotonic() - started, 2)
+    kept_results.keep("stress", mdl.names, nodes=setup.mesh.nodes, tris=setup.mesh.tris,
+                      surfaces=setup.mesh.surfaces, u=fields.u,
+                      values=[fem.von_mises(s) for s in fields.s],
+                      yield_mpa=yld[0] if yld else None, summary=out.get("summary"))
     return out
 
 

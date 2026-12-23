@@ -49,10 +49,10 @@ check("every one-agent tool is offered but ask_user, look (it is `render`), the 
       set(agent) - set(offered) == GONE, set(agent) - set(offered))
 check("the only additions are the project tools `project`, `init`, `build`, `import`, the contract's "
       "`contract`, `interfaces`, `envelope`, `integrate`, `bom`, the electrical record's `electrical_show`, "
-      "`electrical`, `power`, `harness`, `render`, `export` and `review`; `begin` (the run ceremony) is gone",
+      "`electrical`, `power`, `harness`, `render`, `show`, `export` and `review`; `begin` (the run ceremony) is gone",
       set(offered) - set(agent) == {"project", "init", "build", "import", "contract", "interfaces", "envelope",
                                     "integrate", "bom", "electrical_show", "electrical", "power",
-                                    "harness", "render", "export", "page", "review"}
+                                    "harness", "render", "show", "export", "page", "review"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -141,11 +141,11 @@ check("build takes no required argument: `design` names the file",
       "required" not in offered["build"]["inputSchema"] or not offered["build"]["inputSchema"]["required"])
 listed = rpc("tools/list")["result"]["tools"]
 check("tools/list serves the project tools first, then the one agent's tools in its order, then "
-      "render, export and review",
+      "render, show, export and review",
       [t["name"] for t in listed] == ["project", "init", "build", "import", "contract", "interfaces", "envelope",
                                       "integrate", "bom", "electrical_show", "electrical", "power",
                                       "harness"] + [n for n in agent if n not in GONE]
-      + ["render", "export", "page", "review"], [t["name"] for t in listed][:12])
+      + ["render", "show", "export", "page", "review"], [t["name"] for t in listed][:12])
 
 section("Every tool says whether it only reads (annotations)")
 everything = athena_mcp.mcp_tools(dev=True)
@@ -312,7 +312,7 @@ TODAY = {"project", "init", "build", "contract", "interfaces", "envelope", "inte
          "photo", "catalog", "recipe", "undo", "component", "program", "program_edit",
          "render", "review"}
 ESSENTIAL = {"project", "build", "state", "render", "measure",
-             "simulate", "check", "accept", "done", "part", "catalog", "bom", "review", "export", "page"}
+             "simulate", "check", "accept", "done", "part", "catalog", "bom", "review", "export", "page", "show"}
 saved_env = {k: os.environ.pop(k, None) for k in ("AI_CAD_TOOLS", "ATHENA_RUN_DIR", "ATHENA_ARM")}
 os.environ["AI_CAD_AUTHORING"] = "program"
 all_list = athena_mcp.mcp_tools(dev=False, tools=ALL)
@@ -476,9 +476,9 @@ os.environ["ATHENA_RUN_DIR"] = str(proj / "run")
 runner = athena_mcp.AthenaServer(session_id="mcp-runner")
 os.environ.pop("ATHENA_RUN_DIR")
 check("a runner's server (`--run-dir`, as benchmark_launch starts it) lists exactly today's tools "
-      "(all, without `export` and `import`, which a run is measured without) and instructions",
+      "(all, without `export`, `import` and `show`, which a run is measured without) and instructions",
       runner.tools == ALL and runner.tool_list() == [t for t in all_list
-                                                     if t["name"] not in ("export", "import", "page")]
+                                                     if t["name"] not in ("export", "import", "page", "show")]
       and runner.INSTRUCTIONS == athena_mcp.instructions())
 launch_args = benchmark_launch.mcp_config(proj / "run", model_id="m")["mcpServers"]
 launch_args = next(iter(launch_args.values()))["args"]

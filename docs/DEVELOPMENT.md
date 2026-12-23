@@ -157,9 +157,9 @@ its subagents, its own file tools and git) decides the order.
 - `serve --workspace DIR` gives a server its own kernel settings, logs and
   renders, for running many at once; `swarm --root DIR --count N` writes one
   config per worker. See `SWARM.md`.
-- **The core set by default.** A server lists 16 tools: `project`, `build`, `import`,
+- **The core set by default.** A server lists 17 tools: `project`, `build`, `import`,
   `state`, `render`, `measure`, `simulate`, `accept`,
-  `check`, `done`, `part`, `catalog`, `bom`, `review`, `export` and `page`. `serve --tools all` (or
+  `check`, `done`, `part`, `catalog`, `bom`, `review`, `show`, `export` and `page`. `serve --tools all` (or
   `AI_CAD_TOOLS=all`, or `install --tools all`) also lists the contract between parts
   (`contract`, `interfaces`, `envelope`, `integrate`), the electrical record
   (`electrical`, `electrical_show`, `power`, `harness`), `study`, `rewind`, `undo`,
@@ -192,6 +192,10 @@ its subagents, its own file tools and git) decides the order.
   bodies turned to need least support, flat on the bed and spread apart, on as
   many plates as the bed needs (`bed_mm = [width, depth, height]` in `[print]`
   of `project.toml`); `open: true` opens it in the installed slicer.
+- **Pictures and videos**: `show` makes a studio-lit photo, or a video of the
+  design turning, moving, coming apart, or bending under the last stress test, in
+  `build/show/`. Bodies get sensible colours; a design's program sets its own with
+  `paint(["Lid"], "orange", finish="matte")`.
 - **The design page** is for you, beside the agent: turn the design, drag
   a part or its handle to move its joint (click the handle to type a value or play
   it; what runs into what turns red, with how much), press Run to rebuild

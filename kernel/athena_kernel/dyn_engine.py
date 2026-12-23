@@ -597,6 +597,7 @@ def simulate(export, run, hulls=None, hull_notes=None):
     MACROSS = np.zeros((nsteps + 1, nj))
     TIP = np.zeros(nsteps + 1)
     BASEF = {b: np.zeros((nsteps + 1, 3)) for b in bases}
+    WHERE = {b: np.zeros((nsteps + 1, 7)) for b in free_bases}   # pos (mm), quaternion
     RISE = {b: np.full(nsteps + 1, -np.inf) for b in free_bases}
     TILT = {b: np.zeros(nsteps + 1) for b in free_bases}
     KE = np.zeros(nsteps + 1)
@@ -626,6 +627,9 @@ def simulate(export, run, hulls=None, hull_notes=None):
     def record(k):
         mujoco.mj_rnePostConstraint(m, d)
         times[k] = d.time
+        for b in free_bases:
+            WHERE[b][k, :3] = d.xpos[base_ids[b]] * 1000.0
+            WHERE[b][k, 3:] = d.xquat[base_ids[b]]
         for c, j in enumerate(jinfo):
             Q[k, c] = d.qpos[j["qadr"]] / j["scale"]
             QD[k, c] = d.qvel[j["vadr"]] / j["scale"]
@@ -875,6 +879,9 @@ def simulate(export, run, hulls=None, hull_notes=None):
                          for c, j in enumerate(jinfo)},
               "energy_j": [_f(x, 9) for x in E[::step]],
               "work_j": [_f(x, 9) for x in W[::step]]}
+    if free_bases:
+        series["bases"] = {b: [[_f(x, 5) for x in row] for row in WHERE[b][:n:step]]
+                           for b in free_bases}
     if site >= 0:
         series["tip_speed_mm_s"] = [_f(x, 4) for x in TIP[:n:step]]
     if loop is not None:
