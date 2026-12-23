@@ -480,7 +480,10 @@ SIMULATE_DETAIL = {
 
 SIMULATE_HELP = (
     "Test a machine, from the exact solids and the joint records; reads and "
-    "changes nothing (a pose is computed, never applied). Every answer is a "
+    "changes nothing (a pose is computed, never applied). It reads whatever "
+    "bodies, parts and joints the design has at the time: a rough layout of plain "
+    "boxes and cylinders is answered the same way as a finished model, and sooner "
+    "(the answer is about the shapes as they stand). Every answer is a "
     "number with its assumptions in words. A pose is {joint: degrees or mm}; "
     "joints not named are at 0 (as built); a pose past a joint's limits is "
     "refused. Give the figures you believe are right and say where each came "
