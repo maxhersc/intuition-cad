@@ -27,7 +27,7 @@ import Part  # noqa: E402
 
 from . import (PROTOCOL, assembly, dyn_export, geom, guard, helpers, imports,  # noqa: E402
                kinds, measure, mesh, model, ops, parts, pick, plus, print_plate, program,
-               render, sandbox, state)
+               render, sandbox, state, visual)
 
 PROGRAM_NAME = "<design program>"      # what program.py compiles a design program as
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
@@ -694,6 +694,7 @@ HANDLERS = {
     "measure": handle_measure,
     "dynamics_export": dyn_export.handle_request,
     "render": handle_render,
+    "visual": visual.handle_request,
     "describe": handle_describe,
     "lookup": handle_lookup,
 }
@@ -704,7 +705,7 @@ HANDLERS = {
 #: part it reads or changes is that design's and nobody else's.
 ON_A_DESIGN = frozenset({
     "execute_script", "get_state", "revert", "save_document", "export",
-    "export_bodies", "print_plates", "mesh", "measure", "render", "dynamics_export"})
+    "export_bodies", "print_plates", "mesh", "measure", "render", "visual", "dynamics_export"})
 
 
 def _dispatch(kind, request):

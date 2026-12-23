@@ -303,14 +303,12 @@ TINTS = ((172, 186, 204), (204, 190, 168), (176, 204, 184),
 
 
 def colours(objs):
-    """The colour each body is drawn in: its material's, else a tint by its
-    place in the design. The pictures and the mesh payload (`scene`, which
-    the Mac app drew its view from) both read this, so they cannot disagree about what a part looks like."""
-    out = []
-    for index, obj in enumerate(objs):
-        own = (model.stamp_of(obj, "material") or {}).get("colour")
-        out.append(tuple(own) if own else TINTS[index % len(TINTS)])
-    return out
+    """The colour each body is drawn in (`looks.of`), the same in the agent's
+    pictures, the design page and what `show` draws."""
+    from . import looks
+    everything = model.bodies()
+    got = {o.Name: look[0] for o, look in zip(everything, looks.of(everything))}
+    return [got.get(o.Name) or TINTS[i % len(TINTS)] for i, o in enumerate(objs)]
 
 
 def scene(deflection=None):
@@ -319,7 +317,8 @@ def scene(deflection=None):
     shapes = [model.shape_of(o) for o in objs]
     deflection = deflection or deflection_for(shapes)
     out = []
-    for obj, colour in zip(objs, colours(objs)):
+    from . import looks
+    for obj, (colour, finish) in zip(objs, looks.of(objs)):
         faces, edge_infos = [], []
         vertices, normals, triangles, lines = body_mesh(obj, deflection, faces, edge_infos)
         part = model.part_of(obj)
@@ -328,6 +327,7 @@ def scene(deflection=None):
             "component": part.Label if part is not None else None,
             "material": (model.stamp_of(obj, "material") or {}).get("name"),
             "colour": [int(c) for c in colour],
+            "finish": finish,
             "vertices": [round(c, 4) for v in vertices for c in v],
             "normals": [round(c, 4) for n in normals for c in n],
             "triangles": [i for t in triangles for i in t],

@@ -61,7 +61,7 @@ CACHED = frozenset({"measure", "render", "get_state"})
 SEEDS_STATE = frozenset({"execute_script"})
 #: Requests that change nothing in the design, so do not move the epoch. Every
 #: other request (a script, a revert, an open or close, anything unknown) does.
-READS = ROUTED | frozenset({"save_document", "export", "export_bodies", "print_plates",
+READS = ROUTED | frozenset({"visual", "save_document", "export", "export_bodies", "print_plates",
                             "dynamics_export", "import_file", "designs",
                             "describe", "lookup"})
 
@@ -70,8 +70,9 @@ READS = ROUTED | frozenset({"save_document", "export", "export_bodies", "print_p
 #: goes further (`measure.py`, `kept`). They are always asked of the design's
 #: own kernel, never of a copy, never kept here, and never joined to another
 #: asker's request: the home's own memory decides how far each call gets,
-#: exactly as it did.
-STATEFUL_QUERIES = frozenset({"wall_thickness"})
+#: exactly as it did. `stress`, `thermal` and `motion` leave their result in the
+#: kernel for `show` to draw (`kept_results.py`), so it must be the design's own.
+STATEFUL_QUERIES = frozenset({"wall_thickness", "stress", "thermal", "motion"})
 
 CACHE_ENTRIES = 256
 #: How often a balanced read looks again for a free kernel (home or a copy)

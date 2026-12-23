@@ -48,7 +48,9 @@ OPTIONAL_IMPORTS = {"PIL": "pillow",
                     # the dynamics engine's process (SIMULATION_DYNAMICS.md):
                     # without them simulate("motion") is NOT MEASURED and its
                     # tests SKIP
-                    "mujoco": "mujoco", "coacd": "coacd"}
+                    "mujoco": "mujoco", "coacd": "coacd",
+                    # `show` writes a GIF without it (visuals.py)
+                    "av": "av"}
 
 
 def missing_dependencies() -> list[str]:

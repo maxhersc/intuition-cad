@@ -63,7 +63,7 @@ import time
 
 import FreeCAD as App
 
-from . import assembly, controller_inputs, dyn_export, model, structural
+from . import assembly, controller_inputs, dyn_export, kept_results, model, structural
 from .model import KernelError
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py")
@@ -482,10 +482,17 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     key = hashlib.sha256(json.dumps(run, sort_keys=True).encode()).hexdigest()[:16]
     series_path = os.path.join(runs, f"{key}.json")
     with open(series_path, "w", encoding="utf-8") as fh:
-        json.dump(got.pop("series"), fh)
+        series = got.pop("series")
+        json.dump(series, fh)
+    kept_results.keep("motion", bodies, t_s=series["t_s"], bases=series.get("bases") or {},
+                      subtree={p["name"]: list(p.get("subtree") or []) for p in export["parts"]
+                               if p["base"]},
+                      joints={n: j["value"] for n, j in series["joints"].items()})
     contacts = _recheck(got.get("contacts", []), export, scene)
     out = _answer(got, export, run, inputs, drive_words, contacts, series_path,
                   joints, time.monotonic() - started, sensor_words)
+    kept_results.add("motion", status=out["status"],
+                     slides=bool(series.get("bases")) and not run["table_friction"])
     if cases:
         out["load_cases"] = [dyn_loads.load_case(out, **c) for c in cases]
         out["summary"] += "".join("\nload case: " + c["summary"] for c in out["load_cases"])

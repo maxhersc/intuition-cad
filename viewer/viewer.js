@@ -98,11 +98,32 @@
   var camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
   camera.up.set(0, 0, 1);
   scene.add(camera);
-  scene.add(new T.AmbientLight(0xffffff, 1.35));
-  var key = new T.DirectionalLight(0xffffff, 2.3);
+  // sky above and the floor's bounce below, a soft light that follows the eye
+  // so no side is ever dark, and a sun that stays put and throws shadows
+  var sky = new T.HemisphereLight(0xffffff, 0xb9b4ac, 1.55);
+  sky.position.set(0, 0, 1);
+  scene.add(sky);
+  var key = new T.DirectionalLight(0xffffff, 0.8);
   key.position.set(0.38, 0.48, 0.79);
   key.target.position.set(0, 0, 0);
   camera.add(key); camera.add(key.target);
+  var sun = new T.DirectionalLight(0xfff6ea, 1.7);
+  scene.add(sun); scene.add(sun.target);
+  renderer.shadowMap.enabled = true;
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.radius = 3;
+  function shine(middle, r) {               // round the design, whatever its size
+    sun.target.position.copy(middle);
+    sun.position.set(middle.x - 1.1 * r, middle.y - 1.9 * r, middle.z + 2.4 * r);
+    var c = sun.shadow.camera;
+    c.left = c.bottom = -1.7 * r; c.right = c.top = 1.7 * r; c.near = 0.1 * r; c.far = 7 * r;
+    c.updateProjectionMatrix();
+    sun.shadow.normalBias = r * 0.004;
+  }
+  // how rough, how metallic: the finishes of the design's program (looks.py)
+  var FINISH = { plastic: [0.5, 0], matte: [0.85, 0], gloss: [0.2, 0], metal: [0.38, 0.35],
+    brushed: [0.55, 0.3], rubber: [0.95, 0], board: [0.6, 0] };
 
   // the page's own ground shows through, so the part stands on the harness's
   function paper() { renderer.setClearColor(0x000000, 0); draw(); }
@@ -261,7 +282,8 @@
       else g.computeVertexNormals();
       g.computeBoundingBox(); g.computeBoundingSphere();
       var colour = new T.Color().setRGB(b.colour[0] / 255, b.colour[1] / 255, b.colour[2] / 255, T.SRGBColorSpace);
-      var front = new T.Mesh(g, new T.MeshStandardMaterial({ color: colour, roughness: 0.65, metalness: 0,
+      var front = new T.Mesh(g, new T.MeshStandardMaterial({ color: colour, roughness: (FINISH[b.finish] || FINISH.plastic)[0],
+        metalness: (FINISH[b.finish] || FINISH.plastic)[1],
         clippingPlanes: clip, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       // the inside, seen where the cut opens the solid: a flat, darker face
       var back = new T.Mesh(g, new T.MeshBasicMaterial({ color: colour.clone().multiplyScalar(0.5),
@@ -274,6 +296,7 @@
       group.matrixAutoUpdate = false;
       group.add(front); group.add(back); group.add(lines);
       front.userData.index = i;
+      front.castShadow = front.receiveShadow = true;
       world.add(group);
       all.union(g.boundingBox);
       bodies.push({ data: b, group: group, front: front, back: back, edges: lines, snap: seg, visible: true });
@@ -281,6 +304,7 @@
     });
     if (all.isEmpty()) all.set(new T.Vector3(-10, -10, -10), new T.Vector3(10, 10, 10));
     reach = Math.max(all.getSize(new T.Vector3()).length() / 2, 1);
+    shine(all.getCenter(new T.Vector3()), reach);
     listBodies(); info(); section(); recompile();
   }
   function fit(side) {
