@@ -5,17 +5,23 @@ that arithmetic, not with itself. Then: the same joint turned and moved in
 space gives the same margins, a missing figure makes only what needs it NOT
 MEASURED, and a range runs the query at its ends through `ranges.py`.
 """
+import importlib
+import importlib.util
 import math
 import sys
 
 from _harness import ROOT, check, report, section
 
-sys.path.insert(0, str(ROOT / "kernel"))
-from athena_kernel import bolts  # noqa: E402
+# the package without its FreeCAD-importing __init__, as `test_stress_inputs` does
+_spec = importlib.util.spec_from_file_location(
+    "athena_kernel", ROOT / "kernel" / "athena_kernel" / "__init__.py",
+    submodule_search_locations=[str(ROOT / "kernel" / "athena_kernel")])
+_pkg = importlib.util.module_from_spec(_spec)
+sys.modules["athena_kernel"] = _pkg
+bolts = importlib.import_module("athena_kernel.bolts")
 
 import llm  # noqa: E402
 import one_agent  # noqa: E402
-import ranges  # noqa: E402
 
 SRC = "datasheet: a test figure"
 
