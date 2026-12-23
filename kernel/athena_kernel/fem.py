@@ -102,6 +102,8 @@ class Boundary:
     reference_c: float | None = None
     #: the joints between bodies that are not bonded there (`fem_joints.Tie`)
     ties: list = field(default_factory=list)
+    #: the bodies in contact (`fem_contact.Contacts`), static only
+    contacts: object = None
     #: the equations they became in the last deck written (`fem_joints.equations`)
     equations: list = field(default_factory=list)
 
@@ -133,6 +135,8 @@ class Fields:
     #: per joint of the boundary, the six forces and moments (N, N mm, in the joint's
     #: frame) that its fixed side puts on its moving side
     joint_loads: list = field(default_factory=list)
+    #: per contact pair (closed area, normal force, shear force, force vector), or None
+    contact: list = field(default_factory=list)
 
 
 # ── reading what gmsh wrote ─────────────────────────────────────────────────
@@ -406,6 +410,9 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         from . import fem_joints
         lines, own = _joint_deck(fem_joints, mesh, boundary)
         out += lines
+    if boundary.contacts is not None:
+        from . import fem_contact
+        out += fem_contact.model_lines(mesh, boundary.contacts)
     out.append("*STEP")
     if procedure == "frequency":
         out.append("*FREQUENCY")
@@ -419,6 +426,8 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         out.append(f"{int(modes)}")
     else:
         out.append("*STATIC")
+        if boundary.contacts is not None:
+            out.append("1., 1.")
     if heated:
         out.append("*TEMPERATURE")
         out += [f"{n + 1}, {t:.9g}" for n, t in enumerate(boundary.temperatures)]
@@ -447,6 +456,8 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         out.append("RF")
     if own:
         out += ["*NODE PRINT, NSET=NJOINT", "RF"]
+    if boundary.contacts is not None:
+        out += fem_contact.print_lines(boundary.contacts)
     out.append("*END STEP")
     return "\n".join(out) + "\n"
 
@@ -660,7 +671,7 @@ def folded(mesh: Mesh) -> list:
 
 
 def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
-              straight: bool = False) -> Mesh:
+              straight: bool = False, finer: str = "") -> Mesh:
     """Mesh the solid in *brep_path* with `gmsh` into second-order tetrahedra of
     about *mesh_mm*. Needs a closed solid. *straight* puts the mid-side nodes on
     the straight edges (`Mesh.SecondOrderLinear`), which is exact for a FACETED
@@ -670,7 +681,7 @@ def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
     A mesh with an element folded on a curved face is made again with gmsh's own
     high-order optimiser, which slides the mid-side nodes along the faces (none
     leaves its face) until none is. It is not used otherwise: it takes longer and
-    a good mesh stays as it was."""
+    a good mesh stays as it was. *finer*: gmsh lines for a finer mesh somewhere."""
     exe = find_tool("gmsh")
     if exe is None:
         raise Unavailable("`gmsh` was not found beside the kernel or on PATH (it is not "
@@ -684,7 +695,7 @@ def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
             handle.write(f'Merge "{brep_path}";\n'
                          f"Mesh.MshFileVersion = 2.2;\nMesh.SaveAll = 1;\nMesh.ElementOrder = 2;\n"
                          f"Mesh.MeshSizeMax = {mesh_mm:.9g};\nMesh.MeshSizeMin = {mesh_mm / 4:.9g};\n"
-                         f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n{more}")
+                         f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n{more}{finer}")
         done, seconds = _run([exe, geo, "-3", "-o", msh, "-format", "msh2", "-v", "1"],
                              workdir, limit_s - spent, "gmsh")
         spent += seconds
@@ -713,6 +724,29 @@ def _run_ccx(exe: str, workdir: str, limit_s: float):
     return done, seconds
 
 
+def _solve_contact(mesh, boundary, workdir, done, seconds) -> Fields:
+    """The answer of a deck with contact: only of the whole load, never of a part of it."""
+    from . import fem_contact
+    share = fem_contact.reached(workdir)
+    frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
+    if done.returncode != 0 or share < 1.0 - 1e-6 or not os.path.isfile(frd):
+        raise Unavailable(
+            f"the contact did not settle: the solver gave up with {100 * share:.0f} % of the load "
+            f"on (faces that keep opening and closing, a body its contacts do not hold, or a mesh "
+            f"too coarse for the faces that touch). Nothing is read from a part of the load")
+    with open(frd, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    # one set of blocks an increment: the last is the whole load
+    text = text[max(0, text.rfind(" -4  DISP")):]
+    u, s = parse_frd(text, len(mesh.nodes))
+    with open(dat, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    last = text.rfind("INCREMENT")
+    text = text[max(0, last):]
+    return Fields(u, s, parse_dat_reaction(text), seconds, "ccx",
+                  contact=fem_contact.pair_forces(text, len(boundary.contacts.pairs)))
+
+
 def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
               limit_s: float) -> Fields:
     """`solve(mesh, boundary, material) -> Fields` by CalculiX."""
@@ -724,6 +758,8 @@ def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
     with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
         handle.write(write_inp(mesh, boundary, material))
     done, seconds = _run_ccx(exe, workdir, limit_s - (time.monotonic() - started))
+    if boundary.contacts is not None:
+        return _solve_contact(mesh, boundary, workdir, done, seconds)
     frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
     if done.returncode != 0 or not os.path.isfile(frd):
         tail = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-3:]

@@ -164,6 +164,13 @@ def _mesh_words(h, said, setup, result):
             "mesh_seconds": _r(setup.mesh.seconds, 2), "solve_seconds": _r(result.seconds, 2)}
 
 
+def _no_contact(contact, what):
+    if contact:
+        raise NotMeasured(f"`contact` is not taken here: this is a LINEAR analysis of {what}, about one "
+                          f"stiffness, and faces that open, close or slide have none. Bond the bodies "
+                          f"(leave `contact` out) or model the joint; `stress` takes contact")
+
+
 def _guarded(fn, *args):
     started = time.monotonic()
     try:
@@ -198,19 +205,21 @@ def _change_row(first, second, h, h2):
 def modal(body, fixed=None, modes=None, E_gpa=None, E_source=None, poisson=None,
           poisson_source=None, density_g_cm3=None, density_source=None, source=None,
           mesh_mm=None, converge=False, time_limit_s=DEFAULT_SECONDS, bodies=None,
-          supports=None, print_frame=None, materials=None, pose=None, joints=None):
+          supports=None, print_frame=None, materials=None, pose=None, joints=None,
+          contact=None):
     """The lowest natural frequencies (Hz) of a body as it is held, and where each mode
     moves most. `fixed`: faces held in all three directions; none (and no `supports`)
     is a FREE body, whose six rigid-body modes are found, told apart by their shape and
     listed apart. `modes`: how many elastic modes (6)."""
     return _guarded(_modal, body, fixed, modes, E_gpa, E_source, poisson, poisson_source,
                     density_g_cm3, density_source, source, mesh_mm, converge, time_limit_s,
-                    bodies, supports, print_frame, materials, pose, joints)
+                    bodies, supports, print_frame, materials, pose, joints, contact)
 
 
 def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source,
            density_g_cm3, density_source, source, mesh_mm, converge, time_limit_s, bodies,
-           supports, print_frame, materials, pose, joints):
+           supports, print_frame, materials, pose, joints, contact):
+    _no_contact(contact, "vibration")
     n = _modes_count(modes, 6)
     mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
                                                     time_limit_s, started, pose, joints)
@@ -318,18 +327,19 @@ def _split(setup, result):
 def buckling(body, fixed, loads=None, modes=None, E_gpa=None, E_source=None, poisson=None,
              poisson_source=None, source=None, mesh_mm=None, converge=False,
              time_limit_s=DEFAULT_SECONDS, bodies=None, supports=None, print_frame=None,
-             materials=None, pose=None, joints=None):
+             materials=None, pose=None, joints=None, contact=None):
     """The linear buckling factors of the stated `loads` (the load that buckles the
     perfect shape is the factor times the load), the lowest first, and where each
     buckling mode moves most. `modes`: how many (4)."""
     return _guarded(_buckling, body, fixed, loads, modes, E_gpa, E_source, poisson,
                     poisson_source, source, mesh_mm, converge, time_limit_s, bodies, supports,
-                    print_frame, materials, pose, joints)
+                    print_frame, materials, pose, joints, contact)
 
 
 def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, poisson_source,
               source, mesh_mm, converge, time_limit_s, bodies, supports, print_frame,
-              materials, pose, joints):
+              materials, pose, joints, contact):
+    _no_contact(contact, "buckling")
     n = _modes_count(modes, 4)
     mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
                                                     time_limit_s, started, pose, joints)

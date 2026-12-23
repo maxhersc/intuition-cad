@@ -382,7 +382,7 @@ class Joint:
 class Joints:
     """What becomes of every joint record between the analysed bodies."""
 
-    def __init__(self, mdl, asked):
+    def __init__(self, mdl, asked, contacts=None):
         try:
             asked = fem_joints.parse_joints(asked)
         except ValueError as exc:
@@ -395,7 +395,8 @@ class Joints:
                              f"{sorted(records) or 'none yet'}")
         self.modelled, self.welded, self.left_out = [], [], []
         self.unstated = []              # welded because nobody said otherwise
-        apart = set()
+        self.contacts = contacts
+        apart = set(contacts.apart) if contacts else set()
         between = []
         for name, record in records.items():
             one, two = ([b for b, p in enumerate(place.part) if p == record[k]]
@@ -416,7 +417,7 @@ class Joints:
         self.between = {n: (one, two) for n, _, one, two in between}
         self.bypassed = []
         self.groups = [list(range(len(mdl.names)))]
-        if self.modelled:
+        if apart:
             self._group(mdl, apart)
 
     def _group(self, mdl, apart):
@@ -487,7 +488,11 @@ class Joints:
             row = {"joint": name, "modelled": {"face": "WELDED", "edge": "MEETS ALONG AN EDGE"}.get(
                        joined, "NOT CONNECTED"),
                    "stated": stated}
-            if not joined:
+            if not joined and self.contacts and self.contacts.between(one, two):
+                row["modelled"] = "CONTACT"
+                said.append(f"joint {name!r} is not modelled: its two sides are only in the contact "
+                            f"stated between them")
+            elif not joined:
                 said.append(f"joint {name!r} is NOT MODELLED: its two sides are not bonded to each "
                             f"other here and nothing passes between them; pass joints "
                             f"{{\"{name}\": \"free\" or \"held\"}} to connect them")

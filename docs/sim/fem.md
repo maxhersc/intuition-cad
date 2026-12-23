@@ -6,7 +6,7 @@ This covers section 6 of `SIMULATION_DYNAMICS.md`: strength beyond one body. Wha
 - several bodies bonded where they touch;
 - printed parts that are weaker across their layers.
 
-Contact between bodies was **not** built (see the end). Since 2026-12-23 all three take a `pose`, and a joint between the bodies can be modelled as one instead of a weld: [fem-joints.md](fem-joints.md).
+Contact between bodies was not built then. Since 2026-12-23 `stress` takes it, with friction and fits: [fem-contact.md](fem-contact.md). Since the same day all three take a `pose`, and a joint between the bodies can be modelled as one instead of a weld: [fem-joints.md](fem-joints.md).
 
 Everything runs inside the existing boundary. `gmsh` and `ccx` (CalculiX) are separate programs. They run on files: copies of the solids in a temporary folder, removed afterwards. Both are GPL, and the release decision is still the owner's. `fem.py` imports no FreeCAD. Every query reads and never writes: the tests compare the design's fingerprint and the temporary folders before and after.
 
@@ -182,7 +182,7 @@ What else was measured:
 
 ## Not verified
 
-- **Contact (`*CONTACT PAIR`) is not built.** ccx's node-to-surface contact gives poor pressures with quadratic tetrahedra; surface-to-surface contact or linear hexahedra near the contact would be needed. A Hertz sphere-on-flat case to validate it against was not tried.
+- **Contact** was not built here. It is now, in `stress` only: [fem-contact.md](fem-contact.md).
 - **`*TIE` is not built.** Bodies a small gap apart are not joined (bonding is by shared nodes only).
 - **A real design:** no assembly larger than two boxes has been bonded. The general fuse of many bodies, or of curved ones, has not been timed. Neither has gmsh on the fragmented result.
 - **Higher modes:** the second bending modes were not compared with theory, and neither was a torsion mode. Only the first was.

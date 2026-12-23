@@ -40,7 +40,8 @@ none is looked up.
 WHAT THE ANSWER SAYS ABOUT ITSELF. A stress at the edge of a fixed face or a loaded
 face depends on the mesh (a constraint singularity) and is NOT a yield prediction:
 the answer gives the peak, whether it sits at a constraint, and the peak AWAY from
-every constrained face. It is isotropic and linear, no contact, no bolts, no stress
+every constrained face. It is isotropic and linear, no contact
+unless `contact` states it, no bolts, no stress
 concentration below the mesh size, and not converged unless `converge` ran the mesh
 again at half the size.
 
@@ -57,6 +58,7 @@ import FreeCAD as App
 import Part
 
 from . import fem, fem_joints, fem_pose, infill as _infill, model, pick, structural
+from . import stress_contact
 from .model import KernelError
 
 V = App.Vector
@@ -80,7 +82,7 @@ class _Model:
     BONDED to it where they touch, except across a joint `joints` models as one. Each
     shape is a copy in world coordinates, at the `pose` asked for (`fem_pose.py`)."""
 
-    def __init__(self, body, bodies=None, pose=None, joints=None):
+    def __init__(self, body, bodies=None, pose=None, joints=None, contact=None):
         if not isinstance(body, str) or not body.strip():
             raise NotMeasured("`body` is the name of the body to analyse")
         names = [body]
@@ -111,7 +113,9 @@ class _Model:
                     v = a.common(b).Volume
                     if v > 1e-6:
                         self.overlaps.append((names[i], names[j], v))
-        self.joints = fem_pose.Joints(self, joints)
+        self.contacts = stress_contact.Contacts(self, contact)
+        self.joints = fem_pose.Joints(self, joints, self.contacts)
+        self.contacts.check(self)
 
     @property
     def several(self):
@@ -329,7 +333,7 @@ class Setup:
         mdl.write_brep(brep)
         straight = any(model.is_faceted(s) for s in mdl.shapes)
         mesh = fem.mesh_gmsh(brep, h, work, max(2.0, deadline - time.monotonic()),
-                             straight=straight)
+                             straight=straight, finer=mdl.contacts.finer(mdl, h))
         mdl.assign_regions(mesh)
         bb = mdl.bbox()
         tol = max(1e-3, 1e-4 * math_diag(bb))
@@ -364,6 +368,8 @@ class Setup:
                 held_nodes.setdefault(n, set()).update(dofs)
         forces: dict = {}
         total = [0.0, 0.0, 0.0]
+        #: the loads' sizes added up, however they point (N)
+        self.gross = 0.0
         areas = []
         for sel, refs, kind, value in loads:
             tris = sorted({t for r in refs for t in hits[("load", r)]})
@@ -383,6 +389,7 @@ class Setup:
                 total[0] += traction[0] * a
                 total[1] += traction[1] * a
                 total[2] += traction[2] * a
+                self.gross += math.sqrt(sum(c * c for c in traction)) * a
         weight = [0.0, 0.0, 0.0]
         if gravity:
             weight[2] = -sum(shape.Volume * densities[b] * 1e-9 * 9806.65
@@ -401,7 +408,7 @@ class Setup:
         self.counted = bool(mdl.joints.modelled or edges)
         if self.counted:
             self._join(need_support, parts, edges)
-        elif need_support:
+        elif need_support and not mdl.contacts:
             for members, supported in self.pieces:
                 if not supported:
                     names = sorted({mdl.names[mdl.region_body[r]] for r in members})
@@ -551,6 +558,9 @@ class Setup:
                     owner[n] = b
         return owner
 
+    def late(self):
+        _late(self._deadline)
+
     def triangles(self, refs):
         """The surface triangles lying on the faces *refs*, on this mesh."""
         tests = {r: _FaceTest(self.model.face(r), self._tol) for r in refs}
@@ -617,8 +627,11 @@ def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities
             solver = setup.material(materials)
         if heat is not None:
             setup.heat, solver = heat.apply(setup, solver, work, deadline)
-        fields = fem.solve(setup.mesh, setup.boundary, solver, work,
-                           max(2.0, deadline - time.monotonic()))
+        if mdl.contacts:
+            fields = mdl.contacts.solve(setup, materials, solver, work, deadline)
+        else:
+            fields = fem.solve(setup.mesh, setup.boundary, solver, work,
+                               max(2.0, deadline - time.monotonic()))
         # ccx's RF at a node is the reaction AND any load put on that node, so where a
         # supported face meets a loaded one the shared edge's load is taken off
         # (measured: a 1000 N pull on a face meeting two rollers read 915.86 N back)
@@ -735,13 +748,14 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
            away_mm=None, probes=None, time_limit_s=DEFAULT_SECONDS, bodies=None,
            supports=None, print_frame=None, materials=None, infill=None, thermal=None,
-           pose=None, joints=None):
+           pose=None, joints=None, contact=None):
     started = time.monotonic()
     try:
         return _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson,
                        poisson_source, yield_mpa, yield_source, source, density_g_cm3,
                        density_source, mesh_mm, converge, away_mm, probes, time_limit_s,
-                       bodies, supports, print_frame, materials, infill, thermal, pose, joints)
+                       bodies, supports, print_frame, materials, infill, thermal, pose, joints,
+                       contact)
     except NotMeasured as exc:
         return not_measured(exc.args[0] if exc.args else "the setup cannot be solved")
     except fem.Unavailable as exc:
@@ -788,13 +802,14 @@ def body_densities(mdl, density, need, own=None):
     return out
 
 
-def common_inputs(body, bodies, fixed, supports, time_limit_s, started, pose=None, joints=None):
+def common_inputs(body, bodies, fixed, supports, time_limit_s, started, pose=None, joints=None,
+                  contact=None):
     """The model, its fixed refs and its partial supports, and the deadline."""
     try:
         limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), MAX_SECONDS)
     except ValueError as exc:
         raise NotMeasured(str(exc)) from None
-    mdl = _Model(body, bodies, pose, joints)
+    mdl = _Model(body, bodies, pose, joints, contact)
     fixed_refs = mdl.faces(selectors(fixed, "fixed"), "`fixed`")
     held = [(mdl.faces(sel, "a support's `faces`"), dofs) for sel, dofs in parse_supports(supports)]
     mdl.deadline = started + limit
@@ -817,9 +832,12 @@ def mesh_size(mdl, mesh_mm):
 def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, poisson_source,
             yield_mpa, yield_source, source, density_g_cm3, density_source, mesh_mm,
             converge, away_mm, probes, time_limit_s, bodies, supports, print_frame,
-            materials=None, infill=None, thermal=None, pose=None, joints=None):
+            materials=None, infill=None, thermal=None, pose=None, joints=None, contact=None):
     mdl, fixed_ids, held, deadline = common_inputs(body, bodies, fixed, supports, time_limit_s,
-                                                   started, pose, joints)
+                                                   started, pose, joints, contact)
+    if mdl.contacts and (print_frame is not None or thermal is not None):
+        raise NotMeasured("`contact` with `print_frame` or `thermal` is not taken: the two together "
+                          "have not been checked against anything. Leave one out")
     material_stamp = model.stamp_of(mdl.objs[0], "material") or {}
     mat, yld, density = parse_material(
         E_gpa, E_source, poisson, poisson_source, yield_mpa, yield_source, source,
@@ -864,7 +882,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     for sel, kind, value in parse_loads(loads):
         ids = mdl.faces(sel, "a load's `faces`")
         load_specs.append((sel, ids, kind, value))
-    if not load_specs and not gravity and heat is None:
+    if not load_specs and not gravity and heat is None and not mdl.contacts.presses(mdl):
         raise NotMeasured("nothing loads the body: give `loads`, `gravity: true` or `thermal`")
     h, mesh_said = mesh_size(mdl, mesh_mm)
     constrained = list(dict.fromkeys(list(fixed_ids) + [r for refs, _ in held for r in refs]
@@ -899,6 +917,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         heat.words(out, mdl, setup, setup.heat)
     _as_built(out, mdl, setup)
     mdl.joints.words(out, mdl, setup, fields)
+    if mdl.contacts:
+        mdl.contacts.words(out, mdl, setup, fields, setup.spring_share)
     if converge:
         out["convergence"] = _converge(mdl, out, h, fixed_ids, held, load_specs, solver_mats,
                                        densities, bool(gravity), constrained, away, deadline, heat)
@@ -1335,7 +1355,7 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
         out["assumptions"].append(said)
     if probes:
         out["probes"] = (_probes(mesh, fields, vm, probes, h)
-                         if mdl.placing.values is None and not mdl.joints.modelled
+                         if mdl.placing.values is None and len(mdl.joints.groups) < 2
                          else _posed_probes(mesh, fields, vm, probes, h, mdl))
     first = (f"max von Mises {peak:.2f} MPa at {out['max_von_mises_at_mm']}"
              + (" (at a constraint: mesh-dependent, not a yield prediction)" if at_constraint else "")
@@ -1374,10 +1394,12 @@ def _bonded_words(out, mdl, setup, fields, vm):
     out["assumptions"].append(
         "the bodies are BONDED where they touch (meshed through with shared nodes, as one "
         "glued or fused piece): no sliding, no separation, no contact"
-        + ("; not across the joints modelled as joints" if mdl.joints.modelled else ""))
+        + ("; not across the joints modelled as joints" if mdl.joints.modelled else "")
+        + ("; not across the contacts stated in `contact`" if mdl.contacts else ""))
     for a, b, v in mdl.overlaps:
         if mdl.joints.pairs_apart(mdl.names.index(a), mdl.names.index(b)):
-            out["warnings"].append(f"{a} and {b} overlap by {v:.4g} mm3 across a modelled joint: "
+            out["warnings"].append(f"{a} and {b} overlap by {v:.4g} mm3 across a "
+                                   f"{'contact' if mdl.contacts else 'modelled joint'}: "
                                    f"each is meshed whole")
             continue
         out["warnings"].append(f"{a} and {b} overlap by {v:.4g} mm3: the overlap is meshed "

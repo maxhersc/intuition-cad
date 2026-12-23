@@ -525,7 +525,7 @@ SIMULATE_HELP = (
     "converge (again at half the size) - peak von Mises and where, max displacement, "
     "safety factor, the reaction against the load. A peak at a "
     "fixed or loaded face's edge depends on the mesh and is NOT a yield "
-    "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact. "
+    "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact but what `contact` states. "
     "A force at a POINT, a moment, a missing value or a solver that is not here "
     "is answered NOT MEASURED with the reason\n"
     "- print: a layer-by-layer slice of each made body (or `body`) at the stated "
@@ -597,6 +597,18 @@ for _query in ("stress", "modal", "buckling"):
         "WELDED where the bodies touch, and the summary says so. With a free joint "
         "that nothing else stops there is no resting shape: the answer names it (modal sets "
         "its motion at zero apart)")
+#: `contact`, on `stress` alone (docs/sim/fem-contact.md).
+SIMULATE_DETAIL["stress"] += (
+    ". contact [{between: [\"A:faces(...)\", \"B:faces(...)\"], friction + friction_source, "
+    "gap_mm or interference_mm + fit_source, mesh_mm}]: those faces press on each other and may "
+    "part or slide, instead of being bonded. friction not stated: frictionless. gap_mm and "
+    "interference_mm are along the normal (half a difference of diameters), on top of how the "
+    "faces are drawn. mesh_mm: a finer mesh where they touch, needed for a peak pressure. Gives "
+    "each contact's force, friction and how much of it is used, area, mean and peak pressure. A "
+    "body the contact does not hold (it comes away, slides, turns) is NOT MEASURED naming it. The "
+    "time goes with the mesh triangles that touch: small faces, or a larger mesh_mm. Static "
+    "only; not with thermal, print_frame, infill or a joint modelled as free or held. No bolt "
+    "preload")
 del _line, _query
 
 STUDY_HELP = (
