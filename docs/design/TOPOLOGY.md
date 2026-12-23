@@ -294,7 +294,7 @@ peak and the core's peak apart, the core with its own safety factor. The core is
 read one mesh size inside the wall: nearer, the node average carried the wall's
 stress into it (10.9 MPa against 0.65). A 20 % sandwich cantilever bends within
 12 % of the hand figure (1.648 times the solid beam), and 100 % infill is the
-solid beam. Not with `print_frame` or several bodies (NOT MEASURED, said).
+solid beam. Not with several bodies (NOT MEASURED, said); with `print_frame`, see `docs/sim/layers.md`.
 
 **Manufacturability** (`kernel/athena_kernel/manufacture.py`), for every process:
 `add_body(..., process=printed | machined | cast | molded)` stamps a body, `state`
