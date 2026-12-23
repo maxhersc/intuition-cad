@@ -37,16 +37,19 @@ import time
 
 from . import fem, structural
 from .model import KernelError
+from . import layer_checks, layers
 from .stress import (
-    _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, body_materials,
+    _again, _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, body_materials,
     common_inputs, mesh_size, parse_print_frame)
 from .stress_inputs import (
     DEFAULT_SECONDS, MAX_ELEMENTS, NotMeasured, estimate, estimate_words, not_measured,
     parse_loads,
-    parse_material)
+    parse_material, stated)
 
 #: A mode is rigid when a rigid motion explains all but this fraction of it.
 RIGID_RESIDUAL = 0.05
+#: What a buckling answer's `print` block says of the way up, for its row in `orientations`.
+BUCKLE_ROW = ("governs", "governs_note", "safety_factor", "strength_over_stress_at_critical")
 #: The most modes one call asks for.
 MAX_MODES = 30
 #: A frequency (or factor) is converged when one halving of the mesh moves it less.
@@ -116,10 +119,11 @@ def _solve(mdl, h, fixed, held, loads, materials, kind, n, deadline, need_suppor
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame):
+def _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame, table=None):
     mat, _, _ = parse_material(E_gpa, E_source, poisson, poisson_source, None, None, source,
                                None, None, False, None)
-    frame = parse_print_frame(print_frame, mat, source) if print_frame is not None else None
+    frame = (parse_print_frame(print_frame, mat, source, table, mdl.names)
+             if print_frame is not None else None)
     return mat, frame
 
 
@@ -128,12 +132,12 @@ def _inputs_words(mat):
             "poisson": {"value": mat["nu"][0], "source": mat["nu"][2]}}
 
 
-def _guess_words(mat, out, density=None, frame=None):
+def _guess_words(mat, out, density=None, frame=None, yld=None):
     """Name the figures that are the caller's own estimate (information only: each was
     used)."""
     figures = {"E_gpa": mat["E"], "poisson": mat["nu"], "density_g_cm3": density}
     if frame is not None:
-        figures["print_frame.E_across_gpa"] = frame["E_across"]
+        figures.update(layers.figures(frame), yield_mpa=yld)
     names, said = estimate_words(figures)
     out["estimates"] = names
     out["E_guessed"] = "E_gpa" in names
@@ -186,23 +190,25 @@ def _change_row(first, second, h, h2):
 def modal(body, fixed=None, modes=None, E_gpa=None, E_source=None, poisson=None,
           poisson_source=None, density_g_cm3=None, density_source=None, source=None,
           mesh_mm=None, converge=False, time_limit_s=DEFAULT_SECONDS, bodies=None,
-          supports=None, print_frame=None, materials=None):
+          supports=None, print_frame=None, materials=None, orientations=False,
+          print_table=None):
     """The lowest natural frequencies (Hz) of a body as it is held, and where each mode
     moves most. `fixed`: faces held in all three directions; none (and no `supports`)
     is a FREE body, whose six rigid-body modes are found, told apart by their shape and
     listed apart. `modes`: how many elastic modes (6)."""
     return _guarded(_modal, body, fixed, modes, E_gpa, E_source, poisson, poisson_source,
                     density_g_cm3, density_source, source, mesh_mm, converge, time_limit_s,
-                    bodies, supports, print_frame, materials)
+                    bodies, supports, print_frame, materials, orientations, print_table)
 
 
 def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source,
            density_g_cm3, density_source, source, mesh_mm, converge, time_limit_s, bodies,
-           supports, print_frame, materials):
+           supports, print_frame, materials, orientations, print_table):
     n = _modes_count(modes, 6)
     mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
                                                     time_limit_s, started)
-    mat, frame = _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame)
+    mat, frame = _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame,
+                           print_table)
     mats, own = body_materials(mdl, materials, mat)
     given = _stated_density(density_g_cm3, density_source or source)
     per = body_densities(mdl, given, "a natural frequency", own)
@@ -246,8 +252,6 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
         out["assumptions"].append("the bodies are BONDED where they touch (meshed through "
                                   "with shared nodes); a body that touches none vibrates on "
                                   "its own")
-    if frame is not None:
-        out["assumptions"] += frame["assumptions"]
     if any(src.startswith("kernel:") for _, src in per):
         out["warnings"].append("a density is the kernel's table's, which cites no datasheet: "
                                "give `density_g_cm3` with a source to rest on a stated one")
@@ -277,7 +281,35 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
         + f"; mode 1 moves most at {rows[0]['moves_most_at_mm']} along {rows[0]['mostly_along']}"
         + f"; {len(setup.mesh.tets)} tetrahedra of {h:g} mm")
     _estimate_summary(out)
+    if frame is not None:
+        layer_checks.modal_answer(out, mdl, frame)
+    if orientations and frame is not None:
+        def row(modal_setup, got):
+            bends, _ = _split(modal_setup, got)
+            return {"complete": True, "first_frequency_hz": _r(bends[0][0], 3) if bends else None}
+
+        def another(turned):
+            return row(setup, _eigen(setup, _materials(mdl, mats, densities, turned), "frequency",
+                                     len(result.values), deadline))
+        base = row(setup, result)
+        layer_checks.orientations_answer(
+            out, frame, layers.six_ways(frame, base, another, deadline, result.seconds),
+            (("first_frequency_hz", "first frequency Hz"),), base)
+    elif orientations:
+        layer_checks.no_frame(out)
+    layer_checks.not_modelled(out, mdl.objs[0], frame, print_table)
     return out
+
+
+def _eigen(setup, materials, kind, n, deadline):
+    """The eigenvalue solve of a setup already meshed, with another material."""
+    work = tempfile.mkdtemp(prefix="athena-fem-")
+    try:
+        solve = fem.solve_frequencies if kind == "frequency" else fem.solve_buckling_scaled
+        return solve(setup.mesh, setup.boundary, setup.material(materials), n, work,
+                     max(2.0, deadline - time.monotonic()))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _split(setup, result):
@@ -294,22 +326,28 @@ def _split(setup, result):
 def buckling(body, fixed, loads=None, modes=None, E_gpa=None, E_source=None, poisson=None,
              poisson_source=None, source=None, mesh_mm=None, converge=False,
              time_limit_s=DEFAULT_SECONDS, bodies=None, supports=None, print_frame=None,
-             materials=None):
+             materials=None, orientations=False, yield_mpa=None, yield_source=None,
+             print_table=None):
     """The linear buckling factors of the stated `loads` (the load that buckles the
     perfect shape is the factor times the load), the lowest first, and where each
-    buckling mode moves most. `modes`: how many (4)."""
+    buckling mode moves most. `modes`: how many (4). With `print_frame`, `yield_mpa` (the
+    strength within the layers) and its strengths say whether the layers part or yield
+    before the shape buckles."""
     return _guarded(_buckling, body, fixed, loads, modes, E_gpa, E_source, poisson,
                     poisson_source, source, mesh_mm, converge, time_limit_s, bodies, supports,
-                    print_frame, materials)
+                    print_frame, materials, orientations, yield_mpa, yield_source, print_table)
 
 
 def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, poisson_source,
               source, mesh_mm, converge, time_limit_s, bodies, supports, print_frame,
-              materials):
+              materials, orientations, yield_mpa, yield_source, print_table):
     n = _modes_count(modes, 4)
     mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
                                                     time_limit_s, started)
-    mat, frame = _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame)
+    mat, frame = _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame,
+                           print_table)
+    yld = (None if yield_mpa is None else
+           stated(yield_mpa, yield_source or source, "yield_mpa", "MPa"))
     if not fixed_refs and not held:
         raise NotMeasured("nothing holds the body: name the faces that are fixed in `fixed`, "
                           "or give `supports`")
@@ -351,9 +389,12 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
     if mdl.several:
         out["bodies"] = list(mdl.names)
         out["assumptions"].append("the bodies are BONDED where they touch")
-    if frame is not None:
-        out["assumptions"] += frame["assumptions"]
-    _guess_words(mat, out, None, frame)
+    if yld is not None:
+        out["inputs"]["yield_mpa"] = {"value": yld[0], "source": yld[2]}
+        if frame is None:
+            out["assumptions"].append("`yield_mpa` is judged only with `print_frame`; run "
+                                      "`stress` at the critical load to see the stress then")
+    _guess_words(mat, out, None, frame, yld)
     if converge:
         h2 = h / 2.0
         if estimate(mdl.volume, h2) > MAX_ELEMENTS:
@@ -382,4 +423,38 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
         out["summary"] = ("no positive buckling factor in the lowest "
                           f"{len(rows)} modes: factors {[r['factor'] for r in rows]}")
     _estimate_summary(out)
+    if frame is not None:
+        constrained = list(dict.fromkeys(
+            [*fixed_refs, *(r for refs, _ in held for r in refs),
+             *(r for _, refs, _, _ in load_specs for r in refs)]))
+        factor = positive[0]["factor"] if positive else None
+
+        def static(solver):
+            return _again(setup, setup.material(solver), deadline)
+        reader = layer_checks.buckling_answer(out, mdl, setup, frame, yld, constrained, h,
+                                              mats, materials, factor, static)
+        if orientations:
+            def another(turned):
+                solver = _materials(mdl, mats, None, turned)
+                got = _eigen(setup, solver, "buckle", n, deadline)
+                low = min((v for v in got.values if v > 0), default=None)
+                row = {"complete": True, "load_factor": low and _r(low, 5),
+                       "critical_load_n": low and _r(low * applied, 3),
+                       "governs": None, "safety_factor": None}
+                if low and reader is not None:
+                    judged = layer_checks.at_critical(reader, static(solver), turned, yld, low)
+                    row.update({k: judged[k] for k in BUCKLE_ROW if k in judged})
+                return row
+            base = {"complete": True, "load_factor": out["load_factor"],
+                    "critical_load_n": out["critical_load_n"],
+                    "governs": None, "safety_factor": None,
+                    **{k: out["print"][k] for k in BUCKLE_ROW if k in out["print"]}}
+            layer_checks.orientations_answer(
+                out, frame,
+                layers.six_ways(frame, base, another, deadline, 1.5 * result.seconds),
+                (("critical_load_n", "critical load N"), ("safety_factor", "safety factor"),
+                 ("governs", "governs")), base)
+    elif orientations:
+        layer_checks.no_frame(out)
+    layer_checks.not_modelled(out, mdl.objs[0], frame, print_table)
     return out

@@ -546,7 +546,8 @@ SIMULATE_HELP = (
     "frequencies), buckling (load factors), thermal (heat), thrust (from a stated table), drag "
     "(area), topology (stiffest shape; topology() builds it), make (draft, undercut, tool "
     "reach), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
-    "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")
+    "weaker across), infill, thermal; beam, buckle, modal, buckling print_frame too, each with "
+    "orientations. For these, args {\"help\": true} gives the full arguments.")
 
 
 #: Every query this description states in a line of its own answers that line to
@@ -578,9 +579,32 @@ SIMULATE_DETAIL["stress"] += (
     "within wall_mm of its surface are solid, deeper ones the infill; the infill's modulus "
     "and strength not stated are ESTIMATED (Gibson-Ashby E x rho^2, 0.3 x yield x "
     "rho^1.5) and named so; the answer gives the wall's and the core's peak stress apart "
-    "and the core's safety factor. One body; not with print_frame. thermal {...}: the "
+    "and the core's safety factor. One body; with print_frame the walls are layered and the "
+    "core softer by one factor. thermal {...}: the "
     "stress from temperatures, alone or with loads; its fields are in `thermal`'s own help")
-del _line, _query
+#: The layers of a printed part, the same argument in the five queries that take it.
+LAYERS_DETAIL = (
+    ". print_frame {up (+x, -z, ... or [x, y, z]: the body's own direction that points up on "
+    "the bed, so the way its layers stack; build_axis is the same), E_across_gpa + "
+    "E_across_source, interlayer_mpa + interlayer_source (tension that parts the layers), "
+    "interlayer_shear_mpa + interlayer_shear_source, G_across_gpa + G_across_source, layer_mm "
+    "+ layer_source}: E_gpa and yield_mpa are then the figures within a layer. `up` left out "
+    "comes from `up` in `[print]` of project.toml (one direction, or [print.up] by body), else "
+    "+z; the answer says which, and what `export` format print would put up when that differs. "
+    "`print` in the answer: stiffness and strength along and across, the weakest direction, "
+    "which strength governs, and the angle of the stress there to the build direction. "
+    "orientations: true: the same with each of six axes up, side by side, and which would "
+    "change what governs")
+for _query, _more in (
+        ("stress", ", and the layer that crosses the critical point (needs layer_mm)"),
+        ("buckling", "; yield_mpa + yield_source says whether it yields or parts before it buckles"),
+        ("modal", "; a frequency has no stress, so only the stiffness counts"),
+        ("beam", ". A section given by sizes runs along x with the load along z, and needs `up`. "
+                 "poisson: only for layers at an angle to the member"),
+        ("buckle", ". A section given by sizes runs along x and needs `up`. poisson: only for "
+                   "layers at an angle to the column")):
+    SIMULATE_DETAIL[_query] = SIMULATE_DETAIL[_query].rstrip(".") + LAYERS_DETAIL + _more
+del _line, _query, _more
 
 STUDY_HELP = (
     "Try values of the design's numbers and compare the test results. `vary` "

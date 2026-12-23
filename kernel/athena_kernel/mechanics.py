@@ -53,8 +53,8 @@ import time
 import FreeCAD as App
 import Part
 
-from . import (aero, assembly, cnc_check, contact, drive, fem_modes, kinds, measure, model, print_check,
-               structural, transmission)
+from . import (aero, assembly, cnc_check, contact, drive, fem_modes, kinds, layers, measure, model,
+               print_check, structural, transmission)
 from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
 from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 12
@@ -1639,7 +1639,8 @@ def _density(material, density_g_cm3):
 @_refuse
 def beam(case, section, E_gpa, source, length_mm=None, load_n=None,
          load_n_per_mm=None, yield_mpa=None, self_weight=False, material=None,
-         density_g_cm3=None):
+         density_g_cm3=None, print_frame=None, orientations=False, poisson=None,
+         poisson_source=None, print_table=None):
     """Deflection and nominal bending stress of a uniform beam: Euler-
     Bernoulli, closed form. `case`: cantilever_tip, cantilever_udl,
     supported_center, supported_udl, fixed_center, fixed_udl. `section`:
@@ -1647,13 +1648,26 @@ def beam(case, section, E_gpa, source, length_mm=None, load_n=None,
     load_along}: read from the body's exact solid. `E_gpa` and `yield_mpa`
     are the CALLER's, with a tagged `source`: no strength value is stored
     anywhere. `self_weight` adds the beam's own weight, with the density of a
-    named `material` (the kernel's table) or `density_g_cm3`."""
+    named `material` (the kernel's table) or `density_g_cm3`. `print_frame`: a printed
+    member's layers (`layers.py`): the modulus along the member and which strength
+    governs; `poisson` is needed only for a member at an angle to them."""
+    asked = section
     section, length_mm, notes = _section_and_length(section, length_mm)
-    out = structural.beam(
-        case, length_mm, section, E_gpa, source, load_n=load_n,
-        load_n_per_mm=load_n_per_mm, yield_mpa=yield_mpa,
-        self_weight=bool(self_weight),
-        density_g_cm3=_density(material, density_g_cm3) if self_weight else None)
+
+    def solve(e_gpa, e_text=None):
+        return structural.beam(
+            case, length_mm, section, e_gpa, source, load_n=load_n,
+            load_n_per_mm=load_n_per_mm, yield_mpa=yield_mpa,
+            self_weight=bool(self_weight),
+            density_g_cm3=_density(material, density_g_cm3) if self_weight else None,
+            e_text=e_text)
+
+    def judge(answer, build, frame):
+        return layers.beam_layers(answer, build, frame, section, case)
+    out = _with_layers(solve, judge, asked, E_gpa, source, yield_mpa, print_frame, orientations,
+                       poisson, poisson_source, print_table)
+    if out.get("measured") is False:
+        return out
     out["warnings"] += [n for n in notes if "VARIES" in n or "symmetric" in n]
     out["assumptions"] += [n for n in notes if n not in out["warnings"]]
     if notes:
@@ -1664,16 +1678,59 @@ def beam(case, section, E_gpa, source, length_mm=None, load_n=None,
 
 @_refuse
 def buckle(section, E_gpa, source, length_mm=None, end="pinned", k=None,
-           yield_mpa=None, load_n=None):
+           yield_mpa=None, load_n=None, print_frame=None, orientations=False, poisson=None,
+           poisson_source=None, print_table=None):
     """Euler's critical load of a slender column and the slenderness limit
     below which it does not hold. `end`: pinned, fixed_free, fixed_pinned,
     fixed_fixed (or `k`, the effective-length factor). `section` as for
-    `beam`; a section read from a body uses its WEAKER principal axis."""
+    `beam`; a section read from a body uses its WEAKER principal axis. `print_frame`,
+    `orientations` and `poisson` as for `beam`: the modulus along the column."""
+    asked = section
     section, length_mm, notes = _section_and_length(section, length_mm)
-    out = structural.buckle(length_mm, section, E_gpa, source, end=end, k=k,
-                            yield_mpa=yield_mpa, load_n=load_n)
+
+    def solve(e_gpa, e_text=None):
+        return structural.buckle(length_mm, section, e_gpa, source, end=end, k=k,
+                                 yield_mpa=yield_mpa, load_n=load_n, e_text=e_text)
+    out = _with_layers(solve, layers.column_layers, asked, E_gpa, source, yield_mpa, print_frame,
+                       orientations, poisson, poisson_source, print_table)
+    if out.get("measured") is False:
+        return out
     out["assumptions"] += notes
     return out
+
+
+def _with_layers(solve, judge, section, E_gpa, source, yield_mpa, print_frame, orientations,
+                 poisson, poisson_source, print_table):
+    """A closed-form answer, with a printed member's layers when `print_frame` is given."""
+    from . import layer_checks
+    from .stress_inputs import NotMeasured, stated
+    body = section.get("body") if isinstance(section, dict) else None
+    if print_frame is None:
+        out = solve(E_gpa)
+        if orientations:
+            out["warnings"] = out.get("warnings", [])
+            layer_checks.no_frame(out)
+        if body is not None:
+            layer_checks.not_modelled(out, model.get_body(body), None, print_table)
+        return out
+    try:
+        frame, axes, body = layer_checks.closed_frame(print_frame, print_table, section, E_gpa,
+                                                      poisson, poisson_source, source)
+
+        def layered(turned):
+            e, angle, _ = layers.modulus_along(turned, axes[0])
+            return solve(e, f"{e:.4g} GPa along the member, {angle:.3g} deg from the build "
+                            f"direction")
+        out = layered(frame)
+        yld = None if yield_mpa is None else stated(yield_mpa, source, "yield_mpa", "MPa")
+        frame["yield"] = yld
+        layer_checks.closed_form(out, frame, axes, body, yld, layered, judge, orientations)
+        return out
+    except NotMeasured as exc:
+        why = exc.args[0]
+        return {"measured": False, "status": "NOT MEASURED",
+                "reasons": why if isinstance(why, list) else [why],
+                "summary": "NOT MEASURED: " + ("; ".join(why) if isinstance(why, list) else why)}
 
 
 def held(pose=None, move_mm=1.5, bonded=None, snap=None):
@@ -1688,7 +1745,8 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
            poisson_source=None, yield_mpa=None, yield_source=None, source=None,
            density_g_cm3=None, density_source=None, mesh_mm=None, converge=False,
            away_mm=None, probes=None, time_limit_s=45.0, bodies=None, supports=None,
-           print_frame=None, materials=None, infill=None, thermal=None):
+           print_frame=None, materials=None, infill=None, thermal=None, orientations=False,
+           print_table=None):
     """A linear-static finite-element analysis (`stress.py`, GENERATIVE.md section 5):
     `gmsh` and `ccx` as separate programs on a copy of the solid. `fixed`: face
     selectors held in all three translations; `supports`: [{faces, directions}] held in
@@ -1696,8 +1754,10 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
     over the faces) or {faces, pressure_mpa} (positive pushes in)], and/or `gravity`.
     `bodies`: other bodies BONDED to `body` where they touch (a selector names its body
     as `Name:faces(...)`), `materials` {body: {E_gpa, E_source, poisson, ...}} for one
-    that differs. `print_frame`: a printed body's layers (build axis, modulus
-    across them and the interlayer strength, each sourced). `infill`: a printed body's
+    that differs. `print_frame`: a printed body's layers (`up`, the way they stack, else
+    the project's `[print]` table's, else +Z; modulus across them and the interlayer
+    strength, each sourced); `orientations`: the same solve with each axis up. *print_table*
+    is that table, handed over by the harness. `infill`: a printed body's
     walls solid and its core a fraction of the material (`infill.py`). `thermal`: the
     `thermal` query's own arguments with `expansion_per_k` and `reference_c`, whose
     temperatures then load the solid. `E_gpa`, `poisson`,
@@ -1712,7 +1772,8 @@ def stress(body, fixed, loads=None, gravity=False, E_gpa=None, E_source=None, po
         yield_source=yield_source, source=source, density_g_cm3=density_g_cm3,
         density_source=density_source, mesh_mm=mesh_mm, converge=converge, away_mm=away_mm,
         probes=probes, time_limit_s=time_limit_s, bodies=bodies, supports=supports,
-        print_frame=print_frame, materials=materials, infill=infill, thermal=thermal)
+        print_frame=print_frame, materials=materials, infill=infill, thermal=thermal,
+        orientations=orientations, print_table=print_table)
 
 
 def joint_records():
