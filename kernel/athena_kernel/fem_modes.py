@@ -40,7 +40,8 @@ from .model import KernelError
 from . import layer_checks, layers
 from .stress import (
     _again, _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, body_materials,
-    common_inputs, mesh_size, parse_print_frame)
+    common_inputs, mesh_size, parse_print_frame,
+    printed_names)
 from .stress_inputs import (
     DEFAULT_SECONDS, MAX_ELEMENTS, NotMeasured, estimate, estimate_words, not_measured,
     parse_loads,
@@ -49,7 +50,8 @@ from .stress_inputs import (
 #: A mode is rigid when a rigid motion explains all but this fraction of it.
 RIGID_RESIDUAL = 0.05
 #: What a buckling answer's `print` block says of the way up, for its row in `orientations`.
-BUCKLE_ROW = ("governs", "governs_note", "safety_factor", "strength_over_stress_at_critical")
+BUCKLE_ROW = ("governs", "governs_note", "safety_factor", "safety_factor_at_most",
+              "strength_over_stress_at_critical", "not_judged")
 #: The most modes one call asks for.
 MAX_MODES = 30
 #: A frequency (or factor) is converged when one halving of the mesh moves it less.
@@ -119,10 +121,11 @@ def _solve(mdl, h, fixed, held, loads, materials, kind, n, deadline, need_suppor
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame, table=None):
+def _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame, table=None,
+              materials=None):
     mat, _, _ = parse_material(E_gpa, E_source, poisson, poisson_source, None, None, source,
                                None, None, False, None)
-    frame = (parse_print_frame(print_frame, mat, source, table, mdl.names)
+    frame = (parse_print_frame(print_frame, mat, source, table, printed_names(mdl, materials))
              if print_frame is not None else None)
     return mat, frame
 
@@ -208,7 +211,7 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
     mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
                                                     time_limit_s, started)
     mat, frame = _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame,
-                           print_table)
+                           print_table, materials)
     mats, own = body_materials(mdl, materials, mat)
     given = _stated_density(density_g_cm3, density_source or source)
     per = body_densities(mdl, given, "a natural frequency", own)
@@ -345,7 +348,7 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
     mdl, fixed_refs, held, deadline = common_inputs(body, bodies, fixed, supports,
                                                     time_limit_s, started)
     mat, frame = _material(mdl, E_gpa, E_source, poisson, poisson_source, source, print_frame,
-                           print_table)
+                           print_table, materials)
     yld = (None if yield_mpa is None else
            stated(yield_mpa, yield_source or source, "yield_mpa", "MPa"))
     if not fixed_refs and not held:

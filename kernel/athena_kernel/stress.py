@@ -665,7 +665,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         densities = [d for d, _ in per]
         if density is None:
             density = given or (per[0][0], "kernel", per[0][1])
-    frame = (parse_print_frame(print_frame, mat, source, print_table, mdl.names)
+    frame = (parse_print_frame(print_frame, mat, source, print_table,
+                               printed_names(mdl, materials))
              if print_frame is not None else None)
     fill = None
     if infill is not None:
@@ -721,7 +722,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
             out, mdl, setup, fields, frame, constrained, away, yld, mats, fill,
             solver_mats.last[0] if fill is not None else None)
     if fill is not None:
-        _infill_answer(out, setup, fields, fill, yld, h, solver_mats.last)
+        _infill_answer(out, setup, fields, fill, yld, h, solver_mats.last, frame is not None)
     _more_estimates(out, mdl, mats, own, frame)
     if heat is not None:
         heat.words(out, mdl, setup, setup.heat)
@@ -757,7 +758,7 @@ def _again(setup, solver, deadline):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _infill_answer(out, setup, fields, fill, yld, h, last):
+def _infill_answer(out, setup, fields, fill, yld, h, last, layered=False):
     """The wall's and the core's stresses apart, each against its own strength."""
     depth, mixed = last
     wall = fill["wall_mm"]
@@ -808,6 +809,8 @@ def _infill_answer(out, setup, fields, fill, yld, h, last):
             f"{sec.get('wall_peak_mpa')} MPa, core peak {sec.get('core_peak_mpa')} MPa")
     if isinstance(sec.get("core_safety_factor"), float):
         said += f", core safety factor {sec['core_safety_factor']:.3g}"
+        if layered:
+            said += " as if it were as strong across its layers as along them"
     if fill["estimates"]:
         said += f" (the infill's {', '.join(n.split('.')[1] for n in fill['estimates'])} " \
                 f"ESTIMATED by Gibson-Ashby)"
@@ -844,6 +847,13 @@ def _stated_density(value, src):
 #: What one body's entry in `materials` may state.
 BODY_MATERIAL_KEYS = ("E_gpa", "E_source", "poisson", "poisson_source", "density_g_cm3",
                       "density_source", "source")
+
+
+def printed_names(mdl, materials):
+    """The bodies a `print_frame` can cover: one with its own entry in `materials` is not
+    printed with it, whatever `[print.up]` says of it."""
+    own = materials if isinstance(materials, dict) else {}
+    return [n for n in mdl.names if n not in own]
 
 
 def body_materials(mdl, materials, mat):

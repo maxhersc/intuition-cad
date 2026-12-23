@@ -19,10 +19,12 @@ ALONG A LINE at an angle a to the build direction (the standard off-axis modulus
 
     1/E(a) = sin^4 a / E_along + cos^4 a / E_across + sin^2 a cos^2 a (1/G - 2 nu / E_along)
 
-THREE CRITERIA, each on its own (no combined one): tension across the layers against
+THE CRITERIA, each on its own (no combined one): tension across the layers against
 `interlayer_mpa`, the stress within the layers (von Mises of its in-plane part) against
-`yield_mpa`, and shear on the layers against `interlayer_shear_mpa` when that is stated.
-The one with the lowest strength / stress GOVERNS.
+`yield_mpa`, shear on the layers against `interlayer_shear_mpa` when that is stated, and
+pressing across the layers against `yield_mpa` too (the strength within the layers, taken
+for it and said so: no strength for pressing is asked for). The one with the lowest
+strength / stress GOVERNS; a shear nobody gave a strength for is named beside it.
 """
 import math
 import time
@@ -43,9 +45,13 @@ TENSION, WITHIN, SHEAR = ("tension across the layers", "stress within the layers
 #: The criterion a buckling answer adds: the whole stress against the yield stress, which
 #: is what a member squeezed across its layers reaches (nothing pulls them apart).
 WHOLE = "whole von Mises stress"
+#: Pressing the layers together does not part them, and it can still crush them.
+PRESSED = "compression across the layers"
 #: criterion -> the argument its strength is given in.
 STRENGTH_OF = {TENSION: "interlayer_mpa", WITHIN: "yield_mpa", SHEAR: "interlayer_shear_mpa",
-               WHOLE: "yield_mpa"}
+               WHOLE: "yield_mpa", PRESSED: "yield_mpa"}
+#: The criteria that may go unjudged and still leave the others to say which governs.
+OPTIONAL = (SHEAR, WHOLE, PRESSED)
 
 NOT_MODELLED = ("the printed layers were not modelled: the same stiffness and strength in every "
                 "direction (`print_frame` models them)")
@@ -98,10 +104,15 @@ def table_up(table, names):
     raw = (table or {}).get("up")
     if raw is None:
         return None, None
+    note = None
     if isinstance(raw, dict):
         given = {n: raw[n] for n in names if n in raw}
         if not given:
             return None, None
+        left = [n for n in names if n not in raw]
+        if left:
+            note = (f"`[print.up]` in project.toml says nothing of {', '.join(left)}: taken as "
+                    f"printed the same way up as {', '.join(given)}")
     else:
         given = {n: raw for n in names} or {None: raw}
     try:
@@ -114,7 +125,7 @@ def table_up(table, names):
             + ", ".join(f"{n} {label(d)}" for n, d in zip(given, found))
             + "), and one analysis takes one direction: analyse them apart, or give "
               "`print_frame.up`")
-    return found[0], None
+    return found[0], note
 
 
 def build_direction(frame, table, names, stands=True):
@@ -192,10 +203,13 @@ def parse_print_frame(frame, mat, source, table=None, names=(), stands=True):
                 f"{E3 / (2.0 * (1.0 + nu)) / 1000:.4g} GPa (an isotropic relation the layers "
                 f"need not follow; give `G_across_gpa` with a source to use a measured one)")
         G13 = G[0] * 1000.0 if G else E3 / (2.0 * (1.0 + nu))
-        if nu * nu * E1 / E3 >= 1.0 or nu >= 1.0:
+        # positive definite: nu13 is a strain ACROSS over one ALONG, so its minor ratio is
+        # nu E3 / E1 and a print soft across its layers is always stable
+        if 1.0 - nu - 2.0 * nu * nu * E3 / E1 <= 0:
             raise NotMeasured("these moduli and this Poisson's ratio make no stable material "
-                              "(nu13^2 E1/E3 must stay below 1)")
+                              "(1 - nu - 2 nu^2 E_across / E_along must stay above 0)")
         constants = (E1, E1, E3, nu, nu, nu, E1 / (2.0 * (1.0 + nu)), G13, G13)
+    assumptions += notes
     return {"axes": layer_axes(d), "build": d, "constants": constants, "mat": mat,
             "E_across": across, "G": G,
             "G_across": {"value": G[0], "source": G[2]} if G else None,
@@ -260,6 +274,24 @@ def modulus_along(frame, line):
                       + ("stated" if frame["G"] else "CALCULATED as E_across / 2(1 + nu)"))
 
 
+def shear_modulus(frame, build):
+    """The shear modulus (MPa) a member's transverse shear meets, for the build direction as
+    (along the member, across its width, along the load); None when a figure it needs was not
+    given. From the energy of a unit shear stress in the layers' own axes."""
+    if frame["constants"] is None:
+        # with no Poisson's ratio only a stated modulus on the layer planes is known
+        flat = abs(build[1]) < 1e-9 and min(abs(build[0]), abs(build[2])) < 1e-9
+        return frame["G"][0] * 1000.0 if flat and frame["G"] else None
+    E1, _, E3, nu, _, _, _, G, _ = frame["constants"]
+    a, _, c = build
+    snn, slide2 = 2 * a * c, a * a + c * c - 4 * a * a * c * c
+    # Q = P S P, the stress within the layers: tr Q = tr S - n.S.n = -snn, and
+    # Q:Q = S:S - 2 |S n|^2 + (n.S.n)^2
+    trace, square = -snn, 2 - 2 * (a * a + c * c) + snn * snn
+    return 1.0 / (((1 + nu) * square - nu * trace * trace) / E1 + snn * snn / E3
+                  - 2 * nu / E1 * snn * trace + slide2 / G)
+
+
 # ── a stress seen by the layers ─────────────────────────────────────────────
 
 def layer_stresses(s, d):
@@ -284,6 +316,8 @@ def lies(angle):
     """In words, a stress *angle* degrees from the build direction."""
     if angle is None:
         return "nowhere: no stress there"
+    if abs(angle - 45) < 1:
+        return "as much across the layers as along them"
     if angle < 45:
         return "across the layers" if angle < 10 else "nearer across the layers than along them"
     return "along the layers" if angle > 80 else "nearer along the layers than across them"
@@ -295,22 +329,28 @@ def strengths(frame, yld):
     return {TENSION: frame["interlayer"], WITHIN: yld, SHEAR: frame["interlayer_shear"]}
 
 
-def govern(found, strength, optional=(SHEAR,)):
+def govern(found, strength, optional=OPTIONAL):
     """Each criterion judged by its own strength, and the one that governs.
 
     *found* is {criterion: (MPa, where)}, *strength* {criterion: (MPa, tag, source) or
     None}. A criterion with no strength is not judged; without one that is not *optional*
-    which criterion governs is NOT MEASURED, and the lowest of the judged is still given."""
+    which criterion governs is NOT MEASURED, and the lowest of the judged is still given. A
+    shear on the layers that no strength was given for is said in `not_judged`. A stress of
+    None was not worked out: with a strength to hold it to, what governs is NOT MEASURED."""
     rows, lacking = [], []
     for name, (value, at) in found.items():
         row = {"criterion": name, "stress_mpa": None if value is None else r(value, 3)}
         if at is not None:
             row["at_mm"] = at
         have = strength.get(name)
-        if have is None:
+        if value is None:
+            row["judged"] = "NOT MEASURED: this stress was not worked out"
+            if have is not None:
+                lacking.append(f"the {name}")
+        elif have is None:
             row["judged"] = f"NOT MEASURED: no `{STRENGTH_OF[name]}` was given"
             if name not in optional:
-                lacking.append(STRENGTH_OF[name])
+                lacking.append(f"`{STRENGTH_OF[name]}`")
         else:
             row.update(strength_mpa=have[0], source=have[2], safety_factor=(
                 r(have[0] / value, 3) if value and value > 1e-9 else None))
@@ -320,14 +360,29 @@ def govern(found, strength, optional=(SHEAR,)):
     out = {"criteria": rows, "governs": None, "safety_factor": None}
     if lacking:
         out["governs_note"] = (f"NOT MEASURED: which criterion governs needs "
-                               f"{' and '.join(f'`{k}`' for k in lacking)}")
+                               f"{' and '.join(dict.fromkeys(lacking))}")
         if low:
             out["lowest_judged"] = {k: low[k] for k in ("criterion", "safety_factor")}
     elif low:
         out.update(governs=low["criterion"], safety_factor=low["safety_factor"])
     else:
         out["governs_note"] = "nothing loads the layers here"
+    said = unjudged_shear(found.get(SHEAR, (0.0,))[0], strength.get(SHEAR),
+                          max((v for v, _ in found.values() if v is not None), default=0.0))
+    if said:
+        out["not_judged"] = said
     return out
+
+
+def unjudged_shear(value, strength, largest):
+    """The sentence for a shear on the layers with no strength to hold it to, or None. One
+    under a hundredth of the *largest* stress there is what a mesh leaves of none, and its
+    row still says it was not judged."""
+    if strength is not None or (value is not None and value <= 0.01 * largest):
+        return None
+    size = "of a size not worked out" if value is None else f"of {value:.3g} MPa"
+    return (f"the shear on the layers, {size}, is NOT judged (no `interlayer_shear_mpa`), so it "
+            f"could govern instead")
 
 
 def material_block(frame, yld):
@@ -424,10 +479,15 @@ def orientation_words(rows, base_up, columns, changed):
             + " | ".join(row["up"] + " " + (" / ".join(cell(row, k) for k, _ in columns)
                                             if row["complete"] else row["why"])
                          for row in rows))
+    if any(row["complete"] and "changes" in row and row.get("governs") is None for row in rows):
+        text += (". What governs is NOT MEASURED for "
+                 + ", ".join(row["up"] for row in rows
+                             if row["complete"] and row.get("governs") is None)
+                 + ", so whether turning the print changes it is not known")
     if changed:
         text += ". Would change: " + "; ".join(f"{c['up']} {', '.join(c['changes'])}"
                                                for c in changed)
-    elif all(row["complete"] for row in rows) and any("changes" in row for row in rows):
+    elif all(row["complete"] and "changes" in row and row.get("governs") for row in rows):
         text += ". None changes the verdict or what governs"
     return text
 
@@ -437,32 +497,42 @@ def orientation_words(rows, base_up, columns, changed):
 #: The largest transverse shear stress over the mean, V / A (Jourawski).
 YIELDING = "yielding"
 SHEAR_PEAK = {"rect": 1.5, "circle": 4.0 / 3.0}
+#: The share of a section that carries shear in a beam's deflection (Timoshenko; Cowper's
+#: 5/6 and 9/10 at a Poisson's ratio of 0).
+SHEAR_SHARE = {"rect": 5.0 / 6.0, "circle": 0.9}
 
 
 def beam_layers(answer, build, frame, section, case):
-    """What a bent member's layers carry and which criterion governs: at the outer fibre in
-    tension (M c / I along the member) and at the middle of its depth (the transverse shear,
-    for a rectangle or a round bar). *answer* is `structural.beam`'s, *build* the build
-    direction as (along the member, across its width, along the load)."""
+    """What a bent member's layers carry and which criterion governs, over the depth of the
+    section: M c / I along the member at its outer fibres, falling to nothing at the middle,
+    with the transverse shear (a rectangle or a round bar) the other way about. Both signs
+    are read: a beam has a fibre in tension and one pressed, and its shear turns over with
+    the load. *answer* is `structural.beam`'s, *build* the build direction as (along the
+    member, across its width, along the load)."""
     from .structural import BEAM_CASES
     kind = BEAM_CASES[case][0]
     ends = answer["reactions"]
     force = ends["force_n"] if kind == "cantilever" else ends["each_end_n"]
-    peak = SHEAR_PEAK.get(next(iter(section)))
-    fibre = layer_stresses((answer["max_bending_stress_mpa"], 0, 0, 0, 0, 0), build)
+    shape = next(iter(section))
+    peak = SHEAR_PEAK.get(shape)
+    bend = answer["max_bending_stress_mpa"]
     slide = 0.0 if peak is None else peak * force / answer["area_mm2"]
-    middle = layer_stresses((0, 0, 0, 0, 0, slide), build)
-    found = {TENSION: (max(fibre[0], middle[0], 0.0), None),
-             WITHIN: (max(fibre[2], middle[2]), None), SHEAR: (max(fibre[1], middle[1]), None)}
-    out = govern(found, strengths(frame, frame.get("yield")))
+    seen = [layer_stresses((bend * k / 20, 0, 0, 0, 0, sign * slide * (1 - (k / 20) ** 2)), build)
+            for k in range(-20, 21) for sign in (1, -1)]
+    # with the shear not worked out, the layers it would slide have no figure
+    blind = peak is None and layer_stresses((0, 0, 0, 0, 0, 1.0), build)[1] > 1e-9
+    found = {TENSION: (max(0.0, *(s[0] for s in seen)), None),
+             WITHIN: (max(s[2] for s in seen), None),
+             SHEAR: (None if blind else max(s[1] for s in seen), None),
+             PRESSED: (max(0.0, *(-s[0] for s in seen)), None)}
+    out = govern(found, {**strengths(frame, frame.get("yield")), PRESSED: frame.get("yield")})
     angle = r(angle_deg((1.0, 0.0, 0.0), build), 1)
     out["critical"] = {"read_at": "the outer fibre in tension, at the largest moment",
-                       "main_stress_mpa": r(answer["max_bending_stress_mpa"], 3),
-                       "main_stress_is": "tension",
+                       "main_stress_mpa": r(bend, 3), "main_stress_is": "tension",
                        "angle_to_build_deg": angle, "lies": lies(angle)}
     out["transverse_shear_mpa"] = r(slide, 3) if peak else (
         "NOT MEASURED: the largest shear stress is worked out for a rectangle and a round bar "
-        "only, so the shear on the layers counts the bending stress alone")
+        "only, so the other figures count the bending stress alone")
     out["layer_at_critical"] = {"status": "NOT MEASURED", "why": "the closed form has a section, "
                                 "not a place on the body: `stress` names the layer"}
     tension, within, shear = (found[k][0] for k in (TENSION, WITHIN, SHEAR))
@@ -470,9 +540,33 @@ def beam_layers(answer, build, frame, section, case):
         (f"{out['governs']} governs (safety factor {out['safety_factor']:.3g})" if out["governs"]
          else out["governs_note"])
         + f"; across the layers {tension:.3g} MPa tension, within them {within:.3g}, shear on them "
-          f"{shear:.3g}; the bending tension lies {out['critical']['lies']} ({angle:g} deg to the "
-          f"build direction)")
+        + ("NOT MEASURED (this section's shear stress is not worked out)" if shear is None
+           else f"{shear:.3g}")
+        + f"; the bending tension lies {out['critical']['lies']} ({angle:g} deg to the build "
+          f"direction)" + (f"; {out['not_judged']}" if "not_judged" in out else "")
+        + _shear_left_out(out, answer, build, frame, shape, kind))
     return out
+
+
+def _shear_left_out(out, answer, build, frame, shape, kind):
+    """What shear would add to the deflection the bending formula gives: the moment of the
+    loads on a simple span (or at the root) over k G A. A print soft in shear feels it at
+    spans where a solid does not."""
+    G, share = shear_modulus(frame, build), SHEAR_SHARE.get(shape)
+    if G is None or share is None:
+        out["shear_deflection_left_out_mm"] = (
+            "NOT MEASURED: needs " + ("a rectangle or a round bar" if share is None else
+                                      "`poisson`, or `G_across_gpa` for layers square to the "
+                                      "member or to the load"))
+        return "; the deflection leaves shear out, by how much is NOT MEASURED"
+    given, length = answer["inputs"], answer["inputs"]["length_mm"]
+    spread = (given["load_n_per_mm"] or 0.0) + (given["self_weight_n_per_mm"] or 0.0)
+    point, even = (1.0, 0.5) if kind == "cantilever" else (0.25, 0.125)
+    more = ((given["load_n"] or 0.0) * length * point + spread * length ** 2 * even) \
+        / (share * G * answer["area_mm2"])
+    out["shear_deflection_left_out_mm"] = r(more, 6)
+    return (f"; the deflection leaves shear out, which would add about {more:.3g} mm "
+            f"({100 * more / answer['deflection_mm']:.2g} %, G {G / 1000:.3g} GPa)")
 
 
 def column_layers(answer, build, frame):
@@ -507,23 +601,31 @@ def column_layers(answer, build, frame):
     out["criteria"].append(shear)
     if yld is None:
         out["governs_note"] = "NOT MEASURED: whether it buckles or yields first needs `yield_mpa`"
-    elif low[1] < 1:
-        out["governs"] = low[0]
     else:
-        # Euler holds only past a slenderness: under it the column yields first even where
-        # the Euler load is the lower
-        out["governs"] = "buckling" if critical is not None else YIELDING
+        # Euler holds only past a slenderness: under it a strength is reached first even
+        # where the Euler load is the lower
+        out["governs"] = "buckling" if critical is not None and low[1] >= 1 else low[0]
     stated_load = answer["inputs"]["load_n"]
     if out["governs"] and stated_load:
         first = load * low[1] if out["governs"] != "buckling" else load
         out["safety_factor"] = r(first / stated_load, 3)
+        if critical is None:
+            out["safety_factor_is"] = ("at most: a column this stocky fails below the load that "
+                                       "reaches its strength when straight")
+    said = unjudged_shear(slide, frame["interlayer_shear"], press)
+    if said:
+        out["not_judged"] = said
     out["layer_at_critical"] = {"status": "NOT MEASURED", "why": "a column in closed form has no "
                                 "one critical place: `stress` or `buckling` names the layer"}
     out["says"] = ((f"{out['governs']} governs" + (
-        f" (safety factor {out['safety_factor']:.3g})" if out["safety_factor"] else "")
+        f" (safety factor {'at most ' if critical is None else ''}{out['safety_factor']:.3g})"
+        if out["safety_factor"] else "")
         if out["governs"] else out["governs_note"])
                    + (f"; the layers are pressed together ({out['compression_across_layers_mpa']:.3g} "
                       f"MPa at the Euler load), not pulled apart, until it bows; `yield_mpa`, the "
                       f"strength within the layers, is taken for the pressing too")
-                   + (f"; shear on them {slide:.3g} MPa" if slide > 1e-9 else ""))
+                   + (f"; shear on them {slide:.3g} MPa" if slide > 1e-9 else "")
+                   + (f"; {said}" if said else "")
+                   + "; the give of the layers in shear, which lowers the load of a short column, "
+                     "is left out (`buckling` counts it)")
     return out

@@ -10,12 +10,13 @@ import math
 import FreeCAD as App
 
 from . import fem, layers, mesh as _mesh, model, print_inputs, print_plate
-from .layers import SHEAR, TENSION, WHOLE, WITHIN, r
+from .layers import PRESSED, SHEAR, TENSION, WHOLE, WITHIN, r
 from .stress_inputs import CONSTRAINT_BAND, NotMeasured, estimate_words
 
 V = App.Vector
 SHORT = {TENSION: "tension_across_layers_mpa", WITHIN: "within_layers_mpa",
-         SHEAR: "shear_on_layers_mpa", WHOLE: "von_mises_mpa"}
+         SHEAR: "shear_on_layers_mpa", WHOLE: "von_mises_mpa",
+         PRESSED: "compression_across_layers_mpa"}
 
 
 def not_modelled(out, obj, frame, table):
@@ -96,9 +97,11 @@ class Reader:
             spots[WHOLE] = self.spot([fem.von_mises(s) for s in stresses])
             strength[WHOLE] = yld
         squeeze = self.spot(np.maximum(-snn, 0.0))
+        if not whole:       # the whole von Mises stress counts the pressing already
+            spots[PRESSED], strength[PRESSED] = squeeze, yld
         found = {name: (figure(s), s["at_mm"] if s["away_at_mm"] is None else s["away_at_mm"])
                  for name, s in spots.items()}
-        judged = layers.govern(found, strength, optional=(SHEAR, WHOLE))
+        judged = layers.govern(found, strength)
         # the critical point: where the governing criterion peaks, else where the stress
         # that is highest does
         key = judged["governs"] or max(found, key=lambda n: found[n][0])
@@ -109,8 +112,10 @@ class Reader:
                     "main_stress_is": "compression" if main < 0 else "tension",
                     "angle_to_build_deg": None if angle is None else r(angle, 1),
                     "lies": layers.lies(angle)}
+        critical["read"] = ("away from the constraints" if spots[key]["away_at_mm"] is not None
+                            else "at the peak, near a constraint: it moves with the mesh")
         for s in (*spots.values(), squeeze):
-            del s["_node"]
+            s.pop("_node", None)
         return {"spots": spots, "squeeze": squeeze, "judged": judged, "critical": critical}
 
 
@@ -242,7 +247,8 @@ def _export_words(out, mdl, frame):
 
 def _judged_words(judged, critical):
     if judged["governs"]:
-        text = f"{judged['governs']} governs (safety factor {judged['safety_factor']:.3g})"
+        text = (f"{judged['governs']} governs (safety factor {judged['safety_factor']:.3g}, read "
+                f"{critical['read']})")
     else:
         text = judged["governs_note"]
     angle = critical["angle_to_build_deg"]
@@ -309,24 +315,37 @@ def stress_answer(out, mdl, setup, fields, frame, constrained, away, yld, mats, 
         "within the layers (von Mises of its in-plane part) against `yield_mpa`; the shear on "
         "the layers is reported and judged against "
         + ("`interlayer_shear_mpa`" if frame["interlayer_shear"] else "nothing")
-        + "; each on its own (no combined criterion), and compression across the layers "
-          "against nothing here (the whole von Mises stress against `yield_mpa` counts it)")
+        + "; each on its own (no combined criterion); pressing across the layers is judged "
+          "against `yield_mpa`, the strength within them, for want of one of its own")
+    if yld is not None:
+        # the factor every `stress` answer has knows no layers: not the layers' verdict
+        out["safety_factor_is"] = ("the whole von Mises stress against `yield_mpa`, as if the "
+                                   "strength were alike in every direction; the layers' own is "
+                                   "`print.safety_factor`")
+        out["summary"] = out["summary"].replace(
+            "; safety factor ", "; were it as strong across its layers as along them, safety "
+                                "factor ", 1)
     if mdl.several and nodes is not None:
         out["assumptions"].append("a body with its own entry in `materials` is not taken as "
-                                  "printed: its own modulus, the same in every direction")
+                                  "printed: its own modulus, the same in every direction. On the "
+                                  "face it shares with a printed one a node's stress is the "
+                                  "average of both")
     p_val, a_val = pull["peak_mpa"], pull["away_from_constraints_mpa"]
+    bond = across.get("safety_factor_away_from_constraints") or across.get("safety_factor")
     text = (f"; across the layers {p_val:.2f} MPa tension at the peak"
             + (f", {a_val:.2f} away from constraints" if a_val is not None else "")
-            + (f" (interlayer strength {strength[0]:g} MPa: safety factor "
-               f"{across.get('safety_factor_away_from_constraints') or across.get('safety_factor')})"
+            + (f" (interlayer strength {strength[0]:g} MPa: "
+               + (f"safety factor {bond})" if bond else "nothing there to part them)")
                if strength else " (not judged: no interlayer strength given)")
             + f"; within the layers {along['peak_mpa']:.2f} MPa"
             + f"; layers stacked along {layers.label(frame['build'])} ({frame['from']}): "
             + _judged_words(judged, got["critical"])
-            + ", " + layer_words(out["print"]["layer_at_critical"]))
+            + ", " + layer_words(out["print"]["layer_at_critical"])
+            + (f"; {judged['not_judged']}" if "not_judged" in judged else ""))
     if figure(got["squeeze"]) > 1.1 * figure(spots[TENSION]) + 0.01:
         text += (f"; the layers are pressed together harder ({figure(got['squeeze']):.3g} MPa) "
-                 f"than pulled apart, which only the whole von Mises stress counts")
+                 f"than pulled apart"
+                 + ("" if yld is not None else ", NOT judged (no `yield_mpa`)"))
     if fill is not None:
         text += _core(out, reader, fields, frame, fill, depth, setup)
     out["summary"] += text
@@ -432,6 +451,7 @@ def buckling_answer(out, mdl, setup, frame, yld, constrained, h, mats, solver, f
                 _shape_at(mdl, got["critical"]["at_mm"], mats, frame), frame,
                 got["critical"]["at_mm"])
             said += ", " + layer_words(block["layer_at_critical"])
+            said += f"; {got['not_judged']}" if "not_judged" in got else ""
             out["assumptions"].append(
                 "the stress at the critical load is the stated load's, scaled by the factor, in "
                 "the straight shape: bending as it bows adds tension this does not count")
@@ -449,9 +469,11 @@ def at_critical(reader, fields, frame, yld, factor):
     judged = got["judged"]
     low = min((c for c in judged["criteria"] if c.get("safety_factor")),
               key=lambda c: c["safety_factor"], default=None)
+    lacking = str(judged.get("governs_note", "")).startswith("NOT")
+    lowest = r(factor * min(1.0, low["safety_factor"] if low else 1.0), 5)
     out = {"at_critical_load": judged["criteria"], "critical": got["critical"], "governs": None,
            "strength_over_stress_at_critical": low["safety_factor"] if low else None,
-           "safety_factor": r(factor * min(1.0, low["safety_factor"] if low else 1.0), 5),
+           "safety_factor": lowest,
            "safety_factor_was": "the load that buckles it, or that reaches a strength if that "
                                 "is lower, over the stated load"}
     if low and low["safety_factor"] < 1:
@@ -459,14 +481,18 @@ def at_critical(reader, fields, frame, yld, factor):
         out["says"] = (f"{low['criterion']} governs, NOT buckling: at the critical load it is "
                        f"{low['stress_mpa']:.4g} MPa against {low['strength_mpa']:g}, reached at "
                        f"{100 * low['safety_factor']:.0f} % of that load")
-    elif "governs_note" in judged and judged["governs_note"].startswith("NOT"):
+    elif lacking:
+        # a strength nobody gave may be reached before the shape buckles
+        out["safety_factor"], out["safety_factor_at_most"] = None, lowest
         out["governs_note"] = judged["governs_note"]
-        out["says"] = judged["governs_note"]
+        out["says"] = f"{judged['governs_note']}, so the safety factor is at most {lowest:.4g}"
     else:
         out["governs"] = "buckling"
         out["says"] = ("buckling governs: at the critical load every strength given still holds"
                        + (f" (nearest, {low['criterion']} at a safety factor of "
                           f"{low['safety_factor']:.3g})" if low else ""))
+    if "not_judged" in judged:
+        out["not_judged"] = judged["not_judged"]
     return out
 
 
@@ -495,7 +521,7 @@ def no_frame(out):
 
 
 STRESS_COLUMNS = ((SHORT[TENSION], "tension across MPa"), (SHORT[WITHIN], "within the layers MPa"),
-                  (SHORT[SHEAR], "shear on them MPa"), ("max_displacement_mm", "displacement mm"),
+                  (SHORT[SHEAR], "shear on them MPa"), (SHORT[PRESSED], "pressing them MPa"), ("max_displacement_mm", "displacement mm"),
                   ("safety_factor", "safety factor"), ("governs", "governs"))
 
 
@@ -554,6 +580,14 @@ def closed_form(out, frame, axes, body, yld, solve, judge, orientations):
     judged = judge(out, build, frame)
     out["inputs"]["E_gpa"] = frame["mat"]["E"][0]
     out["inputs"]["E_effective_gpa"] = r(e)
+    if yld is not None and "max_bending_stress_mpa" in out:
+        # the bending formula's own factor knows no layers: the layers' verdict replaces it
+        alike = out["safety_factor"]
+        out["safety_factor"] = judged["safety_factor"]
+        out["safety_factor_if_alike"] = r(alike, 3)
+        out["summary"] = out["summary"].replace(
+            "; safety factor ", "; were it as strong across its layers as along them, safety "
+                                "factor ", 1)
     out["print"] = {**layers.material_block(frame, yld),
                     "along_the_member": {"E_gpa": r(e), "angle_to_build_deg": r(angle, 1),
                                          "how": how},
@@ -563,7 +597,8 @@ def closed_form(out, frame, axes, body, yld, solve, judge, orientations):
     out["summary"] += (f"; layers stacked along {layers.label(frame['build'])} ({frame['from']}), "
                        f"{angle:.3g} deg from the member, so E along it is {e:.4g} GPa: "
                        + judged["says"])
-    names, said = estimate_words(layers.figures(frame))
+    names, said = estimate_words({**layers.figures(frame), "poisson": frame["mat"]["nu"]})
+    out["estimates"] = names
     if names:
         out["assumptions"].append(said)
         out["summary"] += f"; the caller's own estimate also of {', '.join(names)}"

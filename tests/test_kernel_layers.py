@@ -67,6 +67,7 @@ ok('from athena_kernel import kinds\n'
    'add_body("bar", Part.makeBox(200, 10, 10))\n'
    'add_body("beam", Part.makeBox(100, 10, 10))\n'
    'add_body("post", Part.makeBox(10, 10, 120).fuse(Part.makeBox(30, 10, 10, V(-10, 0, 110))))\n'
+   'add_body("post2", Part.makeBox(10, 10, 40, V(0, 100, 0)))\n'
    'add_body("box", Part.makeBox(120, 16, 16))\n'
    'add_body("angle", Part.makeBox(60, 12, 6).fuse(Part.makeBox(6, 12, 50)))\n'
    'kinds.set_kind(add_body("servo", Part.makeBox(40, 10, 10, V(0, 50, 0))), "bought")\n'
@@ -127,8 +128,34 @@ closed = ask("beam", case="cantilever_tip", section={"body": "beam", "axis": "x"
 check("the closed form takes E_across for it, and the same criterion governs",
       abs(closed["deflection_mm"] - 4.0) < 1e-3 and closed["print"]["governs"] == p["governs"]
       and closed["inputs"]["E_effective_gpa"] == 2.0 and closed["inputs"]["E_gpa"] == 3.5, closed["summary"])
+check("  ...its safety factor is the layers', not the 3.33 of a solid alike in every direction",
+      closed["safety_factor"] == closed["print"]["safety_factor"] == 1.667
+      and closed["safety_factor_if_alike"] == 3.333 and "were it as strong" in closed["summary"])
+check("  ...so says `stress` of its own", "were it as strong across its layers" in m["summary"]
+      and "print.safety_factor" in m["safety_factor_is"])
+guess = ask("beam", case="cantilever_tip", section={"rect": [10, 10]}, length_mm=100, load_n=20, E_gpa=3.5,
+            poisson=0.35, poisson_source="guess", source=SRC, print_frame=layers([1, 0, 1]))
+check("  ...and a guessed Poisson's ratio is named", guess["estimates"] == ["poisson"]
+      and "estimate also of poisson" in guess["summary"], guess["summary"])
 check("  ...and the same ways up change it", [c["up"] for c in closed["orientations_that_change"]]
       == ["+z", "-z", "+y", "-y"])
+
+section("pressed across the layers")
+m = ask("stress", body="post2", fixed='faces(at="min z")', loads=load(0, 0, -5000, faces='faces(at="max z")'),
+        mesh_mm=5, yield_mpa=40, orientations=True, print_frame=layers("z"), **MAT)
+rows = {r["up"]: r for r in m["orientations"]}
+check("50 MPa pressing the layers against 40 governs at 0.8 (it read 323, the stress within them)",
+      m["print"]["governs"] == "compression across the layers"
+      and abs(m["print"]["safety_factor"] - 0.8) < 0.01, (m["print"]["governs"], m["print"]["safety_factor"]))
+check("  ...so laying it down does not turn the verdict", rows["+x"]["safety_factor"] < 1
+      and not any("verdict" in w for c in m["orientations_that_change"] for w in c["changes"]), rows["+x"])
+
+section("a print ten times softer across its layers")
+m = ask("stress", body="bar", fixed=FIX, loads=load(1000, 0, 0), mesh_mm=5,
+        probes=[{"point": [60, 5, 5]}, {"point": [140, 5, 5]}], print_frame=layers("x", E_across_gpa=0.3), **MAT)
+a, b = m.get("probes") or [{"displacement_mm": [0], "node_mm": [0]}, {"displacement_mm": [1], "node_mm": [1]}]
+within("E along the bar (GPa)", 10 / ((b["displacement_mm"][0] - a["displacement_mm"][0])
+       / (b["node_mm"][0] - a["node_mm"][0])) / 1000, 0.3, 0.0005)
 
 section("the shear modulus across the layers")
 G = 0.4
@@ -146,6 +173,12 @@ for g in (0.2, 0.7407):
     m = ask("stress", body="beam", fixed=FIX, loads=load(0, 0, -20), mesh_mm=3,
             probes=[{"point": [100, 5, 5]}], print_frame=layers("z", G_across_gpa=g), **MAT)
     tips.append(-m["probes"][0]["displacement_mm"][2])
+closed = ask("beam", case="cantilever_tip", section={"rect": [10, 10]}, length_mm=100, load_n=20, E_gpa=3.5,
+             source=SRC, print_frame=layers("z", G_across_gpa=0.2))
+# P L / (5/6 A G) = 2000 / (83.333 x 200) = 0.12 mm on 2.2857
+within("the shear the closed form leaves out, and says (mm)",
+       closed["print"]["shear_deflection_left_out_mm"], 0.12, 1e-6)
+within("  ...with it, the finite elements' tip (mm)", closed["deflection_mm"] + 0.12, tips[0], 0.01)
 within("what a softer shear modulus adds to a beam's tip (mm)", tips[0] - tips[1],
        20 * 100 / (5 / 6 * 100) * (1 / 200 - 1 / 740.7), 0.035)
 
@@ -173,6 +206,12 @@ weak = ask("buckling", body="bar", fixed=FIX, loads=load(-10, 0, 0), mesh_mm=5, 
 check("a strength reached below the critical load governs instead, and the summary says NOT buckling",
       weak["print"]["governs"] == "whole von Mises stress" and "NOT buckling" in weak["summary"]
       and weak["print"]["safety_factor"] < weak["load_factor"], weak["print"].get("says"))
+
+weak = ask("buckling", body="bar", fixed=FIX, loads=load(-50, 0, 0), mesh_mm=5, modes=1,
+           print_frame={"up": "x", "E_across_gpa": 2.0}, **MAT)
+check("with no strength given the safety factor is NOT MEASURED, only a ceiling",
+      weak["print"]["safety_factor"] is None and abs(weak["print"]["safety_factor_at_most"] - 2.056) < 0.005
+      and "at most" in weak["summary"], weak["print"])
 
 section("turning the print changes which strength governs: an angle bracket")
 m = ask("stress", body="angle", fixed='faces(at="max z")', loads=load(0, 0, -30), mesh_mm=3,
@@ -252,6 +291,9 @@ a, b = m["probes"]
 stretch = b["displacement_mm"][0] - a["displacement_mm"][0]
 check("the steel pin stretches as steel, not as plastic pulled across its layers",
       stretch < 0.05 * 10 / 2000 * 16, stretch)
+got = ask("stress", materials=steel, print_table={"up": {"beam": "x", "pin": "z"}}, print_frame=layers(None), **two)
+check("  ...and the way the project prints the pin does not stand in the beam's way",
+      got["measured"] and got["print"]["up"] == "+x", got["summary"])
 check("  ...and no layer stress is read in it", m["print"]["critical"]["at_mm"][0] <= 100.001,
       m["print"]["critical"])
 none = ask("stress", materials={**steel, "beam": {"E_gpa": 3.5, "poisson": 0.35, "source": SRC}},
@@ -276,4 +318,4 @@ check("orientations with no layers to turn says what it needs", "Orientations NO
 
 check("the design's fingerprint is what it was before any of this", fingerprint() == before)
 
-raise SystemExit(report(min_checks=49))
+raise SystemExit(report(min_checks=59))
