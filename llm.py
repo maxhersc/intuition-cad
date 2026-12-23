@@ -656,6 +656,10 @@ def measure(query: str, design: str | None = None, **args) -> dict:
         # own arguments (`print_settings.py`): the kernel never reads the project
         import print_settings
         args = print_settings.for_call(args)
+    if which in ("stress", "modal", "buckling", "beam", "buckle"):
+        # the way up a body is printed and its layer height, from the same table
+        import print_settings
+        args = print_settings.layers_for_call(args)
     if which == "cnc":
         # the person's cutters and setups, from the project's `[cnc]` table
         import cnc_settings
@@ -686,7 +690,7 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             wait = max(wait, min(float(args.get("time_limit_s", 30.0)), 120.0) + 80.0)
         except (TypeError, ValueError):
             wait = max(wait, 200.0)
-    if which in ("stress", "print", "drive", "cnc", "thermal"):
+    if which in ("stress", "print", "drive", "cnc", "thermal", "modal", "buckling"):
         # these keep their own time limit (`time_limit_s`, at most 100 s, default
         # 45): the wait is that, and a margin, never less than the rest
         try:

@@ -360,3 +360,35 @@ def part_scene(spec, deflection=None):
         "edge_info": edge_infos,
         "faces": faces,
     }]}
+
+
+# ── the triangles a printer's file is made of ───────────────────────────────
+
+#: How far a print file's triangles may leave the exact surface, and turn, per facet.
+PRINT_DEFLECTION_MM = 0.02
+PRINT_ANGLE_RAD = 0.2
+#: Flat faces tried as the side a piece rests on, largest first.
+PRINT_FLATS = 12
+
+
+def for_print(shape):
+    """(points, triangles, [(area, outward normal)] of its flat faces, whether the mesh is
+    closed) of a copy of *shape*: what `print_plate` chooses a side from and writes."""
+    import MeshPart
+    built = MeshPart.meshFromShape(Shape=shape.copy(), Relative=False,
+                                   LinearDeflection=PRINT_DEFLECTION_MM,
+                                   AngularDeflection=PRINT_ANGLE_RAD)
+    points, triangles = built.Topology
+    flats = []
+    for face in shape.Faces:
+        if type(face.Surface).__name__ == "Plane":
+            low, high, near, far = face.ParameterRange
+            normal = face.normalAt((low + high) / 2, (near + far) / 2)
+            flats.append((face.Area, (normal.x, normal.y, normal.z)))
+    return ([(p.x, p.y, p.z) for p in points], [tuple(f) for f in triangles], flats,
+            built.isSolid())
+
+
+def largest(flats):
+    """The normals of the `PRINT_FLATS` largest of *flats* [(area, normal)]."""
+    return [normal for _, normal in sorted(flats, key=lambda f: -f[0])[:PRINT_FLATS]]

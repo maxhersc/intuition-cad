@@ -421,17 +421,11 @@ def handle_export(request):
             "render_updated": False, "bytes": os.path.getsize(path)}
 
 
-#: How far a print file's triangles may leave the exact surface, and turn, per facet.
-PRINT_DEFLECTION_MM = 0.02
-PRINT_ANGLE_RAD = 0.2
-#: Flat faces tried as the side a piece rests on, largest first.
-PRINT_FLATS = 12
-
-
 def handle_print_plates(request):
     """The made bodies as print-ready 3MF plates in `dir` (`print_plate.py`): turned,
-    flat on the bed, apart. Reads the design and changes nothing."""
-    import MeshPart
+    flat on the bed, apart. `up` {body: direction} is the call's; `default_up` (one
+    direction, or {body: direction}) is the project's own (`up` in `[print]`), used for a
+    body the call names none for. Reads the design and changes nothing."""
     folder, stem = str(request.get("dir") or ""), str(request.get("stem") or "print")
     named = request.get("bodies")
     held = {o.Label: o for o in model.bodies()}
@@ -455,34 +449,41 @@ def handle_print_plates(request):
     if len(set(said)) != len(said):
         raise model.KernelError("a body can be in one `together` group only")
     groups += [[n] for n in names if n not in said]
-    pieces, ups = [], {}
+    default = request.get("default_up")
+    standing, notes = {}, []
+    for n in names:
+        raw = default.get(n) if isinstance(default, dict) else default
+        if raw is not None and n not in asked:
+            try:
+                standing[n] = print_plate.direction(raw)
+            except ValueError as exc:
+                notes.append(f"in project.toml [print], {exc}; it was not used")
+    pieces, ups, own = [], {}, {}
     for index, group in enumerate(groups):
         points, triangles, flats, closed = [], [], [], True
         for n in group:
             shape = model.shape_of(held[n])
-            mesh = MeshPart.meshFromShape(Shape=shape.copy(), Relative=False,
-                                          LinearDeflection=PRINT_DEFLECTION_MM,
-                                          AngularDeflection=PRINT_ANGLE_RAD)
-            closed = closed and mesh.isSolid()
-            verts, faces = mesh.Topology
+            verts, faces, planes, whole = mesh.for_print(shape)
+            closed = closed and whole
             base = len(points)
-            points += [(p.x, p.y, p.z) for p in verts]
+            points += verts
             triangles += [(a + base, b + base, c + base) for a, b, c in faces]
-            for face in shape.Faces:
-                if type(face.Surface).__name__ == "Plane":
-                    low, high, near, far = face.ParameterRange
-                    normal = face.normalAt((low + high) / 2, (near + far) / 2)
-                    flats.append((face.Area, (normal.x, normal.y, normal.z)))
+            flats += planes
             if n in asked:
                 ups[index] = asked[n]
-        flats.sort(key=lambda f: -f[0])
+            elif n in standing:
+                own.setdefault(index, standing[n])
+        if index in own:
+            ups.setdefault(index, own[index])
         pieces.append({"names": group, "points": points, "triangles": triangles,
-                       "flats": [f[1] for f in flats[:PRINT_FLATS]], "closed": closed})
+                       "flats": mesh.largest(flats), "closed": closed})
     laid = print_plate.lay_out(
         pieces, lambda n: os.path.join(folder, stem + ("" if n == 1 else f"-{n}") + ".3mf"),
         bed, ups, request.get("overhang_deg"))
     return {"status": "success", "stdout": "", "error": None, "state": {},
-            "render_updated": False, "left_out": left, **laid}
+            "render_updated": False, "left_out": left, "notes": sorted(set(notes)),
+            "from_project": sorted({n for i, d in own.items() if ups[i] is d
+                                    for n in pieces[i]["names"]}), **laid}
 
 
 def handle_export_bodies(request):
