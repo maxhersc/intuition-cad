@@ -337,12 +337,31 @@ def _object(**props) -> dict:
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
                     "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
-                    "topology", "make", "cnc", "thermal")
+                    "topology", "make", "cnc", "thermal", "bolts")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
 #: each, inside its 5,200 characters. Their own notes are `docs/sim/*.md`.
 SIMULATE_DETAIL = {
+    "bolts": (
+        "bolts: does a bolted joint slip, open or overload its bolts, in closed form "
+        "(read-only; docs/sim/bolts.md). The bolts, one of: screws ([library screw body "
+        "names]: axis, position and nominal diameter read off them), positions ([[x, y, z]] "
+        "where each crosses the joint face, with axis) or count. axis [x, y, z]: the way the "
+        "LOADED part moves to open the joint (for screws, default toward their heads). "
+        "interface_at: a point on the face that would slip (needed with screws, or bolts at "
+        "different heights, when a force lies along that face). Preload per bolt: preload_n, "
+        "or torque_nm + nut_factor (+ d_mm without screws): F = T / (K d). mu, interfaces "
+        "(how many faces slip, 1). Load: force_n [x, y, z] with at [x, y, z], and/or "
+        "moment_nmm [x, y, z] (N*mm, about any point), in the design's frame. Optional: "
+        "proof_n, or proof_mpa / yield_mpa with stress_area_mm2; C (0 to 1, the bolt's "
+        "share of an external tension; without it margins run between C = 0 and 1); clamped "
+        "([bodies]: a plastic one is said to creep). Each number with its source: "
+        "preload_source, mu_source, force_source, ... or one `source`; none is looked up. "
+        "Answers per bolt shear, external tension (overturning about the bolts' centroid, "
+        "no prying), clamp left, bolt load, and margins (capacity / demand) for slip, "
+        "separation and overload, naming what governs; what lacks a figure is NOT "
+        "MEASURED. Not modelled: prying, preload loss, fatigue, thread stripping"),
     "cnc": (
         "cnc: what a 3-axis mill would leave of each made body (or `body`), from height "
         "maps of the exact solid (read-only; CNC_SIM.md). Args: setups ([\"+z\", \"-z\"]: "
@@ -545,7 +564,7 @@ SIMULATE_HELP = (
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
     "frequencies), buckling (load factors), thermal (heat), thrust (from a stated table), drag "
     "(area), topology (stiffest shape; topology() builds it), make (draft, undercut, tool "
-    "reach), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
+    "reach), cnc (milling), bolts (does a joint slip or open). stress also takes bodies (bonded), supports, print_frame (layers "
     "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")
 
 

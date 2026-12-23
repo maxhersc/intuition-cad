@@ -25,11 +25,17 @@ MAX_RANGES = 4
 #: A source field and the numbers it speaks for, beside it in the same object.
 _SPECIFIC = {"E_source": ("E_gpa",), "poisson_source": ("poisson",),
              "yield_source": ("yield_mpa",), "density_source": ("density_g_cm3",),
-             "limit_source": ("max_load", "max_stress_mpa", "max_displacement_mm")}
+             "limit_source": ("max_load", "max_stress_mpa", "max_displacement_mm"),
+             "preload_source": ("preload_n",), "torque_source": ("torque_nm",),
+             "nut_factor_source": ("nut_factor",), "d_source": ("d_mm",),
+             "mu_source": ("mu",), "C_source": ("C",), "force_source": ("force_n",),
+             "moment_source": ("moment_nmm",), "proof_source": ("proof_n", "proof_mpa"),
+             "stress_area_source": ("stress_area_mm2",)}
 #: What a plain `source` speaks for: a material's numbers (where they have no
 #: source of their own), a stated mass, a rating, a force.
 _PLAIN = ("E_gpa", "poisson", "yield_mpa", "density_g_cm3", "mass_g", "value",
-          "force_n", "n")
+          "force_n", "n", "preload_n", "torque_nm", "nut_factor", "d_mm", "mu", "C",
+          "moment_nmm", "proof_n", "proof_mpa", "stress_area_mm2")
 
 
 def has(value) -> bool:
@@ -171,7 +177,8 @@ def footer(value, found=None) -> str:
 
 #: What "passes" means for a `simulate` query that judges its own answer.
 PASSES = {"statics": "every rated joint within its rating", "sweep": "no collision",
-          "balance": "the centre of mass over the support", "held": "everything held"}
+          "balance": "the centre of mass over the support", "held": "everything held",
+          "bolts": "no slip or separation, and no overload where a strength is given"}
 
 
 def report(query: str, rows: list[tuple], warnings: list[str], value,
@@ -253,7 +260,7 @@ def verdict_of(query: str, answer: dict):
             return None
         over = answer.get("over_support")
         return over if isinstance(over, bool) else None
-    if query in ("sweep", "held"):
+    if query in ("sweep", "held", "bolts"):
         ok = answer.get("ok")
         return ok if isinstance(ok, bool) else None
     return None
@@ -293,6 +300,17 @@ def _parts(query: str, a: dict) -> list[str]:
                 + got("safety factor away", "safety_factor_away_from_constraints"))
     if query == "thermal":
         return got("hottest", "max_temp_c", " C") + got("coldest", "min_temp_c", " C")
+    if query == "bolts":
+        out = []
+        for key, check in (a.get("checks") or {}).items():
+            word = key.replace("_", " ")
+            if check.get("status") == "NOT MEASURED":
+                out.append(f"{word} NOT MEASURED")
+            else:
+                margin = check.get("margin")
+                out.append(f"{word} {check['status']}"
+                           + (f" (margin {_num(margin)})" if margin is not None else ""))
+        return out
     if query == "held":
         loose = len(a.get("loose") or [])
         return ["held" if a.get("ok") else f"{loose} loose"]
