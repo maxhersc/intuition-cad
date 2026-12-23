@@ -40,6 +40,8 @@ PRESS = 0.05
 TOUCH_MM = 1e-5
 #: A pose must close a joint that closes a loop within this.
 CLOSED_MM, CLOSED_RAD = 0.02, 1e-3
+#: A joint that turned more than this (0.1 rad) under the load is said to have.
+FAR_DEG = 5.73
 
 
 def refuse(sentence):
@@ -102,6 +104,10 @@ class Placing:
     def nearest_body(self, p):
         """The body a point given as built belongs to: the one it is in or nearest."""
         import Part
+        # a distance is to a solid's surface, from inside it too: being in one comes first
+        for b, shape in enumerate(self.built):
+            if any(s.isInside(V(*p), 1e-6, False) for s in shape.Solids):
+                return b
         spot = Part.Vertex(V(*p))
         return min(range(len(self.built)), key=lambda b: self.built[b].distToShape(spot)[0])
 
@@ -165,8 +171,12 @@ def _turning(mdl, one, two, origin, axis):
     sides = [_rounds(mdl, bodies, origin, axis) for bodies in (one, two)]
     pairs = _mated(*sides)
     if pairs:
+        gap = max(abs(a.radius - b.radius) for a, b, _, _ in pairs)
         return [{p[k].ref: [(q[2], q[3]) for q in pairs if q[k] is p[k]] for p in pairs}
-                for k in (0, 1)], None
+                for k in (0, 1)], (None if gap <= NEAR_MM else
+                                   f"the shaft is {gap:.4g} mm smaller in radius than its bore: what "
+                                   f"fills that gap is not among the faces that carry the joint "
+                                   f"and is taken as rigid")
     out = []
     for mine in sides:
         kind = [r for r in mine if not r.shaft] or mine
@@ -210,7 +220,10 @@ def _sliding(mdl, one, two, origin, axis):
                 across = axis.cross(na)
                 if not _overlap(fa, fb, across):
                     continue
-                gap = abs((fb.CenterOfMass - fa.CenterOfMass).dot(na))
+                gap = (fb.CenterOfMass - fa.CenterOfMass).dot(na)
+                if gap < -TOUCH_MM - PRESS * NEAR_MM:
+                    continue            # back to back, with material between: not a guide
+                gap = abs(gap)
             else:
                 if ra.shaft == rb.shaft or \
                         (fa.Surface.Center - fb.Surface.Center).cross(axis).Length > NEAR_MM:
@@ -244,7 +257,10 @@ class Joint:
         o, a = V(*record["origin"]), V(*assembly.AXES[record["axis"]])
         self.origin, self.axis = still.multVec(o), still.Rotation.multVec(a)
         self._closed(record, moving, still, o, a)
-        self.state = fem_joints.states(self.motion, spec)
+        try:
+            self.state = fem_joints.states(self.motion, spec)
+        except ValueError as exc:
+            raise NotMeasured(f"joints[{self.name!r}]: {exc}") from None
         self.note = None
         if spec["faces"]:
             self.faces = [{}, {}]
@@ -300,7 +316,11 @@ class Joint:
             return "free"
         said = [f"{s[0]:g} {u} ({s[2]})" for s, u in ((self.spec["rot"], "N m/rad"),
                                                       (self.spec["lin"], "N/mm")) if s]
-        return "held by a spring of " + " and ".join(said) if said else "held rigidly"
+        if not said:
+            return "held rigidly"
+        loose = [w for c, w in ((2, "slide along"), (5, "turn about")) if self.state[c] == "free"]
+        return "held by a spring of " + " and ".join(said) + (
+            f" and free to {loose[0]} its axis (no stiffness stated for that)" if loose else "")
 
     def letting_go(self):
         what = {"revolute": "turning about its axis", "slider": "sliding along its axis",
@@ -318,7 +338,9 @@ class Joint:
                 if stretches:
                     inside = [t for t in tris if any(
                         lo - 1e-6 <= self._along(mesh, t) <= hi + 1e-6 for lo, hi in stretches)]
-                    tris = inside or tris
+                    # a stretch shorter than a triangle: those that cross it, not the face
+                    tris = inside or [t for t in tris if any(
+                        self._crosses(mesh, t, lo, hi) for lo, hi in stretches)] or tris
                 mine += tris
             picked.append(sorted(set(mine)))
         middle, total = V(0, 0, 0), 0.0
@@ -348,6 +370,10 @@ class Joint:
     def _centre(mesh, t):
         a, b, c = (V(*mesh.nodes[n]) for n in mesh.tris[t][:3])
         return (a + b + c) * (1 / 3)
+
+    def _crosses(self, mesh, t, lo, hi):
+        at = [(V(*mesh.nodes[n]) - self.origin).dot(self.axis) for n in mesh.tris[t][:3]]
+        return min(at) <= hi and max(at) >= lo
 
     def _along(self, mesh, t):
         return (self._centre(mesh, t) - self.origin).dot(self.axis)
@@ -456,14 +482,20 @@ class Joints:
                         + (f", {row['says']}" if "says" in row else ""))
         for name in self.welded:
             one, two = self.between[name]
-            joined = setup is not None and setup.together(one, two)
+            joined = None if setup is None else setup.together(one, two)
             stated = name not in self.unstated
-            row = {"joint": name, "modelled": "WELDED" if joined else "NOT CONNECTED",
+            row = {"joint": name, "modelled": {"face": "WELDED", "edge": "MEETS ALONG AN EDGE"}.get(
+                       joined, "NOT CONNECTED"),
                    "stated": stated}
             if not joined:
                 said.append(f"joint {name!r} is NOT MODELLED: its two sides are not bonded to each "
                             f"other here and nothing passes between them; pass joints "
                             f"{{\"{name}\": \"free\" or \"held\"}} to connect them")
+            elif joined == "edge":
+                said.append(f"joint {name!r} is NOT MODELLED: its two sides meet only along an edge "
+                            f"or at a point here, which carries force and holds no turning about "
+                            f"it; pass joints {{\"{name}\": \"free\" or \"held\"}} for the joint "
+                            f"itself")
             elif not stated:
                 said.append(f"joint {name!r} is modelled as WELDED (its two sides are bonded where "
                             f"they touch), which reads stiffer and stronger than a joint that "
@@ -481,6 +513,14 @@ class Joints:
                         f"plays no part")
         if rows:
             out["joints"] = rows
+        for row in rows:
+            if row.get("note"):
+                said.append(f"joint {row['joint']!r}: {row['note']}")
+            if abs(row.get("turned_deg", 0.0)) > FAR_DEG:
+                out["warnings"].append(
+                    f"joint {row['joint']!r} turned {row['turned_deg']:.4g} deg under the load: "
+                    f"past what a small-displacement solve can mean. Its loads are those of the "
+                    f"pose asked for, not of where it would come to rest")
         if self.modelled:
             out["assumptions"].append(
                 "a modelled joint ties the AVERAGE motion of the faces listed for it: it carries "

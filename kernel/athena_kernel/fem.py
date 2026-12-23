@@ -753,7 +753,7 @@ def _with_joints(reaction, boundary, loads):
             for (n, d), v in row.items():
                 if n in boundary.fixed or n in boundary.held:
                     total[d - 1] -= load[c] * v
-    return tuple(total)
+    return tuple(float(v) for v in total)
 
 
 def _run_deck(deck: str, workdir: str, limit_s: float):

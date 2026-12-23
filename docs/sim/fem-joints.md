@@ -95,6 +95,27 @@ Measured 2026-12-23 with gmsh 4.15.0 and ccx 2.23, 4 mm second-order tetrahedra 
 | Pinned-pinned bar | 572.2 Hz | 569.9 Hz | −0.40 % |
 | Arm under its own weight, held joints, against `statics` | 0.110464, 0.023795 N m | the same | under 0.001 % |
 | Slider on a 100 N/mm spring under 50 N | 0.5 mm | 0.5 mm | under 0.1 % |
+| Two unequal bars at two poses, a load along neither: each joint's force, direction and sign | 772 and 1334 N; 644 and 356 N | the same, 0.04 to 0.15 N out of the plane | under 0.05 % |
+| Held arm at a pose under a skew force: the whole moment −r × F at each joint | (0.58589, −1.23502, −3.27753) N m | the same | under 0.001 % |
+| Cylindrical joint, 10 N at 40 mm: its torque; on a 50 N m/rad spring, its turn | 0.4 N m; 0.4584° | 0.4 N m; within 1 % | — |
+
+**On Linux** (gmsh 4.15.2, ccx 2.24, 2026-12-23) every case above holds the same tolerance. The column at L/h 20 reads 40,786 N.
+
+**Calls without `pose` or `joints`** were compared with the commit before (`e803b24d`), 13 calls of `stress`, `modal` and `buckling`: every number is identical. The answer differs only by the `joints` rows and the sentence about a welded joint.
+
+## Found in review (2026-12-23)
+
+The review was of the first version of this, by a session that had not written it. Each has a test that fails without its fix.
+
+- **A stiffness against a motion the joint lacks** (N m/rad on a slider) was dropped and the joint solved as FREE, while the summary said "held by a spring". Now NOT MEASURED, naming the figure to state.
+- **Two bodies that meet only along an edge**, which a pose easily brings about, share nodes there but no face: a hinge with nothing against it. `stress` answered 1.5 × 10⁹ mm. Now it is counted like a free joint: NOT MEASURED naming the bodies and the joint, and set apart at zero by `modal`. This also holds without `pose` or `joints`.
+- A probe inside one body but near the surface of another was given to the other (a distance is to a solid's surface, from inside too), so under a pose it was carried with the wrong part. One on a pin or its hole could also read the other body's node in the same place.
+- A cylindrical joint with one motion on a stated spring is free in the other: the summary now says so.
+- A shaft much smaller than its bore (more than 1 mm in radius) is still used, and the summary now says the gap is taken as rigid.
+- A joint that turns more than 5.7° under the load is said to be past what a small-displacement solve means.
+- A slide's faces could include the back of a thin wall.
+- A stretch of a shaft shorter than a mesh triangle fell back to the whole shaft; now to the triangles that cross it. No test reaches this one.
+- The summary printed the reaction as `np.float64(...)`.
 
 A toggle free to go sideways buckles sideways first, at 0.66 (20°) and 0.38 (40°) of the in-plane load. That is real: a chain on parallel pins has nothing else to stop it there.
 
@@ -102,7 +123,6 @@ A toggle free to go sideways buckles sideways first, at 0.66 (20°) and 0.38 (40
 
 - **Stress near a joint's faces is not a pin's pressure on its hole.** The average spreads the load evenly and pulls as well as pushes. The joint's faces count as constraints, so `peak_away_from_constraints` is read away from them.
 - **No play and no friction** in a joint. A single off-centre lap carries its moment through the joint, as a pin that cannot tilt would.
-- **A `cylindrical` joint** has only the arithmetic tested, not a solve.
 - **A joint's second-order moment in buckling** (a moment that follows the turning joint) is not modelled. The cases above load their joints with forces.
 - **Motion links carry no force.** A linked joint is held only if `joints` says so.
 - **`thermal` with a modelled joint** is NOT MEASURED: how heat crosses a pin is not known.

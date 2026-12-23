@@ -110,7 +110,14 @@ def parse_joints(joints):
 
 
 def states(motion, spec):
-    """The state of the six relative motions of a joint of this *motion* used as *spec*."""
+    """The state of the six relative motions of a joint of this *motion* used as *spec*;
+    ValueError for a stiffness against a motion the joint does not have."""
+    for key, name, unit, ways in (("rot", "stiffness_nm_per_rad", "turn", (3, 4, 5)),
+                                  ("lin", "stiffness_n_per_mm", "slide", (0, 1, 2))):
+        if spec[key] is not None and not set(ways) & set(FREE[motion]):
+            other = {"rot": "stiffness_n_per_mm", "lin": "stiffness_nm_per_rad"}[key]
+            raise ValueError(f"`{name}` is against a {unit}, and a {motion} joint does not {unit}: "
+                             f"state `{other}`, or \"held\" alone for one held rigidly")
     out = ["tied"] * 6
     for c in FREE[motion]:
         if spec["as"] == "free":
@@ -301,12 +308,13 @@ def deck_lines(ties, held_dofs, loaded, n_nodes, n_elements):
 
 # ── can it move at all? ─────────────────────────────────────────────────────
 
-def motions(pieces, supports, ties, piece_of, centre, length):
+def motions(pieces, supports, ties, piece_of, centre, length, shared=()):
     """The ways the pieces, taken as RIGID, can move past their supports and joints: a list
     of {piece index: six numbers} (translation, rotation x *length*, about *centre*). None left means the supports and joints hold everything.
 
     *pieces* how many; *supports* {piece: [(point, dof 1..3)]}; *piece_of* (tie index,
-    "moving" | "fixed") -> piece. This is counting, not solving: it finds a mechanism
+    "moving" | "fixed") -> piece; *shared* [(piece, piece, [points])] pieces that are one
+    at a few points only (an edge, a corner), which turn about them. This is counting, not solving: it finds a mechanism
     before CalculiX meets a singular matrix, and says how many modes are at zero."""
     import numpy as np
     n = 6 * pieces
@@ -322,6 +330,13 @@ def motions(pieces, supports, ties, piece_of, centre, length):
         if len(rows):
             s = slice(6 * piece, 6 * piece + 6)
             k[s, s] += rows.T @ rows / len(rows)
+    for a, b, points in shared:
+        for p in points:
+            for d in np.eye(3):
+                whole = np.zeros(n)
+                whole[6 * a:6 * a + 6] += moves(p, d)
+                whole[6 * b:6 * b + 6] -= moves(p, d)
+                k += np.outer(whole, whole) / len(points)
     for j, tie in enumerate(ties):
         a, b = piece_of[(j, "moving")], piece_of[(j, "fixed")]
         for c, state in enumerate(tie.state):

@@ -108,7 +108,7 @@ def _solve(mdl, h, fixed, held, loads, materials, kind, n, deadline, need_suppor
                       need_support=need_support)
         floating = not fixed or any(not sup for _, sup in setup.pieces) or bool(setup.held_nodes)
         ask = n + 6 if (kind == "frequency" and floating) else n
-        if kind == "frequency" and mdl.joints.modelled:
+        if kind == "frequency" and setup.counted:
             ask = n + setup.free_motions
         limit = max(2.0, deadline - time.monotonic())
         material = setup.material(materials)
@@ -250,7 +250,7 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
                                      for name, (d, src) in zip(mdl.names, per)]},
         "warnings": [], "assumptions": list(MODAL_ASSUMPTIONS),
     }
-    if mdl.joints.modelled:
+    if setup.counted:
         out["rigid_body_modes"]["told_apart_by"] = (
             "counting: the ways the bodies, taken as rigid, can move past their supports and "
             "joints. A joint that swings freely is one of them: it has no frequency here, "
@@ -303,7 +303,7 @@ def _split(setup, result):
     modelled joints a stiff arm swinging on a spring is a rigid SHAPE too, so there the
     modes at zero are counted instead (`fem_joints.motions`): the lowest of them."""
     elastic, rigid = [], []
-    if setup.model.joints.modelled:
+    if setup.counted:
         rows = [(hz, shape, fem.rigid_residual(setup.mesh.nodes, shape))
                 for hz, shape in zip(result.values, result.shapes)]
         return rows[setup.free_motions:], rows[:setup.free_motions]

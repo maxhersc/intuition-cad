@@ -51,6 +51,7 @@ import math
 import shutil
 import tempfile
 import time
+from collections import Counter
 
 import FreeCAD as App
 import Part
@@ -394,8 +395,12 @@ class Setup:
         self.pieces = self.pieces_with(set(fixed_nodes) | set(held_nodes))
         #: how many ways the pieces can still move past their joints and supports
         self.free_motions = 0
-        if mdl.joints.modelled:
-            self._join(need_support)
+        parts, edges = self._rigid_parts()
+        self.parts = parts
+        #: whether modes at zero are told by counting: something can turn that is no rigid shape
+        self.counted = bool(mdl.joints.modelled or edges)
+        if self.counted:
+            self._join(need_support, parts, edges)
         elif need_support:
             for members, supported in self.pieces:
                 if not supported:
@@ -418,17 +423,55 @@ class Setup:
         return (f". The joint {found[0]!r} connects it: pass joints {{\"{found[0]}\": \"free\"}} "
                 f"for a pin, \"held\" for one its motor holds")
 
-    def _join(self, need_support):
+    def _rigid_parts(self):
+        """([regions that share mesh FACES], [(part, part, points)]). Bodies that meet only
+        along an edge or at a corner share nodes there and no face: in a solid mesh that is
+        a hinge or a swivel with nothing against it, not a bond."""
+        mesh = self.mesh
+        whole = [members for members, _ in self.pieces]
+        if all(len(members) == 1 for members in whole):
+            return whole, []
+        boxes: dict = {}
+        for e, tet in enumerate(mesh.tets):
+            boxes.setdefault(mesh.regions[e], set()).update(tet[:4])
+        faces: dict = {}
+        root = {r: r for r in boxes}
+
+        def find(x):
+            while root[x] != x:
+                x = root[x]
+            return x
+
+        common = {n for n, k in Counter(n for ns in boxes.values() for n in ns).items() if k > 1}
+        for e, tet in enumerate(mesh.tets):
+            corners = [n for n in tet[:4] if n in common]
+            for skip in range(4 if len(corners) == 4 else 1 if len(corners) == 3 else 0):
+                key = frozenset(corners if len(corners) == 3 else corners[:skip] + corners[skip + 1:])
+                other = faces.setdefault(key, mesh.regions[e])
+                root[find(mesh.regions[e])] = find(other)
+        parts: dict = {}
+        for r in boxes:
+            parts.setdefault(find(r), set()).add(r)
+        parts = list(parts.values())
+        edges = []
+        nodes = [set().union(*(boxes[r] for r in members)) for members in parts]
+        for a in range(len(parts)):
+            for b in range(a + 1, len(parts)):
+                met = sorted(nodes[a] & nodes[b])
+                if met:
+                    edges.append((a, b, [mesh.nodes[n] for n in met]))
+        return parts, edges
+
+    def _join(self, need_support, parts, edges):
         """The modelled joints' equations on this mesh; NotMeasured when the machine can
         still move (counted on rigid pieces, before the solver meets a singular matrix)."""
         mdl, mesh = self.model, self.mesh
         ties = self.boundary.ties = [j.tie(self) for j in mdl.joints.modelled]
         node_piece = {}
-        for q, (members, _) in enumerate(self.pieces):
+        for q, members in enumerate(parts):
             for e, region in enumerate(mesh.regions):
                 if region in members:
                     node_piece.update(dict.fromkeys(mesh.tets[e], q))
-        self.node_piece = node_piece
         held: dict = {}
         for nodes, dofs_of in ((self.fixed_nodes, lambda n: (1, 2, 3)),
                                (self.held_nodes, self.held_nodes.get)):
@@ -439,7 +482,7 @@ class Setup:
                     for k, tie in enumerate(ties) for side in ("moving", "fixed")}
         bb = mdl.bbox()
         centre, length = tuple(bb.Center), 0.5 * math_diag(bb)
-        found = fem_joints.motions(len(self.pieces), held, ties, piece_of, centre, length)
+        found = fem_joints.motions(len(parts), held, ties, piece_of, centre, length, edges)
         self.free_motions = len(found)
         if not found or not need_support:
             return
@@ -452,17 +495,31 @@ class Setup:
                 f"(a linkage in a straight line can move too, by a hair). Pass joints "
                 f"{{\"{loose[0]}\": \"held\"}} if its motor or a lock holds it, or hold another "
                 f"part")
-        names = sorted({mdl.names[mdl.region_body[r]] for q, (members, _) in enumerate(self.pieces)
+        names = sorted({mdl.names[mdl.region_body[r]] for q, members in enumerate(parts)
                         for r in members if max(abs(v) for way in found for v in way[q]) > 1e-4})
+        for a, b, _ in edges:
+            if max(float(abs(way[a] - way[b]).max()) for way in found) > 1e-4:
+                one, two = (sorted({mdl.names[mdl.region_body[r]] for r in parts[q]})
+                            for q in (a, b))
+                raise NotMeasured(
+                    f"{', '.join(one)} and {', '.join(two)} meet only along an edge or at a point"
+                    + (" at this pose" if mdl.placing.values is not None else "")
+                    + ", which holds no turning, so one can turn on the other and there is no "
+                      "resting shape to analyse" + self._joint_hint(two))
         raise NotMeasured(f"{', '.join(names)}: not held well enough; it can still move as a rigid "
                           f"body past its supports and joints" + self._joint_hint(names))
 
     def together(self, one, two):
-        """Whether bodies *one* and *two* are in one bonded piece."""
+        """How bodies *one* and *two* are joined on the mesh: "face" (bonded, through others
+        or not), "edge" (they meet only along an edge or at a point somewhere on the way), or
+        None."""
         body = self.model.region_body
-        sides = [{q for q, (members, _) in enumerate(self.pieces)
-                  if any(body[r] in side for r in members)} for side in (one, two)]
-        return bool(sides[0] & sides[1])
+        for how, groups in (("face", self.parts), ("edge", [m for m, _ in self.pieces])):
+            sides = [{q for q, members in enumerate(groups)
+                      if any(body[r] in side for r in members)} for side in (one, two)]
+            if sides[0] & sides[1]:
+                return how
+        return None
 
     def _hits(self, tests):
         """`_face_triangles`, and with modelled joints only those of the face's own body:
@@ -1277,7 +1334,8 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
     if said:
         out["assumptions"].append(said)
     if probes:
-        out["probes"] = (_probes(mesh, fields, vm, probes, h) if mdl.placing.values is None
+        out["probes"] = (_probes(mesh, fields, vm, probes, h)
+                         if mdl.placing.values is None and not mdl.joints.modelled
                          else _posed_probes(mesh, fields, vm, probes, h, mdl))
     first = (f"max von Mises {peak:.2f} MPa at {out['max_von_mises_at_mm']}"
              + (" (at a constraint: mesh-dependent, not a yield prediction)" if at_constraint else "")
@@ -1326,8 +1384,9 @@ def _bonded_words(out, mdl, setup, fields, vm):
                                f"once, as {a}'s material")
 
 
-def probe_nodes(mesh, probes):
-    """[(label, the point asked, the nearest node, how far it is)] of `probes`."""
+def probe_nodes(mesh, probes, among=None):
+    """[(label, the point asked, the nearest node, how far it is)] of `probes`; *among* the
+    nodes each may read (one list a probe), else all."""
     if not isinstance(probes, list):
         raise NotMeasured("`probes` is a list of {point: [x, y, z], label}")
     rows = []
@@ -1340,16 +1399,16 @@ def probe_nodes(mesh, probes):
             p = structural.point(probe["point"], f"probes[{n}].point")
         except ValueError as exc:
             raise NotMeasured(str(exc)) from None
-        node = min(range(len(mesh.nodes)), key=lambda i: (
+        node = min(among[n] if among else range(len(mesh.nodes)), key=lambda i: (
             (mesh.nodes[i][0] - p[0]) ** 2 + (mesh.nodes[i][1] - p[1]) ** 2
             + (mesh.nodes[i][2] - p[2]) ** 2))
         rows.append((probe.get("label"), p, node, math.dist(mesh.nodes[node], p)))
     return rows
 
 
-def _probes(mesh, fields, vm, probes, h):
+def _probes(mesh, fields, vm, probes, h, among=None):
     rows = []
-    for label, p, node, d in probe_nodes(mesh, probes):
+    for label, p, node, d in probe_nodes(mesh, probes, among):
         s = fields.s[node]
         rows.append({"label": label, "point_mm": _pt(p),
                      "node_mm": _pt(mesh.nodes[node]), "node_distance_mm": _r(d, 4),
@@ -1364,12 +1423,19 @@ def _probes(mesh, fields, vm, probes, h):
 
 def _posed_probes(mesh, fields, vm, probes, h, mdl):
     """Under a pose a probe's point is on the body AS BUILT (the one it is in or nearest)
-    and goes with it."""
+    and goes with it. It reads that body's own nodes: across a modelled joint another body
+    has nodes in the same place, with stresses of its own."""
     place, asked, there = mdl.placing, probe_nodes(mesh, probes), []
     for label, p, _, _ in asked:
         b = place.nearest_body(p)
         there.append((b, {"point": list(place.carried(b, p)), "label": label}))
-    rows = _probes(mesh, fields, vm, [q for _, q in there], h)
+    own = {b: set() for b, _ in there}
+    for e, tet in enumerate(mesh.tets):
+        b = mdl.region_body[mesh.regions[e]] if mdl.several else 0
+        if b in own:
+            own[b].update(tet)
+    rows = _probes(mesh, fields, vm, [q for _, q in there], h,
+                   [sorted(own[b]) or range(len(mesh.nodes)) for b, _ in there])
     for row, (_, p, _, _), (b, _) in zip(rows, asked, there):
         row.update(as_built_mm=_pt(p), body=mdl.names[b])
     return rows

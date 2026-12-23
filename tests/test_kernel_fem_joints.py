@@ -36,6 +36,14 @@ CHOSEN (this machine, 2026-12-23, gmsh 4.15.0, ccx 2.23, second-order tetrahedra
   STATICS: what each held joint carries under the arm's own weight at a pose is what the
     `statics` query says, worked from the same solids another way.
 
+  TWO UNEQUAL BARS (120 and 170 mm), 300 N across and 700 N down on the apex, at two poses:
+    the three forces by the apex's equilibrium, direction and sign: within 0.03 % (0.15 N off
+    the plane, from the mesh). A held arm at a pose under a skew force: -r x F, all three
+    components, within 2e-6 N m.
+
+The figures above are the Mac's. On Linux (gmsh 4.15.2, ccx 2.24, whose meshes differ a
+little) the same tolerances hold: the column reads 40 786 N.
+
 A pose past a joint's limits and a joint that is not there are REFUSED; a machine that can
 still move is NOT MEASURED naming the joint. The design's fingerprint does not change.
 
@@ -244,6 +252,38 @@ m = ask("stress", **toggle(20, joints={"J1": "loose"}))
 check("a word that is not a way to model a joint is NOT MEASURED with the ways",
       not m["measured"] and '"free", "held" or "welded"' in m["summary"], m["summary"])
 
+section("two unequal bars, a load along neither, at two poses")
+fresh()
+ok("""
+def bar(x0, L):
+    b = Part.makeBox(L + 16, 8, 8, V(x0 - 8, -4, -4))
+    for x in (x0, x0 + L):
+        b = b.cut(Part.makeCylinder(2, 10, V(x, -5, 0), V(0, 1, 0)))
+    return b
+pin = lambda x: Part.makeCylinder(2, 12, V(x, -6, 0), V(0, 1, 0))
+add_body('Bar1', bar(0, 120)); add_body('Bar2', bar(120, 170))
+add_body('PinA', pin(0)); add_body('Apex', pin(120)); add_body('PinB', pin(290))
+""" + part("G", "PinA", True) + part("One", "Bar1,Apex") + part("Two", "Bar2") + part("End", "PinB")
+   + joint("J1", "One", "G", (0, 0, 0)) + joint("J2", "Two", "One", (120, 0, 0))
+   + joint("J3", "End", "Two", (290, 0, 0)))
+FX, FZ = 300.0, -700.0
+for p1, p2 in ((-35, 75), (50, -20)):
+    (x1, z1), (x2, z2) = ((math.cos(math.radians(a)), -math.sin(math.radians(a)))
+                          for a in (p1, p1 + p2))
+    # the apex in equilibrium: n1 d1 - n2 d2 + F = 0 (n a thrust, d along each bar)
+    det = -x1 * z2 + x2 * z1
+    n1, n2 = (FX * z2 - x2 * FZ) / det, (FX * z1 - x1 * FZ) / det
+    m = ask("stress", body="Bar1", bodies=["Bar2", "PinA", "Apex", "PinB"], mesh_mm=4, joints=FREE3,
+            fixed=ends("PinA") + ends("PinB"), pose={"J1": p1, "J2": p2},
+            loads=[{"faces": ends("Apex"), "force_n": [FX, 0, FZ]}])
+    got = by(m)
+    check(f"at {p1}, {p2}: each joint's force by hand, direction and sign ({n1:.2f}, {n2:.2f} N)",
+          m["measured"] and all(
+              math.dist(got[j]["force_n"], (n * x, 0, n * z)) < 5e-4 * abs(n)
+              and abs(got[j]["torque_about_axis_nm"]) < 1e-9
+              for j, n, x, z in (("J1", n1, x1, z1), ("J2", n2, x2, z2), ("J3", n2, x2, z2))),
+          {j: got[j]["force_n"] for j in got})
+
 # ── a hinge carries no moment; welded it does ───────────────────────────────
 section("a hinge that carries no moment, the same bar welded, and on a spring")
 fresh()
@@ -379,6 +419,14 @@ check("a print's layers turn with the body: pulled across them at 90 deg as at 0
       near(b["max_displacement_mm"], a["max_displacement_mm"], 2e-3)
       and near(b["print"]["across_layers"]["tension_across_layers"]["away_from_constraints_mpa"],
                10, 0.01), (a["max_displacement_mm"], b["max_displacement_mm"]))
+for query, more in (("modal", {**RHO, "modes": 2}), ("buckling", {"modes": 2})):
+    a = ask(query, **LAYERS, **more, **({} if query == "modal" else
+                                        {"loads": [{"faces": TIP, "force_n": [-1000, 0, 0]}]}))
+    b = ask(query, **LAYERS, **more, pose={"Shoulder": 90}, **({} if query == "modal" else
+                                        {"loads": [{"faces": TIP, "force_n": [0, 0, 1000]}]}))
+    key = "first_frequency_hz" if query == "modal" else "critical_load_n"
+    check(f"{query}: the layers turn with the body there too", near(b.get(key), a[key], 1e-3),
+          (a.get(key), b.get(key)))
 P = {"Shoulder": -30, "Elbow": 45}
 HOLD = {"Shoulder": {"as": "held", "faces": ['Base:faces(at="max z")', 'Link1:faces(at="min z")']},
         "Elbow": {"as": "held", "faces": ['Link1:faces(at="max x")', 'Link2:faces(at="min x")']}}
@@ -394,6 +442,19 @@ check("and carries the weight outboard of it: 1.3857 and 0.6159 N",
       near(by(m)["Shoulder"]["force_n"][2], 0.1413 * 9.80665, 1e-3)
       and near(by(m)["Elbow"]["force_n"][2], 0.0628 * 9.80665, 1e-3),
       [j["force_n"] for j in m["joints"]])
+PULL = (3.0, 20.0, -7.0)
+m = ask("stress", **{**WEIGHT, "gravity": False}, joints=HOLD,
+        loads=[{"faces": 'Link2:faces(at="max x")', "force_n": list(PULL)}])
+c30, s30, c15, s15 = (f(math.radians(a)) for a in (30, 15) for f in (math.cos, math.sin))
+TIP_AT = (100 * c30 + 80 * c15, 0.0, 25 + 100 * s30 - 80 * s15)     # turned up 30, then down 45
+for name in ("Shoulder", "Elbow"):
+    r = [t - p for t, p in zip(TIP_AT, by(m)[name]["at_mm"])]
+    want_m = [-(r[1] * PULL[2] - r[2] * PULL[1]) / 1e3, -(r[2] * PULL[0] - r[0] * PULL[2]) / 1e3,
+              -(r[0] * PULL[1] - r[1] * PULL[0]) / 1e3]
+    check(f"{name}: the force and the whole moment -r x F, in world axes and with their signs",
+          all(abs(g + f) < 1e-3 for g, f in zip(by(m)[name]["force_n"], PULL))
+          and all(abs(g - q) < 2e-3 for g, q in zip(by(m)[name]["moment_nm"], want_m)),
+          (by(m)[name]["moment_nm"], want_m))
 m = ask("stress", **WEIGHT, joints={**HOLD, "Elbow": {**HOLD["Elbow"], "as": "free"}})
 check("the elbow let go, the forearm falls: NOT MEASURED naming it and what to pass",
       not m["measured"] and "'Elbow' is free" in m["summary"]
@@ -438,6 +499,9 @@ check("on a 100 N/mm spring 50 N slides it 0.5 mm",
       near(by(m)["Slide"]["slid_mm"], 0.5, 1e-3)
       and near(abs(by(m)["Slide"]["force_along_axis_n"]), 50, 1e-3), by(m).get("Slide"))
 
+check("the reaction in the summary is plain numbers, the held end being in the joint's faces",
+      "N against" in m["summary"] and "np.float" not in m["summary"], m["summary"])
+
 section("a joint short-circuited by another body, and a ball")
 fresh()
 ok("""
@@ -465,7 +529,81 @@ m = ask("stress", **BALL, loads=[{"faces": 'faces(at="max x")', "force_n": [0, 0
 check("free it swivels: NOT MEASURED", not m["measured"] and "'Socket' is free" in m["summary"],
       m["summary"])
 
+section("found in review: what was answered wrongly, or not said")
+fresh()
+ok("""
+add_body('Tube', Part.makeCylinder(8, 60).cut(Part.makeCylinder(4, 60)))
+add_body('Rod', Part.makeCylinder(4, 100, V(0, 0, 30)).fuse(Part.makeBox(40, 6, 6, V(0, -3, 124))))
+add_body('Post', Part.makeBox(20, 20, 5, V(90, -10, -5)).fuse(Part.makeCylinder(2, 40, V(100, 0, 0))))
+add_body('Ring', Part.makeCylinder(20, 10, V(100, 0, 20)).cut(
+    Part.makeCylinder(12, 10, V(100, 0, 20))))
+add_body('Shelf', Part.makeBox(20, 10, 10, V(180, -5, -10)))
+add_body('Flap', Part.makeBox(60, 10, 10, V(200, -5, -10)))
+add_body('Sheet', Part.makeBox(100, 40, 0.5, V(0, 100, 0)))
+add_body('Clip', Part.makeBox(20, 60, 1.1, V(0, 90, -0.3)).cut(Part.makeBox(20, 40, 0.5, V(0, 100, 0))))
+""" + part("TubeP", "Tube", True) + part("RodP", "Rod") + part("PostP", "Post")
+   + part("RingP", "Ring") + part("ShelfP", "Shelf") + part("FlapP", "Flap")
+   + part("SheetP", "Sheet") + part("ClipP", "Clip")
+   + joint("C", "RodP", "TubeP", (0, 0, 0), "cylindrical", "z")
+   + joint("T", "RingP", "PostP", (100, 0, 0), "revolute", "z")
+   + joint("F", "FlapP", "ShelfP", (200, 0, 0))
+   + joint("S", "ClipP", "SheetP", (0, 0, 0), "slider", "x"))
+ROD = dict(body="Rod", bodies=["Tube"], fixed="Tube:faces(at=\"min z\")", mesh_mm=4)
+ARM_END = [{"faces": 'faces(at="max x")', "force_n": [0, 10, 0]}]
+m = ask("stress", **ROD, loads=ARM_END, joints={"C": "held"})
+c = by(m).get("C", {})
+check("a cylindrical joint solved, held: 10 N at 40 mm is 0.4 N m about its axis",
+      near(abs(c.get("torque_about_axis_nm", 0)), 0.4, 1e-3)
+      and near(c["force_n"][1], -10, 1e-3), c or m["summary"])
+SPRUNG = {"C": {"as": "held", "stiffness_nm_per_rad": 50, "source": SRC}}
+m = ask("stress", **ROD, loads=ARM_END, joints=SPRUNG,
+        supports=[{"faces": 'faces(at="max z")', "directions": "z"}])
+c = by(m).get("C", {})
+check("on a spring one way, it turns by M / k = 0.4584 deg, and is said to be free the other way",
+      near(abs(c.get("turned_deg", 0)), math.degrees(0.4 / 50), 0.01)
+      and "free to slide along its axis" in m["summary"], m["summary"])
+m = ask("stress", **ROD, loads=[{"faces": 'faces(at="max x")', "force_n": [0, 1000, 0]}], joints={
+    "C": {"as": "held", "stiffness_nm_per_rad": 50, "stiffness_n_per_mm": 1000, "source": SRC}},
+        probes=[[4.1 * math.cos(k * PI / 4), 4.1 * math.sin(k * PI / 4), 45] for k in range(8)])
+check("a probe in the tube's wall reads the tube, not the rod's node in the same place",
+      all(p["body"] == "Tube" and math.hypot(*p["displacement_mm"]) < 0.5 for p in m["probes"]),
+      [(p["body"], p["displacement_mm"]) for p in m["probes"]])
+check("turned 46 deg by its load: said to be past a small-displacement solve",
+      any("joint 'C' turned" in x and "small-displacement" in x for x in m["warnings"]),
+      m["warnings"])
+for name, spec, word in (("T", {"stiffness_n_per_mm": 5}, "revolute joint does not slide"),
+                         ("S", {"stiffness_nm_per_rad": 5}, "slider joint does not turn")):
+    body, other = {"T": ("Ring", "Post"), "S": ("Clip", "Sheet")}[name]
+    m = ask("stress", body=body, bodies=[other], fixed=f'{other}:faces(at="min z")', mesh_mm=4,
+            loads=[{"faces": 'faces(at="max z")', "force_n": [0, 0, -10]}], joints={name: spec})
+    check(f"a stiffness the joint {name} has no motion for is NOT MEASURED, not a free joint",
+          not m["measured"] and word in m["summary"], m["summary"])
+m = ask("stress", body="Ring", bodies=["Post"], fixed='Post:faces(at="min z")', mesh_mm=4,
+        loads=[{"faces": 'faces(at="max z")', "force_n": [0, 0, -10]}], joints={"T": "held"})
+check("a pin 10 mm short of its bore's radius: used, and the summary says what fills the gap is not",
+      m["measured"] and "10 mm smaller in radius than its bore" in m["summary"], m["summary"])
+FLAP = dict(body="Flap", bodies=["Shelf"], fixed='Shelf:faces(at="min x")', mesh_mm=4)
+DOWN = [{"faces": 'faces(at="max x")', "force_n": [0, 0, -10]}]
+check("side by side they share a face and are bonded",
+      ask("stress", **FLAP, loads=DOWN)["measured"])
+for query, more in (("stress", {}), ("buckling", {})):
+    m = ask(query, **FLAP, loads=DOWN, pose={"F": -30}, **more)
+    check(f"{query}: posed so that they meet on an edge only, there is no resting shape: NOT "
+          f"MEASURED, naming the joint (it read 1.5e9 mm)",
+          not m["measured"] and "only along an edge" in m["summary"] and "'F'" in m["summary"],
+          m["summary"])
+m = ask("modal", **FLAP, pose={"F": -30}, modes=2, **RHO)
+check("modal sets that swing apart, and does not call the joint welded",
+      m["rigid_body_modes"]["count"] == 1 and m["modes"][0]["frequency_hz"] > 100
+      and "WELDED" not in m["summary"] and "only along an edge" in m["summary"], m["summary"])
+m = ask("stress", body="Sheet", bodies=["Clip"], fixed='faces(at="max x")', mesh_mm=4,
+        loads=[{"faces": 'Clip:faces(at="max z")', "force_n": [0, 0, -1]}],
+        joints={"S": "held"}, time_limit_s=100)
+rows = by(m).get("S", {}).get("faces", [])
+check("a slide's faces are those that face each other, not the back of a thin wall",
+      rows and not any("-0.3)" in f or "0.8)" in f for f in rows), rows or m["summary"])
+
 check("nothing left in the temporary folder",
       not glob.glob(os.path.join(tempfile.gettempdir(), "athena-fem-*")))
 
-raise SystemExit(report(min_checks=60))
+raise SystemExit(report(min_checks=85))
