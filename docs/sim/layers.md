@@ -114,7 +114,8 @@ to carry and the most it could be (the plastic's share of the section times
 
 ## Measured
 
-gmsh 4.15.0, ccx 2.23, quadratic tetrahedra. E 3.5 GPa along, 2.0 across, nu 0.35
+gmsh 4.15.0, ccx 2.23 (macOS), quadratic tetrahedra; the E across 0.3, `beam` tip and pressed post
+rows on Linux with gmsh 4.15.2, ccx 2.24. E 3.5 GPa along, 2.0 across, nu 0.35
 unless said.
 
 | Case | By hand | Measured | Error |
@@ -128,7 +129,7 @@ unless said.
 | Column, layers along it | 179.91 N | 179.87 | -0.03 % |
 | Column, layers at 45 degrees | 106.22 N | 106.46 | +0.22 % |
 | Bar pulled across the layers, E across 0.3 GPa | 0.3 GPa | 0.3000 | under 0.05 % |
-| Cantilever, G across 0.2 GPa: `beam`'s tip and the shear it says it leaves out | 2.4057 mm | within 1 % | |
+| Cantilever, G across 0.2 GPa, tip: `beam`'s figure and the shear it says it leaves out (3 mm mesh) | 2.4057 mm | 2.3868 | -0.8 % |
 | A 10 x 10 post pressed by 5000 N across its layers, yield 40 MPa, safety factor | 0.800 | 0.797 | -0.4 % |
 | The three columns by `buckle` | as above | the same | under 0.001 % |
 | Square bar twisted about its build direction, G 0.4 GPa, 3 mm mesh | 5.3352e-3 rad/mm | 5.2871e-3 | -0.90 % |
