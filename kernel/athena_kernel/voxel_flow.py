@@ -20,7 +20,9 @@ number (its core speed, four times its half width) passes 2300, fully by 4000.
 """
 from __future__ import annotations
 
+import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -28,6 +30,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as sla
 from scipy import ndimage
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from .krylov import bicgstab, pcg
 
@@ -49,8 +52,19 @@ MEAN_SETTLED = 0.12
 ALIKE = 0.03
 PASSES = 3.0
 MAX_STEPS = 4000
+#: Where forces are asked for: how little a body's may still have to go, as a share of it.
+FORCE_SETTLED = 1e-2
 #: Fluid cells up to which the pressure equation is factorised once and for all.
 DIRECT = 9_000
+#: How many times longer a cell's step may be for its fluid being slow, and after how many looks
+#: the steps are set anew by the speeds there are.
+SLOWER = 8.0
+PACES = (1, 2, 4, 8, 16, 32)
+#: Cells swept at a time.
+SLAB = 30_000
+#: The three velocities are solved side by side from this many cells up.
+SIDE_BY_SIDE = 20_000
+WORKERS = min(3, max(1, (os.cpu_count() or 2) // 2))
 
 
 class Broken(Exception):
@@ -96,7 +110,7 @@ class Case:
     """`solid`: per cell the body's number, -1 fluid. `sides`: {(axis, end 0|1): 2D array of
     WALL | OPEN | SLIP}. `heat`: W per cell. `k`: per body W/(m K)."""
     solid: np.ndarray
-    size: tuple                     # dx, dy, dz in m
+    size: tuple                     # dx, dy, dz in m: each a number, or every cell's own width
     sides: dict
     density: float
     viscosity: float
@@ -113,6 +127,25 @@ class Case:
     joints: dict = field(default_factory=dict)  # {(body, body): m2 K/W}
     fixed: dict = field(default_factory=dict)   # {(axis, end): deg C} walls held at a temperature
     exchanging: bool = False        # `exchange` will be asked: the mean has settled when it has
+    pushing: bool = False           # the bodies' forces are asked: likewise
+    moving: list = field(default_factory=list)  # [Moving]
+
+
+@dataclass
+class Moving:
+    """A wall that runs along itself: a road, a belt, a wheel's rim. `where`: a body's number, a
+    side (axis, end 0|1), or three arrays saying which faces across each axis. `normal`: per
+    axis, (3, faces) unit normals of the true surface: only the speed along it is kept.
+
+    A slanted or round wall is a staircase here, and its speed has a part ACROSS each step's
+    faces too. That part is let through them (what goes in comes out elsewhere): with the speed
+    along the faces alone the steps would dam the very fluid they drag, and the drag would grow
+    without end as the cells shrink."""
+    where: object
+    velocity: tuple = (0.0, 0.0, 0.0)   # m/s
+    spin: tuple = (0.0, 0.0, 0.0)       # rad/s, about
+    about: tuple = (0.0, 0.0, 0.0)      # a point, m from the domain's lowest corner
+    normal: list | None = None
 
 
 @dataclass
@@ -130,29 +163,47 @@ class Result:
     heat: dict
 
 
-def _shift(a, axis, by):
-    """A view of padded *a* moved along *axis*, trimmed to the inside of the padding."""
-    out = [slice(1, -1)] * a.ndim
-    out[axis] = slice(1 + by, a.shape[axis] - 1 + by)
-    return a[tuple(out)]
-
-
 def _mean(blocks):
     return [sum(x) / len(blocks) for x in zip(*blocks)]
+
+
+def _col(x, axis):
+    """A line of numbers standing along *axis* of a 3D array."""
+    shape = [1, 1, 1]
+    shape[axis] = -1
+    return np.reshape(x, shape)
+
+
+def _pairs(widths, most):
+    """Neighbours gathered two by two where the pair is no wider than *most*: the group each
+    is in, and the groups' widths."""
+    group, out, i = np.empty(len(widths), int), [], 0
+    while i < len(widths):
+        both = i + 1 < len(widths) and widths[i] + widths[i + 1] <= most
+        group[i:i + 1 + both] = len(out)
+        out.append(widths[i] + (widths[i + 1] if both else 0.0))
+        i += 1 + both
+    return group, np.array(out)
 
 
 class _Aggregates:
     """A preconditioner for the pressure equation: cells gathered two by two by two, each
     level's matrix the sum of the finer one's, damped sweeps between, solved outright at the
-    coarsest."""
+    coarsest. Uneven cells are gathered narrowest first, since the narrow ones hold on to each
+    other hardest: every level's cells are nearer to cubes than the last's."""
 
-    def __init__(self, a, shape, where):
+    def __init__(self, a, widths, where):
         self.levels = []
-        index = np.stack(np.unravel_index(where, shape), 1)
+        index = np.stack(np.unravel_index(where, [len(w) for w in widths]), 1)
+        most = 1.5 * min(w.min() for w in widths)
         while a.shape[0] > 1500:
-            shape = tuple((n + 1) // 2 for n in shape)
-            index = index // 2
+            most *= 2
+            groups, widths = zip(*(_pairs(w, most) for w in widths))
+            index = np.stack([g[i] for g, i in zip(groups, index.T)], 1)
+            shape = [len(w) for w in widths]
             _, group = np.unique(np.ravel_multi_index(index.T, shape), return_inverse=True)
+            if group.max() + 1 > 0.9 * len(group):
+                continue
             m = int(group.max()) + 1
             r = sp.csr_matrix((np.ones(len(group)), (group, np.arange(len(group)))),
                               shape=(m, len(group)))
@@ -179,7 +230,21 @@ class Solver:
     def __init__(self, case: Case):
         self.case = case
         self.n = n = case.solid.shape
-        self.d = np.array(case.size, float)
+        self.pool = None
+        #: Along each axis: the cells' widths, and how far apart are the two points either side
+        #: of each face (cells' centres; at the domain's ends, a centre and the side).
+        self.w = [np.full(m, float(s)) if np.ndim(s) == 0 else np.asarray(s, float)
+                  for m, s in zip(n, case.size)]
+        self.gap = [np.concatenate([w[:1] / 2, (w[:-1] + w[1:]) / 2, w[-1:] / 2]) for w in self.w]
+        self.edges = [np.concatenate([[0.0], np.cumsum(w)]) for w in self.w]
+        self.mid = [(e[:-1] + e[1:]) / 2 for e in self.edges]
+        self.d = np.array([w.min() for w in self.w])        # the least; all of them where even
+        self.even = all(np.ptp(w) < 1e-9 * w.min() for w in self.w)
+        self.area = [_col(self.w[(a + 1) % 3], (a + 1) % 3) * _col(self.w[(a + 2) % 3], (a + 2) % 3)
+                     for a in range(3)]                     # of the faces along each axis
+        self.vol = self.area[0] * _col(self.w[0], 0)
+        self.each = float(self.vol.mean())
+        self.least = np.minimum(np.minimum(_col(self.w[0], 0), _col(self.w[1], 1)), _col(self.w[2], 2))
         self.fluid = case.solid < 0
         if not self.fluid.any():
             raise Broken("no cell of the domain holds fluid: the bodies fill it at this cell size")
@@ -190,7 +255,6 @@ class Solver:
             at = [slice(1, -1)] * 3
             at[axis] = 0 if end == 0 else -1
             kind[tuple(at)] = side
-        self.fixed_faces = []           # per axis: velocity set on faces no equation moves
         self.u = [np.zeros([m + (a == b) for b, m in enumerate(n)]) for a in range(3)]
         self.active, self.open = [], []
         for a in range(3):
@@ -217,44 +281,223 @@ class Solver:
                 raise Broken(f"{fan.name or 'a fan'} stands on no open cell: the bodies cover it, or it "
                              f"is outside the domain")
             self.active[a][face] = self.open[a][face] = False
-            self.fans.append((fan, face, len(face[0]) * np.prod(self.d) / self.d[a]))
+            self.fans.append((fan, face, float(self._areas(a, face).sum())))
         self.kind = kind
         self.wall = kind == WALL
+        self._neighbours()
+        self._moving_walls()
         self.p = np.zeros(n)
         self.temp = np.full(n, float(case.room))
-        self._distances()
-        self._pressure_matrix()
+        if case.turbulent:
+            self._distances()
+        else:
+            self._passages()
+        self._own_pace(not self.even and case.expansion <= 0)
         self._drive()
         self.nu_t = np.zeros(n)
+        self.swung = False                      # found never to stand still
+        self.unsteady = {}                      # {body: N along each axis its mean force still moved}
         self.nu_wall = np.full(n, self.nu)
+        self.shear = None
 
     # ── geometry ──
+
+    def _areas(self, a, face):
+        """m2 of each of the *face*s (three index arrays) along axis *a*."""
+        b, c = (x for x in range(3) if x != a)
+        return self.w[b][face[b]] * self.w[c][face[c]]
+
+    def _neighbours(self):
+        """Along each axis: the faces with fluid either side, and how many walls each cell has."""
+        self.join, self.touch = [], []
+        for a in range(3):
+            kind = np.moveaxis(self.kind, a, 0)[:, 1:-1, 1:-1]
+            wall = kind == WALL
+            self.join.append(np.moveaxis((kind[:-1] == FLUID) & (kind[1:] == FLUID), 0, a).copy())
+            self.touch.append(np.moveaxis(wall[:-2].astype(np.int8) + wall[2:], 0, a).copy())
+
+    def _moving_walls(self):
+        """`slide[t][b]`: how fast the wall at each face across axis *t* runs along axis *b*;
+        `pull[t][b]`: the two walls' of each cell, added. None where no wall moves."""
+        self.slide = self.pull = self.carried = None
+        self.fastest_wall = 0.0
+        if not self.case.moving:
+            return
+        self.slide = [[None] * 3 for _ in range(3)]
+        self.pull = [[None] * 3 for _ in range(3)]
+        seen, total = np.zeros((3, *[m + 2 for m in self.n])), np.zeros((3, *[m + 2 for m in self.n]))
+        for t in range(3):
+            here = np.moveaxis(self.kind, t, 0)[:, 1:-1, 1:-1]
+            meets = [np.moveaxis((here[:-1] == x) & (here[1:] == y), 0, t)
+                     for x, y in ((WALL, FLUID), (FLUID, WALL))]
+            at = [_col(self.edges[x] if x == t else self.mid[x], x) for x in range(3)]
+            slide = [np.zeros([m + (x == t) for x, m in enumerate(self.n)]) for _ in range(3)]
+            for wall in self.case.moving:
+                mine = self._faces_of(wall.where, t, meets)
+                if not mine.any():
+                    continue
+                arm = [at[x] - wall.about[x] for x in range(3)]
+                speed = [np.broadcast_to(wall.velocity[b] + wall.spin[(b + 1) % 3] * arm[(b + 2) % 3]
+                                         - wall.spin[(b + 2) % 3] * arm[(b + 1) % 3], mine.shape)
+                         for b in range(3)]
+                if wall.normal is not None:
+                    across = sum(v * m for v, m in zip(speed, wall.normal[t]))
+                    speed = [v - across * m for v, m in zip(speed, wall.normal[t])]
+                for b in range(3):
+                    if b != t or not isinstance(wall.where, tuple):
+                        slide[b] = np.where(mine, speed[b], slide[b])
+            for b in range(3):
+                self.fastest_wall = max(self.fastest_wall, float(np.abs(slide[b]).max()))
+                self.slide[t][b] = slide[b]
+                if b != t:
+                    s = np.moveaxis(slide[b], t, 0)
+                    self.pull[t][b] = np.moveaxis(s[:-1] + s[1:], 0, t).copy()
+                # what each wall cell runs at, for the fluid nearest it
+                for side, solid in enumerate((slice(None, -1), slice(1, None))):
+                    put = [slice(1, -1)] * 3
+                    put[t] = solid
+                    seen[b][tuple(put)] += meets[side]
+                    total[b][tuple(put)] += np.where(meets[side], slide[b], 0)
+        self.carried = total / np.maximum(seen, 1)
+        self._through_walls()
+
+    def _through_walls(self):
+        """The part of moving walls' speed that is across the cells' faces, put on those faces,
+        with nothing gained or lost over all of them; and the walls' speed inside the walls,
+        for the fluid beside them to be mixed with."""
+        net = whole = 0.0
+        for t in range(3):
+            v = np.moveaxis(self.slide[t][t] * self.area[t], t, 0)
+            open_ = np.moveaxis(self.fluid, t, 0)
+            into = v[1:-1] * (open_[1:].astype(float) - open_[:-1])
+            net, whole = net + into.sum(), whole + np.abs(into).sum()
+        for t in range(3):
+            c = np.moveaxis(self.carried[t], t, 0)[1:-1, 1:-1, 1:-1]
+            wall = np.moveaxis(~self.fluid, t, 0)
+            u = np.moveaxis(self.u[t], t, 0)
+            u[1:-1] = np.where(wall[:-1] & wall[1:], 0.5 * (c[:-1] + c[1:]), u[1:-1])
+            if whole > 0:
+                v = np.moveaxis(self.slide[t][t], t, 0)
+                sign = np.where(wall[:-1], 1.0, -1.0) * np.sign(v[1:-1])    # + where it enters the fluid
+                v[1:-1] *= 1 - sign * net / whole
+                u[1:-1] = np.where(wall[:-1] != wall[1:], v[1:-1], u[1:-1])
+
+    def _faces_of(self, where, t, meets):
+        """The wall's faces across axis *t* that `Moving.where` names."""
+        out = np.zeros(meets[0].shape, bool)
+        if isinstance(where, tuple):
+            axis, end = where
+            if axis == t:
+                at = [slice(None)] * 3
+                at[t] = -1 if end else 0
+                out[tuple(at)] = meets[end][tuple(at)]
+            return out
+        if isinstance(where, list):
+            return where[t] & (meets[0] | meets[1])
+        mine = np.moveaxis(np.pad(self.case.solid == where, [(int(x == t),) * 2 for x in range(3)]), t, 0)
+        return np.moveaxis(mine[:-1], 0, t) & meets[0] | np.moveaxis(mine[1:], 0, t) & meets[1]
+
+    def _nearest(self, solid):
+        """Of the padded cells *solid*, the nearest to each cell's centre: (m to its box, its
+        index along each axis)."""
+        if self.even:
+            near = ndimage.distance_transform_edt(~solid, sampling=self.d, return_distances=False,
+                                                  return_indices=True)
+            # to the nearest solid cell's face, not its centre
+            gaps = [np.maximum(np.abs(near[a] - i) - 0.5, 0) * self.d[a]
+                    for a, i in enumerate(np.indices(solid.shape))]
+            inner = (slice(1, -1),) * 3
+            return np.sqrt(sum(g ** 2 for g in gaps))[inner], [x[inner] for x in near]
+        # squared distances add along the axes, so each axis is searched by itself
+        best, near = np.where(solid, 0.0, np.inf).astype(np.float32), []
+        for a in range(3):
+            pad = [1.0, 1.0]        # the sides are planes: a cell outside them has any depth
+            low = np.concatenate([[-pad[0]], self.edges[a]])
+            high = np.concatenate([self.edges[a], [self.edges[a][-1] + pad[1]]])
+            line = np.moveaxis(best, a, 0)
+            got = np.empty((self.n[a], *line.shape[1:]), np.float32)
+            which = np.empty(got.shape, np.int32)
+            for i, x in enumerate(self.mid[a]):
+                off = np.maximum(np.maximum(low - x, x - high), 0).astype(np.float32) ** 2
+                tried = line + off[:, None, None]
+                which[i] = tried.argmin(0)
+                got[i] = np.take_along_axis(tried, which[i][None], 0)[0]
+            near = [np.take_along_axis(np.moveaxis(x, a, 0), which, 0) for x in near]
+            near = [np.moveaxis(x, 0, a) for x in (*near, which)]
+            best = np.moveaxis(got, 0, a)
+        return np.sqrt(best.astype(float)), near
 
     def _distances(self):
         """Each fluid cell's distance to the nearest wall, its passage's half width, and
         where in it the core is."""
         solid = np.pad(~self.fluid, 1, constant_values=False) | self.wall
         if solid.any():
-            near = ndimage.distance_transform_edt(~solid, sampling=self.d, return_distances=False,
-                                                  return_indices=True)
-            # to the nearest solid cell's face, not its centre
-            gaps = [np.maximum(np.abs(near[a] - i) - 0.5, 0) * self.d[a]
-                    for a, i in enumerate(np.indices(solid.shape))]
-            far = np.sqrt(sum(g ** 2 for g in gaps))[1:-1, 1:-1, 1:-1]
-            far = np.maximum(far, 0.5 * self.d.min())
+            far, near = self._nearest(solid)
+            far = np.maximum(far, 0.5 * self.least)
+            if self.carried is not None:
+                self.carried = [c[tuple(near)] for c in self.carried]
         else:
             far = np.full(self.n, 1e3)
         self.far = np.where(self.fluid, far, 0.0)
         self.half = self.far.copy()
         self.core = np.arange(self.far.size).reshape(self.n)
         top = float(self.far.max())
-        levels = np.unique(np.clip(np.geomspace(0.5 * self.d.min(), max(top, 1e-12), 14), 0, top))
+        least = self.d.min()
+        levels = np.unique(np.clip(np.geomspace(0.5 * least, max(top, 1e-12), 14), 0, top))
+        if not self.even:
+            spots = np.stack([np.broadcast_to(_col(m, a), self.n).ravel() for a, m in enumerate(self.mid)], 1)
         for r in levels:
             inside = self.far >= r * (1 - 1e-9)
-            away, near = ndimage.distance_transform_edt(~inside, sampling=self.d, return_indices=True)
-            mine = self.fluid & (away <= r + self.d.min()) & (self.half <= r)
+            if self.even:
+                away, near = ndimage.distance_transform_edt(~inside, sampling=self.d, return_indices=True)
+                mine = self.fluid & (away <= r + least) & (self.half <= r)
+                core = np.ravel_multi_index([x[mine] for x in near], self.n)
+            else:
+                have, ask = np.flatnonzero(inside), np.flatnonzero(self.fluid & (self.half <= r))
+                away, at = cKDTree(spots[have]).query(spots[ask], workers=WORKERS,
+                                                      distance_upper_bound=r + self.least.max())
+                keep = away <= r + self.least.ravel()[ask]
+                mine, core = np.unravel_index(ask[keep], self.n), have[at[keep]]
             self.half[mine] = np.maximum(self.half[mine], r)
-            self.core[mine] = np.ravel_multi_index([x[mine] for x in near], self.n)
+            self.core[mine] = core
+
+    def _passages(self):
+        """With no turbulence asked for, only how narrow the passages are is wanted: per cell,
+        half the least run of open cells through it (as far as a cell or two matters)."""
+        run = np.full(self.n, np.inf)
+        for a in range(3):
+            if self.n[a] < 2:
+                continue
+            open_ = np.moveaxis(self.fluid, a, 0)
+            wall = np.moveaxis(self.kind, a, 0)[:, 1:-1, 1:-1] == WALL
+            w = self.w[a][:, None, None]
+            up, down = np.zeros(open_.shape), np.zeros(open_.shape)
+            for i in range(self.n[a]):
+                before = up[i - 1] if i else np.where(wall[0], 0, np.inf)
+                up[i] = np.where(open_[i], before + w[i], 0)
+            for i in reversed(range(self.n[a])):
+                after = down[i + 1] if i + 1 < self.n[a] else np.where(wall[-1], 0, np.inf)
+                down[i] = np.where(open_[i], after + w[i], 0)
+            run = np.minimum(run, np.moveaxis(up + down - w, 0, a))
+        self.half = np.where(self.fluid, run / 2, 0.0)
+
+    def _own_pace(self, own):
+        """Whether each cell steps in time by its own size. The state a flow settles to does not
+        know how it was reached, so wide cells need not wait for the narrowest one's step. A flow
+        that never settles has a mean over TIME, and then all cells must keep the same one."""
+        self.paced = own
+        self.pace = [1.0] * 3
+        if own:
+            cell = np.broadcast_to(self.least / self.d.min(), self.n)
+            fast = self.speed_scale()
+            if fast > 1e-9:             # and by its own speed, once there is one, so that a slow eddy
+                speed = np.sqrt(sum(m ** 2 for m in self._centred()))       # need not wait either
+                cell = cell / np.maximum(ndimage.maximum_filter(speed, 3) / fast, 1 / SLOWER)
+            for a in range(3):
+                m = np.moveaxis(cell, a, 0)
+                self.pace[a] = np.moveaxis(np.concatenate(
+                    [m[:1], np.minimum(m[:-1], m[1:]), m[-1:]]), 0, a).copy()
+        self._pressure_matrix()
 
     def _pressure_matrix(self):
         ids = np.full(self.n, -1)
@@ -262,20 +505,23 @@ class Solver:
         ids.ravel()[self.cells] = np.arange(len(self.cells))
         rows, cols, vals = [], [], []
         diag = np.zeros(self.n)
+        # each cell's balance times its volume over the mean one, so that it stays symmetrical
+        self.gain = []
         for a in range(3):
-            w = 1 / self.d[a] ** 2
+            w = np.moveaxis(self.area[a] / _col(self.gap[a], a) / self.each * self.pace[a], a, 0)
             act = np.moveaxis(self.active[a], a, 0)[1:-1]
             m = np.moveaxis(ids, a, 0)
             i, j = m[:-1][act], m[1:][act]
             rows += [i, j]
             cols += [j, i]
-            vals += [np.full(len(i), -w)] * 2
+            vals += [-np.broadcast_to(w[1:-1], act.shape)[act]] * 2
             dm = np.moveaxis(diag, a, 0)
-            dm[:-1] += w * act
-            dm[1:] += w * act
+            dm[:-1] += w[1:-1] * act
+            dm[1:] += w[1:-1] * act
             opened = np.moveaxis(self.open[a], a, 0)
-            dm[0] += 2 * w * opened[0]
-            dm[-1] += 2 * w * opened[-1]
+            self.gain.append((w[0] * opened[0], w[-1] * opened[-1]))
+            dm[0] += self.gain[a][0]
+            dm[-1] += self.gain[a][1]
         nc = len(self.cells)
         off = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
                             shape=(nc, nc))
@@ -292,12 +538,11 @@ class Solver:
         pins = [np.flatnonzero(self.region == r)[0] for r in np.flatnonzero(self.closed)]
         d[pins] = np.where(d[pins] > 0, 2 * d[pins], 1.0)
         a = (off + sp.diags(d)).tocsr()
-        self.poisson = a
         if nc <= DIRECT:
             lu = sla.splu(a.tocsc())
             self.solve_p = lambda b, x0: lu.solve(b)
         else:
-            m = _Aggregates(a, self.n, self.cells)
+            m = _Aggregates(a, self.w, self.cells)
 
             def solve(b, x0):
                 return pcg(a, b, x0, m, 2e-3, 60)[0]
@@ -306,136 +551,173 @@ class Solver:
     def _drive(self):
         for fan, face, area in self.fans:
             self.u[fan.axis][face] = fan.sign * fan.flow / area
-        net = self._divergence().ravel()[self.cells]
-        if self.fans:
-            scale = max(abs(f.flow) for f, _, _ in self.fans) / np.prod(self.d)
+        if self.fans and not hasattr(self, "phi"):
+            net = (self._divergence() * self.vol).ravel()[self.cells]
+            scale = max(abs(f.flow) for f, _, _ in self.fans)
             for r in np.flatnonzero(self.closed):
-                if abs(net[self.region == r].sum()) > 1e-6 * scale and not hasattr(self, "phi"):
+                if abs(net[self.region == r].sum()) > 1e-6 * scale:
                     raise Broken("a fan drives fluid into (or out of) a space with no other opening: "
                                  "it needs somewhere to leave (or come from), give an `openings` entry")
 
     def _divergence(self):
         out = np.zeros(self.n)
         for a in range(3):
-            out += np.diff(self.u[a], axis=a) / self.d[a]
+            out += np.diff(self.u[a], axis=a) / _col(self.w[a], a)
         return np.where(self.fluid, out, 0.0)
 
     # ── the momentum balances ──
 
+    def _centred(self):
+        """The velocity at the cells' centres, along each axis."""
+        out = []
+        for a, u in enumerate(self.u):
+            m = np.moveaxis(u, a, 0)
+            out.append(np.moveaxis(0.5 * (m[:-1] + m[1:]), 0, a))
+        return out
+
     def _viscosity(self):
         if not self.case.turbulent:
             return
-        speed = np.sqrt(sum((0.5 * (np.take(self.u[a], range(self.n[a]), a)
-                                    + np.take(self.u[a], range(1, self.n[a] + 1), a))) ** 2
-                            for a in range(3)))
+        middle = self._centred()
+        if self.carried is not None:            # what a wall feels is the speed past IT
+            middle = [m - c for m, c in zip(middle, self.carried)]
+        speed = np.sqrt(sum(m ** 2 for m in middle))
         re = speed.ravel()[self.core] / 1.5 * 4 * self.half / self.nu
         share = np.clip((re - 2300) / 1700, 0, 1) * self.fluid
-        plus, slope = law(speed * self.far / self.nu)
+        near = speed * self.far / self.nu
+        plus, slope = law(near)
         # the law is a wall's alone, with the same shear all the way out. In a passage the shear
         # falls to nothing at the core, and the eddies with it: k y u* (1 - y / half width), down
         # to the 0.07 (half width) u* a channel's middle is measured to have
         damp = np.maximum(1 - self.far / np.maximum(self.half, 1e-12), 0.17)
         self.nu_t = 0.7 * self.nu_t + 0.3 * share * self.nu * (slope - 1) * damp
-        near = speed * self.far / self.nu
-        plus, _ = law(near)
         wall = np.where(plus > 1e-9, near / np.maximum(plus, 1e-9) ** 2, 1.0)
         self.nu_wall = self.nu * (1 + share * (np.maximum(wall, 1) - 1))
         self.u_plus, self.speed, self.share = plus, speed, share
 
     @staticmethod
-    def _limited(up, here, down):
-        """What van Leer adds to an upwind face value."""
-        a, b = down - here, here - up
-        with np.errstate(divide="ignore", invalid="ignore"):
-            return np.where(a * b > 0, a * b / (a + b), 0.0)
+    def _lean(f, gap, half):
+        """How far *f* (points along the first axis, *gap* apart) climbs over *half* a cell from
+        each point, by van Leer's limited slope: nothing at an end or where it turns."""
+        slope = np.diff(f, axis=0) / gap
+        a, b = slope[:-1], slope[1:]
+        out, both = np.zeros_like(f), a * b
+        np.divide(2 * both, a + b, out=out[1:-1], where=both > 0)
+        out *= half
+        return out
 
-    def _correction(self, f, flux, axis, d):
-        """The explicit rest of second-order convection of *f* along *axis*: *flux* on its
-        n + 1 faces."""
-        f = np.moveaxis(f, axis, 0)
-        q = np.moveaxis(flux, axis, 0)
-        pad = np.concatenate([f[:1], f[:1], f, f[-1:], f[-1:]])
-        plus = self._limited(pad[:-3], pad[1:-2], pad[2:-1])
-        minus = self._limited(pad[3:], pad[2:-1], pad[1:-2])
-        extra = np.where(q > 0, q * plus, q * minus)
-        return np.moveaxis(np.diff(extra, axis=0) / d, 0, axis)
+    def _correction(self, f, flux, axis, t=None):
+        """The explicit rest of second-order convection of *f*, at the cells' centres along
+        *axis*: what it adds to what leaves each cell. *flux* is on the n + 1 faces. *t*: the
+        domain's axis, where the arrays are turned."""
+        f, q, t = np.moveaxis(f, axis, 0), np.moveaxis(flux, axis, 0)[1:-1], axis if t is None else t
+        out = np.zeros_like(f)
+        if len(f) > 2:
+            lean = self._lean(f, _col(self.gap[t][1:-1], 0), _col(self.w[t] / 2, 0))
+            extra = np.where(q > 0, q * lean[:-1], -q * lean[1:])
+            out[:-1] += extra
+            out[1:] -= extra
+        return np.moveaxis(out, 0, axis)
+
+    def _stresses(self):
+        """Along each axis: what one cell drags the next with (1/s, before the width of the cell
+        that is dragged), and each cell's walls (1/s)."""
+        if self.shear is not None and not self.case.turbulent:
+            return
+        nu, self.shear, self.grip = self.nu + self.nu_t, [], []
+        for t in range(3):
+            m, w = np.moveaxis(nu, t, 0), _col(self.w[t], 0)
+            out = np.zeros([k + (x == t) for x, k in enumerate(self.n)])
+            np.moveaxis(out, t, 0)[1:-1] = (
+                (m[:-1] * w[1:] + m[1:] * w[:-1]) / (w[1:] + w[:-1]) / _col(self.gap[t][1:-1], 0))
+            self.shear.append(out * self.join[t])
+            self.grip.append(2 * self.nu_wall / _col(self.w[t], t) ** 2)
 
     def _momentum(self, a, dt):
         """The new velocity along axis *a* before the pressure has its say."""
-        b, c = (x for x in range(3) if x != a)
-        order = (a, b, c)
+        if self.n[a] < 2:
+            return self.u[a].copy()
+        order = (a, *(x for x in range(3) if x != a))
         mv = lambda x: np.transpose(x, order)       # noqa: E731
         u = mv(self.u[a])
-        n0 = u.shape[0] - 1
-        nu = mv(self.nu + self.nu_t)
         old = u[1:-1]                               # the faces between two cells
-        if n0 < 2:
-            return self.u[a].copy()
-        d0 = self.d[a]
-        rest = np.zeros_like(old)
+        w0, g0 = _col(self.w[a], 0), _col(self.gap[a][1:-1], 0)
+        # its balance reaches from one cell's centre to the next's: half of each
+        part = (w0[:-1] / (2 * g0), w0[1:] / (2 * g0))
+
+        def both(x):
+            return part[0] * x[:-1] + part[1] * x[1:]
+
         # along its own axis: the faces of its balance are the cells' centres
         q = 0.5 * (u[:-1] + u[1:])
-        dif = nu / d0 ** 2
-        coef = {(0, 1): dif[1:] + np.maximum(-q[1:], 0) / d0,
-                (0, -1): dif[:-1] + np.maximum(q[:-1], 0) / d0}
-        rest -= self._along(u, q, d0)
-        total = coef[0, 1] + coef[0, -1]
-        wall = mv(self.wall)
-        kind = mv(self.kind)
-        nuw = mv(self.nu_wall)
-        for axis, t in ((1, b), (2, c)):
-            v = mv(self.u[t])
-            q = 0.5 * (v[:-1] + v[1:])              # on the edges either side, (n0-1, m+1, .)
-            dt_ = self.d[t]
-            for sign in (1, -1):
-                edge = np.take(q, range(1, q.shape[axis]) if sign > 0
-                               else range(q.shape[axis] - 1), axis)
-                give = np.zeros_like(old)
-                for s in (0, 1):                    # its two halves, one in each cell
-                    cell = slice(s, n0 - 1 + s)
-                    beyond = (_shift(wall, axis, sign)[cell], _shift(kind, axis, sign)[cell])
-                    here = nu[cell]
-                    there = np.roll(nu, -sign, axis)[cell]
-                    give += 0.5 * np.where(beyond[1] == FLUID, 0.5 * (here + there), 0) / dt_ ** 2
-                    total = total + 0.5 * np.where(beyond[0], 2 * nuw[cell], 0) / dt_ ** 2
-                give += np.maximum(-sign * edge, 0) / dt_
-                coef[axis, sign] = give
-                total = total + give
-            rest -= self._correction(old, q, axis, dt_)
-        p = mv(self.p)
-        rest -= np.diff(p, axis=0) / d0
+        dif = mv(self.nu + self.nu_t) / w0
+        coef = [(dif[1:] + np.maximum(-q[1:], 0)) / g0, (dif[:-1] + np.maximum(q[:-1], 0)) / g0]
+        lean = np.zeros_like(u)
+        if len(u) > 2:
+            lean = self._lean(u, w0, 1.0)
+        extra = np.where(q > 0, q * lean[:-1], -q * lean[1:]) * (w0 / 2)
+        rest = -np.diff(extra, axis=0) / g0
+        total = coef[0] + coef[1]
+        for axis, t in enumerate(order[1:], 1):
+            wide = _col(self.w[t], axis)
+            q = both(mv(self.u[t]))                 # on the edges either side, (n0-1, m+1, .)
+            drag = both(mv(self.shear[t]))
+            low = tuple(slice(None, -1) if x == axis else slice(None) for x in range(3))
+            high = tuple(slice(1, None) if x == axis else slice(None) for x in range(3))
+            coef.append((drag[high] + np.maximum(-q[high], 0)) / wide)
+            coef.append((drag[low] + np.maximum(q[low], 0)) / wide)
+            grip = mv(self.grip[t])
+            total += coef[-2]
+            total += coef[-1]
+            total += both(grip * mv(self.touch[t]))
+            if self.pull is not None:
+                rest += both(grip * mv(self.pull[t][a]))
+            rest -= self._correction(old, q, axis, t) / wide
+        rest -= np.diff(mv(self.p), axis=0) / g0
         if self.case.expansion and self.case.gravity[a]:
             warm = mv(self.temp) - self.case.room
-            rest -= self.case.gravity[a] * self.case.expansion * 0.5 * (warm[1:] + warm[:-1])
+            rest -= self.case.gravity[a] * self.case.expansion * (
+                warm[1:] * w0[:-1] + warm[:-1] * w0[1:]) / (2 * g0)
         if self.case.loss is not None:
-            loss = np.transpose(self.case.loss[..., a], order)
-            total = total + 0.25 * (loss[1:] + loss[:-1]) * np.abs(old)
+            total += 0.5 * both(np.transpose(self.case.loss[..., a], order)) * np.abs(old)
         live = mv(self.active[a])[1:-1]
-        top = 1 / (total + 1 / dt)
-        fixed = rest + old / dt
-        new = u.copy()
-        for _ in range(SWEEPS):
-            inner = new[1:-1]
-            got = fixed + coef[0, 1] * new[2:] + coef[0, -1] * new[:-2]
-            for axis in (1, 2):
-                pad = np.zeros([m + 2 * (x == axis) for x, m in enumerate(inner.shape)])
-                put = [slice(None)] * 3
-                put[axis] = slice(1, -1)
-                pad[tuple(put)] = inner
-                put[axis] = slice(2, None)
-                got += coef[axis, 1] * pad[tuple(put)]
-                put[axis] = slice(None, -2)
-                got += coef[axis, -1] * pad[tuple(put)]
-            new[1:-1] = np.where(live, got * top, inner)
-        return np.transpose(new, np.argsort(order))
+        if self.paced:
+            dt = dt * mv(self.pace[a])[1:-1]
+        top = live / (total + 1 / dt)
+        fixed = (rest + old / dt) * top + np.where(live, 0, old)
+        for c in coef:
+            c *= top
+        return self._sweep(a, [np.transpose(c, np.argsort(order)) for c in coef],
+                           np.transpose(fixed, np.argsort(order)), order)
 
-    def _along(self, u, q, d):
-        """The second-order rest of its own convection along its own axis."""
-        up = np.concatenate([u[:1], u[:-2]])        # before each centre's left face
-        down = np.concatenate([u[2:], u[-1:]])
-        extra = np.where(q > 0, q * self._limited(up, u[:-1], u[1:]),
-                         q * self._limited(down, u[1:], u[:-1]))
-        return np.diff(extra, axis=0) / d
+    def _sweep(self, a, coef, fixed, order):
+        """The momentum balances' sweeps, each cell from its six neighbours of the sweep before.
+        In slabs small enough to stay in the processor's cache: the sums are the same, and most
+        of the time was the memory's."""
+        old = np.zeros([m + (1 if x == a else 2) for x, m in enumerate(self.n)])
+        mid = slice(1, -1)
+        whole = tuple(slice(None) if x == a else mid for x in range(3))
+        old[whole] = self.u[a]
+        new = old.copy()
+        beside = []
+        for x in order:
+            for at in (slice(2, None), slice(None, -2)):
+                beside.append(tuple(at if y == x else mid for y in range(3)))
+        thick = max(1, int(SLAB * len(fixed) / fixed.size))
+        slabs = [slice(i, i + thick) for i in range(0, len(fixed), thick)]
+        got, some = (np.empty((min(thick, len(fixed)), *fixed.shape[1:])) for _ in range(2))
+        for _ in range(SWEEPS):
+            views, inner = [old[b] for b in beside], new[mid, mid, mid]
+            for s in slabs:
+                total = got[:len(fixed[s])]
+                piece = some[:len(total)]
+                total[...] = fixed[s]
+                for c, x in zip(coef, views):
+                    np.multiply(c[s], x[s], out=piece)
+                    total += piece
+                inner[s] = total
+            old, new = new, old
+        return old[whole].copy()
 
     # ── a step ──
 
@@ -456,31 +738,37 @@ class Solver:
         o = np.moveaxis(self.open[a], a, 0)
         if self.n[a] < 2 or not (o[0].any() or o[-1].any()):
             return
-        d = self.d[a]
+        gap = self.gap[a]
         old, u, p = (np.moveaxis(x, a, 0) for x in (self.u[a], new, self.p))
         live = np.moveaxis(self.active[a], a, 0)
+        steps = np.moveaxis(np.broadcast_to(dt * self.pace[a], self.u[a].shape), a, 0)
         for end, inner, cell, beyond, sign in ((0, 1, 0, 1, 1), (-1, -2, -1, -2, -1)):
-            push = np.where(live[inner], (u[inner] - old[inner]) / dt
-                            + sign * (p[beyond] - p[cell]) / d, 0)
+            push = np.where(live[inner], (u[inner] - old[inner]) / steps[inner]
+                            + sign * (p[beyond] - p[cell]) / gap[inner], 0)
             room = outside[0 if end == 0 else 1]
-            slope = sign * (p[cell] - room) / (d / 2)
-            u[end] = np.where(o[end], old[end] + dt * (push - slope), u[end])
+            slope = sign * (p[cell] - room) / gap[end]
+            u[end] = np.where(o[end], old[end] + steps[end] * (push - slope), u[end])
 
     def step(self, dt):
         self._viscosity()
+        self._stresses()
         now = self._openings()
         before = getattr(self, "at_open", None) or [(np.zeros_like(x), np.zeros_like(y)) for x, y in now]
-        fresh = [self._momentum(a, dt) for a in range(3)]
+        if self.fluid.size < SIDE_BY_SIDE or WORKERS < 2:
+            fresh = [self._momentum(a, dt) for a in range(3)]
+        else:                                   # each reads the last step alone, so in any order
+            if self.pool is None:
+                self.pool = ThreadPoolExecutor(WORKERS)
+            fresh = list(self.pool.map(self._momentum, range(3), [dt] * 3))
         for a in range(3):
             self._through_openings(a, fresh[a], before[a], dt)
         self.u = fresh
         now = [(b0 + 0.3 * (x - b0), b1 + 0.3 * (y - b1)) for (x, y), (b0, b1) in zip(now, before)]
-        b = -self._divergence() / dt
+        b = self._divergence() * (-self.vol / self.each / dt)
         for a in range(3):
-            m, o = np.moveaxis(b, a, 0), np.moveaxis(self.open[a], a, 0)
-            w = 2 / self.d[a] ** 2
-            m[0] += w * o[0] * (now[a][0] - before[a][0])
-            m[-1] += w * o[-1] * (now[a][1] - before[a][1])
+            m = np.moveaxis(b, a, 0)
+            m[0] += self.gain[a][0] * (now[a][0] - before[a][0])
+            m[-1] += self.gain[a][1] * (now[a][1] - before[a][1])
         phi = np.zeros(self.n)
         got = self.solve_p(b.ravel()[self.cells], None)
         phi.ravel()[self.cells] = got
@@ -488,11 +776,42 @@ class Solver:
         for a in range(3):
             u, f = np.moveaxis(self.u[a], a, 0), np.moveaxis(phi, a, 0)
             act, o = np.moveaxis(self.active[a], a, 0), np.moveaxis(self.open[a], a, 0)
-            u[1:-1] -= dt * act[1:-1] * np.diff(f, axis=0) / self.d[a]
-            u[0] -= dt * o[0] * (f[0] - (now[a][0] - before[a][0])) * 2 / self.d[a]
-            u[-1] -= dt * o[-1] * ((now[a][1] - before[a][1]) - f[-1]) * 2 / self.d[a]
+            gap = self.gap[a]
+            steps = np.moveaxis(np.broadcast_to(dt * self.pace[a], self.u[a].shape), a, 0)
+            u[1:-1] -= steps[1:-1] * act[1:-1] * np.diff(f, axis=0) / _col(gap[1:-1], 0)
+            u[0] -= steps[0] * o[0] * (f[0] - (now[a][0] - before[a][0])) / gap[0]
+            u[-1] -= steps[-1] * o[-1] * ((now[a][1] - before[a][1]) - f[-1]) / gap[-1]
         self.p += phi
         self.at_open = now
+
+    def begin(self, other):
+        """Start from another solver's flow of the same domain, read between its cells. It is
+        only a start: what the march settles to does not know where it began."""
+        def between(x, was, now):
+            for a in range(3):
+                at = np.clip(np.searchsorted(was[a], now[a]) - 1, 0, max(len(was[a]) - 2, 0))
+                if len(was[a]) < 2:
+                    x = np.take(x, at, a)
+                    continue
+                t = np.clip((now[a] - was[a][at]) / (was[a][at + 1] - was[a][at]), 0, 1)
+                t = _col(t, a)
+                x = np.take(x, at, a) * (1 - t) + np.take(x, at + 1, a) * t
+            return x
+
+        for a in range(3):
+            spots = [[s.edges[x] if x == a else s.mid[x] for x in range(3)] for s in (other, self)]
+            got = between(other.u[a], *spots)
+            self.u[a] = np.where(self.active[a] | self.open[a], got, self.u[a])
+        self.p = np.where(self.fluid, between(other.p, other.mid, self.mid), 0.0)
+        self.nu_t = np.where(self.fluid, between(other.nu_t, other.mid, self.mid), 0.0)
+        self.temp = between(other.temp, other.mid, self.mid)
+        self.at_open = self._openings()
+        for (fan, _, _), (was, _, _) in zip(self.fans, other.fans):
+            if fan.curve is not None:
+                fan.flow = was.flow
+        self._drive()
+        if other.swung:                 # then this one will too: time as it is, from the start
+            self._own_pace(False)
 
     def _read_fans(self, relax):
         """Each fan's pressure rise, and its flow moved toward what its curve gives there."""
@@ -504,8 +823,10 @@ class Solver:
             else:
                 after[a] = face[a] - 1
             n = self.n[a]
-            pa = self.p[tuple(after)].mean() if (after[a] < n).all() and (after[a] >= 0).all() else 0.0
-            pb = self.p[tuple(before)].mean() if (before[a] < n).all() and (before[a] >= 0).all() else 0.0
+            each = self._areas(a, face) / area
+            pa = (self.p[tuple(after)] * each).sum() if (after[a] < n).all() and (after[a] >= 0).all() else 0.0
+            pb = (self.p[tuple(before)] * each).sum() if (before[a] < n).all() and (
+                before[a] >= 0).all() else 0.0
             fan.rise = float(pa - pb) * self.case.density
             if fan.curve is not None:
                 fan.flow += relax * (fan.curve(fan.rise) - fan.flow)
@@ -514,15 +835,35 @@ class Solver:
     def speed_scale(self):
         return max(max(float(np.abs(u).max()) for u in self.u), 1e-9)
 
+    def _hurry(self):
+        """Cells crossed a second, at the most: the speed there over the cell's least width."""
+        if self.even or self.paced:             # where each has its own step, that sees to it
+            return max(self.speed_scale(), self.fastest_wall) / self.d.min()
+        out = max(1e-9, self.fastest_wall) / self.d.min()
+        for a in range(3):
+            u, least = np.abs(np.moveaxis(self.u[a], a, 0)), np.moveaxis(self.least, a, 0)
+            out = max(out, float((u[1:] / least).max()), float((u[:-1] / least).max()))
+        return out
+
     def run(self, deadline=None, progress=None, max_steps=None):
+        try:
+            return self._run(deadline, progress, max_steps)
+        finally:
+            if self.pool is not None:
+                self.pool.shutdown()
+                self.pool = None
+
+    def _run(self, deadline, progress, max_steps):
         began = time.monotonic()
         c = self.case
-        d = self.d.min()
         warm = c.expansion > 0
         curved = any(f.curve is not None for f in c.fans)
         moving, steps, settled, marks = np.inf, 0, False, []
-        swinging, blocks, total, passed = False, [], None, 0.0
-        long = max(m * x for m, x in zip(self.n, self.d))
+        swinging, blocks, total, passed, pushed, crept = False, [], None, 0.0, None, np.inf
+        long = max(w.sum() for w in self.w)
+        # each velocity's share of the space, for the mean speed
+        spread = [[(self.gap[x] if x == a else self.w[x]) / self.w[x].sum() for x in range(3)]
+                  for a in range(3)]
         if warm:
             # how fast heat alone could drive it, for the first steps
             if c.fixed:
@@ -532,15 +873,14 @@ class Solver:
                 if not any(o.any() for o in self.open):
                     raise Broken("nothing takes the heat away: there is no opening and no side is held "
                                  "at a temperature, so there is no steady state")
-            limit = max(1e-6, float(np.sqrt(G * c.expansion * min(top, 100) * max(
-                m * s for m, s in zip(self.n, self.d)))))
+            limit = max(1e-6, float(np.sqrt(G * c.expansion * min(top, 100) * long)))
         while steps < (max_steps or MAX_STEPS):
-            fast = self.speed_scale()
+            hurry = self._hurry()
             if warm:
-                fast = max(fast, 0.3 * limit)
-            dt = STRIDE * d / fast
+                hurry = max(hurry, 0.3 * limit / self.d.min())
+            dt = STRIDE / hurry
             if warm:                    # and warm layers bob no faster than a step can follow
-                tall = max(m * x for m, x, g in zip(self.n, self.d, c.gravity) if g)
+                tall = max(w.sum() for w, g in zip(self.w, c.gravity) if g)
                 span = max(float(np.ptp(self.temp)), 1e-3)
                 dt = min(dt, 0.4 / np.sqrt(G * c.expansion * span / tall))
             self.step(dt)
@@ -551,11 +891,17 @@ class Solver:
                 self._read_fans(0.25)
             if not np.isfinite(self.p).all() or self.speed_scale() > 1e4:
                 raise Broken("the flow ran away: give a smaller `cell_mm`")
-            passed += dt * float(np.mean([np.abs(u).mean() for u in self.u]) * 3) / long
+            passed += dt * sum(float(np.einsum("i,j,k,ijk->", *s, np.abs(u) * f, optimize=True))
+                               for s, u, f in zip(spread, self.u, self.pace)) / long
             now = [*self.u, self.p]
-            total = [x.copy() for x in now] if total is None else [x + y for x, y in zip(total, now)]
+            if total is None:
+                total = [x.copy() for x in now]
+            else:
+                for x, y in zip(total, now):
+                    x += y
             if steps % WINDOW == 0:
-                blocks.append([x / WINDOW for x in total])
+                # kept for their mean alone, so in single precision: they were half the memory
+                blocks.append([(x / WINDOW).astype(np.float32) for x in total])
                 total = None
                 now = [self.u[a].copy() for a in range(3)] + ([self.temp.copy()] if warm else [])
                 if marks:
@@ -568,17 +914,33 @@ class Solver:
                     if progress:
                         progress(steps, moving)
                 marks = now
+                if c.pushing:           # a body's force may still creep where the flow at large rests
+                    was, pushed = pushed, self._pushes()
+                    before, crept = crept, np.inf if was is None else self._apart(was, pushed)
+                    # each look's change being a share of the last one's, all that is still to come
+                    share = crept / before if before and np.isfinite(before) else 1.0
+                    ahead = crept * share / (1 - share) if share < 0.98 else 50 * crept
+                    if not (np.isfinite(crept) and max(crept, ahead) < FORCE_SETTLED):
+                        moving = max(moving, min(crept, 1.0), SETTLED)
                 if moving < SETTLED:
                     settled = True
                     break
+                if self.paced and len(blocks) in PACES:
+                    self._own_pace(True)
                 # the last quarter against the one before it
                 quarter = len(blocks) // 4
                 if not warm and quarter >= 2 and passed > PASSES and len(blocks) % 4 == 0:
                     late, early = (_mean(blocks[-quarter:]), _mean(blocks[-2 * quarter:-quarter]))
                     apart = float(np.sqrt(sum(((x - y) ** 2).sum() for x, y in zip(late[:3], early)))
                                   / u_rms)
+                    if apart < MEAN_SETTLED and self.paced:
+                        # it swings, so its mean is wanted, and that is over time
+                        self._own_pace(False)
+                        self.swung = True
+                        blocks, marks, pushed, passed = [], [], None, 0.0
+                        continue
                     if apart < MEAN_SETTLED:
-                        differ = self._differ(early[:3], late[:3])
+                        differ = self._differ(early, late)
                         if differ < ALIKE:
                             swinging = settled = True
                             moving = differ
@@ -588,16 +950,28 @@ class Solver:
                     blocks = [_mean(blocks[i:i + 2]) for i in range(0, len(blocks), 2)]
             if deadline is not None and time.monotonic() > deadline:
                 break
+        quarter = len(blocks) // 4
+        if c.pushing and not warm and quarter and (swinging or not settled):
+            # the halves of what the answer is the mean of: what each body's force still moved by
+            late, early = (self._pushes_of(_mean(b)) for b in (
+                blocks[-quarter:], blocks[-2 * quarter:-quarter]))
+            bodies = np.unique(c.solid[c.solid >= 0])
+            self.unsteady = dict(zip(map(int, bodies), np.abs(late - early)))
+            if not settled and len(late):
+                moving = self._apart(early, late)
         if not warm and blocks and (swinging or not settled):
             # a mean of flows that each add up to nothing in every cell does too
-            *self.u, self.p = _mean(blocks[-max(1, len(blocks) // 2):])
+            *self.u, self.p = (x.astype(float) for x in _mean(blocks[-max(1, len(blocks) // 2):]))
             for fan, face, area in self.fans:
-                fan.flow = float(np.abs(self.u[fan.axis][face]).mean()) * area
+                fan.flow = self._fan_flow(fan, face, self.u)
         self._read_fans(0.0)
         self._viscosity()
-        self.temp = self.heat_steady()
+        if self._all_one_temperature():
+            self.temp = np.full(self.n, float(c.room))
+        else:
+            self.temp = self.heat_steady()
         through = self._throughput()
-        wrong = float(np.abs(self._divergence()).sum() * np.prod(self.d)) / max(through, 1e-30)
+        wrong = float((np.abs(self._divergence()) * self.vol).sum()) / max(through, 1e-30)
         live = self.fluid.sum()
         share = float((self.share > 0.5).sum() / live) if c.turbulent and hasattr(self, "share") else 0.0
         return Result(self.u, self.p * c.density, self.temp, steps, settled, swinging, moving,
@@ -607,12 +981,21 @@ class Solver:
         """m3/s moved: what enters by openings and fans, or what circulates."""
         total = 0.0
         for a in range(3):
-            m = np.moveaxis(self.u[a], a, 0)
-            area = np.prod(self.d) / self.d[a]
-            total += area * (np.maximum(m[0], 0).sum() + np.maximum(-m[-1], 0).sum())
+            m = np.moveaxis(self.u[a] * self.area[a], a, 0)
+            total += np.maximum(m[0], 0).sum() + np.maximum(-m[-1], 0).sum()
         if total > 0:
             return total
-        return max(np.prod(self.d) / self.d[a] * np.abs(self.u[a]).sum() / self.n[a] for a in range(3))
+        return max((self.area[a] * np.abs(self.u[a])).sum() / self.n[a] for a in range(3))
+
+    def _fan_flow(self, fan, face, u):
+        """m3/s through a fan's faces."""
+        return float((np.abs(u[fan.axis][face]) * self._areas(fan.axis, face)).sum())
+
+    def _all_one_temperature(self):
+        """Nothing makes heat and all that comes in is as warm as the room: nothing to solve."""
+        c = self.case
+        return not (c.heat.any() or c.fixed or c.expansion > 0
+                    or any(f.boundary and f.temp != c.room for f in c.fans))
 
     # ── heat ──
 
@@ -634,15 +1017,14 @@ class Solver:
                 plus + jay, 1e-3))
         out = []
         for a in range(3):
-            d = self.d[a]
             m = lambda x: np.moveaxis(x, a, 0)          # noqa: E731
             f, kk, ff, ex = m(self.fluid), m(k), m(kf), m(film_extra)
             lo, hi = f[:-1], f[1:]
             # half resistances, m2 K/W
-            half = d / 2
-            plain_lo, plain_hi = half / ff[:-1], half / ff[1:]
-            wall_lo = 1 / np.maximum(kk[:-1] / half, ex[:-1])
-            wall_hi = 1 / np.maximum(kk[1:] / half, ex[1:])
+            half = _col(self.w[a] / 2, 0)
+            plain_lo, plain_hi = half[:-1] / ff[:-1], half[1:] / ff[1:]
+            wall_lo = 1 / np.maximum(kk[:-1] / half[:-1], ex[:-1])
+            wall_hi = 1 / np.maximum(kk[1:] / half[1:], ex[1:])
             r = np.where(lo, np.where(hi, plain_lo, wall_lo), plain_lo) + np.where(
                 hi, np.where(lo, plain_hi, wall_hi), plain_hi)
             if c.joints:
@@ -650,8 +1032,13 @@ class Solver:
                 for (x, y), extra in c.joints.items():
                     at = ((s[:-1] == x) & (s[1:] == y)) | ((s[:-1] == y) & (s[1:] == x))
                     r = r + np.where(at, extra, 0)
-            out.append(np.prod(self.d) / d / r)
+            out.append(m(self.area[a]) / r)
         return out, k
+
+    def _held_side(self, a, end, k):
+        """W/K between the last cells at a side of the domain and the side itself."""
+        return (np.moveaxis(k, a, 0)[-end] * np.moveaxis(self.area[a], a, 0)[0]
+                / (self.w[a][-end] / 2))
 
     def _heat_matrix(self):
         """(matrix W/K, right side W, rho cp Q on each axis' faces)."""
@@ -660,14 +1047,16 @@ class Solver:
         ids = np.arange(np.prod(n)).reshape(n)
         diag, right = np.zeros(n), c.heat.astype(float).copy()
         rows, cols, vals, flux = [], [], [], []
-        area = np.prod(self.d) / self.d
         rho_cp = c.density * c.cp
         incoming = {}
         for fan, face, _ in self.fans:
             if fan.boundary:
                 incoming.setdefault(fan.axis, []).append((face, fan.temp))
         for a in range(3):
-            q = rho_cp * area[a] * self.u[a]
+            q = rho_cp * self.area[a] * self.u[a]
+            if self.slide is not None:          # a turning wall's steps let speed through, not heat
+                wall = np.moveaxis(~self.fluid, a, 0)
+                np.moveaxis(q, a, 0)[1:-1][wall[:-1] | wall[1:]] = 0
             flux.append(q)
             m = np.moveaxis(q, a, 0)
             i, dg, rt = np.moveaxis(ids, a, 0), np.moveaxis(diag, a, 0), np.moveaxis(right, a, 0)
@@ -688,7 +1077,7 @@ class Solver:
             rt[-1] += high * room[-1]
             for end in (0, 1):
                 if (a, end) in c.fixed:
-                    w = np.moveaxis(k, a, 0)[-end] * area[a] / (self.d[a] / 2)
+                    w = self._held_side(a, end, k)
                     dg[-end] += w
                     rt[-end] += w * c.fixed[a, end]
         size = int(np.prod(n))
@@ -700,7 +1089,7 @@ class Solver:
         """The explicit rest of second-order convection of heat, W."""
         out = np.zeros(self.n)
         for a in range(3):
-            out -= self._correction(temp, flux[a], a, 1.0)
+            out -= self._correction(temp, flux[a], a)
         return np.where(self.fluid, out, 0.0)
 
     def heat_steady(self, tries=12):
@@ -776,15 +1165,16 @@ class Solver:
 
     def forces(self, body, about=(0.0, 0.0, 0.0)):
         """What the fluid does to one body: (N by pressure, N by friction, N m of both about
-        the point *about*, m from the domain's lowest corner). Buoyancy at rest is not in it."""
-        c, n = self.case, self.n
+        the point *about*, m from the domain's lowest corner). Buoyancy at rest is not in it.
+
+        Read off the solver's own balances, as what they lose to the body, so that the bodies,
+        the sides and what flows in and out add up to nothing on any cells."""
+        c = self.case
         push, rub, turn = np.zeros(3), np.zeros(3), np.zeros(3)
         mine = c.solid == body
-        middle = [0.5 * (np.take(u, range(n[a]), a) + np.take(u, range(1, n[a] + 1), a))
-                  for a, u in enumerate(self.u)]
-        stick = c.density * self.nu_wall
+        if self.shear is None or self.case.turbulent:
+            self._stresses()
         for a in range(3):
-            area = np.prod(self.d) / self.d[a]
             for step in (1, -1):                    # the fluid lies *step* along the axis
                 here = [slice(None)] * 3
                 there = [slice(None)] * 3
@@ -793,41 +1183,209 @@ class Solver:
                 at = np.nonzero(hit)
                 if not len(at[0]):
                     continue
-                solid = [x + (0 if step > 0 or b != a else 1) for b, x in enumerate(at)]
-                fluid = [x + (step if b == a else 0) for b, x in enumerate(solid)]
+                solid = self._moved(at, a, int(step < 0))
+                fluid, face = self._moved(solid, a, step), self._moved(solid, a, int(step > 0))
                 f = np.zeros((len(at[0]), 3))
-                # the last cell's fluid still moves toward the face, and stops there
-                f[:, a] = -step * (self.p[tuple(fluid)] + middle[a][tuple(fluid)] ** 2) * c.density * area
-                push += f.sum(0)
                 for b in range(3):
-                    if b != a:
-                        f[:, b] = stick[tuple(fluid)] * middle[b][tuple(fluid)] / (self.d[a] / 2) * area
-                        rub[b] += f[:, b].sum()
-                place = np.array([(x + 0.5 + (0.5 * step if b == a else 0)) * self.d[b]
-                                  for b, x in enumerate(solid)]).T - np.asarray(about, float)
+                    pushed, rubbed = (self._at_steps(a, face, fluid, step) if b == a else
+                                      self._along_walls(a, b, face, fluid, step))
+                    f[:, b] = c.density * (pushed + rubbed)
+                    push[b] += c.density * np.sum(pushed)
+                    rub[b] += c.density * np.sum(rubbed)
+                place = np.array([(self.edges if b == a else self.mid)[b][x]
+                                  for b, x in enumerate(face)]).T - np.asarray(about, float)
                 turn += np.cross(place, f).sum(0)
+        for wall in c.moving:
+            if wall.normal is None and isinstance(wall.where, (int, np.integer)) and wall.where == body:
+                # the balances hold the drag of a turning wall as if it did not curve; what that
+                # leaves out of a body turning whole is exactly this
+                turn -= 2 * c.viscosity * float((mine * self.vol).sum()) * np.asarray(wall.spin, float)
         return push, rub, turn
 
+    @staticmethod
+    def _moved(at, axis, by):
+        """Three index arrays, *by* further along *axis*."""
+        return tuple(x + by if b == axis else x for b, x in enumerate(at))
+
+    def _carries(self, a, low, axis, q, gap, half):
+        """What the flow *q* carries of the velocity along *a* between its points *low* and the
+        next along *axis*, by the scheme `_momentum` marches with. *gap*: between the points;
+        *half*: from each to where the two balances meet."""
+        u, last = self.u[a], self.u[a].shape[axis] - 1
+        k = low[axis]
+
+        def rise(by):
+            i = k + by
+            there = (i >= 0) & (i < last)
+            i = np.clip(i, 0, last - 1)
+            first = tuple(i if b == axis else x for b, x in enumerate(low))
+            return np.where(there, (u[self._moved(first, axis, 1)] - u[first]) / gap[i], 0.0)
+
+        def lean(x, y):
+            both = x * y
+            return np.where(both > 0, 2 * both / np.where(both > 0, x + y, 1.0), 0.0)
+
+        before, here, after = rise(-1), rise(0), rise(1)
+        up = u[low] + lean(before, here) * half[k]
+        down = u[self._moved(low, axis, 1)] - lean(here, after) * half[k + 1 if len(half) > last else k]
+        return q * np.where(q > 0, up, down)
+
+    def _at_steps(self, a, face, fluid, step):
+        """What the fluid hands to the half cell before each *face* across axis *a* (m4/s2 along
+        that axis): (pressure and flow, drag). First through its own cell's middle, then from
+        the fluid running past the edges of a step. A flat wall has none of the second; on a
+        staircase every step has, so without it the force on a slanted or round body would stay
+        wrong however small the cells."""
+        u, n = self.u[a], self.n
+        low, area = self._moved(fluid, a, 0), self._areas(a, face)
+        high = self._moved(fluid, a, 1)
+        wide = self.w[a][fluid[a]]
+        q = 0.5 * (u[low] + u[high])
+        push = -step * area * (self.p[tuple(fluid)] + self._carries(a, low, a, q, self.w[a], self.w[a] / 2))
+        rub = step * area * (self.nu + self.nu_t[tuple(fluid)]) * (u[high] - u[low]) / wide
+        i = face[a]
+        gap = self.gap[a][i]
+        cells = [(self._moved(face, a, -1), i > 0, self.w[a][np.maximum(i - 1, 0)]),
+                 (face, i < n[a], self.w[a][np.minimum(i, n[a] - 1)])]
+        for t in range(3):
+            if t == a or n[t] < 2:
+                continue
+            area = gap * self.w[3 - a - t][face[3 - a - t]]
+            for way in (1, -1):
+                beside = self._moved(face, t, way)
+                there = (beside[t] >= 0) & (beside[t] < n[t])
+                beside = tuple(np.where(there, x, 0) for x in beside)
+                there &= self.active[a][beside]
+                if not there.any():
+                    continue
+                q = drag = 0.0
+                for cell, real, w in cells:
+                    edge = tuple(np.where(real, x, 0) for x in self._moved(cell, t, int(way > 0)))
+                    q = q + real * self.u[t][edge] * w / (2 * gap)
+                    drag = drag + real * self.shear[t][edge] * w / (2 * gap)
+                first = tuple(np.where(there, x, 0) for x in (face if way > 0 else beside))
+                through = self._carries(a, first, t, np.where(there, q, 0.0), self.gap[t][1:-1], self.w[t] / 2)
+                push -= way * there * area * through
+                rub += there * area * drag * (u[beside] - u[face])
+        return push, rub
+
+    def _along_walls(self, a, b, face, fluid, step):
+        """What the fluid hands each wall *face* across axis *a* along axis *b*, m4/s2."""
+        out = through = 0.0
+        slide = 0.0 if self.slide is None else self.slide[a][b][tuple(face)]
+        grip = 2 * self.nu_wall[tuple(fluid)] / self.w[a][fluid[a]]
+        for by in (0, 1):
+            at = self._moved(fluid, b, by)
+            live, speed = self.active[b][at], self.u[b][at]
+            out = out + 0.5 * live * grip * (speed - slide)
+            if self.slide is not None:      # what a turning wall's steps let through takes along
+                other = self._moved(fluid, b, 2 * by - 1)
+                there = (other[b] >= 0) & (other[b] < self.n[b])
+                other = self._moved(tuple(np.where(there, x, 0) for x in other), a, -step)
+                inside = self._moved(at, a, -step)
+                q = -step * self.u[a][tuple(face)]
+                through = through + 0.5 * (live & ~self.fluid[other]) * q * np.where(
+                    q > 0, speed, self.u[b][inside])
+        area = self._areas(a, face)
+        return through * area, out * area
+
     def _differ(self, early, late):
-        """How far two mean flows are apart in what is asked of them: the largest change of a
-        body's hottest rise, or of a fan's flow, as a fraction."""
-        c, now, was = self.case, self.u, self.temp
+        """How far two mean flows (with their pressures) are apart in what is asked of them: the
+        largest change of a body's hottest rise, of a fan's flow, or of a body's force where
+        forces are asked for, as a fraction."""
+        c, now, was = self.case, (self.u, self.p), self.temp
         made = c.heat
         if c.exchanging and not made.any() and (c.solid >= 0).any():
             c.heat = np.where(c.solid >= 0, 1.0 / (c.solid >= 0).sum(), 0.0)
         bodies = [c.solid == b for b in np.unique(c.solid[c.solid >= 0])] if c.heat.any() or c.fixed else []
-        got = []
-        for u in (early, late):
-            self.u = u
-            row = [float(np.abs(u[f.axis][face]).mean()) for f, face, _ in self.fans]
+        got, pushes = [], []
+        for *u, p in (early, late):
+            self.u, self.p = u, p
+            row = [self._fan_flow(f, face, u) for f, face, _ in self.fans]
             if bodies:
                 temp = self.heat_steady(tries=3)
                 row += [float(np.abs(temp[mine] - c.room).max()) for mine in bodies]
             got.append(np.array(row))
-        self.u, self.temp, c.heat = now, was, made
+            if c.pushing:
+                pushes.append(self._pushes())
+        (self.u, self.p), self.temp, c.heat = now, was, made
+        out = self._apart(*pushes) if pushes else 0.0
+        if not (pushes or bodies or any(f.curve for f, _, _ in self.fans)):
+            # only the flow itself is asked for, so it is what must stand still
+            size = sum((x ** 2).sum() for x in late[:3])
+            out = float(np.sqrt(sum(((x - y) ** 2).sum() for x, y in zip(late[:3], early)) / size))
         if not len(got[0]):
+            return out
+        return max(out, float((np.abs(got[1] - got[0]) / np.maximum(np.abs(got[1]), 1e-9)).max()))
+
+    def _pushes_of(self, flow):
+        """`_pushes` of another flow [u, v, w, p]."""
+        was = self.u, self.p
+        *self.u, self.p = (x.astype(float) for x in flow)
+        try:
+            return self._pushes()
+        finally:
+            self.u, self.p = was
+
+    def _pushes(self):
+        """N on each body that is in the cells, in rows; and for one that turns, what holds it
+        back as a force at its rim (a round one in still fluid is pushed nowhere)."""
+        solid = self.case.solid
+        rows = [sum(self.forces(b)[:2]) for b in np.unique(solid[solid >= 0])]
+        for wall in self.case.moving:
+            if isinstance(wall.where, (int, np.integer)) and any(wall.spin) and (solid == wall.where).any():
+                about = np.asarray(wall.about, float)
+                at = np.argwhere(solid == wall.where)
+                arm = np.stack([self.mid[a][at[:, a]] - about[a] for a in range(3)], 1)
+                rim = np.linalg.norm(np.cross(arm, wall.spin), axis=1).max() / np.linalg.norm(wall.spin)
+                rows.append(self.forces(wall.where, about)[2] / max(rim, 1e-12))
+        return np.array(rows).reshape(-1, 3)
+
+    @staticmethod
+    def _apart(was, now):
+        """The largest change of a body's force, over that force (or a twentieth of the largest
+        body's, for one with next to none)."""
+        if not len(now):
             return 0.0
-        return float((np.abs(got[1] - got[0]) / np.maximum(np.abs(got[1]), 1e-9)).max())
+        size = np.linalg.norm(now, axis=1)
+        return float((np.linalg.norm(now - was, axis=1)
+                      / np.maximum(size, max(0.05 * size.max(), 1e-30))).max())
+
+    def came_past(self, body, others, reach=2, seeds=300):
+        """{other body: share} of the fluid now round *body* that came past each of *others*
+        within *reach* cells of it, by following the settled flow backward from the cells round
+        *body*. That fluid carries what the other body did to it, and the errors in that."""
+        solid = self.case.solid
+        ball = ndimage.generate_binary_structure(3, 1)
+        near = {o: ndimage.binary_dilation(solid == o, ball, reach) for o in others}
+        starts = np.argwhere(ndimage.binary_dilation(solid == body, ball, reach + 1)
+                             & ~ndimage.binary_dilation(solid == body, ball, 1) & self.fluid)
+        if not len(starts) or not others:
+            return {}
+        starts = starts[np.linspace(0, len(starts) - 1, min(seeds, len(starts))).astype(int)]
+        spot = np.stack([self.mid[a][starts[:, a]] for a in range(3)], 1)
+        middle, last = self._centred(), np.array([w.sum() for w in self.w])
+        passed = {o: np.zeros(len(spot), bool) for o in others}
+        going = np.ones(len(spot), bool)
+
+        def speed(at):
+            index = [np.interp(at[:, a], self.mid[a], np.arange(self.n[a])) for a in range(3)]
+            return np.stack([ndimage.map_coordinates(m, index, order=1) for m in middle], 1)
+
+        for _ in range(4 * sum(self.n)):
+            cell = tuple(np.clip(np.searchsorted(self.edges[a], spot[:, a], "right") - 1, 0, self.n[a] - 1)
+                         for a in range(3))
+            for o in others:
+                passed[o] |= going & near[o][cell]
+            v = speed(spot)
+            fast = np.linalg.norm(v, axis=1)
+            going &= fast > 1e-9
+            step = 0.7 * self.least[cell] / np.maximum(fast, 1e-30)
+            spot = np.where(going[:, None], spot - speed(spot - 0.5 * step[:, None] * v) * step[:, None], spot)
+            going &= ((spot > 0) & (spot < last)).all(1)
+            if not going.any():
+                break
+        return {o: float(p.mean()) for o, p in passed.items()}
 
     def _heat_leaves(self):
         if self.case.fixed or not self.case.heat.any():
@@ -840,8 +1398,8 @@ class Solver:
         since only its end counts. The matrix is this step's flow; what preconditions it is
         made again only when *fresh*."""
         mat, right, flux = self._heat_matrix()
-        m = self.case.density * self.case.cp * np.prod(self.d) / dt
-        a = (mat + m * sp.identity(mat.shape[0], format="csr")).tocsr()
+        m = self.case.density * self.case.cp * self.vol / dt
+        a = (mat + sp.diags(m.ravel())).tocsr()
         if fresh:
             self.ilu = sla.spilu(a.tocsc(), drop_tol=1e-3, fill_factor=5)
         b = (right + self._more(self.temp, flux) + m * self.temp).ravel()
@@ -851,7 +1409,6 @@ class Solver:
         """W: what the bodies make, what leaves with the fluid, what the held sides take."""
         c = self.case
         rho_cp = c.density * c.cp
-        area = np.prod(self.d) / self.d
         carried = held = 0.0
         temps = {}
         for fan, face, _ in self.fans:
@@ -859,7 +1416,7 @@ class Solver:
                 temps.setdefault(fan.axis, []).append((face, fan.temp))
         out_q = out_qt = in_q = in_qt = 0.0
         for a in range(3):
-            q = np.moveaxis(self.u[a], a, 0) * area[a]
+            q = np.moveaxis(self.u[a] * self.area[a], a, 0)
             t = np.moveaxis(self.temp, a, 0)
             room = np.full(q.shape, float(c.room))
             for face, temp in temps.get(a, ()):
@@ -872,8 +1429,7 @@ class Solver:
             k = np.array([*c.k, c.k_fluid])[c.solid]
             for end in (0, 1):
                 if (a, end) in c.fixed:
-                    w = np.moveaxis(k, a, 0)[-end] * area[a] / (self.d[a] / 2)
-                    held += (w * (t[-end] - c.fixed[a, end])).sum()
+                    held += (self._held_side(a, end, k) * (t[-end] - c.fixed[a, end])).sum()
         carried = rho_cp * (out_qt - in_qt)
         return {"made_w": float(c.heat.sum()), "carried_w": float(carried), "held_w": float(held),
                 "in_c": float(in_qt / in_q) if in_q > 0 else None,
@@ -885,10 +1441,10 @@ class Solver:
         q = area = warm = 0.0
         for a in range(3):
             s, t = np.moveaxis(self.case.solid, a, 0), np.moveaxis(self.temp, a, 0)
-            each = np.prod(self.d) / self.d[a]
+            each = np.broadcast_to(np.moveaxis(self.area[a], a, 0), s[1:].shape)
             for x, y, tx, ty in ((s[:-1], s[1:], t[:-1], t[1:]), (s[1:], s[:-1], t[1:], t[:-1])):
                 at = (x == body) & (y < 0)
                 q += (g[a] * (tx - ty))[at].sum()
-                area += each * at.sum()
-                warm += each * tx[at].sum()
+                area += each[at].sum()
+                warm += (each[at] * tx[at]).sum()
         return float(q), float(area), float(warm / area) if area else None
