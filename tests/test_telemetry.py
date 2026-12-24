@@ -140,7 +140,14 @@ except BrokenPipeError:
 check("an answer that was not written has not told anybody",
       telemetry.why_off() == telemetry.NOT_NOTICED, telemetry.why_off())
 answers = []
-callers = [threading.Thread(target=fresh.deliver, args=(RESULT, answers.append)) for _ in range(8)]
+
+
+def slowly(answer):
+    time.sleep(0.02)        # long enough for the others to ask too
+    answers.append(answer)
+
+
+callers = [threading.Thread(target=fresh.deliver, args=(RESULT, slowly)) for _ in range(8)]
 for thread in callers:
     thread.start()
 for thread in callers:
