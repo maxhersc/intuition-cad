@@ -33,7 +33,6 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.linalg import lu_factor, lu_solve
-from scipy.optimize import brentq
 
 PANELS = 180                 # nodes round the section
 WAKE_CHORDS = 1.0
@@ -42,6 +41,7 @@ TOLERANCE = 1e-7             # largest residual (the equations are in logarithms
 SHARP = 1e-5                 # a trailing edge thinner than this is taken as sharp
 THIN_EDGE = 5e-4             # a trailing edge is opened to this for the viscous solution
 CORNER_DEG = 8.0             # a turn between two input segments that is a corner (a flap's hinge)
+HOLD_SHARE, HOLD_PANELS = 0.8, 4.0       # how far held transition is moved at a time: of the way, in panels
 LEAST_TRIP = 200.0           # Reynolds number on theta below which a trip cannot turn the layer
 GAMMA = 1.4
 GA, GB, GC = 6.7, 0.75, 18.0             # the G-beta locus
@@ -572,9 +572,10 @@ def _stagnation(one, two, stream):
     return momentum, shape, z1
 
 
-def _change(one, two, dead2, stream, forced):
+def _change(one, two, dead2, stream, forced, held=False):
     """An interval in which the layer turns turbulent, at n = ncrit or at *forced* from its first
-    node: laminar up to there and turbulent after. Returns the residuals and how far along."""
+    node: laminar up to there and turbulent after. *held*: at *forced* whatever n is. Returns the
+    residuals and how far along."""
     t1, d1, z1, u1, x1 = one
     t2, d2, z2, u2, x2 = two
     whole = x2 - x1
@@ -582,35 +583,22 @@ def _change(one, two, dead2, stream, forced):
     def state(f):
         return (t1 + f * (t2 - t1), d1 + f * (d2 - d1), stream.ncrit + 0.0 * f,
                 u1 + f * (u2 - u1), x1 + f * whole)
-    real = np.real
-
-    def miss(f, one=one, two=two):
-        """How much amplification is still wanted at the share *f* of the interval."""
-        t1, d1, z1, u1, x1 = one
-        t2, d2, _, u2, x2 = two
-        a = At(LAMINAR, t1, d1, u1, 0.0 * t1, stream).growth(z1, stream.ncrit)
-        t, d, u = t1 + f * (t2 - t1), d1 + f * (d2 - d1), u1 + f * (u2 - u1)
-        b = At(LAMINAR, t, d, u, 0.0 * t, stream).growth(stream.ncrit, stream.ncrit)
-        return stream.ncrit - z1 - 0.5 * (a + b) * f * (x2 - x1)
-    # the place itself, from the real states; then how it moves with them, by one complex step
-    r1, r2 = ([np.ravel(real(v))[:1].astype(complex) for v in w] for w in (one, two))
-
-    def missing(f):
-        return float(miss(f, r1, r2)[0].real)
-    limit = 1.0 if forced is None else min(1.0, forced / float((r2[4] - r1[4])[0].real))
-    if missing(limit) >= 0:
-        f = limit + 0.0 * t1 if forced is None else forced / whole
-    else:
-        f = brentq(missing, 0.0, limit, xtol=1e-13)
-        slope = float(miss(f + 1j * STEP, r1, r2)[0].imag) / STEP
-        f = f - 1j * np.imag(miss(f)) / slope
-    f = np.where(real(f) > 1 - 1e-6, 1 - 1e-6 + 1j * np.imag(f), f)
+    # n grows over the interval at the mean of its two nodes' rates, as over any other, so the place
+    # passes a node without a jump. Fidkowski's eq. 18 takes the second rate at the transition point
+    # itself: the shape there leans towards the turbulent node's as the point moves along, n then
+    # reaches ncrit at several places or none, and Newton jumps between them.
+    rate = 0.5 * (At(LAMINAR, t1, d1, u1, 0.0 * t1, stream).growth(z1, stream.ncrit)
+                  + At(LAMINAR, t2, d2, u2, 0.0 * t2, stream).growth(stream.ncrit, stream.ncrit))
+    f = 1.0 + 0.0 * t1 if held or np.any(rate.real <= 0) else (stream.ncrit - z1) / (rate * whole)
+    if forced is not None:
+        f = _least(f, forced / whole)
+    f = _least(_most(f, 1e-6 + 0.0 * t1), 1 - 1e-6 + 0.0 * t1)
     t, d, n, u, x = state(f)
     zero = 0.0 * t1
     m1, s1, _ = _interval(LAMINAR, one, (t, d, n, u, x), zero, zero, stream)
     root = At(TURBULENT, t, d, u, zero, stream).first_stress()
     m2, s2, lag = _interval(TURBULENT, (t, d, root, u, x), two, zero, dead2, stream)
-    return (m1 + m2, s1 + s2, lag), float(np.ravel(real(f))[0])
+    return (m1 + m2, s1 + s2, lag), float(np.ravel(np.real(f))[0])
 
 
 @dataclass
@@ -740,30 +728,36 @@ class Section:
         i = int(change[np.argmin(np.abs(change - np.argmin(self.nodes[:, 0])))])
         return float(s[i] - q[i] * (s[i + 1] - s[i]) / (q[i + 1] - q[i]))
 
-    def _where_turns(self, co, state, stream, trips, side, sign, xi, at):
-        """March n along a side with the state as it is. The index in *side* of the first
-        turbulent node (len(side) when none), and n at the nodes."""
-        k = side
-        here = At(LAMINAR, state.theta[k], state.delta[k], np.maximum(state.u[k], 1e-6),
-                  np.zeros(len(k)), stream)
-        plain = here.growth(np.full(len(k), -1e9), stream.ncrit)
-        extra = 0.001 / state.theta[k]
-        n = np.zeros(len(k))
-        trip = None if trips is None else (trips - at) * sign
-        for i in range(1, len(k)):
-            dx = xi[k[i]] - xi[k[i - 1]]
-            base = n[i - 1] + 0.5 * dx * (plain[i] + plain[i - 1] + extra[i - 1]
-                                          * (1 + math.tanh(5 * (n[i - 1] - stream.ncrit))))
-            guess = base
-            for _ in range(12):
-                guess = base + 0.5 * dx * extra[i] * (1 + math.tanh(5 * (guess - stream.ncrit)))
-            n[i] = guess
-            if guess >= stream.ncrit or (trip is not None and xi[k[i]] >= trip):
-                return i, n
-        return len(k), n
+    @staticmethod
+    def _amplify(state, stream, side, xi):
+        """n at the nodes of a side with the layer as it is, all of them taken as laminar, and its
+        rate of growth there."""
+        here = At(LAMINAR, state.theta[side], state.delta[side], np.maximum(state.u[side], 1e-6),
+                  np.zeros(len(side)), stream)
+        plain = here.growth(np.full(len(side), -1e9), stream.ncrit).tolist()
+        extra, x = (0.001 / state.theta[side]).tolist(), xi[side].tolist()
+        n, rate, c = [0.0], [plain[0]], stream.ncrit
+        for i in range(1, len(x)):
+            half = 0.5 * (x[i] - x[i - 1])
+            base, slope = n[-1] + half * (plain[i] + rate[-1]), half * extra[i]
+            # n = base + slope (1 + tanh 5 (n - ncrit)), of which the right side can be steep: Newton
+            # held between its bounds (Picard's iteration creeps or cycles there)
+            lo, hi, v = base, base + 2 * slope, base
+            for _ in range(60):
+                th = math.tanh(5 * (v - c))
+                miss = v - base - slope * (1 + th)
+                if abs(miss) < 1e-13 * max(1.0, abs(v)):
+                    break
+                lo, hi = (lo, v) if miss > 0 else (v, hi)
+                v -= miss / (1 - 5 * slope * (1 - th * th) or 1e-9)
+                if not lo < v < hi:
+                    v = 0.5 * (lo + hi)
+            n.append(v)
+            rate.append(plain[i] + extra[i] * (1 + math.tanh(5 * (v - c))))
+        return np.array(n), np.array(rate)
 
     # ── Newton ──────────────────────────────────────────────────────────────
-    def _system(self, co, state, stream, trips, side_turn):
+    def _system(self, co, state, stream, trips, side_turn, held=False):
         """Residuals (3 a node) and their derivatives with theta, delta*, third and u."""
         n, total = self.outer.n, co.total
         at, xi, (dl, du) = self._xi(co, state, n)
@@ -812,7 +806,7 @@ class Section:
                     if gone <= abs(co.s[b[0]] - co.s[a[0]]):
                         forced = max(gone, 1e-6 * abs(co.s[b[0]] - co.s[a[0]]))
                 got, _ = put(lambda p, q: self._hold(turns, name, _change(
-                    p, q, 0.0 * p[0], stream, forced)), a, b)
+                    p, q, 0.0 * p[0], stream, forced, held)), a, b)
                 store(got, a, b, b)
                 tur_a += list(side[turn:-1])
                 tur_b += list(side[turn + 1:])
@@ -869,25 +863,79 @@ class Section:
         lower, upper, wake = self._sides(co, state)
         turn = {}
         for name, side, trip, sign in (("lower", lower, trips[1], -1), ("upper", upper, trips[0], 1)):
-            i, amps = self._where_turns(co, state, stream, trip, side, sign, xi, at)
+            x = xi[side]
+            amps, _ = self._amplify(state, stream, side, xi)
+            i = int(np.argmax(amps >= stream.ncrit)) if amps.max() >= stream.ncrit else len(side)
+            # past the first turbulent node there is no laminar layer to say how n grows
+            known = np.flatnonzero(state.turbulent[side])
+            i = min(i, int(known[0]) + 2 if len(known) else i)
+            if trip is not None:
+                i = min(i, int(np.searchsorted(x, (trip - at) * sign)))
             i = max(i, 2)
             turn[name] = i
             was = state.turbulent[side].copy()
             state.third[side[:i]] = amps[:i]
-            state.turbulent[side[:i]] = False
-            state.turbulent[side[i:]] = True
-            new = np.flatnonzero(~was[i:]) + i
-            if len(new):
-                k = side[new]
-                here = At(TURBULENT, state.theta[k], state.delta[k], np.maximum(state.u[k], 1e-6),
-                          np.zeros(len(k)), stream)
-                first = here.first_stress()
-                after = np.flatnonzero(was[i:]) + i
-                if len(after):
-                    first = np.interp(xi[k], [xi[side[i]], xi[side[after[0]]]],
-                                      [first[0], state.third[side[after[0]]]])
-                state.third[k] = np.clip(first, 1e-4, 0.4)
+            self._become(state, side, stream, xi, i, was)
         return turn
+
+    def _place(self, co, state, side, turn, f=0.5):
+        """Arc length of transition the share *f* into the interval before `side[turn]`."""
+        if turn >= len(side):
+            return float(co.s[side[-1]])
+        a, b = side[turn - 1], side[turn]
+        return float(co.s[a] + f * (co.s[b] - co.s[a]))
+
+    def _held_flags(self, co, state, stream, trips, places):
+        """With transition held at *places* (arc lengths, by side): the first turbulent node of each
+        side, and how far from its place the amplification of the layer as it is now would put it,
+        in panels (positive downstream). Past the place there is no laminar layer to march, so the
+        growth at the place is carried on."""
+        at, xi, _ = self._xi(co, state, self.outer.n)
+        lower, upper, _ = self._sides(co, state)
+        turn, off = {}, {}
+        for name, side, trip, sign in (("lower", lower, trips[1], -1), ("upper", upper, trips[0], 1)):
+            x = xi[side]
+            here = float(np.clip((places[name] - at) * sign, x[1] + 1e-3 * (x[2] - x[1]), x[-1]))
+            i = len(side) if here >= x[-1] * (1 - 1e-9) else int(np.searchsorted(x, here, "right"))
+            i = max(i, 2)
+            was = state.turbulent[side].copy()
+            self._become(state, side, stream, xi, i, was)
+            old = np.flatnonzero(was[:i])
+            if len(old) and old[0] > 1:
+                # nodes laminar again get the shape of the last node that was
+                a, k = side[old[0] - 1], side[old]
+                state.theta[k] = state.theta[a] * np.sqrt(xi[k] / xi[a])
+                state.delta[k] = state.theta[k] * state.delta[a] / state.theta[a]
+            turn[name] = i
+            n, rate = self._amplify(state, stream, side[:min(i + 1, len(side))], xi)
+            state.third[side[:i]] = n[:i]
+            if n.max() >= stream.ncrit:
+                j = max(1, int(np.argmax(n >= stream.ncrit)))
+                want = x[j - 1] + (x[j] - x[j - 1]) * (stream.ncrit - n[j - 1]) / (n[j] - n[j - 1])
+            else:
+                # further on than the layer is laminar: the last laminar growth carried on
+                want = min(x[-1], max(x[len(n) - 1], x[i - 1] + (stream.ncrit - n[i - 1]) / max(rate[i - 1], 1e-9)))
+            if trip is not None:
+                want = min(want, max((trip - at) * sign, x[1]))
+            j = min(i, len(side) - 1)
+            off[name] = float((want - here) / (x[j] - x[j - 1])), (want - here) * sign, x[j] - x[j - 1]
+        return turn, off
+
+    def _become(self, state, side, stream, xi, i, was):
+        """Nodes of a side laminar before *i* and turbulent from it on, with a shear stress."""
+        state.turbulent[side[:i]] = False
+        state.turbulent[side[i:]] = True
+        new = np.flatnonzero(~was[i:]) + i
+        if len(new):
+            k = side[new]
+            here = At(TURBULENT, state.theta[k], state.delta[k], np.maximum(state.u[k], 1e-6),
+                      np.zeros(len(k)), stream)
+            first = here.first_stress()
+            after = np.flatnonzero(was[i:]) + i
+            if len(after):
+                first = np.interp(xi[k], [xi[side[i]], xi[side[after[0]]]],
+                                  [first[0], state.third[side[after[0]]]])
+            state.third[k] = np.clip(first, 1e-4, 0.4)
 
     def _restag(self, co, state):
         """Move the stagnation point to where the speed along the outline changes sign."""
@@ -917,7 +965,7 @@ class Section:
         A Result that is not `converged` holds no figures. *stop*() ends it early."""
         co = self.coupled(alpha_deg)
         trips = self._trips(co, trip, stream)
-        n, total = self.outer.n, co.total
+        total = co.total
         if start is None:
             state = self._begin(co, stream, trips)
         else:
@@ -927,14 +975,27 @@ class Section:
             state.u = sign * (co.inviscid + co.by_mass @ (sign * state.u * state.delta))
             self._restag(co, state)
             state.u = np.maximum(state.u, 1e-4)
+        worst, k, best, since = math.inf, 0, math.inf, 0
+        lower, upper, _ = self._sides(co, state)
+        places = {}
+        for name, side in (("lower", lower), ("upper", upper)):
+            laminar = np.flatnonzero(state.turbulent[side])
+            places[name] = self._place(co, state, side, int(laminar[0]) if len(laminar) else len(side))
+        kept = state.copy(), dict(places)
+        held, holds, short_steps, off = False, 0, 0, {}
         turn = self._flags(co, state, stream, trips)
-        worst, k, best = math.inf, 0, math.inf
-        since = 0
         for k in range(1, iterations + 1):
             if stop is not None and stop():
                 break
+            if held and worst < 0.5 and all(abs(v[0]) < 0.4 for v in off.values()):
+                held, best, since = False, math.inf, 0
+                kept = state.copy(), dict(places)
+                turn = self._flags(co, state, stream, trips)
             with np.errstate(all="ignore"):
-                res, jac, xi, at, turns = self._system(co, state, stream, trips, turn)
+                res, jac, xi, at, turns = self._system(
+                    co, state, stream, (places["upper"], places["lower"]) if held else trips, turn, held)
+            if held:
+                res[~state.turbulent, 2] = 0                   # n is marched, and drives nothing
             sign = np.ones(total)
             sign[:state.stag + 1] = -1
             m = state.u * state.delta
@@ -943,13 +1004,13 @@ class Section:
             worst = float(max(np.abs(res).max(), np.abs(short).max()))
             if not math.isfinite(worst):
                 break
-            if worst < TOLERANCE:
+            if worst < TOLERANCE and not held:
                 return self._figures(co, state, stream, alpha_deg, k, worst, turn, turns, xi, at), state
             if worst < 0.5 * best:
                 best, since = worst, 0
             else:
                 since += 1
-                if since > 25:
+                if since > 22:
                     break
             by_theta, by_delta, by_third, by_u = jac
             by_u = by_u - by_delta * (state.delta / state.u)
@@ -965,9 +1026,21 @@ class Section:
             if not np.isfinite(got).all():
                 break
             dt, dm, dz = got[:total] * state.theta, got[total:2 * total] * m, got[2 * total:]
+            if held:
+                dz[~state.turbulent] = 0
             du = d @ dm + short
             dd = (dm - state.delta * du) / state.u
             keep = self._relax(state, dt, dd, dz, du)
+            short_steps = short_steps + 1 if keep < 0.1 else 0
+            if not held and short_steps >= 2 and holds < 3:
+                # transition wants out of its interval further than a tangent can say
+                held, holds, best, since, worst = True, holds + 1, math.inf, 0, math.inf
+                state, places = kept[0].copy(), dict(kept[1])
+                turn, off = self._held_flags(co, state, stream, trips, places)
+                continue
+            if since >= 4:
+                # the place of transition jumping back and forth in its interval: go part of the way
+                keep *= 0.5 if since < 12 else 0.25
             state.theta += keep * dt
             state.delta += keep * dd
             state.third += keep * dz
@@ -977,7 +1050,15 @@ class Section:
             if not self._restag(co, state):
                 break
             self._bound(co, state, stream)
-            turn = self._flags(co, state, stream, trips)
+            if not held:
+                turn = self._flags(co, state, stream, trips)
+                continue
+            turn, off = self._held_flags(co, state, stream, trips, places)
+            if worst < 0.5 and any(abs(v[0]) >= 0.4 for v in off.values()):
+                for name, (_, by, panel) in off.items():
+                    places[name] += float(np.clip(HOLD_SHARE * by, -HOLD_PANELS * panel, HOLD_PANELS * panel))
+                turn, off = self._held_flags(co, state, stream, trips, places)
+                since = 0
         return Result(alpha_deg, False, k, worst), state
 
     @staticmethod
@@ -1043,22 +1124,18 @@ class Section:
             turning = False
             here = [state.theta[a], state.delta[a], state.third[a], state.u[b]]
             if not turbulent:
-                g = At(LAMINAR, *(np.array([v]) for v in here[:2]), np.array([here[3]]), np.zeros(1),
-                       stream).growth(np.zeros(1), stream.ncrit)[0]
+                g = At(LAMINAR, *(np.array([v]) for v in (*here[:2], max(state.u[a], 1e-6))), np.zeros(1),
+                       stream).growth(np.array([state.third[a]]), stream.ncrit)[0]
                 turning = (state.third[a] + g * (xi[b] - xi[a]) >= stream.ncrit
                            or (trip is not None and xi[b] >= trip))
-            for attempt in range(2):
-                kind = WAKE if wake else TURBULENT if turbulent else LAMINAR
-                if turning:
-                    here[2] = 0.05
-                forced = None
-                if turning and trip is not None and xi[b] >= trip:
+            kind = WAKE if wake else TURBULENT if turbulent else LAMINAR
+            forced = None
+            if turning:
+                here[2] = 0.05
+                if trip is not None and xi[b] >= trip:
                     forced = max(trip - xi[a], 1e-6 * (xi[b] - xi[a]))
-                got = self._one_step(co, one, here, xi[b], kind, turning, forced, stream, grow,
-                                     co.dead[a], co.dead[b])
-                if turbulent or turning or got[2] < stream.ncrit:
-                    break
-                turning = True
+            got = self._one_step(co, one, here, xi[b], kind, turning, forced, stream, grow,
+                                 co.dead[a], co.dead[b])
             state.theta[b], state.delta[b], state.third[b], state.u[b] = got
             if turning:
                 turbulent = True
