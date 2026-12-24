@@ -12,6 +12,8 @@ protocol.
     sweep(joints)       drive joints through a range: the first collision, and
                         how far a body reaches
     beam, buckle        closed-form deflection, stress and Euler buckling
+    bolts               whether a bolted joint slips, separates or overloads
+                        its bolts, in closed form (`bolts.py`)
     statics(pose)       the torque (or force) each joint must hold at a pose,
                         for the weight of everything outboard of it and a payload
     held()              which bodies can slide out of their part and which
@@ -60,8 +62,8 @@ import time
 import FreeCAD as App
 import Part
 
-from . import (aero, assembly, cnc_check, contact, drive, fem_modes, kinds, layers, measure, model,
-               print_check, structural, transmission)
+from . import (aero, assembly, bolts as _bolts, cnc_check, contact, drive, fem_modes, kinds, layers,
+               measure, model, print_check, structural, transmission)
 from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
 from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 12
@@ -1747,6 +1749,145 @@ def _with_layers(solve, judge, section, E_gpa, source, yield_mpa, print_frame, o
                 "summary": "NOT MEASURED: " + ("; ".join(why) if isinstance(why, list) else why)}
 
 
+def _screw(name):
+    """A library screw read off its solid: {name, body, d_mm, position, axis,
+    head} or a sentence why it cannot be. The thread diameter is the shank's,
+    which the solid was built from the entry's own number; nothing else about
+    the thread is read, the entry holds no stress area or strength."""
+    from . import integrate
+    obj = model.get_body(name)
+    record = model.stamp_of(obj, "library") or {}
+    if record.get("category") != "fastener":
+        return None, (f"{name} is not a library fastener, so its size and axis are not read: "
+                      f"give `positions`, `axis` and `d_mm`")
+    faces = integrate._cylinder_faces(model.shape_of(obj))
+    shafts = [f for f in faces if f["kind"] == "shaft"]
+    if not shafts or len(shafts) != len(faces):
+        return None, (f"{name} ({record.get('id')}) is not read as a screw (a shank and a "
+                      f"head, no bore)")
+    thin = min(f["radius"] for f in shafts)
+    wide = max(f["radius"] for f in shafts)
+    shank = next(f for f in shafts if f["radius"] == thin)
+    axis = shank["axis"]
+
+    def ends(radius):
+        out = []
+        for f in shafts:
+            if abs(f["radius"] - radius) < 1e-6:
+                base = (f["centre"] - shank["centre"]).dot(axis)
+                sign = 1.0 if f["axis"].dot(axis) > 0 else -1.0
+                out += [base + sign * f["lo"], base + sign * f["hi"]]
+        return min(out), max(out)
+
+    low, high = ends(thin)
+    toward, along = None, (low + high) / 2.0
+    if wide - thin > 1e-6:
+        head = sum(ends(wide)) / 2.0
+        toward = 1.0 if head > along else -1.0
+        along = high if toward > 0 else low
+    point = shank["centre"] + axis * along
+    return {"name": name, "body": name, "d_mm": round(2 * thin, 6),
+            "position": _tuple(point), "axis": _tuple(axis),
+            "head": None if toward is None else _tuple(axis * toward),
+            "part": record.get("id")}, None
+
+
+def _clamped_plastics(clamped, screws):
+    """(body, material) of each clamped body whose stated material is a plastic:
+    the bodies named, else the non-fastener bodies the named screws touch."""
+    if clamped is not None:
+        if not isinstance(clamped, list):
+            raise ValueError("`clamped` is a list of body names")
+        objs = [model.get_body(n) for n in clamped]
+    else:
+        shapes = [model.shape_of(model.get_body(s["name"])) for s in screws]
+        objs = [o for o in model.bodies()
+                if shapes and (model.stamp_of(o, "library") or {}).get("category") != "fastener"
+                and any(model.shape_of(o).distToShape(x)[0] < 0.5 for x in shapes)]
+    out = []
+    for o in objs:
+        record = model.stamp_of(o, "material") or {}
+        key = record.get("key")
+        if key in _bolts.PLASTICS:
+            out.append((o.Label, key))
+    return out
+
+
+@_refuse
+def bolts(screws=None, positions=None, count=None, axis=None, interface_at=None, clamped=None,
+          preload_n=None, preload_source=None, torque_nm=None, torque_source=None,
+          nut_factor=None, nut_factor_source=None, d_mm=None, d_source=None, mu=None,
+          mu_source=None, interfaces=1, force_n=None, force_source=None, at=None,
+          moment_nmm=None, moment_source=None, stress_area_mm2=None, stress_area_source=None,
+          proof_n=None, proof_mpa=None, proof_source=None, yield_mpa=None, yield_source=None,
+          C=None, C_source=None, source=None):
+    """Whether a bolted joint slips, separates or overloads its bolts, in closed
+    form (`bolts.py`). The bolts are `screws` (library screw bodies, read off
+    their solids), `positions` [[x, y, z]] or a `count`. Every number is the
+    caller's with its source."""
+    given = [n for n, v in (("screws", screws), ("positions", positions), ("count", count))
+             if v is not None]
+    if len(given) != 1:
+        raise ValueError("give the bolts once: `screws` (body names), `positions` "
+                         "([[x, y, z]]) or `count`")
+    notes, found, missing = [], [], []
+    if count is not None:
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 1000:
+            raise ValueError("`count` is how many bolts: a whole number from 1")
+        found = [{"name": f"bolt {i + 1}", "position": None} for i in range(count)]
+    elif positions is not None:
+        if not isinstance(positions, list) or not positions:
+            raise ValueError("`positions` is a list of [x, y, z] in mm, one per bolt")
+        for i, p in enumerate(positions):
+            found.append({"name": f"bolt {i + 1}",
+                          "position": structural.point(p, f"positions[{i}]")})
+    else:
+        if not isinstance(screws, list) or not screws \
+                or not all(isinstance(s, str) for s in screws):
+            raise ValueError("`screws` is a list of the screw bodies' names")
+        if len(set(screws)) != len(screws):
+            raise ValueError("`screws` names a body twice")
+        for name in screws:
+            record, why = _screw(name)
+            if why:
+                missing.append(why)
+            else:
+                found.append(record)
+        if missing:
+            return {"measured": False, "status": "NOT MEASURED", "reasons": missing, "ok": None,
+                    "summary": "NOT MEASURED: " + "; ".join(missing),
+                    "assumptions": list(_bolts.ASSUMPTIONS)}
+        first = App.Vector(*found[0]["axis"])
+        limit = math.cos(math.radians(_bolts.PARALLEL_DEG))
+        if any(abs(App.Vector(*s["axis"]).dot(first)) < limit for s in found):
+            why = "the screws' axes are not parallel: this model is of one flat joint"
+            return {"measured": False, "status": "NOT MEASURED", "reasons": [why], "ok": None,
+                    "summary": "NOT MEASURED: " + why, "assumptions": list(_bolts.ASSUMPTIONS)}
+        notes.append("screws read from the design as built: " + ", ".join(
+            f"{s['name']} ({s['part']}, d {s['d_mm']:g} mm)" for s in found))
+        if axis is None:
+            heads = [None if s["head"] is None else App.Vector(*s["head"]) for s in found]
+            if all(h is not None and h.dot(heads[0]) > limit for h in heads):
+                axis = list(found[0]["head"])
+                notes.append(
+                    f"the loaded part is taken to be the one under the screw heads, so the "
+                    f"joint opens along ({', '.join(f'{v:.3g}' for v in axis)}); give `axis` "
+                    f"if it is the other one")
+            else:
+                notes.append("the screws' heads do not all point one way, so `axis` is needed")
+    plastics = _clamped_plastics(clamped, found if screws is not None else [])
+    return _bolts.analyse(
+        found, axis=axis, interface_at=interface_at, preload_n=preload_n,
+        preload_source=preload_source, torque_nm=torque_nm, torque_source=torque_source,
+        nut_factor=nut_factor, nut_factor_source=nut_factor_source, d_mm=d_mm,
+        d_source=d_source, mu=mu, mu_source=mu_source, interfaces=interfaces, force_n=force_n,
+        force_source=force_source, at=at, moment_nmm=moment_nmm, moment_source=moment_source,
+        stress_area_mm2=stress_area_mm2, stress_area_source=stress_area_source,
+        proof_n=proof_n, proof_mpa=proof_mpa, proof_source=proof_source, yield_mpa=yield_mpa,
+        yield_source=yield_source, C=C, C_source=C_source, source=source,
+        counted=count is not None, plastics=plastics, notes=notes)
+
+
 def held(pose=None, move_mm=1.5, bonded=None, snap=None, time_limit_s=None):
     """Which bodies can slide out of their part, which joints can slide
     apart, and whether it can be taken apart (`held.py`, which reads this
@@ -1828,7 +1969,7 @@ def joint_records():
 from . import posing  # noqa: E402  (it reads this module, above)
 
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
-           "sweep": sweep, "beam": beam, "buckle": buckle, "held": held, "stress": stress,
+           "sweep": sweep, "beam": beam, "buckle": buckle, "bolts": bolts, "held": held, "stress": stress,
            "print": print_check.print_check, "cnc": cnc_check.cnc_check,
            "joint_records": joint_records, "posed": _refuse(posing.posed),
            "thrust": aero.thrust, "drag": aero.drag,

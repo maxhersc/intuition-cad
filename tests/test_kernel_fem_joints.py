@@ -427,6 +427,40 @@ for query, more in (("modal", {**RHO, "modes": 2}), ("buckling", {"modes": 2})):
     key = "first_frequency_hz" if query == "modal" else "critical_load_n"
     check(f"{query}: the layers turn with the body there too", near(b.get(key), a[key], 1e-3),
           (a.get(key), b.get(key)))
+FULL = {**LAYERS, "print_frame": {**LAYERS["print_frame"], "layer_mm": 0.2, "layer_source": SRC},
+        "yield_mpa": 50, "yield_source": SRC, "orientations": True, "time_limit_s": 100}
+for query, push, turned, more in (
+        ("stress", [1000, 0, 0], [0, 0, -1000], {}),
+        ("stress", [1000, 0, 0], [0, 0, -1000],
+         {"infill": {"percent": 40, "wall_mm": 2}}),
+        ("buckling", [-1000, 0, 0], [0, 0, 1000], {"modes": 2})):
+    a = ask(query, **FULL, **more, loads=[{"faces": TIP, "force_n": push}])
+    b = ask(query, **FULL, **more, loads=[{"faces": TIP, "force_n": turned}],
+            pose={"Shoulder": 90})
+    name = f"{query}{' with infill' if 'infill' in more else ''}"
+    if not (a["measured"] and b["measured"]):
+        check(f"{name}: the layers' whole answer at a pose", False, (a["summary"], b["summary"]))
+        continue
+    pa, pb = a["print"], b["print"]
+    key = "max_displacement_mm" if query == "stress" else "critical_load_n"
+    check(f"{name}: what governs, its angle to the layers and its layer are the body's own, the "
+          f"same turned 90 deg with its load",
+          pa["governs"] == pb["governs"] and near(b[key], a[key], 5e-3)
+          and near(pb["safety_factor"], pa["safety_factor"], 0.03)
+          and abs(pa["critical"]["angle_to_build_deg"] - pb["critical"]["angle_to_build_deg"]) < 3
+          and pa["layer_at_critical"]["of"] == pb["layer_at_critical"]["of"]
+          and pa["layer_at_critical"].get("area_mm2") is not None
+          and near(pb["layer_at_critical"]["area_mm2"], pa["layer_at_critical"]["area_mm2"], 0.01),
+          (pa, pb))
+    check(f"{name}: and so is every way up it could be printed",
+          len(a["orientations"]) == len(b["orientations"]) and
+          all(x["up"] == y["up"] and x["governs"] == y["governs"] and near(y[key], x[key], 5e-3)
+              for x, y in zip(a["orientations"], b["orientations"])),
+          (a["orientations"], b["orientations"]))
+    if query == "buckling":
+        check("buckling: the load's angle to the layers is the body's own at a pose",
+              pa["along_the_load"]["E_gpa"] == pb["along_the_load"]["E_gpa"] == 100,
+              (pa["along_the_load"], pb["along_the_load"]))
 P = {"Shoulder": -30, "Elbow": 45}
 HOLD = {"Shoulder": {"as": "held", "faces": ['Base:faces(at="max z")', 'Link1:faces(at="min z")']},
         "Elbow": {"as": "held", "faces": ['Link1:faces(at="max x")', 'Link2:faces(at="min x")']}}
@@ -606,4 +640,4 @@ check("a slide's faces are those that face each other, not the back of a thin wa
 check("nothing left in the temporary folder",
       not glob.glob(os.path.join(tempfile.gettempdir(), "athena-fem-*")))
 
-raise SystemExit(report(min_checks=85))
+raise SystemExit(report(min_checks=92))
