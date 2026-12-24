@@ -77,7 +77,7 @@ class Clock:
         self.__init__()
         self.Ended = intuition_sim.Ended
         self.link = intuition_sim.Link()
-        self.bell = os.pipe()
+        self.bell = [intuition_sim.out_of_the_way(end) for end in os.pipe()]
         self.tasks[R.ident()] = Task(main=True)
         self.greet()            # its turn, before any of its own code: what programs do to each
         # other while they start is in the same order at every run

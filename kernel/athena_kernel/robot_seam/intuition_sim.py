@@ -24,6 +24,18 @@ class Ended(Exception):
     """The run is over."""
 
 
+def out_of_the_way(fd):
+    """*fd* at a high number. After a fork macOS leaves a kqueue's number free, and a program that
+    then closes its kqueue would close whatever had taken it."""
+    try:
+        import fcntl
+        high = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 100)
+    except (ImportError, OSError):
+        return fd
+    os.close(fd)
+    return high
+
+
 class Link:
     """One connection to the simulation. One request at a time."""
 
@@ -32,6 +44,7 @@ class Link:
         # the C socket: `_intuition_clock` holds socket.socket to the clock, never this one
         import _socket
         self.sock = _socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock = _socket.socket(socket.AF_INET, socket.SOCK_STREAM, 0, out_of_the_way(self.sock.detach()))
         self.sock.connect((host, int(port)))
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.buf, self.t, self.dt, self.held, self.greeted = b"", 0.0, 0.0, True, False

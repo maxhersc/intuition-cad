@@ -516,5 +516,52 @@ check("a program on the real clock and the physics keep pace, and the most it wa
       took >= 0.6 and slip < 0.05 and "does not repeat exactly" in wall["assumed"], f"{took} {slip}")
 check("  ...and the pendulum settles as it does in held time (0.02 deg)", end < 0.02, str(end))
 
+section("nothing a run started outlives it")
+
+
+def lives(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def pid_in(name, seconds=20):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        text = (TMP / name).read_text() if (TMP / name).exists() else ""
+        if text.endswith("\n"):
+            return int(text)
+        time.sleep(0.02)
+    return 0
+
+
+if os.name != "nt":
+    write("leaves.py", """import subprocess, time
+child = subprocess.Popen(["sleep", "600"])
+open("child.txt", "w").write(f"{child.pid}\\n")
+while True:
+    time.sleep(0.01)
+""")
+    drive({"main": "python leaves.py"}, 0.02)
+    child = pid_in("child.txt")
+    time.sleep(0.2)
+    check("a process that a program left running is stopped with the run", child and not lives(child), str(child))
+    write("killed.py", f"""import sys
+sys.path[:0] = [{str(os.path.dirname(os.path.abspath(__file__)))!r}]
+import _harness, _robot_fixture as F, os
+F.TMP = F.Path({str(TMP)!r})
+F.run({{"programs": {{"main": {{"run": ["sh", "-c", "echo $$ > shell.txt; sleep 600"]}}}}}}, 1.0)
+""")
+    engine = subprocess.Popen([sys.executable, str(TMP / "killed.py")], stdout=subprocess.DEVNULL)
+    shell = pid_in("shell.txt")
+    alive = lives(shell)
+    engine.kill()               # as the kernel does past the run's limit: it cannot clean up
+    engine.wait()
+    time.sleep(0.5)
+    check("  ...and so is every program when the engine itself is killed", shell and alive and not lives(shell),
+          f"{shell} {alive}")
+
 shutil.rmtree(TMP, ignore_errors=True)
 raise SystemExit(report(min_checks=40))

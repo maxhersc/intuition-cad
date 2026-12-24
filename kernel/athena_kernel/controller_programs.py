@@ -674,6 +674,9 @@ def programs_class(control):
                 if e["exit_code"] is not None:
                     notes.append(f"the program {name} ended by itself at t = {e['t_s']:g} s (exit code "
                                  f"{e['exit_code']}); what it last commanded stayed")
+            for key in ("rate_hz", "rate_hz_asked", "rate_hz_from", "period_steps", "host_step_us",
+                        "round_trip_us", "timing_note"):
+                out.pop(key)            # of one step() called at a rate; a program has its turns
             out.update(programs=rows, clock="held" if self.held else "wall", not_held=self.not_held,
                        program_notes=notes, raised=self.raised)
             if not self.held:
