@@ -81,16 +81,23 @@ class Formula:
                     f"{self.text!r}. It takes numbers, names, + - * / ** %, comparisons, and/or/not, "
                     f"`a if b else c`, and {', '.join(FUNCTIONS)}")
 
-    def _check(self, node):
+    def _check(self, tree):
+        # a stack of its own, not the interpreter's: a long sum is a tree as deep as it is long
+        todo = [tree]
+        while todo:
+            todo.extend(reversed(self._parts(todo.pop())))
+
+    def _parts(self, node):
+        """*node* checked: what of it is left to check."""
         path = _path(node)
         if path is not None:
             if path != ("pi",):
                 self.names.append(path)
-            return
+            return []
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
                 self._no(node, f"{node.value!r} is not a number")
-            return
+            return []
         if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
             parts = [node.left, node.right]
         elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd, ast.Not)):
@@ -119,8 +126,7 @@ class Formula:
                 parts = parts[:1]
         else:
             self._no(node)
-        for part in parts:
-            self._check(part)
+        return list(parts)
 
     def _rows(self, node):
         try:
@@ -161,7 +167,14 @@ class Formula:
         if isinstance(node, ast.Constant):
             return float(node.value)        # never whole numbers: 9**9**9 would not come back
         if isinstance(node, ast.BinOp):
-            return _OPS[type(node.op)](at(node.left), at(node.right))
+            spine = []                      # a + b + c + ...: down the left without recursing
+            while isinstance(node, ast.BinOp):
+                spine.append(node)
+                node = node.left
+            x = at(node)
+            for one in reversed(spine):
+                x = _OPS[type(one.op)](x, at(one.right))
+            return x
         if isinstance(node, ast.UnaryOp):
             x = at(node.operand)
             return -float(x) if isinstance(node.op, ast.USub) else float(not x) if isinstance(node.op, ast.Not) else x

@@ -537,6 +537,25 @@ check("  ...fails on one broken", answers(TOGETHER, {**RAN, "limits": [
 check("  ...a doubt about the run, or a limit not reached, is NOT MEASURED", answers(
     TOGETHER, {**RAN, "doubts": ["THE STEP IS TOO COARSE"]}).status == A.UNMEASURED and answers(
     TOGETHER, {**RAN, "limits": [{**RAN["limits"][0], "ok": None, "why": "cut short"}]}).status == A.UNMEASURED)
+COARSE = "THE STEP IS TOO COARSE: at half of it fast moved by 38 % of its range"
+CLEAR = {**RAN["limits"][0], "doubts": []}
+apart = answers(TOGETHER, {**RAN, "doubts": [COARSE], "limits": [CLEAR]})
+check("  ...a doubt that bears on none of the limits does not block, and is named in the verdict",
+      apart.status == A.PASS and "do not bear on these limits" in apart.measured and COARSE in apart.measured,
+      (apart.status, apart.measured))
+check("  ...one that bears on a limit does", answers(TOGETHER, {**RAN, "doubts": [COARSE], "limits": [
+    CLEAR, {**CLEAR, "doubts": [COARSE]}]}).status == A.UNMEASURED)
+BROKEN = {**CLEAR, "ok": False, "worst": 70.0}
+check("  ...a limit broken with no doubt fails whatever another's doubts are", answers(
+    TOGETHER, {**RAN, "doubts": [COARSE], "limits": [BROKEN, {**CLEAR, "doubts": [COARSE]}]}).status == A.FAIL)
+check("  ...a limit broken on a doubtful signal is NOT MEASURED, not FAIL", answers(
+    TOGETHER, {**RAN, "doubts": [COARSE], "limits": [{**BROKEN, "doubts": [COARSE]}]}).status == A.UNMEASURED)
+check("  ...one broken before the run was cut short stays FAIL", answers(TOGETHER, {
+    **RAN, "doubts": ["CUT SHORT at 3 s"], "limits": [{**BROKEN, "doubts": ["CUT SHORT at 3 s"]}]}).status == A.FAIL)
+said = answers(TOGETHER, {**RAN, "limits": [CLEAR], "tolerances": {"step_tolerance": 0.5},
+                          "set_aside": ["at half of it fast moved by 38 %"]})
+check("  ...and a tolerance the item changed is said, with what it set aside", said.status == A.PASS
+      and "step_tolerance 0.5" in said.measured and "set aside: at half of it" in said.measured, said.measured)
 check("  ...and needs `limits`", "limits" in answers({k: v for k, v in TOGETHER.items() if k != "limits"},
                                                      RAN).measured)
 
