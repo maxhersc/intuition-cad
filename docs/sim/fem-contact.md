@@ -47,7 +47,7 @@ So below 2.24 `contact` is NOT MEASURED, saying so. `AI_CAD_CCX` names another c
 |---|---|
 | A body that only contact holds comes away, slides past its friction or turns | NOT MEASURED, naming the body and the way it goes |
 | Pressed faces slide farther than this solve covers | NOT MEASURED, with the distance |
-| The solver gives up, or the time limit passes (45 s, at most 100) | NOT MEASURED, never a number from part of the load |
+| The solver gives up, or the time limit passes (45 s unless `time_limit_s` says) | NOT MEASURED, never a number from part of the load |
 | Two bodies in contact are also bonded through a third | NOT MEASURED, naming them |
 | `modal` or `buckling` with `contact` | NOT MEASURED: both are linear, about one stiffness, and faces that open or slide have none |
 | `contact` with `thermal`, `print_frame`, `infill`, or a joint modelled as free or held | NOT MEASURED: never checked together |
@@ -119,7 +119,7 @@ One M8 bolt through two 6 mm plates, 3 mm mesh (4,174 elements), three contacts,
 | 1,500 N across: what crosses between the plates | nearly all | 1,477 N, the rest through the bolt |
 | 4,500 N across: friction between the plates | μ × 10,000 = 3,000 N | 2,998 N, the other 1,501 N through the bolt |
 
-The 1,500 N case took **91 s** and the 4,500 N case **136 s**, on the smallest joint worth asking about, with a time limit of at most 100 s. This ccx does not get faster with more threads. ccx's own `*PRE-TENSION SECTION`, as tried here, put 1,262 N across the joint for 10,000 N asked; the figures above come from a cut made by hand, its two sides tied by equations.
+The 1,500 N case took **91 s** and the 4,500 N case **136 s**, on the smallest joint worth asking about, when the time limit was at most 100 s. This ccx does not get faster with more threads. ccx's own `*PRE-TENSION SECTION`, as tried here, put 1,262 N across the joint for 10,000 N asked; the figures above come from a cut made by hand, its two sides tied by equations.
 
 So it is left out. A faster contact solver would be needed, not a more accurate one.
 

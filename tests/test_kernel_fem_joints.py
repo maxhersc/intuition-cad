@@ -491,6 +491,19 @@ for name in ("Shoulder", "Elbow"):
           all(abs(g + f) < 1e-3 for g, f in zip(by(m)[name]["force_n"], PULL))
           and all(abs(g - q) < 2e-3 for g, q in zip(by(m)[name]["moment_nm"], want_m)),
           (by(m)[name]["moment_nm"], want_m))
+OFF, TWIST = (4.0, 30.0, 12.0), (150.0, -400.0, 250.0)       # beside the tip, N mm
+m = ask("stress", **{**WEIGHT, "gravity": False}, joints=HOLD,
+        loads=[{"faces": 'Link2:faces(at="max x")', "point_loads": [
+            {"at_mm": [t + o for t, o in zip(TIP_AT, OFF)], "force_n": list(PULL),
+             "moment_nmm": list(TWIST)}]}])
+r = [t + o - p for t, o, p in zip(TIP_AT, OFF, by(m)["Shoulder"]["at_mm"])]
+want_m = [-(r[1] * PULL[2] - r[2] * PULL[1] + TWIST[0]) / 1e3,
+          -(r[2] * PULL[0] - r[0] * PULL[2] + TWIST[1]) / 1e3,
+          -(r[0] * PULL[1] - r[1] * PULL[0] + TWIST[2]) / 1e3]
+check("a force and moment at a point of the world at the pose reach the shoulder whole",
+      all(abs(g + f) < 1e-3 for g, f in zip(by(m)["Shoulder"]["force_n"], PULL))
+      and all(abs(g - q) < 2e-3 for g, q in zip(by(m)["Shoulder"]["moment_nm"], want_m)),
+      (by(m)["Shoulder"]["force_n"], by(m)["Shoulder"]["moment_nm"], want_m))
 m = ask("stress", **WEIGHT, joints={**HOLD, "Elbow": {**HOLD["Elbow"], "as": "free"}})
 check("the elbow let go, the forearm falls: NOT MEASURED naming it and what to pass",
       not m["measured"] and "'Elbow' is free" in m["summary"]
@@ -642,4 +655,4 @@ check("a slide's faces are those that face each other, not the back of a thin wa
 check("nothing left in the temporary folder",
       not glob.glob(os.path.join(tempfile.gettempdir(), "athena-fem-*")))
 
-raise SystemExit(report(min_checks=92))
+raise SystemExit(report(min_checks=93))

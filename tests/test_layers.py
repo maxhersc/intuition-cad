@@ -263,7 +263,7 @@ section("the agent is told")
 check("the five queries' help names the arguments", all(
     all(w in one_agent.SIMULATE_DETAIL[q] for w in ("print_frame {up", "interlayer_shear_mpa", "orientations"))
     for q in print_settings.LAYERED))
-check("the description says which take them", "print_frame too, each with orientations"
-      in one_agent.SIMULATE_HELP and len(one_agent.SIMULATE_HELP) <= 5200)
+check("the description says which take them", "beam, buckle, stress, modal and buckling take print_frame "
+      "(layers weaker across) and orientations" in one_agent.SIMULATE_HELP and len(one_agent.SIMULATE_HELP) <= 5200)
 
 raise SystemExit(report(min_checks=58))
