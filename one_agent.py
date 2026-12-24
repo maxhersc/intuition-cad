@@ -568,8 +568,7 @@ SIMULATE_HELP = (
     "({body, from_point}) - the FIRST COLLISION per pair of parts (step, onset "
     "angle bisected to 0.05, shared volume), and a body's farthest point. A pair "
     "already overlapping at the start is said so; only growth is a collision. "
-    "Tested at the steps, so a thin obstacle can be missed: the step is "
-    "reported\n"
+    "Tested at the steps: a thin obstacle can be missed\n"
     "- mass: pose, masses ({body: {mass_g, source}} for a body with no "
     "material), extra ([{name, mass_g, source, body, at}]) - mass and centre of "
     "mass per body, part and assembly; a body with no mass is MISSING and the "
@@ -582,9 +581,8 @@ SIMULATE_HELP = (
     "sits in the as-built pose and it moves with `body`), force, joints, masses, "
     "extra, ratings ({joint: {value, source}}) - the torque (N*m) or force (N) "
     "each joint must hold, every term with its lever, and what its shaft, "
-    "bearing or guide carries besides (force across and along the axis, N; "
-    "moment across it about the joint's origin, N*m). Joint-side and static "
-    "only; INCOMPLETE if a body outboard has no mass\n"
+    "bearing or guide carries besides (force across and along it, moment across "
+    "it). Static only; INCOMPLETE if a body outboard has no mass\n"
     "- beam: case (cantilever_tip, cantilever_udl, supported_center, "
     "supported_udl, fixed_center, fixed_udl), section ({rect: [b, h]}, "
     "{circle: d}, {tube: [D, d]} or {body, axis, at, load_along} read from a "
@@ -599,20 +597,17 @@ SIMULATE_HELP = (
     "force_n: [fx, fy, fz]} (the total, spread over the faces) or {faces, "
     "pressure_mpa} (positive pushes in)]) and/or gravity, E_gpa + E_source, poisson "
     "+ poisson_source, yield_mpa + yield_source (or one `source` for all), mesh_mm "
-    "(default by size), converge (solves again at half the "
-    "size and says how far each answer moved), away_mm, probes ([{point}]: the "
-    "stress at the nearest node) - peak von Mises and where, max displacement, "
-    "safety factor, the reaction against the load, mesh size and count. A peak at a "
+    "(default by size), converge (again at half the size) - peak von Mises and where, max displacement, "
+    "safety factor, the reaction against the load. A peak at a "
     "fixed or loaded face's edge depends on the mesh and is NOT a yield "
-    "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact. "
+    "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact but what `contact` states. "
     "A force at a POINT, a moment or a missing value is NOT MEASURED, with why\n"
     "- print: a layer-by-layer slice of each made body (or `body`) at the stated "
     "printer: layer_mm, line_width_mm, perimeters, overhang_deg (from vertical), "
     "bridge_mm, nozzle_mm, each with `layer_source`, `line_width_source`, ... or one "
     "`source`; one left out comes from `[print]` in project.toml, and what a missing "
-    "one decides is NOT MEASURED. bed_z, orientations (true: each of six axes up, "
-    "side by side), time_limit_s (45, at most 100) - with places: what is narrower "
-    "than a line, short of the perimeters, overhang, bridges and their span, "
+    "one decides is NOT MEASURED. orientations (true: six ways up, side by side) "
+    "- with places: what is narrower than a line, short of the perimeters, overhang, bridges and their span, "
     "islands, bed contact, volume. slicer: true adds time, filament, support. Acceptance kinds print_unprinted, print_overhang, print_islands: a cut slice "
     "can fail one, never pass it\n"
     "No modulus, yield, mass or torque rating is stored anywhere: give yours. "
@@ -625,7 +620,8 @@ SIMULATE_HELP = (
     "frequencies), buckling (load factors), thermal (heat), cooling (heat sinks), flow (fluids), coupled (any of these together, each driving the others), thrust (stated table), drag "
     "(area), topology (best shape; topology() builds it), make (draft, "
     "undercut), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
-    "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")
+    "weaker across), infill, thermal. stress, modal and buckling take pose and joints "
+    "({name: free | held}; unsaid, bodies that touch are welded). For these, args {\"help\": true} gives the full arguments.")
 
 
 #: Every query this description states in a line of its own answers that line to
@@ -637,7 +633,8 @@ for _line in SIMULATE_HELP.split("\n- ")[1:]:
     if _query in SIMULATE_QUERIES:
         SIMULATE_DETAIL.setdefault(_query, _line.split("\n", 1)[0])
 SIMULATE_DETAIL["print"] += (
-    ". slicer: true also runs a slicer already on this computer (PrusaSlicer, OrcaSlicer "
+    ". bed_z (the bed's height; default the body's lowest point), time_limit_s (45, at "
+    "most 100). slicer: true also runs a slicer already on this computer (PrusaSlicer, OrcaSlicer "
     "or BambuStudio, found in Applications or on PATH, or AI_CAD_SLICER) on each body "
     "alone, as it stands: estimated print TIME, FILAMENT length and grams, and the "
     "SUPPORT material in it. Also takes infill_pct + infill_source, supports (true or "
@@ -648,13 +645,44 @@ SIMULATE_DETAIL["print"] += (
     "slicer, a slicer that fails or times out, no layer_mm, grams with no density and "
     "support with `supports` not stated are NOT MEASURED")
 SIMULATE_DETAIL["stress"] += (
-    ". infill {percent, wall_mm (or perimeters and line_width_mm), E_gpa + E_source and "
+    ". mesh_mm defaults from the body's size and is stated; converge says how far each "
+    "answer moved; away_mm (how far from the constraints `peak_away_from_constraints` is "
+    "read), probes ([{point}]: the stress at the nearest node), and the mesh's size and "
+    "count are in the answer. infill {percent, wall_mm (or perimeters and line_width_mm), E_gpa + E_source and "
     "yield_mpa + yield_source of the infill if known, pattern}: a printed body's points "
     "within wall_mm of its surface are solid, deeper ones the infill; the infill's modulus "
     "and strength not stated are ESTIMATED (Gibson-Ashby E x rho^2, 0.3 x yield x "
     "rho^1.5) and named so; the answer gives the wall's and the core's peak stress apart "
     "and the core's safety factor. One body; not with print_frame. thermal {...}: the "
     "stress from temperatures, alone or with loads; its fields are in `thermal`'s own help")
+#: `pose` and `joints`, the same on all three (docs/sim/fem-joints.md).
+for _query in ("stress", "modal", "buckling"):
+    SIMULATE_DETAIL[_query] = SIMULATE_DETAIL[_query].rstrip(". ") + (
+        ". pose {joint: deg or mm}: the bodies where that pose has them. Loads, supports, "
+        "gravity and the answer's positions are in WORLD axes at the pose; face selectors, "
+        "probe points and print_frame.build_axis name the body AS BUILT and go with it "
+        "(faces(at=\"min x\") is the face at min x as built). joints {name: \"free\" (a pin: "
+        "it turns or slides freely) | \"held\" (its motor or lock holds it) | \"welded\" | {as, "
+        "faces, stiffness_nm_per_rad or stiffness_n_per_mm + source}}: a joint record between "
+        "two of the analysed bodies as what it is; their parts are then not bonded to each "
+        "other, and the answer gives the force and moment it carries (stress). The faces that "
+        "carry it are read off the solids (a shaft in its bore on the axis; a slide's facing "
+        "faces) or named: faces [\"Body:faces(...)\", ...] for each side. A joint not named is "
+        "WELDED where the bodies touch, and the summary says so. With a free joint "
+        "that nothing else stops there is no resting shape: the answer names it (modal sets "
+        "its motion at zero apart)")
+#: `contact`, on `stress` alone (docs/sim/fem-contact.md).
+SIMULATE_DETAIL["stress"] += (
+    ". contact [{between: [\"A:faces(...)\", \"B:faces(...)\"], friction + friction_source, "
+    "gap_mm or interference_mm + fit_source, mesh_mm}]: those faces press on each other and may "
+    "part or slide, instead of being bonded. friction not stated: frictionless. gap_mm and "
+    "interference_mm are along the normal (half a difference of diameters), on top of how the "
+    "faces are drawn. mesh_mm: a finer mesh where they touch, needed for a peak pressure. Gives "
+    "each contact's force, friction and how much of it is used, area, mean and peak pressure. A "
+    "body the contact does not hold (it comes away, slides, turns) is NOT MEASURED naming it. The "
+    "time goes with the mesh triangles that touch: small faces, or a larger mesh_mm. Static "
+    "only; not with thermal, print_frame, infill or a joint modelled as free or held. No bolt "
+    "preload")
 del _line, _query
 
 STUDY_HELP = (
