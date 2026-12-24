@@ -732,10 +732,14 @@ def _prepare(job, case, spec, program, minutes, cores, asked, before):
             case.patches[cfd_mesh.SIDE_NAMES[2 * a + e]]["kind"] == "symmetry" and
             abs((case.spans[b][e] - (case.lo, case.hi)[e])[a]) < 1e-9 for e in (0, 1))] for b in case.present},
         "layers": {s.name: [s.layers, 1000 * s.first] for s in mesh.skins}, "largest_cell_mm": round(1000 * mesh.base, 4),
+        "sides_off_mm": {} if case.flat is None or case.stream is None else {f"b{b}": 1000 * float(np.delete(np.minimum(
+            a - case.lo, case.hi - z), case.flat).min()) for b, (a, z) in case.spans.items()},
+        "wide_mm": None if case.flat is None else 1000 * float(case.size[case.flat]),
         "domain_mm": [setup.lo.tolist(), setup.hi.tolist()], "expected_cells": case.expected,
         "expected": cost(case.expected, cores, asked.converge), "speed": case.speed, "reynolds": case.reynolds,
         "length_mm": 1000 * case.length, "laminar": case.laminar, "free": case.free, "incoming": case.incoming,
         "fans": [{"name": f["name"], "patch": case.fan_patch[n], "curve": f["curve"] is not None,
+                  "most_m3_h": None if f["curve"] is None else 3600 * float(np.max(f["points"][0])),
                   "in": f["sign"] == (1 if f["end"] == 0 else -1)} for n, f in enumerate(setup.fans)],
         "side_of": {**{s: s for s in cfd_mesh.SIDE_NAMES}, **{c[0]: c[1] for c in case.cut}},
         "fluid": setup.fluid.answer(), "inputs": {k: {"value": v[0], "source": v[2]} for k, v in setup.figures.items()},
@@ -837,6 +841,10 @@ def _nonsense(plan, mesh):
     """Why the forces cannot be true, or None. In a free stream nothing can be pressed harder
     than the stream's own pressure when it is stopped, but for what the domain's sides squeeze."""
     facts = plan["facts"]
+    for fan in facts["fans"]:
+        got = 3600 * abs(mesh["through"].get(fan["patch"], 0.0))
+        if fan["curve"] and got > 1.5 * fan["most_m3_h"]:
+            return f"{got:.4g} m3/h through {fan['name']}, whose curve ends at {fan['most_m3_h']:.4g}"
     if not facts["free"] or facts["moving"]:
         return None
     q = 0.5 * plan["density"] * facts["speed"] ** 2
@@ -900,6 +908,23 @@ def answer(plan, result, job):
         row["force_n"] = [_g(v) for v in np.add(got["pressure_n"], got["friction_n"])]
         row["friction_n"] = [_g(v) for v in got["friction_n"]]
         row["swing_n"] = [_g(v, 3) for v in got["swing_n"]]
+        way = _along_stream(plan)
+        if way is not None:
+            whole = np.add(got["pressure_n"], got["friction_n"])
+            row["drag_n"] = _g(np.dot(whole, way))
+            across = whole - np.dot(whole, way) * way
+            row["across_stream_n"] = [_g(v) for v in across]
+            off = facts["sides_off_mm"].get(key)
+            if off:
+                # what lifts a section turns the stream round it, which sides held at the stream's
+                # own way do not let be: they tilt it by the circulation over 4 pi their distance
+                lift = float(np.linalg.norm(across))
+                tilt = lift / (facts["wide_mm"] / 1000 * plan["density"] * facts["speed"] ** 2 * 4 * np.pi * off / 1000)
+                row["drag_from_the_sides_n"] = _g(lift * tilt, 3)
+                if lift * tilt > 0.03 * abs(row["drag_n"]):
+                    warnings.append(f"{name}: the domain's sides, {off:.4g} mm off, bend the stream and make about "
+                                    f"{lift * tilt:.2g} N of its {row['drag_n']:.4g} N of drag: a larger domain takes that "
+                                    f"away, and two meshes do not show it")
         row["cells_across"] = round(facts["cells_across"][key], 1)
         row["cell_mm"] = facts["cell_mm"][key]
         if "wetted_m2" in got:
@@ -994,6 +1019,13 @@ def answer(plan, result, job):
     return out
 
 
+def _along_stream(plan):
+    """Which way the open stream goes, or None where there is none."""
+    stream = np.array(plan["stream"] if plan.get("stream") is not None else [0, 0, 0], float)
+    speed = float(np.linalg.norm(stream))
+    return stream / speed if speed else None
+
+
 def _about(b, spot_mm):
     """A body's moment (N m) about a place."""
     whole = np.add(b["pressure_n"], b["friction_n"])
@@ -1046,6 +1078,18 @@ def _converge(plan, fine, coarse):
         return out
     ours, theirs = figures(fine), figures(coarse)
     largest = max([float(np.linalg.norm(v["force"])) for v in ours.values()], default=0.0)
+    way = _along_stream(plan)
+    turned = {}
+    for m in facts["moving"]:
+        key = f"b{m['body']}"
+        if m["rpm"] is None or key not in ours or key not in theirs:
+            continue
+        a, b = (float(np.dot(_about(mesh["bodies"][key], m["about"]), m["axis"])) for mesh in (fine, coarse))
+        turned[key] = (a, fd.SAFETY * abs(a - b))
+        # a shaft's fluid may only turn it and push it nowhere: then what it is held with at its rim
+        # is the size to judge a push by, or the push would be judged by itself, which is nothing
+        across = facts["cells_across"][key] * facts["cell_mm"][key] / 1000
+        largest = max(largest, abs(a) / (across / 2))
     rows = []
     for key, mine in ours.items():
         if key not in theirs:
@@ -1054,6 +1098,27 @@ def _converge(plan, fine, coarse):
             continue
         mine["unsteady"] = np.maximum(mine["unsteady"], theirs[key]["unsteady"])
         row = fd.trust(names[key], mine, theirs[key], largest)
+        if key in turned:
+            torque, within = turned[key]
+            share = within / max(abs(torque), 1e-30)
+            row["torque_good_to_nm"] = _g(within, 3)
+            said = f"the torque about its axis {torque:.4g} N*m to {100 * share:.2g} %"
+            if float(np.linalg.norm(mine["force"])) < 0.05 * largest:
+                row["words"] = f"{names[key]}: {said}; next to nothing pushes it"
+                row["verdict"] = "good" if share <= fd.GOOD else "rough" if share <= fd.ROUGH else "not to be used"
+            else:
+                row["words"] += f"; {said}"
+            if share > fd.GOOD:
+                row["verdict"] = "not to be used" if share > fd.ROUGH else \
+                    "rough" if row["verdict"] == "good" else row["verdict"]
+        if way is not None and largest:
+            # a wing's drag is a few hundredths of the whole force, and its error hides in it
+            drag = float(np.dot(mine["force"], way))
+            within = fd.SAFETY * abs(drag - float(np.dot(theirs[key]["force"], way))) + float(
+                np.dot(mine["unsteady"], np.abs(way)))
+            row["drag_good_to_n"] = _g(within, 3)
+            if drag and within > max(1.5 * row["force_good_to"], fd.GOOD) * abs(drag) and abs(drag) > 1e-3 * largest:
+                row["words"] += f"; its drag alone, {drag:.4g} N, is good to {within:.2g} N ({100 * within / abs(drag):.0f} %)"
         if facts["halved"].get(key):
             row["words"] += (f"; it is cut by a symmetry side, so what pushes it across that ("
                              f"{', '.join(facts['halved'][key])}) is the other half's to cancel and is not judged")

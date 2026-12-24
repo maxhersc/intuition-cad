@@ -223,7 +223,7 @@ SPEC = {"density": 2.0, "viscosity": 1.5e-5, "laminar": False, "stream": [10.0, 
         "patches": {"x0": {"kind": "stream"}, "x1": {"kind": "open"}, "y0": {"kind": "symmetry"},
                     "z0": {"kind": "wall", "move": {"velocity": [10.0, 0, 0]}}, "b0": {"kind": "wall", "move": None},
                     "b0m0": {"kind": "wall", "move": {"spin": [0, 0, 20.0], "about": [0.1, 0, 0]}},
-                    "fan1": {"kind": "curve", "points": [(0.0, 60.0), (0.01, 0.0)], "out": False},
+                    "fan1": {"kind": "curve", "points": [(0.0, 60.0), (0.01, 20.0), (0.02, 0.0)], "out": False},
                     "fan2": {"kind": "flow", "rate": -0.25}}}
 case.write(where, SPEC)
 U, p = ((where / "0.orig" / q).read_text() for q in "Up")
@@ -232,7 +232,11 @@ check("the stream comes in as stated and a sliding wall slides", "x0 {type fixed
 check("a turning wall turns about its own axis by the right-hand rule", "b0m0 {type rotatingWallVelocity; origin (0.1 0 0); "
       "axis (0 0 1); omega 20;" in U, U)
 check("a fan that sucks draws its flow", "fan2 {type flowRateOutletVelocity; volumetricFlowRate constant 0.25;" in U)
-check("a fan's curve is given over the density", "values ((0 30) (0.01 0));" in p, p)
+said = case._line(SPEC["patches"]["fan1"]["points"], 2.0)
+check("a fan's curve is arithmetic in its flow, over the density, level beyond its ends", all(
+    near(eval(said, {"q": q, "max": max}), want, 1e-9) for q, want in ((0, 30), (0.005, 20), (0.015, 5)))
+    and abs(eval(said, {"q": 0.05, "max": max})) < 1e-9 and eval(said, {"q": -1, "max": max}) == 30
+    and said in p and "q=-sum(phi)" in p, said)
 rows = np.concatenate([np.linspace(5, 1, 100), np.full(400, 1.0)])[:, None]
 folder = where / "postProcessing" / "force_b0" / "0"
 folder.mkdir(parents=True)

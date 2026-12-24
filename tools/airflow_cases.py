@@ -88,8 +88,8 @@ TM4074 = ("Ladson, NASA TM 4074 (1988), 80-grit strip, Mach 0.15, as listed by t
           "(tmbwg.github.io/turbmodels), between its two nearest angles")
 
 
-def naca0012(deg, **more):
-    speed, far = 90.0, 40000
+def naca0012(deg, far=40000, **more):
+    speed = 90.0
     lo, hi = [-far, 0, -far], [1.5 * far, 100, far]
     shape = ('add_body("wing", airfoil("naca0012", 1000, at=(0, 0, 0), plane="xz").extrude(App.Vector(0, 100, 0)))')
     ask = slanting(lo, hi, speed, deg, {"min y": "symmetry", "max y": "symmetry"}, **more)
@@ -114,6 +114,86 @@ def naca0012_4_finest():
 @case(15, "NACA 0012 section at 10 degrees, Reynolds 6 million, one slice", {"lift": 1.0586, "drag": 0.01191}, TM4074)
 def naca0012_10():
     return naca0012(10)
+
+
+@case(30, "the same with cells half as long", {"lift": 1.0586, "drag": 0.01191}, TM4074)
+def naca0012_10_fine():
+    return naca0012(10, detail=[{"body": "wing", "cell_mm": 5}])
+
+
+@case(60, "the same with cells a quarter as long", {"lift": 1.0586, "drag": 0.01191}, TM4074)
+def naca0012_10_finest():
+    return naca0012(10, detail=[{"body": "wing", "cell_mm": 2.5}])
+
+
+@case(30, "10 degrees, cells half as long, the sides five times further off (200 chords)", {
+    "lift": 1.0586, "drag": 0.01191}, TM4074)
+def naca0012_10_far():
+    return naca0012(10, 200000, detail=[{"body": "wing", "cell_mm": 5}])
+
+
+def ahmed(slant, body_mm, wake_mm, **more):
+    """Ahmed's car body, half of it, 50 mm over a still floor, no stilts, Reynolds 2.78 million."""
+    speed, area = 40.0, 0.389 * 0.288 / 2
+    lo, hi = [-3000, 0, 0], [7000, 2000, 2500]
+    shape = f"""
+import math
+L, W, H, G, S, f = 1044.0, 389.0, 288.0, 50.0, 222.0, math.radians({slant})
+b = Part.makeBox(L, W, H, App.Vector(0, -W / 2, G))
+b = b.makeFillet(100.0, [e for e in b.Edges if abs(e.BoundBox.XMax) < 1e-6])
+x, z = L - S * math.cos(f), G + H
+cut = Part.Face(Part.makePolygon([App.Vector(x, -W, z), App.Vector(L + 200, -W, z - S * math.sin(f) - 200 * math.tan(f)),
+    App.Vector(L + 200, -W, z + 200), App.Vector(x, -W, z + 200), App.Vector(x, -W, z)])).extrude(App.Vector(0, 2 * W, 0))
+b = b.cut(cut)
+add_body("car", b.common(Part.makeBox(2000, 1000, 1000, App.Vector(-500, 0, 0))))
+"""
+    ask = call(lo, hi, speed, {"min y": "symmetry", "max y": "symmetry", "max z": "symmetry"}, detail=[
+        {"body": "car", "cell_mm": body_mm, "layers": 4},
+        {"box": [[-150, 0, 0], [2200, 350, 500]], "cell_mm": wake_mm}], **more)
+    return shape, ask, lambda a: coefficients(a, "car", speed, area)
+
+
+AHMED25 = "Ahmed 1984: 0.298 as quoted in MDPI Fluids 6(11):407; 0.2875 as read off SAE 840300's figure 4 by SimScale. Secondary"
+AHMED35 = "about 0.26 and 0.28, seen only in a search summary of MDPI Energies 13(24):6592. Secondary"
+
+
+@case(15, "Ahmed's body, 25 degree back, few cells: proves the case runs, not its figure", {"drag": 0.298}, AHMED25)
+def ahmed_25_small():
+    return ahmed(25, 20, 40)
+
+
+@case(90, "Ahmed's body, 25 degree back", {"drag": 0.298}, AHMED25)
+def ahmed_25():
+    return ahmed(25, 9, 18, max_cells=1500000)
+
+
+@case(90, "Ahmed's body, 35 degree back: steady models are known to get it wrong", {"drag": 0.26}, AHMED35)
+def ahmed_35():
+    return ahmed(35, 9, 18, max_cells=1500000)
+
+
+def half_wing(cell_mm, **more):
+    """A rectangular NACA 0012 wing, aspect ratio 6, 4 degrees, Reynolds 1 million, half of it."""
+    speed, chord, half = 50.0, 300.0, 900.0
+    shape = (f'add_body("wing", airfoil({{"section": "naca0012", "te_thickness": 0.004}}, {chord}, at=(0, 0, 0), '
+             f'plane="xz").extrude(App.Vector(0, {half}, 0)))')
+    ask = slanting([-4500, 0, -4500], [7500, 4500, 4500], speed, 4, {"min y": "symmetry", "max y": "symmetry"}, detail=[
+        {"body": "wing", "cell_mm": cell_mm, "layers": 6}], **more)
+    return shape, ask, lambda a: in_wind(a, "wing", speed, chord * half * 1e-6, 4)
+
+
+HELMBOLD = ("theory, not a measurement: Helmbold's slope 2 pi A / (2 + sqrt(A^2 + 4)) with A = 6, 4.53 a radian, which "
+            "takes the section's own as 2 pi and the fluid as frictionless")
+
+
+@case(15, "a wing of aspect ratio 6 at 4 degrees, few cells: proves the case runs", {"lift": 0.3162}, HELMBOLD)
+def wing_small():
+    return half_wing(10)
+
+
+@case(90, "a wing of aspect ratio 6 at 4 degrees", {"lift": 0.3162}, HELMBOLD)
+def wing():
+    return half_wing(4, max_cells=2000000)
 
 
 @case(6, "a sphere at Reynolds 100, laminar: a quarter of it between two symmetry sides", {"drag": 1.0917},

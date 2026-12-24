@@ -45,6 +45,14 @@ def _wall(patch, q, spec):
     return f"type omegaWallFunction; blending binomial; value uniform {spec['omega']:.6g};"
 
 
+def _line(points, density):
+    """A curve through *points* [(m3/s, Pa)], level beyond its ends, as arithmetic in q."""
+    q, p = np.array(points, float).T
+    slope = np.concatenate([[0], np.diff(p / density) / np.diff(q), [0]])
+    return f"{p[0] / density:.10g}" + "".join(
+        f" + ({b - a:.10g})*max(q - {at:.10g}, 0)" for a, b, at in zip(slope, slope[1:], q))
+
+
 def _through(patch, q, spec):
     """A patch the fluid passes: stream, flow, curve or open."""
     kind, stream = patch["kind"], spec.get("stream")
@@ -68,9 +76,14 @@ def _through(patch, q, spec):
     if kind in ("stream", "flow"):
         return "type zeroGradient;"
     if kind == "curve":
-        table = " ".join(f"({q:.10g} {p / spec['density']:.10g})" for q, p in patch["points"])
-        return (f"type fanPressure; direction {'out' if patch['out'] else 'in'}; p0 uniform 0; relax 0.2; "
-                f"fanCurve {{type table; outOfBounds clamp; values ({table});}} value uniform 0;")
+        # A curve is the STATIC pressure a fan makes over the still air it draws from, at the flow
+        # through it. What is held is the total, that and the jet's own speed over the opening's area
+        # in the mesh (a jet held at a static pressure alone gets its speed for nothing, and runs
+        # away). OpenFOAM's own fan boundary takes the curve for the total: 12.8 Pa where it says 25.8
+        line = _line(patch["points"], spec["density"])
+        rise = f"-({line})" if patch["out"] else f"{line} + 0.5*sqr(q/a) - 0.5*magSqr(U)"
+        return (f"type exprFixedValue; value uniform 0; variables ( \"q={'' if patch['out'] else '-'}sum(phi)\" "
+                f"\"a=sum(area())\" ); valueExpr \"0.8*p + 0.2*({rise})\";")
     return "type fixedValue; value uniform 0;" if stream is not None else \
         "type totalPressure; p0 uniform 0; value uniform 0;"
 
