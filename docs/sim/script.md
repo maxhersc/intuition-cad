@@ -1,6 +1,6 @@
 # Analysis scripts: the project's own Python over any query
 
-The tool `run_code({file, args, design, time_limit_s, seed})`: the agent writes a Python file in the project that calls any simulation or measurement and passes results between them, for what no query does: its own couplings, searches, corrections, models with memory.
+The tool `run_code({file, args, design, time_limit_s, seed, python, copies})`: the agent writes a Python file in the project that calls any simulation or measurement and passes results between them, for what no query does: its own couplings, searches, corrections, models with memory.
 
 The same tool runs one `simulate` query that uses the project's own Python: `run_code({query: "motion", args: {controller: ...}})`, or `coupled` with `code` or a controller. `simulate`, `study` and every other tool marked read-only refuse those and name `run_code` (`llm.read_only_call`), because such a file can change anything on the computer. `check`, `accept` and `build` are not marked read-only and still measure items that have them.
 
@@ -35,24 +35,69 @@ Controllers (`controllers/*.py`) and `coupled`'s `code` links run the project's 
 | Name | What |
 |---|---|
 | `query(name, **args)` | the whole answer of a `measure` or `simulate` query, as data, asked as a call would ask it (project settings and all). `measured` is always there; NOT MEASURED comes back as `measured: false` with why, and the script goes on |
-| `variant({P name: value}).query(...)` | the same on a copy of the design rebuilt with those numbers in the study's kernel; the design and its file are untouched. A value the program cannot build is NOT MEASURED; a name `P` does not state raises |
-| `log(name, value)` | kept by the server the moment it is said, so a stop or an error does not lose it |
+| `variant({P name: value}).query(...)` | the same on a copy of the design rebuilt with those numbers in the study's kernel; the design and its file are untouched. A value the program cannot build is NOT MEASURED with `built: false`; a name `P` does not state raises. `variant()` is the design as it is, on a copy |
+| `log(name, value)` | kept by the server the moment it is said, in the answer and in the project's `build/run_code/<script>-<time>.jsonl` (`log_file`), so a stop, an error or a cancelled call does not lose it |
 | `args`, `seed` | what the call passed |
-| `result` | set it; it is the answer's `result` |
+| `time_left()` | seconds before the time limit |
+| `result` | set it; it is the answer's `result`. Set as the script goes, it is kept as it stood at a stop or an error |
 
-The file runs top to bottom in a process of its own (`script_host.py`), with the file's folder as its working directory and on its import path, and `random` (and numpy) seeded with `seed`. It has the server's Python (`AI_CAD_DYN_PYTHON` names another). No dependency is added and no model is called.
+A field an answer does not have raises a KeyError that lists the ones it has.
+
+The file runs top to bottom in a process of its own (`script_host.py`), with the file's folder as its working directory and on its import path, and `random` (and numpy) seeded with `seed`.
+
+**Its Python** is the CAD kernel's own (3.11, with numpy, scipy and matplotlib), or the server's where that has no scipy. `python` names another: `"server"` (it has MuJoCo, and no scipy), or a program of the project such as `.venv/bin/python`. `AI_CAD_DYN_PYTHON` names one for every run. No dependency is added and no model is called.
+
+**Side by side.** Any thread of the script may ask, and questions asked at once are answered at once: each variant on a kernel of its own (about 170 MB before it opens anything), up to `copies` of them (half the cores, at most 4, unless the call says). `ThreadPoolExecutor(3).map(...)` is all it takes. Two questions about one variant in a row build it once; going back to an earlier variant builds it again unless a kernel still holds it.
 
 ## The answer
 
-`status` `DONE` | `STOPPED` | `ERROR`, `result`, `log`, `calls` (the last 40, each with its values, seconds, summary) and `queries` (all of them, counted), `printed` (the end of what it printed), and `error {error, line, code, traceback}`. `measured` is true only for `DONE`.
+`status` `DONE` | `STOPPED` | `ERROR`, `result`, `log`, `calls` (the last 20, each with its values, seconds, summary) and `queries` (all of them, counted), `printed` (the end of what it printed), and `error {error, line, code, traceback}`. `measured` is true only for `DONE`.
 
-What the queries said about their own answers is carried up whatever the script did with the numbers, each tagged with its call: `estimates`, `warnings`, `doubts` (cut short, coarse step, not settled, not converged) and `not_measured`. **Nothing checks the script's own arithmetic**, and the answer says so.
+What the queries said about their own answers is carried up whatever the script did with the numbers, each tagged with its call: `estimates`, `warnings`, `doubts` (cut short, coarse step, not settled, not converged) and `not_measured`. What many calls said with other figures in it is given once, with how many. **Nothing checks the script's own arithmetic**, and the answer says so.
 
 ## Time, and stopping
 
-`time_limit_s` is 300 by default, with no most. The call reports progress and can be cancelled, as `study` does. The script leads a process group of its own, so at the limit, at a cancel or when the server ends, it is stopped with everything it started (a program that leaves the group on purpose is not). What was logged and the calls that finished are kept, `result` is not. A query still running in the kernel then is given up, and the kernel may finish it on its own.
+`time_limit_s` is 300 by default, with no most. The call reports progress and can be cancelled, as `study` does. The script leads a process group of its own, so at the limit, at a cancel or when the server ends, it is stopped with everything it started (a program that leaves the group on purpose is not). What was logged, the calls that finished and `result` as it stood are kept. A question on a variant that is given up (a stop, a cancel, a build that takes too long) ends the kernel it was on, so the next one does not wait for it; one on the design itself is left to finish.
 
 `study` stays the short way for numbers in a table.
+
+## Searching
+
+There is no optimizer among the queries, because a script with scipy needs none (decided 2026-12-24 on the figures below). Three examples to read and change, in [scripts/](scripts/):
+
+| Script | Question | How |
+|---|---|---|
+| [`lightest.py`](scripts/lightest.py) | one goal under limits | a few points spread over the range, then scipy's COBYQA from the best two |
+| [`tradeoffs.py`](scripts/tradeoffs.py) | several goals: the set of best trade-offs | differential evolution on the front itself, thinly covered parts first |
+| [`cheap_then_costly.py`](scripts/cheap_then_costly.py) | a cheap check on many, a costly one on the leaders | each costly answer corrects the cheap one near it, until nothing lighter is left in doubt |
+
+What each says is the best it FOUND, with how much of each limit it uses.
+
+What was learned writing them:
+
+- **Answers are rounded** (a mass to 0.01 g, a drag coefficient to five figures), so a slope taken over scipy's default step of 1e-8 is zero or noise. Use a method without slopes, or a step of a thousandth or more.
+- **A mesh is noise too.** Peak stress times thickness, constant for a plate with a hole, moved by 0.2 % between plates 0.05 mm apart on 4 mm cells and 1 % on 2.5 mm cells. The cell size itself moved it by 13 %: the best design under a stress limit is the best for that mesh until `converge` is asked.
+- **Some designs will not build.** Start from a point that did, and count one that did not as past the limits; an infinite value or NaN stops the search from finding its way back.
+- **`cooling`'s `vary`** answers a grid of thousands of sizes in one call, which is quicker to write than a search.
+
+### Measured (`tests/test_kernel_script_search.py`, and by hand on 2026-12-24)
+
+| Search | Known answer | Found |
+|---|---|---|
+| Lightest cantilever, stress governs | 124.611 g, closed form | 124.657 g, 60 designs, 4 s |
+| the same, deflection governs | 157.000 g | 157.003 g, 58 designs |
+| the same, with everything taller than 28 mm refusing to build | 124.611 g | 124.757 g, 65 designs |
+| Heat sink, mass against temperature | a `vary` grid of 3,990 sizes | 1.0009 of the area the grid's trade-offs cover, with 1,320 sizes |
+| Plate with a hole under a stress limit | all 28 designs solved | the same design, 5 of 28 solved |
+| Twist of a rectangular wing of aspect ratio 8, least induced drag | CL²/(π AR), an elliptic load | 3.3 % above it untwisted, 0.6 % twisted, 46 solves |
+| Rosenbrock's function in 2 and 4 numbers, three seeds | 1 | 1.0000 and at worst 1.0051 |
+| Hock and Schittkowski's problem 76, three seeds | −4.681818 (scipy's SLSQP) | −4.68182 |
+| A coil spring of three sizes under four limits, three seeds | 0.0126652 (10,857 evaluations of differential evolution) | 0.01272 to 0.01274, 110 to 160 evaluations |
+| ZDT1 and ZDT2 in 6 numbers | their fronts | 0.0016 and 0.0011 from the front on average |
+
+Time: 28 finite-element solves took 64.5 s one at a time and 29.0 s with three threads, with the same answers. A simple part is rebuilt in hundredths of a second; the example gearbox took 3 to 14 s a variant with other work on the computer.
+
+**Not verified:** no search was run on airflow or on more than six numbers; nothing found was built or tested.
 
 ## Measured (`tests/test_kernel_analysis_script.py`)
 
