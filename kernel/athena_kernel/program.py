@@ -71,6 +71,9 @@ def namespace():
     names["topology"] = topology.topology
     from . import sketch
     names.update(sketch.API)
+    # sections, wings and propeller blades as exact solids that keep their stations
+    from . import lifting_build
+    names.update(lifting_build.API)
     return names
 
 
@@ -330,7 +333,7 @@ def _rotation(rotate, axis, angle):
 #: Body stamps a placed design keeps (a material is what gives a body mass; a
 #: library stamp is what makes a screw held by its thread). A `placed` stamp
 #: belongs to the mates of the design it was made in and is not carried.
-CARRIED_STAMPS = ("material", "library", "kind", "imported", "process", "look")
+CARRIED_STAMPS = ("material", "library", "kind", "imported", "process", "look", "lifting")
 
 
 class Placed(str):
@@ -582,7 +585,7 @@ def _params(code):
     return {}
 
 
-def run(code, parts=None, uses=None, imports=None, guessed=None):
+def run(code, parts=None, uses=None, imports=None, guessed=None, airfoils=None):
     """Replace the design with what *code* builds. Raises (rolling the
     transaction back) on any error, a refusal by the fence, or no body.
     *parts* holds the library parts the program names, resolved by the harness
@@ -593,7 +596,9 @@ def run(code, parts=None, uses=None, imports=None, guessed=None):
     an `import_step(...)` names to the BREP files the harness read it into
     (`program_recipe.resolve_imports`): the program itself reads no file.
     *guessed* names the parts in *parts* the harness guessed, each with the
-    exact length guessed (`_first_use`)."""
+    exact length guessed (`_first_use`). *airfoils* maps each section `{"file": path}` a
+    wing or blade names to the text of that .dat file, read by the harness
+    (`lifting_build.AIRFOIL_NEEDED`)."""
     code = str(code or "")
     if not code.strip():
         raise ProgramError("the program is empty")
@@ -610,6 +615,8 @@ def run(code, parts=None, uses=None, imports=None, guessed=None):
     m["mounts"] = []
     model.set_meta(m)
     names = namespace()
+    from . import lifting_build
+    lifting_build.FILES = {str(k): str(v) for k, v in (airfoils or {}).items()}
     made = {}
     placed = {}
     names["use"] = _using(dict(uses or {}), placed)
