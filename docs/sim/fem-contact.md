@@ -26,6 +26,21 @@ For each contact the answer gives `closed`, `normal_force_n`, `friction_force_n`
 - A peak at the rim of a face is said to grow with a finer mesh.
 - A peak over fewer than 20 pressed triangles is NOT MEASURED. The force still is.
 
+## It needs ccx 2.24, and FreeCAD 1.1.4 brings 2.23
+
+Measured on a Mac on 2026-12-23 with the ccx 2.23 of FreeCAD 1.1.4, on the first case below (1000 N down on a block):
+
+| | Block on top | Base under it |
+|---|---|---|
+| Force through it, expected | 1000 N | 1000 N |
+| ccx 2.23, surface to surface | 1000 N | **3736 N** |
+| ccx 2.23, node to surface, or mortar | 1000 N | 1000 N |
+| ccx 2.24 (Linux) | 1000 N | 1000 N |
+
+It said it had converged. More increments, tighter controls, one thread, stronger or no weak springs, a softer contact and the two sides swapped did not put it right. Whether 2.23 does the same on Linux and Windows was not looked at.
+
+So below 2.24 `contact` is NOT MEASURED, saying so. `AI_CAD_CCX` names another ccx. **With the kernel Intuition CAD installs today, `contact` therefore gives no answer.** Whatever the version, an answer whose supports do not carry the load to 2 % is NOT MEASURED too.
+
 ## When there is no answer
 
 | What happens | What it says |
@@ -39,7 +54,7 @@ For each contact the answer gives `closed`, `normal_force_n`, `friction_force_n`
 
 ## Validation
 
-Measured on Linux with gmsh 4.15.2 and **ccx 2.24**, second-order tetrahedra, E 200 GPa, ν 0.3. In `tests/test_kernel_fem_contact.py`, except the rows marked *once*. **The Mac's ccx 2.23 has not run any of it.**
+Measured on Linux with gmsh 4.15.2 and **ccx 2.24**, second-order tetrahedra, E 200 GPa, ν 0.3. In `tests/test_kernel_fem_contact.py`, except the rows marked *once*. **It needs ccx 2.24:** see below.
 
 **Hertz: a ball of radius 50 mm on a flat** (a quarter model; load chosen for a contact radius a)
 
@@ -110,7 +125,7 @@ So it is left out. A faster contact solver would be needed, not a more accurate 
 
 ## Not verified
 
-- **The Mac, and ccx 2.23.** The tolerances are at least twice the errors measured here.
+- **ccx 2.24 on a Mac or on Windows.** The tolerances are at least twice the errors measured here.
 - **Pressure of a pin in a loose hole.** It solves and the force balances. The pressure was compared with nothing.
 - **More than one contact at once,** in the query. The bolt trial had three.
 - **Contact at a pose:** one pin in a lug turned 180° moved 0.0619 mm against 0.0616 mm.

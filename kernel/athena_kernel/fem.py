@@ -63,6 +63,17 @@ def find_tool(name: str, nt: bool | None = None) -> str | None:
     return shutil.which(name)
 
 
+def tool_version(exe: str) -> tuple | None:
+    """(major, minor) of a ccx, from what it prints for `-v`; None when it cannot be told."""
+    try:
+        done = subprocess.run([exe, "-v"], capture_output=True, timeout=20,
+                              stdin=subprocess.DEVNULL, **NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(rb"Version (\d+)\.(\d+)", done.stdout + done.stderr)
+    return found and (int(found[1]), int(found[2]))
+
+
 # ── plain data ──────────────────────────────────────────────────────────────
 
 @dataclass

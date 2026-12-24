@@ -115,6 +115,10 @@ class Contacts:
         body. Only the triangles near the other side are in the contact, and every one left out
         is looked at again in the shape it took: one that would have touched is put in and it
         is solved again."""
+        exe = fem.find_tool("ccx")
+        why = exe and fem_contact.too_old(fem.tool_version(exe))
+        if why:
+            raise NotMeasured(why)
         stiff = [m.E_mpa for m in materials]
         sides = self._sides(setup)
         wide = fem_contact.NEAR * _diagonal(setup.model)

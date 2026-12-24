@@ -641,6 +641,11 @@ def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities
         shared = [forces[n] for n in setup.fixed_nodes | set(setup.held_nodes) if n in forces]
         fields.reaction = tuple(r - sum(f[k] for f in shared)
                                 for k, r in enumerate(fields.reaction))
+        if mdl.contacts:
+            why = stress_contact.fem_contact.unbalanced(setup.applied, fields.reaction,
+                                                        [p[1] for p in fields.contact if p])
+            if why:
+                raise NotMeasured(why)
         return setup, fields
     finally:
         shutil.rmtree(work, ignore_errors=True)

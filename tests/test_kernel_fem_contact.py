@@ -2,7 +2,8 @@
 `kernel/athena_kernel/stress_contact.py`, `fem_contact.py`).
 
 THE TOLERANCES ARE MEASURED (2026-12-23, Linux, gmsh 4.15.2, ccx 2.24, second-order
-tetrahedra), steel E 200 GPa, nu 0.3. The Mac's gmsh and ccx 2.23 have NOT run this module: a
+tetrahedra), steel E 200 GPa, nu 0.3. The Mac's ccx 2.23 gets them WRONG (3736 N on the base for
+1000 N on the block), so `contact` is not answered below 2.24 and only that is checked there. A
 tolerance here is at least twice the worst of the series in the note.
 
   HERTZ, a ball of radius 50 on a flat, a quarter of it, the load for a contact radius a:
@@ -86,6 +87,16 @@ m = blocks("Top", [0, 0, -1000], {})
 if not m.get("measured") and "not found" in m.get("summary", ""):
     print("SKIP  the kernel has no working gmsh and ccx: " + m["summary"][:200])
     raise SystemExit(0)
+if not m["measured"] and "needs CalculiX" in m["summary"]:
+    # the FreeCAD 1.1.4 bundle's ccx 2.23: its answers are wrong, so none is given
+    check("a ccx whose contact does not balance is not asked: NOT MEASURED, saying which is needed "
+          "and what else there is", "2.24 or newer" in m["summary"] and "AI_CAD_CCX" in m["summary"]
+          and "`bolts`" in m["summary"], m["summary"])
+    check("and the bonded analysis of the same bodies still answers",
+          blocks("Top", [0, 0, -1000])["measured"])
+    check("nothing was changed", fingerprint() == design)
+    print("SKIP  the validation cases: this ccx is older than 2.24")
+    raise SystemExit(report(min_checks=3))
 check("held sideways by nothing and pushed straight down: 1000 N over 100 mm2, 10 MPa",
       m["measured"] and near(pair(m)["normal_force_n"], 1000, 1e-3)
       and near(pair(m)["contact_area_mm2"], 100, 1e-3)

@@ -169,4 +169,24 @@ with tempfile.TemporaryDirectory() as work:
                             "     1  2  1U  9  0.250000E+00  0.250000E+00  0.750000E+00\n")
     check("a solve that gave up a quarter of the way says a quarter", fc.reached(work) == 0.25)
 
-raise SystemExit(report(min_checks=29))
+section("a solver whose contact is wrong is not believed")
+check("a ccx older than 2.24 is not asked, and the words say what to do",
+      "2.23" in fc.too_old((2, 23)) and "AI_CAD_CCX" in fc.too_old((2, 23)))
+check("2.24 and later are, and one that does not say its version is judged by its answer",
+      fc.too_old((2, 24)) is None and fc.too_old((3, 0)) is None and fc.too_old(None) is None)
+check("1000 N on the block and 3736 N out of the base: no answer, with the force that is over",
+      "2736 N" in fc.unbalanced((0, 0, -1000), (0, 0, 3736), [3736]))
+check("balanced to a few parts in ten thousand is an answer",
+      fc.unbalanced((0, 0, -1000), (0, 0, 999.6), [1000]) is None)
+check("a fit with no load on it is judged against the force pressed together",
+      fc.unbalanced((0, 0, 0), (0, 0, 5), [18000]) is None
+      and fc.unbalanced((0, 0, 0), (900, 0, 0), [18000]) is not None)
+script = os.path.join(tempfile.mkdtemp(prefix="athena-ccx-"), "ccx")
+with open(script, "w", encoding="utf-8") as handle:
+    handle.write("#!/bin/sh\necho; echo 'This is Version 2.23'; exit 1\n")
+os.chmod(script, 0o755)
+check("the version is read off what the program prints, whatever it exits with",
+      os.name == "nt" or fem.tool_version(script) == (2, 23))
+check("and is None for a program that is not there", fem.tool_version(script + "-no") is None)
+
+raise SystemExit(report(min_checks=36))

@@ -126,6 +126,34 @@ _SHAPE = ("`contact` is [{between: [\"A:faces(...)\", \"B:faces(...)\"], frictio
           "friction_source?, gap_mm? | interference_mm?, fit_source?, mesh_mm?}]")
 
 
+#: The first ccx whose contact pushes both sides alike. 2.23 as FreeCAD 1.1.4 brings it on
+#: macOS put 1000 N on one block and 3736 N on the one under it (docs/sim/fem-contact.md).
+SOUND = (2, 24)
+
+
+def too_old(version):
+    """Why this ccx is not asked for contact, or None. *version* None (it did not say) is
+    asked: `unbalanced` still judges what it answers."""
+    if version is None or tuple(version) >= SOUND:
+        return None
+    have, need = (".".join(map(str, v)) for v in (version, SOUND))
+    return (f"`contact` needs CalculiX {need} or newer, and this one is {have}: its contact pushes "
+            f"the two sides with different forces, so its stresses are wrong. `AI_CAD_CCX` names "
+            f"another ccx. Without `contact` the bodies are bonded where they touch, and "
+            f"`bolts` answers a bolted joint in closed form")
+
+
+def unbalanced(applied, reaction, pressed):
+    """Why a contact answer is not given, or None: what is put on the bodies and what holds
+    them must cancel, to 2 % of the load or of the force pressed together."""
+    off = math.sqrt(sum((a + r) ** 2 for a, r in zip(applied, reaction)))
+    size = max([math.sqrt(sum(a * a for a in applied)), *pressed, 0.0])
+    if off <= 0.02 * size:
+        return None
+    return (f"the contact's forces do not balance: the supports carry {off:.4g} N that no load puts "
+            f"there, so the stresses are not to be used (the solver's fault, not the design's)")
+
+
 # ── the deck ────────────────────────────────────────────────────────────────
 
 def element_size(mesh, tris):

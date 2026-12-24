@@ -703,7 +703,7 @@ SIMULATE_DETAIL["stress"] += (
     "body the contact does not hold (it comes away, slides, turns) is NOT MEASURED naming it. The "
     "time goes with the mesh triangles that touch: small faces, or a larger mesh_mm. Static "
     "only; not with thermal, print_frame, infill or a joint modelled as free or held. No bolt "
-    "preload")
+    "preload. Needs CalculiX 2.24 or newer: with an older one it is NOT MEASURED, saying so")
 #: The layers of a printed part, the same argument in the five queries that take it.
 LAYERS_DETAIL = (
     ". print_frame {up (+x, -z, ... or [x, y, z]: the body's own direction that points up on "
