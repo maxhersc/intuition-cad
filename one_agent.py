@@ -786,9 +786,14 @@ RUN_CODE_HELP = (
     "query(name, **args) -> the whole answer as data, with `measured` false and why when it is "
     "NOT MEASURED (the script goes on); variant({P name: value}).query(...) -> the same on a copy "
     "of the design rebuilt with those numbers, the design itself untouched; log(name, value), "
-    "kept even if the script stops; `args` and `seed` as given; set `result`. It runs top to "
-    "bottom in a process of its own (numpy if this Python has it; the file's folder is "
-    "importable), stopped with everything it started after time_limit_s (default 300; no most).\n"
+    "kept even if the script stops or the call is cancelled (`log_file`, under build/run_code/); "
+    "time_left() in seconds; `args` and `seed` as given; set `result`, and as it stood is kept at a "
+    "stop or an error. It runs top to bottom in a process of its own, on the CAD kernel's Python "
+    "(numpy, scipy with scipy.optimize; `python` names another; the file's folder is importable), "
+    "stopped with everything it started after time_limit_s (default 300; no most). Threads of the "
+    "script (ThreadPoolExecutor) are answered side by side, each variant on a kernel of its own, up "
+    "to `copies`. Answers are rounded and meshes are noisy, so a search does better without slopes "
+    "over tiny steps (COBYQA, differential evolution).\n"
     "The answer: status DONE | STOPPED | ERROR (with the line), result, log, calls, and the "
     "estimates, warnings, doubts and not_measured of the queries it called; `measured` is true "
     "only when it is DONE. What the script computes itself is not checked. Example:\n"
@@ -875,7 +880,12 @@ def core_tools() -> list[dict]:
              "query": {"type": "string", "description": "motion or coupled, in place of `file`"},
              "args": {"description": "the query's arguments; for a script anything, its `args`"},
              "time_limit_s": {"type": "number"},
-             "seed": {"type": "integer"}}}},
+             "seed": {"type": "integer"},
+             "python": {"type": "string", "description": "for `file`: \"server\", or a Python program of "
+                        "the project, e.g. .venv/bin/python; default the CAD kernel's own, with numpy and scipy"},
+             "copies": {"type": "integer", "description": "for `file`: variants built side by side when its "
+                        "threads ask at once; default half the cores, at most 4; each is a kernel of about "
+                        "170 MB or more"}}}},
         {"name": "study",
          "description": STUDY_HELP,
          "input_schema": {"type": "object", "properties": {
