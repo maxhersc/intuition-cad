@@ -13,6 +13,7 @@ HOME = Path(tempfile.mkdtemp(prefix="athena-fitted-test-"))
 FOUND = os.environ.get("AI_CAD_OPENFOAM")
 USUAL = os.environ.get("AI_CAD_AIRFLOW_HOME")
 os.environ["AI_CAD_AIRFLOW_HOME"] = str(HOME)
+os.environ.pop("AI_CAD_AIRFLOW_KEEP_FILES", None)
 os.environ["AI_CAD_OPENFOAM"] = str(HOME / "nothing")    # before the kernel starts: it keeps what it is given
 
 import numpy as np
@@ -68,6 +69,8 @@ ok(TWO)
 m = ask(**tunnel())
 check("no engine: NOT MEASURED, with where it looked and what the run would take", m["measured"] is False
       and all(w in m["summary"] for w in ("OpenFOAM", "nothing", "minutes", "GB", "cells")), m["summary"])
+check("  and marked so that the harness does not keep it: the engine may be fetched before the design changes",
+      m.get("cut_short") is True, m.get("cut_short"))
 plain = look(source=SRC, **tunnel(cell_mm=[4, 5, 4], time_limit_s=60, converge=False))
 check("the box engine answers as before, and is what is used when none is named", plain["measured"]
       and plain.get("engine", "box") == "box", plain["summary"][:200])
@@ -112,7 +115,8 @@ if m["measured"] is False and "--get" in m["summary"]:
 
 section("two blocks 10 mm square over a moving floor, Reynolds 100")
 # Front. Mech. Eng. 2025, 10.3389/fmech.2025.1727981: drag 1.92 and 0.229, lift 0.586 and 0.326
-check("it is started and goes on by itself", m["status"] == "RUNNING" and m["job"]["id"], m["summary"])
+check("it is started and goes on by itself, and its state now is not kept as an answer", m["status"] == "RUNNING"
+      and m["job"]["id"] and m.get("cut_short") is True, m["summary"])
 fitted = ask(**tunnel())
 check("it settles, as one slice", fitted["measured"] and fitted["settled"] and any(
     "one slice" in w for w in fitted["warnings"]), fitted["summary"])
@@ -131,6 +135,13 @@ check("each body has its own verdict from two meshes", set(rows) == {"front", "b
 again = look(source=SRC, engine="fitted", minutes=5, cores=2, time_limit_s=5, **tunnel())
 check("asked again it is answered from what is kept", again["measured"] and again["job"]["id"] == fitted["job"]["id"]
       and again["bodies"] == fitted["bodies"], again["summary"])
+
+fast = tunnel()
+fast["fans"][0]["flow_m3_h"] *= 1.3
+fast = ask(**fast, converge=False)
+check("a faster stream starts from the slower one's flow and is still its own", fast["measured"]
+      and fast["grid"]["started_from"] == "a neighbour" and near(fast["flow_m3_h"], 1.3 * fitted["flow_m3_h"], 0.002)
+      and 1.3 < coefficients(fast, "front")[0] / c[0][0] < 1.7, (fast["summary"], (fast.get("grid") or {}).get("started_from")))
 
 section("a shaft that turns in a bore: the torque has a closed form")
 fresh()

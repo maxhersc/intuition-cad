@@ -78,17 +78,23 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
         try:
             seconds = structural.number(time_limit_s, "time_limit_s", positive=True)
             if job is not None:
-                return fitted.pick_up(started, str(job), bool(stop), seconds)
-            if str(engine).strip().lower() != "fitted":
+                out = fitted.pick_up(started, str(job), bool(stop), seconds)
+            elif str(engine).strip().lower() != "fitted":
                 raise NotMeasured("`engine` is \"box\" (the default) or \"fitted\"")
-            setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk, k_source, materials,
-                           contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange), detail, moving,
-                           fitted=True)
-            return fitted.flow(started, setup, fitted.Asked(
-                cell_mm=cell_mm, probes=probes, planes=planes, converge=converge is not False, max_cells=max_cells,
-                max_iterations=max_iterations, minutes=minutes, cores=cores, stop=bool(stop), seconds=seconds))
+            else:
+                setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk, k_source, materials,
+                               contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange), detail, moving,
+                               fitted=True)
+                out = fitted.flow(started, setup, fitted.Asked(
+                    cell_mm=cell_mm, probes=probes, planes=planes, converge=converge is not False, max_cells=max_cells,
+                    max_iterations=max_iterations, minutes=minutes, cores=cores, stop=bool(stop), seconds=seconds))
         except (NotMeasured, KernelError, ValueError) as exc:
-            return {**not_measured(str(exc.args[0] if exc.args else exc)), "assumptions": list(fitted.ASSUMPTIONS)}
+            out = {**not_measured(str(exc.args[0] if exc.args else exc)), "assumptions": list(fitted.ASSUMPTIONS)}
+        if not out.get("measured"):
+            # a run goes on and a missing program is fetched with the design unchanged: the harness
+            # keeps a read's answer until the design changes, unless it is marked so (`kernel_reads.py`)
+            out["cut_short"] = True
+        return out
     try:
         out = _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk,
                     k_source, materials, contacts, resistances, buoyancy, turbulence, cell_mm,

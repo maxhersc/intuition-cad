@@ -369,8 +369,10 @@ class Runner:
             raise Failed(f"the solver blew up, twice: {why(case / 'log.solve')}" if tried else
                          f"the solver blew up: {why(case / 'log.solve')}")
         got = gather(case, row, self.plan)
-        got.update(name=row["name"], cells=check["cells"], faults=check["faults"], layers=layers, started_from=started,
-                   cautious=bool(tried), mesh_seconds=round(meshed, 1),
+        # the few steps it takes to end must not undo what two looks found
+        got["settled"] = got["settled"] or history.asked == "still"
+        got.update(ended=history.asked, name=row["name"], cells=check["cells"], faults=check["faults"], layers=layers,
+                   started_from=started, cautious=bool(tried), mesh_seconds=round(meshed, 1),
                    solve_seconds=round(time.monotonic() - began - meshed, 1))
         return got
 
@@ -394,7 +396,8 @@ class Watch:
 
     def __init__(self, runner, case, row, ends):
         self.runner, self.case, self.row, self.ends = runner, case, row, ends
-        self.next, self.asked = 0.0, False
+        self.next, self.asked = 0.0, None      # why it was told to end: "still", "time", "steps"
+        self.still = 0                          # the steps at the last look, if it stood still then
 
     def __call__(self):
         now = time.monotonic()
@@ -403,13 +406,20 @@ class Watch:
         self.next = now + 3
         got = standing(self.case, self.row, self.runner.plan["within"])
         n = got["steps"] if got else 0
+        # twice in a row, some steps apart: one look can catch a slow swing at its turn
+        twice = bool(got and got["settled"] and 0 < self.still < n)
+        if not (got and got["settled"]):
+            self.still = 0
+        elif not self.still:
+            self.still = n
         self.runner.say(step=n, residuals=residuals(self.case / "log.solve"),
                         still_to_come=None if not got or got["worst"] is None else float(f"{got['worst']:.3g}"),
                         forces_now=got["now"] if got else None)
         # room to write the answer: a step or two and the fields
         late = now > self.ends - max(5.0, 0.03 * (self.ends - self.runner.began))
-        if late or (got and got["settled"]) or (self.row.get("most_steps") and n >= self.row["most_steps"]):
-            self.asked = True
+        self.asked = "still" if twice else "time" if late else \
+            "steps" if self.row.get("most_steps") and n >= self.row["most_steps"] else None
+        if self.asked:
             path = self.case / "system" / "controlDict"
             path.write_text(path.read_text().replace("stopAt endTime;", "stopAt writeNow;"))
 

@@ -638,7 +638,9 @@ def cost(cells, cores, both=True):
     """What a mesh of *cells* (and the coarser one before it) is expected to take, in words."""
     whole = cells * (1 + 1 / fd.COARSER ** 3 if both else 1)
     minutes = whole * (MESH_SECONDS + STEP_SECONDS * USUAL_STEPS) / max(cores, 1) / 60
-    return f"about {max(minutes, 0.1):.2g} minutes on {cores} cores and {cells * BYTES_PER_CELL / 1e9:.2g} GB"
+    # a smooth body stands still after 200 to 500 steps a mesh, one with a swinging wake after 1500 or never
+    return (f"about {max(minutes, 0.1):.2g} minutes on {cores} cores, up to six times that where wakes swing, and "
+            f"{cells * BYTES_PER_CELL / 1e9:.2g} GB")
 
 
 # ── starting and picking up ─────────────────────────────────────────────────
@@ -931,11 +933,15 @@ def _wall_words(name, y):
     if low >= 30 and high <= 300:
         return text + ": where wall functions are made for", None
     if mid > 300:
-        return text, f"{text}: too far for the wall functions (30 to 300): its friction is rough, give more `layers`"
+        return text, ("the first cells are {} wall units off the skin, too far for the wall functions (30 to 300): the "
+                      "friction is rough, give more `layers`")
     if 5 <= mid < 30:
-        return text, (f"{text}: between a resolved layer (under 5) and a wall function (30 to 300), where both are "
-                      f"weakest. `detail`'s `layers: {{y_plus}}` moves it")
+        return text, ("the first cells are {} wall units off the skin, between a resolved layer (under 5) and a wall "
+                      "function (30 to 300), where both are weakest: `detail`'s `layers: {{y_plus}}` moves it")
     return text, None
+
+
+FEW = "only {} % of the layers asked for along the skin could be grown"
 
 
 def answer(plan, result, job):
@@ -955,9 +961,10 @@ def answer(plan, result, job):
         coarse = {"name": "coarser", "failed": f"its figures cannot be true: {_nonsense(plan, coarse)}"}
     warnings = list(facts["warnings"])
     if not fine["settled"]:
-        warnings.insert(0, f"the flow had not settled when the time ran out ({fine['steps']} steps): do not trust the "
+        when = "`max_iterations` were done" if fine.get("ended") == "steps" else "the time ran out"
+        warnings.insert(0, f"the flow had not settled when {when} ({fine['steps']} steps): do not trust the "
                            f"numbers; the same call with more `minutes` goes on from here")
-    rows = []
+    rows, doubts = [], {}
     for b, name in enumerate(facts["bodies"]):
         key, row = f"b{b}", {"body": name}
         got = fine["bodies"].get(key)
@@ -1000,7 +1007,7 @@ def answer(plan, result, job):
             row["wall_units"] = [_g(v, 3) for v in got["y_plus"]]
             row["wall"], doubt = _wall_words(name, got["y_plus"])
             if doubt:
-                warnings.append(doubt)
+                doubts.setdefault(doubt, []).append((name, got["y_plus"][1]))
         asked = [facts["layers"][s] for s in facts["layers"] if s.split("m")[0] == key]
         made = [fine["layers"][s] for s in fine["layers"] if s.split("m")[0] == key]
         if made and asked and asked[0][0]:
@@ -1008,11 +1015,14 @@ def answer(plan, result, job):
                              "made": round(float(np.mean([m["layers"] for m in made])), 2),
                              "thickness_share": round(float(np.mean([m["share"] for m in made])), 3)}
             if row["layers"]["thickness_share"] < 0.6:
-                warnings.append(f"{name}: only {100 * row['layers']['thickness_share']:.0f} % of the layers asked for "
-                                f"along its skin could be grown")
+                doubts.setdefault(FEW, []).append((name, 100 * row["layers"]["thickness_share"]))
         if got.get("left_share") is not None:
             row["flow_left_share"] = round(got["left_share"], 3)
         rows.append(row)
+    for said, found in doubts.items():          # one line for all the bodies it holds for
+        low, high = min(v for _, v in found), max(v for _, v in found)
+        figure = f"{low:.3g}" if high < 1.05 * low + 1e-9 else f"{low:.3g} to {high:.3g}"
+        warnings.append(f"{', '.join(n for n, _ in found)}: {said.format(figure)}")
     if fine["faults"]:
         warnings.append(f"the mesh has faults its own checker names: {'; '.join(fine['faults'][:3])}")
     f = lambda name: -fine["through"].get(name, 0.0)       # noqa: E731 — into the domain

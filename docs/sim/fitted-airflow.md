@@ -68,7 +68,6 @@ Through the product's own call, `python3 tools/airflow_cases.py NAME`, on a 16 G
 | the same, sides at 200 chords | 75,054 | 1.1 | 1.077, 0.01276 | | +1.8 %, +7.1 % |
 | two blocks over a moving floor, Re 100 | 50,530 | | drag 1.829 and 0.217, lift 0.576 and 0.313 | 1.92, 0.229, 0.586, 0.326 (10.3389/fmech.2025.1727981) | -4.7, -5.3, -1.8, -4.0 % |
 | shaft turning in a bore | 25,236 | | torque 4.721e-10 N m | 4.737e-10, closed form | -0.3 % |
-
 | wing, aspect ratio 6, 4 deg, half of it, 10 mm cells on a 300 mm chord | 268,051 | 3.7 | lift 0.283 | 0.316, Helmbold's formula for a frictionless wing | -10 % |
 | the same, 5 mm cells | 542,155 | 7.4 | lift 0.294 | | -7.0 % |
 | Ahmed's car body, 25 degree back, few cells | 14,567 | 0.5 | drag 0.337, verdict "not to be used" | 0.298 (secondary) | +13 % |
@@ -83,6 +82,8 @@ The box engine on the two blocks gives a drag of 1.971 in front: the published f
 
 - No run has been compared with a bench test of anybody's own part.
 - A blunt body's drag is not to be trusted, and two of them are not to be ranked: Ahmed's 35 degree back came out 35 to 45 % high in the trial, above the 25 degree one it should be below.
+- An assembly of many small parts is poorly served. The arm example (16 bodies, 126,344 cells) ran 15 minutes and had still not settled, one small horn was lost between the cells, and the large bodies' forces came out "not to be used": screws and horns get 3 to 7 cells across, and the wakes swing. Fewer `bodies`, or `detail` on the one that matters, is what helps.
+- The time said before a run is for a body that settles; one with swinging wakes takes several times that, or never settles.
 - A turbulent turning wheel on the ground has not been compared with anything.
 - Linux: the download and the environment are written from the package's own files and have not been run. Windows has none.
 - Transition is not modelled: the skin is turbulent from its front, or laminar all over.

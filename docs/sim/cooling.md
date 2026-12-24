@@ -51,6 +51,8 @@ Correlations: Teertstra et al. 1999 (forced fins), Muzychka and Culham (pressure
 
 ## `flow`
 
+For the lift and drag of a wing or a smooth part, which box cells never give, the same call takes `engine: "fitted"`: [fitted-airflow.md](fitted-airflow.md).
+
 Steady incompressible flow on box cells (`voxel_flow.py`): a staggered grid, implicit steps to a steady state, a pressure projection, van Leer limited convection, the LVEL wall-distance model where a passage's Reynolds number passes 2300, Boussinesq buoyancy, and heat solved through the fluid and the bodies together. Where wakes never stand still, the figures are of the flow's mean and the answer says so.
 
 - A side of the domain nobody names is an insulated wall.

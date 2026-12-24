@@ -24,7 +24,8 @@ import numpy as np  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-cfd-test-"))
 os.environ["AI_CAD_AIRFLOW_HOME"] = str(TMP / "home")
-for name in ("AI_CAD_OPENFOAM", "WM_PROJECT_DIR", "CONDA_PREFIX"):
+for name in ("AI_CAD_OPENFOAM", "WM_PROJECT_DIR", "CONDA_PREFIX", "AI_CAD_AIRFLOW_KEEP_FILES", "AI_CAD_AIRFLOW_KEEP_GB",
+             "AI_CAD_AIRFLOW_FREE_GB"):
     os.environ.pop(name, None)
 fetch, mesh, flat, case, engine = (kernel_module(f"cfd_{n}") for n in ("fetch", "mesh", "flat", "case", "engine"))
 
@@ -244,6 +245,8 @@ check("a fan's curve is arithmetic in its flow, over the density, level beyond i
     near(eval(said, {"q": q, "max": max}), want, 1e-9) for q, want in ((0, 30), (0.005, 20), (0.015, 5)))
     and abs(eval(said, {"q": 0.05, "max": max})) < 1e-9 and eval(said, {"q": -1, "max": max}) == 30
     and said in p and "q=-sum(phi)" in p, said)
+check("  held as the total, with the jet's own speed over the opening's area in the mesh: else a fan stands at half its "
+      "curve, or runs away", "+ 0.5*sqr(q/a) - 0.5*magSqr(U)" in p and "a=sum(area())" in p, p)
 rows = np.concatenate([np.linspace(5, 1, 100), np.full(400, 1.0)])[:, None]
 folder = where / "postProcessing" / "force_b0" / "0"
 folder.mkdir(parents=True)
