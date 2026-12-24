@@ -179,6 +179,94 @@ check("the run at half the step agrees, and the answer keeps the spring's own ro
       m.get("step_check", {}).get("close") is True and m["motion"]["springs"][0]["joint"] == "S",
       (m.get("step_check"), list(m.get("motion", {}))))
 
+section("a spring between a point on a swinging arm and one on the ground")
+# the arm's far end (R = 100 along x) to a point h = 80 above it: at angle th about +y
+# L^2 = 2 R^2 (1 - cos th) + h^2 + 2 R h sin th
+fresh()
+ok(ARM)
+R, H, KS, FREE = 100.0, 80.0, 0.02, 80.0
+MG = weight                                                     # N, at 50 mm along the arm
+long = lambda th: math.sqrt(2 * R * R * (1 - math.cos(th)) + H * H + 2 * R * H * math.sin(th))  # noqa: E731
+slope = lambda th: (R * R * math.sin(th) + R * H * math.cos(th)) / long(th)   # mm per rad  # noqa: E731
+turn = lambda th: KS * (long(th) - FREE) * slope(th) * 1e-3 - MG * 0.05 * math.cos(th)      # N*m  # noqa: E731
+th0 = solve(turn, -0.3, 1.2)
+curve = (turn(th0 + 1e-5) - turn(th0 - 1e-5)) / 2e-5            # N*m/rad
+inertia = MG / G * ((0.1 ** 2 + 0.01 ** 2) / 12 + 0.05 ** 2)   # kg m2
+period = 2 * math.pi * math.sqrt(inertia / curve)
+ENDS = [{"body": "Arm", "at": [R, 0, 0]}, {"at": [R, 0, H]}]
+STRUT = {"Strut": {"between": ENDS, "stiffness": KS, "source": SRC}}
+m = ask("statics", springs=STRUT)
+near("`statics` settles at the hand's angle", rest(m, "Hinge"), math.degrees(th0), 1e-5)
+at_rest = (m["settles"].get("springs_between") or [{}])[0]
+near("...with the length there", at_rest.get("length_mm"), long(th0), 1e-5)
+near("...and the pull, on the arm toward the ground point", abs(at_rest.get("force_n", 0)),
+     KS * (long(th0) - FREE), 1e-4)
+check("at the pose as built it is at its free length and pushes nothing; the wheel stays",
+      m["springs_between"][0]["force_n"] == 0 and m["springs_between"][0]["length_mm"] == H
+      and set(m["settles"]["pose"]) == {"Hinge"}, (m.get("springs_between"), m["settles"]))
+start = math.degrees(th0) + 1.0
+m = ask("motion", duration_s=8 * period, dt_s=0.0001, base="fixed", collisions=False, springs=STRUT,
+        start={"Hinge": start})
+series = json.load(open(m["series_path"]))
+angle = [v - math.degrees(th0) for v in series["joints"]["Hinge"]["value"]]
+crossings = [t0 + (t1 - t0) * a / (a - b) for t0, t1, a, b in
+             zip(series["t_s"], series["t_s"][1:], angle, angle[1:]) if a > 0 >= b]
+near("its small swing's period, about that angle",
+     (crossings[-1] - crossings[0]) / (len(crossings) - 1) if len(crossings) > 2 else None, period, 2e-3)
+check("...measured, the energy closing", m.get("status") == "measured", (m.get("status"), m.get("energy"),
+                                                                        m.get("warnings")))
+m = ask("motion", duration_s=2.5, base="fixed", collisions=False, start={"Hinge": math.degrees(th0)},
+        springs={"Strut": {**STRUT["Strut"], "damping": 0.002}})
+row = (m.get("springs") or [{}])[0]
+end = (row.get("at_end") or {}).get("ends") or [{}, {}]
+pull = KS * (long(th0) - FREE)
+toward = [(R - R * math.cos(th0)) / long(th0), 0.0, (H + R * math.sin(th0)) / long(th0)]
+check("the answer gives the force on each end and where, equal and opposite, along the line",
+      abs(end[0].get("force_n", [0, 0, 0])[0] - pull * toward[0]) < 1e-3
+      and abs(end[0]["force_n"][2] - pull * toward[2]) < 1e-3
+      and abs(end[1]["force_n"][2] + end[0]["force_n"][2]) < 1e-9
+      and abs(end[0]["point_mm"][2] + R * math.sin(th0)) < 1e-2 and end[0]["body"] == "Arm", (end, pull, toward))
+own = end[0].get("force_body_n") or [0, 0, 0]
+near("...and in the arm's own as-built axes, for `stress`", own[2],
+     pull * (toward[0] * math.sin(th0) + toward[2] * math.cos(th0)), 1e-3)
+hinge = next(j for j in m["joints"] if j["joint"] == "Hinge")
+check("the hinge holds no torque there, and carries the weight less the spring's pull",
+      abs(hinge["load_end"]) < 1e-4 and abs(math.hypot(hinge["carried_end"]["force_across_n"],
+                                                       hinge["carried_end"]["force_along_n"])
+      - math.hypot(pull * toward[0], pull * toward[2] - MG)) < 2e-3,
+      (hinge["load_end"], hinge["carried_end"], math.hypot(pull * toward[0], pull * toward[2] - MG)))
+check("said in words", "spring Strut:" in m["summary"] and any("between" in a for a in m["assumptions"])
+      and row["units"]["force"] == "N", m["summary"])
+
+stop = solve(lambda th: long(th) - 90.0, 0, 1.2)
+m = ask("motion", duration_s=1.0, base="fixed", collisions=False,
+        springs={"Strap": {"between": ENDS, "stop_high": 90, "source": SRC}})
+row = (m.get("springs") or [{}])[0]
+near("a strap alone, a rigid stop at 90 mm long: the arm hangs where it is 90", next(
+    j["end"] for j in m["joints"] if j["joint"] == "Hinge"), math.degrees(stop), 3e-3)
+near("...pulling what holds the weight there", -((row.get("at_end") or {}).get("total_n") or 0),
+     MG * 0.05 * math.cos(stop) / (slope(stop) * 1e-3), 3e-3)
+hinge = next(j for j in m["joints"] if j["joint"] == "Hinge")
+check("...and the hinge's own torque is none: the strap's force is on the arm", abs(hinge["load_end"]) < 1e-3
+      and row.get("reached_stop", {}).get("high"), (hinge["load_end"], row.get("reached_stop")))
+
+m = ask("motion", duration_s=2.0, base="fixed", collisions=False, springs={
+    "Strut": {"between": ENDS, "force": f"=-{KS}*travel - 0.002*speed", "source": SRC}})
+near("the same spring written as a law settles at the same angle", next(
+    j["end"] for j in m["joints"] if j["joint"] == "Hinge"), math.degrees(th0), 1e-3)
+check("...measured, its work in the energy balance", m.get("status") == "measured", m.get("energy"))
+m = ask("statics", springs={"Strut": {"between": ENDS, "force": f"=-{KS}*travel", "source": SRC}})
+near("...and `statics` settles it there too", rest(m, "Hinge"), math.degrees(th0), 1e-5)
+m = ask("coupled", duration_s=2.0, step_s=0.01, signals={"gain": f"={KS}"}, watch=["motion.Strut.spring_length"],
+        limits=[{"of": "motion.Strut.spring_length", "max": 200}],
+        motion={"base": "fixed", "springs": {"Strut": {"between": ENDS, "force": "=-u*travel - 0.002*speed",
+                                                       "u": "=gain", "source": SRC}}})
+x = (m.get("signals") or {}).get("motion.Strut.spring_length") or {}
+near("in `coupled`, its gain a signal held step by step as `u`", x.get("end"), long(th0), 1e-3)
+m = ask("motion", duration_s=0.1, springs={"Strut": {"between": ENDS, "force": "=-heat"}})
+check("a law that reads a name it has not is refused with the names it has",
+      m.get("measured") is False and "travel, speed, t, u, length" in m.get("summary", ""), m.get("summary"))
+
 section("lag of a signal, the whole run repeated at half the step")
 for step in (0.5, 0.05):
     m = ask("coupled", duration_s=5, step_s=step, states={"clock": {"start": 0, "rate": 1}},

@@ -733,27 +733,88 @@ def _spring_statics(out, scene, p, raw, built, missing, pushed, carried_by):
     from . import springs as sprung
     from .motion import _Inputs
     inputs = _Inputs()
-    on = sprung.read(raw, scene.joints, inputs.tag)
+    on = sprung.read(raw, scene.joints, inputs.tag, {o.Label for o in scene.bodies})
     notes = []
+    points = {k: on.pop(k) for k in [k for k, s in on.items() if s.get("between")]}
+    for key, s in points.items():
+        if not s["stop_stiffness"] and (s["stop_low"], s["stop_high"]) != (None, None):
+            points[key] = dict(s, stop_stiffness=1e4)
+            notes.append(f"{key}: a rigid stop between two points is settled as a stop of 10,000 N/mm, "
+                         f"so it rests past it by its force / 10,000, mm")
     for key in [k for k in on if k.endswith(":slide")]:
         notes.append(f"{key}: a pose holds a cylindrical joint's turn only, so its slide is not "
                      f"settled here (run `motion`)")
         del on[key]
     on = {s["joint"]: (key, s) for key, s in on.items()}
+
+    def ends_of(at, s):
+        return [tuple(e["at"]) if e["body"] is None else at.carried(tuple(e["at"]), e["body"])
+                for e in s["between"]]
+
+    def length(at, s):
+        return math.dist(*ends_of(at, s))
+
+    def on_ends(at, s, force):
+        """The push *force* (N, apart) as it falls on each end's mount."""
+        a, b = ends_of(at, s)
+        d = math.dist(a, b) or 1.0
+        unit = [(y - x) / d for x, y in zip(a, b)]
+        rows = []
+        for end, point, sign in zip(s["between"], (a, b), (-1.0, 1.0)):
+            vector = [sign * force * n for n in unit]
+            label = end["body"] and at.part_of(end["body"])
+            own = (_tuple(at.motions[label].Rotation.inverted().multVec(App.Vector(*vector))) if label
+                   else tuple(vector))
+            rows.append({"body": end["body"], "at": end["at"], "point_mm": _pt(point),
+                         "force_n": [_r(v, 6) for v in vector], "force_body_n": [_r(v, 6) for v in own]})
+        return rows
+
+    def moving(name):
+        return joints_of(name) not in ("ball", "rigid") and name in carried_by
+
+    def joints_of(name):
+        return scene.joints[name]["motion"]
+
+    # the joints a point spring's length hangs on: those that move one end and not the other
+    stretched = {j for s in points.values() for j in carried_by if moving(j) and
+                 len({bool(e["body"] and scene.part[e["body"]] in carried_by[j]) for e in s["between"]}) == 2}
+
+    # what each spring puts on the joints at the pose
+    between = {}
+    for key, s in points.items():
+        now = length(p, s)
+        force = sprung.at_rest(s, key, now)[0]
+        out.setdefault("springs_between", []).append(
+            {"name": key, "length_mm": _r(now, 6), "travel_mm": _r(now - s["free_at"], 6),
+             "force_n": _r(force, 6), "ends": on_ends(p, s, force)})
+        for name in stretched:
+            h = 1e-3
+            d_length = (length(scene.at({**p.wanted, name: p.wanted[name] + h}, limits=False), s)
+                        - length(scene.at({**p.wanted, name: p.wanted[name] - h}, limits=False), s)) / (2 * h)
+            if joints_of(name) != "slider":
+                d_length *= 180 / math.pi * 1e-3       # N x mm per rad -> N*m
+            between[name] = between.get(name, 0.0) + force * d_length
     for row in out["joints"]:
+        extra = 0.0
         if row["joint"] in on:
             key, s = on[row["joint"]]
             q = p.wanted[row["joint"]]
-            force = sprung.push(s, q) + sprung.stop_push(s, q)
+            force = sprung.at_rest(s, key, q)[0]
+            extra = force
             row["spring"] = {"force": _r(force, 6), "travel": _r(q - s["free_at"], 6),
                              "units": sprung.units(s["slide"]),
                              "load_left": _r(row["load"] + force, 6)}
             row["summary"] += (f"; its spring pushes {force:+.4g} {row['unit']} toward +axis here, "
                                f"which leaves {row['load'] + force:+.4g} {row['unit']}")
+        if row["joint"] in between:
+            force = between[row["joint"]]
+            row["springs_between"] = {"load": _r(force, 6), "load_left": _r(row["load"] + extra + force, 6)}
+            row["summary"] += (f"; the springs between points put {force:+.4g} {row['unit']} on it here, "
+                               f"which leaves {row['load'] + extra + force:+.4g} {row['unit']}")
 
     # the unknowns: one joint for each group that gear links move together
     groups, taken = [], set()
-    for name in on:
+    for name in dict.fromkeys([*on, *sorted(stretched)]):
         if name in taken:
             continue
         ratios = {j: r for j, r in assembly.linked_values({name: 1.0}).items() if r}
@@ -805,15 +866,24 @@ def _spring_statics(out, scene, p, raw, built, missing, pushed, carried_by):
                 if record["motion"] in ("ball", "rigid") or j not in carried_by:
                     continue
                 load = _own_load(scene, at, j, carried_by[j], moved, pushed)["total"]
-                s = on.get(j, (None, None))[1]
+                key, s = on.get(j, (None, None))
                 if s:
-                    load += sprung.push(s, at.wanted[j]) + sprung.stop_push(s, at.wanted[j])
+                    load += sprung.at_rest(s, key, at.wanted[j])[0]
                 g -= load * r * sprung.work_factor(record["motion"] == "slider")
             gradient.append(g)
-        for j, (_, s) in on.items():
-            V += sprung.stored(s, at.wanted[j])
+        for j, (key, s) in on.items():
+            V += sprung.at_rest(s, key, at.wanted[j])[1]
+        for key, s in points.items():
+            force, stored = sprung.at_rest(s, key, length(at, s))
+            V += stored
+            for i in range(len(groups)):
+                h = 1e-3
+                up, down = (pose_of([v + d * (k == i) for k, v in enumerate(x)]) for d in (h, -h))
+                gradient[i] -= force * (length(up, s) - length(down, s)) / (2 * h) * 1e-3
         return V, gradient
 
+    out["springs"] = [sprung.words(key, s) for key, s in [*on.values(), *points.items()]]
+    out["guessed"] = sorted(set(inputs.guessed))
     if not groups:
         out["warnings"] = notes + inputs.notes
         return
@@ -837,7 +907,8 @@ def _spring_statics(out, scene, p, raw, built, missing, pushed, carried_by):
                 edge = s[f"stop_{end}"]
                 if edge is not None and sign * (value - edge) >= -1e-6:
                     stop = end
-            row.update(travel=_r(value - s["free_at"], 5), spring_force=_r(sprung.push(s, value), 6),
+            row.update(travel=_r(value - s["free_at"], 5),
+                       spring_force=_r(sprung.at_rest(s, key, value)[0] - sprung.stop_push(s, value), 6),
                        stop=stop, units=sprung.units(s["slide"]))
             if s["stop_stiffness"]:
                 row["stop_force"] = _r(sprung.stop_push(s, value), 6)
@@ -860,13 +931,20 @@ def _spring_statics(out, scene, p, raw, built, missing, pushed, carried_by):
                       "pose": {r["joint"]: r["value"] for r in rows} if found else None,
                       "joints": rows if found else [], "complete": not missing,
                       "iterations": got["iterations"], "summary": words}
-    out["springs"] = [sprung.words(key, s) for key, s in on.values()]
-    out["guessed"] = sorted(set(inputs.guessed))
+    if points and found:
+        rest = []
+        for key, s in points.items():
+            now = length(at, s)
+            force = sprung.at_rest(s, key, now)[0]
+            rest.append({"name": key, "length_mm": _r(now, 6), "travel_mm": _r(now - s["free_at"], 6),
+                         "force_n": _r(force, 6), "ends": on_ends(at, s, force)})
+        out["settles"]["springs_between"] = rest
     out["warnings"] = notes + inputs.notes
     out["assumptions"].append(
         "`settles` is where the springs, the weights and the stated force balance, found downhill "
         "from the pose given, so a machine with several rests answers the one it reaches from "
-        "there; joints with no spring (and no link to one) are held at the pose; the grounded "
+        "there; a joint settles when a spring is on it, or between points it moves apart, or is "
+        "geared to such a one, and the others are held at the pose; the grounded "
         "part is fixed (no floor under anything else); no friction or damping, and gear links "
         "lose nothing; `load` and ratings above are the pose's, springs left out")
     out["summary"] += "\n" + words

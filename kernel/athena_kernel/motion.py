@@ -388,8 +388,10 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     drive_words.update(ctl_words)
     fr = _per_joint(friction, "friction", joints, inputs)
     dm = _per_joint(damping, "damping", joints, inputs)
-    on = sprung.read(springs, joints, inputs.tag)
+    on = sprung.read(springs, joints, inputs.tag, bodies)
     for key, s in on.items():
+        if s.get("between"):
+            continue
         record = joints[s["joint"]]
         if not s["stop_stiffness"] and not (key.endswith(":turn")):
             low, high = record.get("min"), record.get("max")
@@ -585,6 +587,9 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         words = (f"spring {r['joint']}: {r['force_peak']:.4g} {u['force']} at most (at t = "
                  f"{r['force_peak_t_s']:g} s), travel {r['travel_min']:g} to {r['travel_max']:g} "
                  f"{u['travel']} from free_at")
+        if r.get("between"):
+            words += (f"; {r['length_start']:g} to {r['length_end']:g} mm long, {r['at_peak']['total_n']:+.4g} N "
+                      f"apart on its ends at most (+ pushes them apart; where on each body: `springs`)")
         if r["damper_peak"]:
             words += f"; the damper up to {abs(r['damper_peak']):.4g} {u['force']}"
         ends = [f"REACHED its {e} stop at t = {t:g} s" for e, t in r["reached_stop"].items() if t is not None]
@@ -651,9 +656,16 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
             "springs: " + "; ".join(r["stated"] for r in got.get("springs", [])) + ". A force is "
             "the push toward +axis on the moving part (spring: preload - stiffness x (value - "
             "free_at)); `damping_compression` acts while the value rises, `_extension` while it "
-            "falls. Each acts between the joint's two parts along its axis: a spring mounted "
-            "elsewhere is this only at its motion ratio, and the pulls on its mounts are not in "
-            "`carried` or a load case")
+            "falls. One on a joint acts between the joint's two parts along its axis: the pulls "
+            "of a real spring's mounts are then not in `carried` or a load case (state it `between` "
+            "two points for those)")
+        if any(r.get("between") for r in got.get("springs", [])):
+            assumptions.append(
+                "a spring `between` two points is a massless straight line: its force pushes (+) or "
+                "pulls (-) its two ends along it, on the bodies, so a joint's `load` and `carried` are "
+                "what the joint still has to supply with it there; a ground end pulls on the ground, "
+                "not on a base's fixing. A load case does not add the end forces to a body's own "
+                "faces: give them to `stress` from `springs[].at_peak.ends[].force_body_n`")
         if any(r["rigid_stop"] and any(r["reached_stop"].values()) for r in got.get("springs", [])):
             assumptions.append("a stop with no stop_stiffness is a soft constraint of 10 steps: it "
                                "keeps none of the impact's energy, and its peak force depends on "
@@ -722,7 +734,7 @@ class Together:
             raise ValueError(f"`motion` here has no field {stray[0]!r}; its fields are loads, "
                              f"{', '.join(known)}")
         self.args = {k: v for k, v in spec.items() if k != "loads"}
-        self.formulas = {"loads": {}, "targets": {}, "torques": {}, "signals": {}}
+        self.formulas = {"loads": {}, "targets": {}, "torques": {}, "signals": {}, "springs": {}}
         self.every, self.first, self.deadline = 1, None, None
         for joint, v in (spec.get("loads") or {}).items():
             if joint not in world.records:
@@ -744,11 +756,17 @@ class Together:
             if isinstance(s, dict) and s.get("kind") == "signal":
                 self.formulas["signals"][name] = world._f(s.get("of"), f"motion.controller.sensors.{name}.of")
                 put["controller", "sensors", name, "of"] = self.formulas["signals"][name].text
+        for key, s in (self.args.get("springs") or {}).items():
+            if isinstance(s, dict) and ce.is_formula(s.get("u")):
+                self.formulas["springs"][key] = world._f(s["u"], f"motion.springs.{key}.u")
+                put["springs", key, "u"] = 0.0
         self.args = ce.put(self.args, put)
-        left = ce.find(self.args)
+        # a spring's own `force` law stays a text: the engine reads it at each of its steps
+        left = [w for w in ce.find(self.args) if not (w[0][:1] == ("springs",) and w[0][-1:] == ("force",))]
         if left:
             raise ValueError(f"motion.{ce.said(left[0][0])}: a formula is not taken there. It is in "
-                             f"`loads`, a drive's `torque`, a servo's `target`, and a `signal` sensor's `of`")
+                             f"`loads`, a drive's `torque`, a servo's `target`, a spring's `u` and "
+                             f"`force`, and a `signal` sensor's `of`")
 
     def order(self, world):
         return {kind: {n: world.formula(f) for n, f in fs.items()} for kind, fs in self.formulas.items()}

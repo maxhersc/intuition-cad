@@ -408,8 +408,16 @@ SIMULATE_DETAIL = {
         "falls), stop_low, stop_high, stop_stiffness (without it the stop is rigid), curve "
         "[[travel from free_at, force resisting], ...] in place of stiffness, source}}: slider "
         "mm, N/mm, N*s/mm, N; hinge deg, N*m/deg, N*m*s/deg, N*m. Spring push toward +axis = "
-        "preload - stiffness x (value - free_at). Acts between the joint's two parts. Answers "
-        "per spring its peak force, travel used, and whether and when it reached a stop; "
+        "preload - stiffness x (value - free_at). Acts between the joint's two parts. "
+        "{any name: {between: [{body, at: [x, y, z]}, {at} (no body: the ground)], the same "
+        "fields}}: a spring and damper in a straight line between two points (as built); "
+        "travel = length - free_at (default: the length as built), mm, N, N/mm; push + apart; "
+        "damping_compression acts while it shortens; stops are lengths (a rigid one is a strap "
+        "or a solid height). In either kind, force: \"=formula\" of travel, speed, t, u, length "
+        "replaces stiffness and curve (the push it adds to preload); u a number. Answers "
+        "per spring its peak force, travel used, whether and when it reached a stop, and for "
+        "one between points the force on each end in world and body axes (at_peak, at_end; "
+        "force_body_n goes to `stress`); "
         "`statics` with the same springs says where they settle (a `start`). "
         "Answers per joint start, end, range, peak speed, the load it must hold "
         "(statics' sign, gravity and inertia) with its peak and time, what its "
@@ -527,7 +535,9 @@ SIMULATE_DETAIL = {
         "states {name: {start, rate (per s), min, max}} (a battery's charge); "
         "signals {name: formula}; "
         "a sprung joint of motion's `springs` reads as motion.<joint>.spring (its push toward "
-        "+axis, stops in, damper not) and .spring_travel; "
+        "+axis, stops in, damper not), .spring_travel and .spring_speed; one `between` two points "
+        "as motion.<its name>.spring (push apart), .spring_length, .spring_travel, .spring_speed, "
+        "and its `u` may be a formula, held for the step; "
         "runs {name: {query, args, grid {\"pose.Flap\": [0, 30, 60]}}}: ANY other query, formulas "
         "anywhere in its args, solved again as they change, or once at each grid node and read "
         "between (a query with no grid is solved again at every new input, so a slow one such as "
@@ -706,7 +716,10 @@ SIMULATE_DETAIL["statics"] += (
     "source}} (as `motion` takes it; slider N/mm, hinge N*m/deg): each sprung row also says its "
     "spring's push at the pose and what is left, and `settles` gives where the sprung joints "
     "(and what gear links tie to them) rest under gravity and the stated loads, stops included, "
-    "or that they do not; joints with no spring are held at the pose, the grounded part is fixed")
+    "or that they do not; joints no spring acts on are held at the pose, the grounded part is "
+    "fixed. {name: {between: [two {body, at} or {at}], ...}} (a spring between two points, as "
+    "`motion` takes it) also settles the joints that move its ends apart, and gives "
+    "springs_between: length, force and the force on each end")
 del _line, _query
 
 STUDY_HELP = (

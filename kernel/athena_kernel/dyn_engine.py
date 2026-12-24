@@ -273,6 +273,22 @@ def build_xml(export, run, exclude=(), hulls=None):
                            f'solref="{tc:.6g} 1" group="1"/>')
         return out
 
+    # a spring between two points with a rigid stop: a site at each end, and a
+    # tendon between them whose limited length the stop is (its force and its
+    # damper are applied step by step, `simulate`)
+    sites, tendons = {}, []
+    for key, s in springs.items():
+        if not s.get("between") or s["stop_stiffness"] or (s["stop_low"], s["stop_high"]) == (None, None):
+            continue
+        for n, end in enumerate(s["between"]):
+            sites.setdefault(_end_body(export, end), []).append(
+                f'<site name="ps:{key}:{n}" pos="{_vec(end["at"])}" size="0.0005"/>')
+        lo = (s["stop_low"] or 0.0) * 1e-3
+        hi = 1e3 if s["stop_high"] is None else s["stop_high"] * 1e-3
+        tendons.append(f'<spatial name="ps:{key}" limited="true" range="{lo:.12g} {hi:.12g}" '
+                       f'solreflimit="{tc:.6g} 1"><site site="ps:{key}:0"/>'
+                       f'<site site="ps:{key}:1"/></spatial>')
+
     def inertial(p):
         m = p.get("mass_g") or 0.0
         if m <= 0 or p.get("com_mm") is None:
@@ -344,6 +360,7 @@ def build_xml(export, run, exclude=(), hulls=None):
                 lines += joint_xml(j)
         lines.append(inertial(p))
         lines += geoms(p["bodies"], name)
+        lines += sites.get(name, [])
         if run.get("tip") and run["tip"]["part"] == name:
             lines.append(f'<site name="tip" pos="{_vec(run["tip"]["at_mm"])}" size="0.001"/>')
         for c in sorted(children.get(name, [])):
@@ -354,9 +371,11 @@ def build_xml(export, run, exclude=(), hulls=None):
     worldbody.append(f'<geom name="table" type="plane" size="0 0 1" '
                      f'friction="{mu} 0.005 0.0001" solref="{tc:.6g} 1" '
                      f'contype="1" conaffinity="1"/>')
+    worldbody += sites.get("world", [])
     for loose in export.get("loose", []):
         worldbody.append(f'<body name="loose:{loose["name"]}" pos="0 0 0">')
         worldbody += geoms(loose["bodies"], f'loose:{loose["name"]}')
+        worldbody += sites.get(f'loose:{loose["name"]}', [])
         worldbody.append("</body>")
     for b in sorted(bases):
         worldbody += body(b, 0)
@@ -436,6 +455,7 @@ def build_xml(export, run, exclude=(), hulls=None):
            f'<worldbody>{"".join(worldbody)}</worldbody>'
            f'<contact>{excl}</contact>'
            f'<equality>{"".join(equalities)}</equality>'
+           + (f'<tendon>{"".join(tendons)}</tendon>' if tendons else "") +
            f'<actuator>{"".join(actuators)}</actuator></mujoco>')
     return xml, bases
 
@@ -475,6 +495,135 @@ def _linear(points, t):
 def _compile(xml):
     import mujoco
     return mujoco.MjModel.from_xml_string(xml)
+
+
+def _end_body(export, end):
+    """The model's body an end of a point spring is on: "world" for the ground."""
+    if end.get("body") is None:
+        return "world"
+    return export["bodies"][end["body"]]["part"] or f"loose:{end['body']}"
+
+
+def _cfrc_has_tendon_limits():
+    """Whether this MuJoCo's `cfrc_ext` counts a tendon limit's force: asked of it, on one mass
+    held by a tendon, since versions differ and a joint's load must count the force once."""
+    import mujoco
+    m = mujoco.MjModel.from_xml_string(
+        '<mujoco><worldbody><site name="b" pos="0 0 1"/><body name="m" pos="0 0 0">'
+        '<joint type="slide" axis="0 0 1"/><geom size="0.01" mass="1" contype="0" conaffinity="0"/>'
+        '<site name="a"/></body></worldbody><tendon><spatial limited="true" range="0 0.9">'
+        '<site site="a"/><site site="b"/></spatial></tendon></mujoco>')
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)         # 1 m long, limited to 0.9: the limit is pushing
+    mujoco.mj_rnePostConstraint(m, d)
+    return abs(float(d.cfrc_ext[1][5])) > 1e-6
+
+
+class _PointSprings:
+    """The springs between two points: each step, the force along the line between the ends,
+    on the body at each (`xfrc_applied`, so what a joint carries includes it)."""
+
+    def __init__(self, m, d, export, springs, sp, dt):
+        import mujoco
+        import numpy as np
+        self.m, self.d, self.sp, self.mujoco, self.np = m, d, sp, mujoco, np
+        self.rows, self.u, self.notes = [], {}, []
+        self.counted = None                 # whether `cfrc` already has a rigid stop's force
+        for key, s in springs.items():
+            if not s.get("between"):
+                continue
+            ends = []
+            for end in s["between"]:
+                body = _end_body(export, end)
+                bid = 0 if body == "world" else mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, body)
+                ends.append((bid, np.array(end["at"], float) * 1e-3))
+            self.rows.append({"key": key, "s": s, "ends": ends, "n": np.zeros(3),
+                              "law": sp.Law(key, s["force"]) if s.get("force") else None,
+                              "tendon": mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_TENDON, f"ps:{key}"),
+                              "reached": {"low": None, "high": None}, "peak": None, "last": None})
+        if any(row["tendon"] >= 0 for row in self.rows):
+            self.counted = _cfrc_has_tendon_limits()
+        M = np.zeros((m.nv, m.nv))
+        if self.rows and m.nv:
+            mujoco.mj_fullM(m, d, M)
+        for row in self.rows:
+            s = row["s"]
+            _, J, _, _ = self.state(row)
+            if not m.nv:
+                continue
+            give = float(J @ np.linalg.solve(M, J))       # 1 / the mass the spring feels
+            k = s["stiffness"] + (s["stop_stiffness"] or 0.0)
+            if s["curve"]:
+                k += max(abs((b[1] - a[1]) / (b[0] - a[0])) for a, b in zip(s["curve"], s["curve"][1:]))
+            c = max(s["damping_compression"], s["damping_extension"])
+            if math.sqrt(max(k * 1e3 * give, 0.0)) * dt > 0.2 or c * 1e3 * give * dt > 0.5:
+                self.notes.append(f"the spring {row['key']} is stiff or damped for this step: give a "
+                                  f"smaller dt_s")
+
+    def state(self, row):
+        """(length mm, d length / d qpos, the two points m, the unit vector from 0 to 1)."""
+        np, d = self.np, self.d
+        points, jacs = [], []
+        for bid, local in row["ends"]:
+            point = d.xpos[bid] + d.xmat[bid].reshape(3, 3) @ local
+            J = np.zeros((3, self.m.nv))
+            self.mujoco.mj_jac(self.m, d, J, None, point, bid)
+            points.append(point)
+            jacs.append(J)
+        delta = points[1] - points[0]
+        length = float(np.linalg.norm(delta))
+        if length > 1e-9:
+            row["n"] = delta / length           # (at no length, the last direction)
+        return length * 1e3, row["n"] @ (jacs[1] - jacs[0]), points, row["n"]
+
+    def forces(self, row):
+        """Now: length, speed (mm/s), points, unit, spring, damper, elastic stop (N)."""
+        s = row["s"]
+        length, J, points, n = self.state(row)
+        speed = float(J @ self.d.qvel) * 1e3
+        spring = self.sp.push(s, length, row["law"], speed, float(self.d.time), self.u.get(row["key"]))
+        damper = -s["damping_compression" if speed >= 0 else "damping_extension"] * speed
+        return length, speed, points, n, spring, damper, self.sp.stop_push(s, length)
+
+    def put(self, row, points, force):
+        """*force* (N, apart) on the body at each end."""
+        np, d = self.np, self.d
+        for (bid, _), point, sign in zip(row["ends"], points, (-1.0, 1.0)):
+            if bid:
+                f = sign * force * row["n"]
+                d.xfrc_applied[bid, :3] += f
+                d.xfrc_applied[bid, 3:] += np.cross(point - d.xipos[bid], f)
+
+    def apply(self):
+        for row in self.rows:
+            _, _, points, _, spring, damper, stop = self.forces(row)
+            self.put(row, points, spring + damper + stop)
+
+    def rigid(self, row, length):
+        """The push of a rigid stop now: the tendon limit's, as the solver found it."""
+        d, s = self.d, row["s"]
+        if row["tendon"] < 0 or not d.nefc:
+            return 0.0
+        sel = ((d.efc_type[:d.nefc] == self.mujoco.mjtConstraint.mjCNSTR_LIMIT_TENDON)
+               & (d.efc_id[:d.nefc] == row["tendon"]))
+        if not sel.any():
+            return 0.0
+        size = float(d.efc_force[:d.nefc][sel].sum())
+        lo, hi = s["stop_low"], s["stop_high"]
+        high = lo is None or (hi is not None and length > (lo + hi) / 2)
+        return -size if high else size
+
+    def ends_at(self, row, points, total):
+        """What each end's mount takes, for a load case or a stress."""
+        out = []
+        for end, (bid, _), point, sign in zip(row["s"]["between"], row["ends"], points, (-1.0, 1.0)):
+            f = sign * total * row["n"]
+            turn = self.d.xmat[bid].reshape(3, 3)
+            out.append({"body": end.get("body"), "at": end["at"],
+                        "point_mm": [_f(v * 1e3, 4) for v in point],
+                        "force_n": [_f(v, 6) for v in f],
+                        "force_body_n": [_f(v, 6) for v in turn.T @ f]})
+        return out
 
 
 def _part_of_geom(m, gid):
@@ -637,6 +786,11 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
     # springs, dampers and stops (`springs.py`)
     springs = run.get("springs") or {}
     sp = _beside("springs") if springs else None
+    points = (_PointSprings(m, d, export, springs, sp, dt)
+              if any(s.get("between") for s in springs.values()) else None)
+    npt = len(points.rows) if points else 0
+    PSPRING, PDAMPER, PSTOP, PLEN, PSPEED = (np.zeros((nsteps + 1, npt)) for _ in range(5))
+    LOADF = np.zeros((m.nbody, 6))               # the loads from outside, apart from springs
     sprung = []          # (key, spring, its column in Q, its damping before any damper)
     for c, j in enumerate(jinfo):
         s = springs.get(j["name"])
@@ -648,7 +802,13 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
     STOP = np.zeros((nsteps + 1, len(sprung)))
     STORED = np.zeros(nsteps + 1)                  # energy MuJoCo does not count, J
     reached = [{"low": None, "high": None} for _ in sprung]
-    notes = []
+    notes = list(points.notes) if points else []
+    laws = {key: sp.Law(key, s["force"]) for key, s, *_ in sprung if s.get("force")}
+    given_u = {}                                   # what `exchange` holds on a force law's `u`
+
+    def joint_push(key, s, q, v):
+        return sp.push(s, q, laws.get(key), v, float(d.time), given_u.get(key))
+
     if sprung:
         M = np.zeros((m.nv, m.nv))
         mujoco.mj_fullM(m, d, M)
@@ -671,7 +831,7 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             m.dof_damping[j["vadr"]] = (plain + s[way]) * per_si
             extra = sp.stop_push(s, q)
             if s["curve"] or not s["stiffness"]:
-                extra += sp.push(s, q)
+                extra += joint_push(key, s, q, d.qvel[j["vadr"]] / j["scale"])
             d.qfrc_applied[j["vadr"]] = extra
 
     def spring_record(k):
@@ -680,7 +840,7 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             j = jinfo[c]
             q = d.qpos[j["qadr"]] / j["scale"]
             v = d.qvel[j["vadr"]] / j["scale"]
-            SPRING[k, n] = sp.push(s, q)
+            SPRING[k, n] = joint_push(key, s, q, v)
             DAMPER[k, n] = -s["damping_compression" if v >= 0 else "damping_extension"] * v
             STOP[k, n] = sp.stop_push(s, q)
             STORED[k] += sp.stored(s, q, spring=bool(s["curve"] or not s["stiffness"]))
@@ -702,20 +862,26 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                     if at is not None and (q - at) * (1 if high else -1) > -1e-6:
                         STOP[k, n] = -size if high else size
 
-    held = {"loads": {}, "targets": {}, "torques": {}}    # what `exchange` last gave
+    held = {"loads": {}, "targets": {}, "torques": {}, "springs": {}}    # what `exchange` last gave
     waited = 0.0
 
     def apply_controls(t):
         if sprung:
             spring_forces()
-        if held["loads"]:
-            # a load from outside the machine (the air's, say): on the moving part alone
+        if points:                              # where the ends are now, not a step ago
+            mujoco.mj_kinematics(m, d)
+            mujoco.mj_comPos(m, d)
+        if points or held["loads"]:
             d.xfrc_applied[:] = 0
+            # a load from outside the machine (the air's, say): on the moving part alone
             for j in jinfo:
                 v = held["loads"].get(j["joint"])
                 if v is not None and j["name"] == first_dof[j["joint"]]:
                     turns = j["kind"] == "hinge"
                     d.xfrc_applied[j["body"], 3 * turns:3 + 3 * turns] += v * d.xaxis[j["jid"]]
+            LOADF[:] = d.xfrc_applied
+            if points:
+                points.apply()
         for name, dspec in drives.items():
             j = next(x for x in jinfo if x["joint"] == name)
             if dspec["kind"] == "path":
@@ -730,7 +896,27 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                 d.ctrl[act_of[name]] = v * j["scale"]
 
     def record(k):
+        now = []
+        if points:
+            for row in points.rows:
+                length, speed, ps, n, spring, damper, stop = points.forces(row)
+                rigid = points.rigid(row, length)
+                now.append((length, speed, ps, spring, damper, stop, rigid))
+            # where this MuJoCo's `cfrc` leaves out a tendon limit's force, put it
+            # where the other loads are while what the joints carry is worked out
+            kept = d.xfrc_applied.copy()
+            if points.counted is False:
+                for row, got in zip(points.rows, now):
+                    points.put(row, got[2], got[6])
         mujoco.mj_rnePostConstraint(m, d)
+        springs_on = None
+        if points:
+            # every spring force on each body, the rigid stops' too, to keep off the table's
+            d.xfrc_applied[:] = kept
+            for row, got in zip(points.rows, now):
+                points.put(row, got[2], got[6])
+            springs_on = d.xfrc_applied.copy()
+            d.xfrc_applied[:] = kept
         times[k] = d.time
         for b in free_bases:
             WHERE[b][k, :3] = d.xpos[base_ids[b]] * 1000.0
@@ -795,7 +981,8 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             TIP[k] = float(np.linalg.norm(res6[3:])) * 1e3
         for b, bid in base_ids.items():
             if bases[b] == "table":
-                BASEF[b][k] = d.cfrc_ext[bid][3:]
+                # what the table pushes: a spring on the base is not the table's
+                BASEF[b][k] = d.cfrc_ext[bid][3:] - (springs_on[bid, :3] if points else 0.0)
             else:
                 BASEF[b][k] = d.cfrc_int[bid][3:]
         for b in free_bases:
@@ -811,11 +998,33 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
         # the work of what does not store: a spring's is in PE, a damper's is lost
         POWER[k] = float((d.qfrc_actuator + d.qfrc_constraint + d.qfrc_passive
                           - d.qfrc_spring) @ d.qvel)
+        for n, (key, s, c, _, _) in enumerate(sprung):
+            if s.get("force"):                  # a law's work is work: nothing stores it
+                POWER[k] += float((SPRING[k, n] - s["preload"]) * d.qvel[jinfo[c]["vadr"]])
+        for i, (row, got) in enumerate(zip(points.rows if points else (), now)):
+            length, speed, ps, spring, damper, stop, rigid = got
+            s = row["s"]
+            PLEN[k, i], PSPEED[k, i] = length, speed
+            PSPRING[k, i], PDAMPER[k, i], PSTOP[k, i] = spring, damper, stop + rigid
+            STORED[k] += sp.stored(s, length)
+            POWER[k] += (damper + (spring - s["preload"] if s.get("force") else 0.0)) * speed * 1e-3
+            for end, sign in (("low", -1), ("high", 1)):
+                at = s[f"stop_{end}"]
+                if at is not None and row["reached"][end] is None \
+                        and sign * (length - at) > (0 if s["stop_stiffness"] else -1e-3):
+                    row["reached"][end] = float(d.time)
+            total = spring + damper + stop + rigid
+            row["last"] = {"t_s": _f(d.time, 5), "total_n": _f(total, 6),
+                           "ends": points.ends_at(row, ps, total)}
+            if row["peak"] is None or abs(total) > abs(row["peak"]["total_n"]):
+                row["peak"] = row["last"]
+        if points:
+            PE[k] = d.energy[0] + STORED[k]
         if held["loads"]:
             for b in {j["body"] for j in jinfo}:
                 # its turning and its centre's speed, in the world's axes
                 mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, b, res6, 0)
-                POWER[k] += float(d.xfrc_applied[b, 3:] @ res6[:3] + d.xfrc_applied[b, :3] @ res6[3:])
+                POWER[k] += float(LOADF[b, 3:] @ res6[:3] + LOADF[b, :3] @ res6[3:])
         if run.get("collisions", True):
             for g1, g2, dist in _contacts(d):
                 if dist * 1e3 > -DEPTH_MM:
@@ -910,8 +1119,13 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, base_ids[b], v, 0)
             where[b] = {**dict(zip("xyz", WHERE[b][k, :3].tolist())), "speed": float(np.linalg.norm(v[3:]))}
         on = {key: {"spring": float(SPRING[k, n] + STOP[k, n]),
-                    "spring_travel": float(Q[k, c] - s["free_at"])}
+                    "spring_travel": float(Q[k, c] - s["free_at"]),
+                    "spring_speed": float(QD[k, c])}
               for n, (key, s, c, _, _) in enumerate(sprung)}
+        for i, row in enumerate(points.rows if points else ()):
+            on[row["key"]] = {"spring": float(PSPRING[k, i] + PSTOP[k, i]),
+                              "spring_travel": float(PLEN[k, i] - row["s"]["free_at"]),
+                              "spring_length": float(PLEN[k, i]), "spring_speed": float(PSPEED[k, i])}
         return exchange({"k": k, "t": float(times[k]), "joints": joints_, "actuators": rows,
                          "bases": where, "springs": on, "outputs": dict(loop.outputs) if loop else {}}) or {}
 
@@ -922,6 +1136,10 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             waited += time.monotonic() - before
             for key in held:
                 held[key] = got.get(key) or {}
+            given_u.clear()
+            given_u.update(held["springs"])
+            if points:
+                points.u = given_u
             if loop is not None:
                 loop.signals = got.get("signals") or {}
         if loop is not None:
@@ -972,7 +1190,11 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             # step's start on the mean of the speeds is its work, which the trapezoid is not
             f, v = STOP[:n, i], QD[:n, c] * jinfo[c]["scale"]
             step_j += 0.5 * v[1:] * (f[:-1] - f[1:]) * dt
-    W = np.concatenate(([0.0], np.cumsum(step_j)))
+    for i, row in enumerate(points.rows if points else ()):
+        if row["tendon"] >= 0:
+            f, v = PSTOP[:n, i], PSPEED[:n, i] * 1e-3
+            step_j += 0.5 * v[1:] * (f[:-1] - f[1:]) * dt
+    W =np.concatenate(([0.0], np.cumsum(step_j)))
     E = PE[:n] + KE[:n]
     resid = (E - E[0]) - W
     scale = max(float(np.max(KE[:n])), float(np.max(np.abs(W))), 1e-12)
@@ -1084,6 +1306,35 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             "force": [_f(v, 9) for v in total[::step]], "damper": [_f(v, 9) for v in DAMPER[:n:step, i]],
             "stop": [_f(v, 9) for v in STOP[:n:step, i]],
             "travel": [_f(v - s["free_at"]) for v in x[::step]]}
+    for i, row in enumerate(points.rows if points else ()):
+        s, key = row["s"], row["key"]
+        u = sp.units(True)
+        total, x = PSPRING[:n, i] + PSTOP[:n, i], PLEN[:n, i]
+        kpk = int(np.argmax(np.abs(PSPRING[:n, i])))
+        out_row = {"joint": key, "between": s["between"], "units": u, "stated": sp.words(key, s),
+                   "force_start": _f(PSPRING[0, i], 9), "force_end": _f(PSPRING[n - 1, i], 9),
+                   "force_peak": _f(PSPRING[kpk, i], 9), "force_peak_t_s": _f(times[kpk], 5),
+                   "damper_peak": _f(PDAMPER[:n, i][np.argmax(np.abs(PDAMPER[:n, i]))], 9),
+                   "stop_force_peak": _f(PSTOP[:n, i][np.argmax(np.abs(PSTOP[:n, i]))], 9),
+                   "length_built": _f(s["built_mm"]), "length_start": _f(x[0]), "length_end": _f(x[-1]),
+                   "value_min": _f(x.min()), "value_max": _f(x.max()),
+                   "travel_min": _f(x.min() - s["free_at"]), "travel_max": _f(x.max() - s["free_at"]),
+                   "travel_used": _f(x.max() - x.min()),
+                   "reached_stop": {end: None if t is None else _f(t, 5) for end, t in row["reached"].items()},
+                   "rigid_stop": row["tendon"] >= 0,
+                   "at_peak": row["peak"], "at_end": row["last"]}
+        if s["stop_low"] is not None and s["stop_high"] is not None:
+            out_row["share_of_stop_to_stop"] = _f(out_row["travel_used"] / (s["stop_high"] - s["stop_low"]), 4)
+        outside = sp.off_curve(s, x.min(), x.max())
+        if outside:
+            notes.append(f"the spring {key}: {outside}")
+        spring_out.append(out_row)
+        series.setdefault("springs", {})[key] = {
+            "force": [_f(v, 9) for v in total[::step]],
+            "damper": [_f(v, 9) for v in PDAMPER[:n:step, i]],
+            "stop": [_f(v, 9) for v in PSTOP[:n:step, i]],
+            "length": [_f(v) for v in x[::step]],
+            "travel": [_f(v - s["free_at"]) for v in x[::step]]}
     samples = int(run.get("samples", 21))
     pick = np.unique(np.linspace(0, n - 1, max(2, samples)).round().astype(int))
     table = {"t_s": [_f(times[i], 5) for i in pick],
@@ -1101,7 +1352,7 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                         for k, v in sorted(excluded.items())],
            "table_samples": table, "series": series,
            "hulls": hull_notes or {}, "mujoco": mujoco.__version__}
-    if sprung:
+    if sprung or points:
         out["springs"], out["spring_notes"] = spring_out, notes
     if site >= 0:
         k = int(np.argmax(TIP[:n]))
