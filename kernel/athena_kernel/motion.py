@@ -76,9 +76,8 @@ ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py
 #: 0.2 ms and 0.049 % at 0.1 ms (`test_dyn_engine`); the energy balance of every
 #: answer says whether it was fine enough for the design.
 DT_S = 0.0002
-#: The longest a run may take, by default and at most. Seconds of wall time.
+#: The longest a run may take unless the call says (`time_limit_s`). Seconds of wall time.
 TIME_LIMIT_S = 30.0
-MAX_TIME_LIMIT_S = 120.0
 #: Most steps one run may ask for.
 MAX_STEPS = 2_000_000
 #: An energy residual over this fraction of the run's energy scale says the
@@ -374,8 +373,7 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     bodies = {o.Label for o in scene.bodies}
     duration = structural.number(duration_s, "duration_s", positive=True)
     dt = DT_S if dt_s is None else structural.number(dt_s, "dt_s", positive=True)
-    limit = min(MAX_TIME_LIMIT_S, structural.number(time_limit_s, "time_limit_s",
-                                                    positive=True))
+    limit = structural.number(time_limit_s, "time_limit_s", positive=True)
     if duration / dt > MAX_STEPS:
         raise ValueError(f"{duration:g} s at {dt:g} s is {duration / dt:.0f} steps; at "
                          f"most {MAX_STEPS} may be asked for: a shorter run or a "
@@ -477,7 +475,7 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
         try:
             # a controller may take up to its step limit per call before it is
             # cut, beside the run's own limit
-            grace = 180 + (60 if ctl else 0)
+            grace = 180 + (max(60, 2 * ctl["step_limit_s"]) if ctl else 0)
             done = together.engine([python, "-I", ENGINE, req, ans], work) if together else subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
                                   text=True, timeout=limit + grace, stdin=subprocess.DEVNULL,
                                   cwd=work,    # MuJoCo writes its log where it runs
@@ -762,7 +760,7 @@ class Together:
         self.every = max(1, math.ceil(step / fine - 1e-9))
         self.tick, self.deadline = tick, deadline
         args = {**self.args, "dt_s": step / self.every, "duration_s": step * count,
-                "time_limit_s": max(1.0, min(MAX_TIME_LIMIT_S, deadline - time.monotonic()))}
+                "time_limit_s": max(1.0, deadline - time.monotonic())}
         got = _motion(self, **args)
         self.first = self.first or got
         if not got["measured"]:

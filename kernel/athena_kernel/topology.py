@@ -55,7 +55,6 @@ MAX_CELLS = 160_000
 DEFAULT_ITERATIONS = 120
 MAX_ITERATIONS = 300
 DEFAULT_SECONDS = 240.0
-MAX_SECONDS = 900.0
 #: Triangles the solid is decimated to at most (one flat face per triangle), and how
 #: many times finer than the grid its surface is sampled.
 MAX_TRIANGLES = 20_000
@@ -300,7 +299,7 @@ class Problem:
         self.poisson = _number(poisson, "poisson", 0.0, 0.49)
         self.max_iterations = int(_number(max_iterations or DEFAULT_ITERATIONS,
                                           "max_iterations", 5, MAX_ITERATIONS))
-        self.seconds = _number(time_limit_s or DEFAULT_SECONDS, "time_limit_s", 5, MAX_SECONDS)
+        self.seconds = _number(time_limit_s or DEFAULT_SECONDS, "time_limit_s", 5)
         box = model.bbox(self.space)
         for k in self.keep:
             box.add(model.bbox(k))

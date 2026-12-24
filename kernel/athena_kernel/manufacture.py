@@ -45,7 +45,6 @@ from . import kinds, model, structural
 V = App.Vector
 PROCESSES = ("printed", "machined", "cast", "molded")
 DEFAULT_SECONDS = 45.0
-MAX_SECONDS = 120.0
 #: Points sampled on a body, at most (each a ray test per direction).
 MAX_SAMPLES = 4000
 DRAFT_BANDS = (0.5, 1.0, 2.0, 3.0)
@@ -342,7 +341,7 @@ def make(body=None, process=None, pull=None, min_draft_deg=None, draft_source=No
     from .stress_inputs import stated, NotMeasured
     started = time.monotonic()
     try:
-        limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), MAX_SECONDS)
+        limit = structural.number(time_limit_s, "time_limit_s", positive=True)
         stated_process = check_process(process)
         pull_axis = _axis(pull, "pull") if pull is not None else None
         min_draft = (stated(min_draft_deg, draft_source, "min_draft_deg", "degrees")

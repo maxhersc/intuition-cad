@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import bisect
+import contextvars
 import math
 import operator
 
@@ -22,6 +23,8 @@ _PLAIN = {"min": min, "max": max, "abs": abs, "sqrt": math.sqrt, "exp": math.exp
 _COUNTS = {"min": None, "max": None, "clip": 3, "hyst": 3, "table": 2, "last": 2, "lag": 2}
 FUNCTIONS = sorted([*_PLAIN, "hyst", "table", "last", "lag"])
 MAX_LENGTH = 2000
+#: The length allowed now: `coupled`'s `max_formula_chars` raises it for its own call.
+LENGTH = contextvars.ContextVar("formula_length", default=MAX_LENGTH)
 
 
 class Wrong(ValueError):
@@ -57,15 +60,20 @@ class Formula:
     def __init__(self, text, label):
         self.label = label
         self.text = str(text).strip().lstrip("=").strip() if isinstance(text, str) else repr(text)
-        if len(self.text) > MAX_LENGTH:
-            raise Wrong(f"{label}: a formula of more than {MAX_LENGTH} characters")
+        if len(self.text) > LENGTH.get():
+            raise Wrong(f"{label}: a formula of {len(self.text)} characters, more than the {LENGTH.get()} "
+                        f"allowed: `max_formula_chars` raises it (or write it as `code`)")
         try:
             self.tree = ast.parse(self.text, mode="eval").body
         except (SyntaxError, ValueError, RecursionError) as exc:
             raise Wrong(f"{label}: {self.text!r} cannot be read as a formula "
                         f"({getattr(exc, 'msg', exc)})") from None
         self.names, self.before, self.held = [], [], {}
-        self._check(self.tree)
+        try:
+            self._check(self.tree)
+        except RecursionError:
+            raise Wrong(f"{label}: the formula nests too deeply to be walked: split it into `signals`, "
+                        f"or write it as `code`") from None
         self.constant = not self.names and not self.before
 
     def _no(self, node, why=None):
@@ -132,6 +140,9 @@ class Formula:
             got = float(self._at(self.tree, look, before, memory))
         except ZeroDivisionError:
             raise Wrong(f"{self.label}: {self.text!r} divides by zero") from None
+        except RecursionError:
+            raise Wrong(f"{self.label}: the formula nests too deeply to be walked: split it into "
+                        f"`signals`, or write it as `code`") from None
         except (OverflowError, TypeError) as exc:
             raise Wrong(f"{self.label}: {self.text!r} has no value ({exc})") from None
         except ValueError as exc:

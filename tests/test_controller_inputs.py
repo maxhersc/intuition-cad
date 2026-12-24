@@ -146,7 +146,7 @@ check("a seed that is not whole is refused", "whole number" in r, r)
 r = refusal(ctl(colour="red"))
 check("a field the controller argument does not have is refused", "no field 'colour'" in r, r)
 spec2, _, _ = C.read(ctl(step_limit_s=500), JOINTS, {}, Inputs())
-check("a step limit is held to its most", spec2["step_limit_s"] == C.MAX_STEP_LIMIT_S)
+check("a step limit is the caller's, however long", spec2["step_limit_s"] == 500)
 
 section("the project side: the file found in the project")
 got = controller_settings.for_call({"controller": {"file": "controllers/arm.py"}}, folder=TMP)

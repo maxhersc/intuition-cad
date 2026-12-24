@@ -60,7 +60,7 @@ from .model import KernelError
 V = App.Vector
 
 from .stress_inputs import (  # noqa: E402
-    ASSUMPTIONS, CONSTRAINT_BAND, CONVERGED_FRACTION, DEFAULT_SECONDS, MAX_ELEMENTS, MAX_SECONDS,
+    ASSUMPTIONS, CONSTRAINT_BAND, CONVERGED_FRACTION, DEFAULT_SECONDS, MAX_ELEMENTS,
     NotMeasured, default_mesh, estimate, estimate_words, not_measured, parse_loads,
     parse_material, selectors)
 
@@ -219,8 +219,8 @@ def _late(deadline):
     asked thousands of times) has to end there too."""
     if deadline is not None and time.monotonic() > deadline:
         raise NotMeasured("the time limit was reached while the faces and the answer were "
-                          "being worked out, after meshing (`time_limit_s`, at most "
-                          f"{MAX_SECONDS:g} s): give a coarser `mesh_mm`, or a body with "
+                          "being worked out, after meshing: raise `time_limit_s`, give a "
+                          "coarser `mesh_mm`, or a body with "
                           "fewer small faces and edges")
 
 
@@ -619,7 +619,7 @@ def body_densities(mdl, density, need, own=None):
 def common_inputs(body, bodies, fixed, supports, time_limit_s, started):
     """The model, its fixed refs and its partial supports, and the deadline."""
     try:
-        limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), MAX_SECONDS)
+        limit = structural.number(time_limit_s, "time_limit_s", positive=True)
     except ValueError as exc:
         raise NotMeasured(str(exc)) from None
     mdl = _Model(body, bodies)

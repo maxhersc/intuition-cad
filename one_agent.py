@@ -65,6 +65,7 @@ import fusion_actions
 import guarded_script
 import llm
 import cnc_settings
+import controller_settings
 import print_settings
 import program_recipe
 import parts_library
@@ -1822,10 +1823,31 @@ def design_hash(state) -> str:
                                      default=str).encode()).hexdigest()
 
 
+def _code_in(tree):
+    """A hash of every project .py file named by a `file` anywhere in *tree*."""
+    if isinstance(tree, dict):
+        for key, value in tree.items():
+            if key == "file" and isinstance(value, str) and value.strip().endswith(".py"):
+                try:
+                    path = controller_settings.project_file(value, "file")
+                    with open(path, "rb") as fh:
+                        yield hashlib.sha256(fh.read()).hexdigest()
+                except (ValueError, OSError):
+                    yield "missing"
+            else:
+                yield from _code_in(value)
+    elif isinstance(tree, list):
+        for value in tree:
+            yield from _code_in(value)
+
+
 def unit_key(design: str, unit) -> tuple:
     """What an acceptance item's measurement is kept against: the design, the
-    item, and for a print item the printer settings it was read with."""
+    item, for a print item the printer settings it was read with, and the
+    project's own code an item runs (`coupled`'s links and controller)."""
     key = (design, json.dumps(unit, sort_keys=True, default=str))
+    if unit is not None and unit.get("kind") == "coupled":
+        key += tuple(_code_in(unit))
     if unit is not None and unit.get("kind") in acceptance.PRINT_KINDS:
         key += (print_settings.signature(),)
     if unit is not None and unit.get("kind") in acceptance.CNC_KINDS:

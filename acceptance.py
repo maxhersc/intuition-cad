@@ -246,11 +246,12 @@ THERMAL_ARGS = ("body", "k_w_mk", "k_source", "temperatures", "heat", "convectio
                 "cp_j_kgk", "cp_source")
 #: The same for `simulate coupled`; what it is judged on are its own `limits`.
 COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "states", "signals",
-                "limits", "source", "time_limit_s")
+                "limits", "source", "time_limit_s", "code", "max_steps", "max_formula_chars",
+                "step_tolerance", "grid_tolerance", "check")
 #: The same for `simulate flow`.
 FLOW_ARGS = ("bodies", "heat", "fans", "openings", "sides", "domain", "fluid", "inlet_c", "k_w_mk",
              "k_source", "materials", "contacts", "resistances", "buoyancy", "turbulence", "cell_mm",
-             "converge", "source", "time_limit_s", "pose")
+             "converge", "source", "time_limit_s", "pose", "max_cells", "max_iterations")
 
 #: What a print item carries to `simulate print`, the query's own arguments (a setting
 #: left out comes from `[print]` in the project's `project.toml`).
@@ -1260,7 +1261,9 @@ def _flow_result(item, sim, measure, out) -> Result:
 
 def _coupled_result(item, sim, measure, out) -> Result:
     """Every limit of a `simulate coupled`. One it broke FAILS; one it kept while the run was cut
-    short, too coarse, or rests on a flow that had not settled is NOT MEASURED."""
+    short, too coarse, or rests on a flow that had not settled is NOT MEASURED. A doubt counts
+    against the limits it bears on (each row's `doubts`); one that bears on none of them is
+    listed in the verdict, and so is one set aside by a tolerance the item states."""
     got = measure("coupled", **sim)
     rows = got.get("limits") or []
     if not got.get("measured") or not rows:
@@ -1269,18 +1272,29 @@ def _coupled_result(item, sim, measure, out) -> Result:
                      f"{'at most' if 'max' in r else 'at least'} {r.get('max', r.get('min')):g}"
                      if r.get("worst") is not None else f"{r['of']}: {r.get('why')}" for r in rows)
     text += f" [{item.get('limit_source')}]"
-    broken = any(r["ok"] is False for r in rows)
+    every = list(got.get("doubts") or [])
     # a limit broken before the run was cut short stays broken, whatever came after
-    doubts = [d for d in got.get("doubts") or [] if not (broken and d.startswith("CUT SHORT"))]
+    against = [[d for d in (r["doubts"] if "doubts" in r else every)
+                if not (r["ok"] is False and d.startswith("CUT SHORT"))] for r in rows]
+    broken = any(r["ok"] is False and not d for r, d in zip(rows, against))
+    doubts = list(dict.fromkeys(d for row in against for d in row))
     if doubts:
-        return out(UNMEASURED, f"{text}; {doubts[0]}")
-    if got.get("doubts"):
-        text += f"; {got['doubts'][0]}"
+        text += f"; {doubts[0]}"
+    elif every and any("doubts" not in r or r["doubts"] for r in rows):
+        text += f"; {every[0]}"                 # the cut after a limit was already broken
+    apart = [d for d in every if "doubts" in rows[0] and not any(d in r.get("doubts", []) for r in rows)]
+    if apart:
+        text += "; doubts that do not bear on these limits: " + " | ".join(apart)
+    if got.get("tolerances"):
+        text += "; judged with " + ", ".join(f"{k} {v:g}" for k, v in got["tolerances"].items()) \
+            + ", not the default"
+    if got.get("set_aside"):
+        text += "; set aside: " + " | ".join(got["set_aside"])
     if not (got.get("step_check") or {}).get("ran"):
         text += "; the step was not checked against half of it"
-    if any(r["ok"] is None for r in rows) and not broken:
+    if not broken and (doubts or any(r["ok"] is None for r in rows)):
         return out(UNMEASURED, text)
-    return _estimated(out, PASS if all(r["ok"] for r in rows) else FAIL, text,
+    return _estimated(out, FAIL if broken else PASS, text,
                       list(got.get("estimates") or []) + _limit_guessed(item))
 
 

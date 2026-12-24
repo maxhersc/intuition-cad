@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from . import fluids, mechanics, model, structural
+from . import fluids, limits, mechanics, model, structural
 from . import voxel_flow as vf
 from .cooling import Curve
 from .model import KernelError
@@ -22,9 +22,23 @@ from .thermal_inputs import _entries, _number
 from .thermal_more_inputs import direction, parse_contacts
 
 DEFAULT_CELLS = 30_000
+#: The most cells a call is solved with unless it says `max_cells`.
 MAX_CELLS = 200_000
 DEFAULT_SECONDS = 90.0
-MAX_SECONDS = 600.0
+#: Measured 2026-12-24 on a 16 GB Apple-silicon Mac (a box with a block in it, one fan): peak
+#: memory and the seconds one solver step takes, per cell: 4.2 kB and 1.3 us at 200,000 cells,
+#: 2.2 kB and 3.2 us at 819,000 (the machine then compressing its memory). The memory is taken
+#: at the larger. A run takes some hundreds of steps.
+BYTES_PER_CELL = 4500.0
+SECONDS_PER_CELL_STEP = (1.3e-6, 3.2e-6)
+
+
+def expected(cells):
+    """What a grid of *cells* is expected to cost, from the measurement above."""
+    low, high = SECONDS_PER_CELL_STEP
+    return (f"up to about {cells * BYTES_PER_CELL / 1e9:.2g} GB and {cells * low:.2g} to "
+            f"{cells * high:.2g} s a step, so {200 * cells * low:.0f} to {800 * cells * high:.0f} s "
+            f"for 200 to 800 steps (measured on one 16 GB Apple-silicon Mac)")
 SIDES = {f"{end} {a}": (n, e) for n, a in enumerate("xyz") for e, end in enumerate(("min", "max"))}
 KINDS = {"wall": vf.WALL, "open": vf.OPEN, "symmetry": vf.SLIP}
 ASSUMPTIONS = (
@@ -44,14 +58,16 @@ ASSUMPTIONS = (
 def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=None, fluid=None,
          inlet_c=None, k_w_mk=None, k_source=None, materials=None, contacts=None, resistances=None,
          buoyancy=None, turbulence=None, cell_mm=None, probes=None, planes=None, converge=False,
-         source=None, time_limit_s=DEFAULT_SECONDS, pose=None, exchange=False):
+         source=None, time_limit_s=DEFAULT_SECONDS, pose=None, exchange=False, max_cells=None,
+         max_iterations=None):
     """See the module's own words and docs/sim/cooling.md."""
     started = time.monotonic()
     said = {"assumptions": list(ASSUMPTIONS)}
     try:
         out = _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk,
                     k_source, materials, contacts, resistances, buoyancy, turbulence, cell_mm,
-                    probes, planes, converge, source, time_limit_s, pose, exchange)
+                    probes, planes, converge, source, time_limit_s, pose, exchange, max_cells,
+                    max_iterations)
     except NotMeasured as exc:
         return {**not_measured(exc.args[0]), **said}
     except vf.Broken as exc:
@@ -292,11 +308,17 @@ class _Setup:
         """(voxel_flow.Case, the grid's facts) at about *want* mm a cell."""
         size = self.hi - self.lo
         n = tuple(int(v) for v in np.maximum(np.rint(size / want), 2))
-        if np.prod(n) > MAX_CELLS:
-            raise NotMeasured(f"{n[0]} x {n[1]} x {n[2]} is {np.prod(n):,} cells, more than this solves "
-                              f"in its time ({MAX_CELLS:,}): give a larger `cell_mm` (one per axis if "
+        cells = int(np.prod(n))
+        if cells > self.max_cells:
+            raise NotMeasured(f"{n[0]} x {n[1]} x {n[2]} is {cells:,} cells, more than the "
+                              f"{self.max_cells:,} this call allows: `max_cells` raises it "
+                              f"({expected(cells)}); or give a larger `cell_mm` (one per axis if "
                               f"only one way is fine), a smaller `domain`, or half of it with a "
                               f"\"symmetry\" side")
+        if cells > MAX_CELLS:
+            big = limits.too_big(cells * BYTES_PER_CELL)
+            if big:
+                raise NotMeasured(f"{cells:,} cells would not fit in this computer's memory: {big}")
         d = size / n
         mid = [self.lo[a] + (np.arange(n[a]) + 0.5) * d[a] for a in range(3)]
         solid = np.full(n, -1)
@@ -372,15 +394,19 @@ class _Setup:
 def _run(setup, want, deadline):
     case, grid = setup.case(want)
     solver = vf.Solver(case)
-    return case, grid, solver, solver.run(deadline)
+    return case, grid, solver, solver.run(deadline, max_steps=setup.max_steps)
 
 
 def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
           materials, contacts, resistances, buoyancy, turbulence, cell_mm, probes, planes, converge,
-          source, limit, pose, exchange):
-    seconds = min(structural.number(limit, "time_limit_s", positive=True), MAX_SECONDS)
+          source, limit, pose, exchange, max_cells, max_iterations):
+    seconds = structural.number(limit, "time_limit_s", positive=True)
     setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
                    materials, contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange))
+    setup.max_cells = MAX_CELLS if max_cells is None else int(structural.number(max_cells, "max_cells",
+                                                                                positive=True))
+    setup.max_steps = None if max_iterations is None else int(structural.number(
+        max_iterations, "max_iterations", positive=True))
     want, was = setup.cell(cell_mm)
     # the coarser of two runs takes about a third of the finer one's time
     deadline = started + seconds * (0.7 if converge else 0.9)
@@ -430,7 +456,8 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
     if not got.settled:
         warnings.insert(0, f"the flow had not settled when the time ran out ({got.steps} steps, still "
                            f"moving {100 * got.moving:.2g} %): do not trust the numbers; give a longer "
-                           f"`time_limit_s` or a larger `cell_mm`")
+                           f"`time_limit_s` (or `max_iterations`, if the steps are what ran out) or a "
+                           f"larger `cell_mm`")
     elif got.swinging:
         warnings.append("the flow never stands still (wakes swing): the figures are of its mean over "
                         "time")
@@ -467,6 +494,10 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
            "inputs": {key: {"value": v[0], "source": v[2]} for key, v in setup.figures.items()},
            "estimates": names, "warnings": warnings,
            "assumptions": list(ASSUMPTIONS) + ([said] if said else [])}
+    cells = int(np.prod(n))
+    if cells > MAX_CELLS:
+        out["cost"] = {"cells": cells, "default_most": MAX_CELLS, "expected": expected(cells),
+                       "solve_seconds": round(got.seconds, 2)}
     turned = _joints(setup, solver)
     if turned:
         out["joints"] = turned

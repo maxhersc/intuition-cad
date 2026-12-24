@@ -21,9 +21,9 @@ The harness informs, it does not refuse (the owner's standing rule), so these ra
 """
 from . import structural
 
-#: Seconds `stress` may take in all (its own limit; the client waits a little longer).
+#: Seconds `stress` may take in all unless the call says (`time_limit_s`; the client waits a
+#: little longer than whatever it says).
 DEFAULT_SECONDS = 45.0
-MAX_SECONDS = 100.0
 #: Tetrahedra it will try to solve, by an estimate from the volume and the mesh size.
 MAX_ELEMENTS = 120_000
 #: Peak von Mises within this many mesh sizes of a constrained face is "at the constraint".

@@ -514,7 +514,7 @@ class Solver:
     def speed_scale(self):
         return max(max(float(np.abs(u).max()) for u in self.u), 1e-9)
 
-    def run(self, deadline=None, progress=None):
+    def run(self, deadline=None, progress=None, max_steps=None):
         began = time.monotonic()
         c = self.case
         d = self.d.min()
@@ -534,7 +534,7 @@ class Solver:
                                  "at a temperature, so there is no steady state")
             limit = max(1e-6, float(np.sqrt(G * c.expansion * min(top, 100) * max(
                 m * s for m, s in zip(self.n, self.d)))))
-        while steps < MAX_STEPS:
+        while steps < (max_steps or MAX_STEPS):
             fast = self.speed_scale()
             if warm:
                 fast = max(fast, 0.3 * limit)

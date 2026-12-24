@@ -33,6 +33,29 @@ def available(folder) -> list[str]:
     return sorted(f"{FOLDER}/{p.name}" for p in root.glob("*.py") if p.is_file())
 
 
+def project_file(raw, label: str, folder=None) -> str:
+    """The absolute path of the project's own Python file *raw* (relative to the project
+    folder, or absolute). Raises ValueError naming what is wrong."""
+    folder = folder if folder is not None else project_folder()
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"{label} is a .py file of the project, e.g. \"links/delay.py\"")
+    path = Path(raw.strip()).expanduser()
+    if not path.is_absolute():
+        path = Path(folder or Path.cwd()) / path
+    if not path.is_file():
+        raise ValueError(f"{label} {raw!r} is not a file ({path})"
+                         + ("" if folder else "; there is no project folder"))
+    return str(path.resolve())
+
+
+def for_code(code, folder=None):
+    """`coupled`'s `code` with each link's `path` set from its `file`."""
+    if not isinstance(code, dict):
+        return code                     # the kernel says what the shape is
+    return {name: {**link, "path": project_file(link.get("file"), f"code.{name}.file", folder)}
+            if isinstance(link, dict) else link for name, link in code.items()}
+
+
 def for_call(args, folder=None) -> dict:
     """*args* with `controller.path` set. Raises ValueError for a file that is
     not there."""

@@ -29,9 +29,8 @@ import recipe_runs
 PARAMS_MAX = 2
 #: Variants run in one study; the rest are listed as not run.
 MAX_VARIANTS = 40
-#: Seconds a study runs for when the call does not say, and at most.
+#: Seconds a study runs for when the call does not say (`time_limit_s`).
 TIME_LIMIT = 300.0
-TIME_CAP = 900.0
 #: The id of a test that was given as the harness's own `held` item.
 HELD = acceptance.HELD_ID
 
@@ -377,5 +376,5 @@ def handle(run_, args: dict, *, measure, held: bool) -> tuple[str, bool]:
     material = recipe_runs._canonical_material(materials.get("material") or "")
     began = time.monotonic()
     rows = run(entries, run_.ctx.plan, material, combos, tests, measure=measure,
-               time_limit=max(0.0, min(limit, TIME_CAP)))
+               time_limit=max(0.0, limit))
     return note + table(names, rows, tests, time.monotonic() - began), False
