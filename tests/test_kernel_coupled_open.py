@@ -74,8 +74,8 @@ m = ask(**slow, max_steps=6000, history=40)
 check("...and runs when the call raises it, with its cost said",
       m.get("measured") is True and m.get("steps") == 6000 and m.get("cost", {}).get("default_most") == 4000
       and abs(signal(m, "x") - math.exp(-5)) < 2e-5, (m.get("steps"), m.get("cost"), signal(m, "x")))
-check("...with as much history as asked", len(m["signals"]["x"]["history"]) == 40,
-      len(m["signals"]["x"]["history"]))
+check("...with as much history as asked", len((m.get("signals") or {}).get("x", {}).get("history", [])) == 40,
+      m.get("summary"))
 long = "=" + " + ".join(["t"] * 600)
 short = dict(duration_s=1, step_s=0.5, check=False, signals={"s": long},
              states={"x": {"start": 0, "rate": 0}})
