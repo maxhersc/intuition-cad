@@ -12,6 +12,7 @@
 | `runs` | ANY other query (`flow`, `stress`, `drag`, `drive`, `cooling`, `mass`, ...), its arguments holding formulas |
 | `states` | a quantity with a rate of change, such as a battery's charge |
 | `signals` | a named formula |
+| `code` | a named link in Python, where a formula is too small (below) |
 | `limits` | what must hold at every instant; the acceptance kind `coupled` is judged on them |
 
 ## Formulas
@@ -27,9 +28,26 @@ A text that starts with `=`, wherever a number would go: `"=60*hyst(heat.Board, 
 | `motion.Elbow.torque`, `.torque_rms`, `.load` | over the last step |
 | `motion.m1.current`, `.heat_w` | a controller's motor: mean current, and I²R |
 | `motion.BasePart.x`, `.speed` | a base free on the table: mm, m/s |
+| `motion.Strut.spring`, `.spring_travel` | a joint in `motion.springs` at this instant: the spring's and stop's push toward +axis (N or N*m, damper not in it), and its value from `free_at` |
+| `motion.Strut.spring_speed`, `.spring_length` | a spring's travel's speed; the length of one `between` two points (its `.spring` is the push apart) |
+| `law.drag` | what `code.law` returned as `drag` at this instant |
 | `output.fan` | what the controller last set |
 
+`lag(x, seconds)` is a first-order lag, `seconds x y' = x - y`, starting at x's first value. x and `seconds` are held from each step to the next, and for that it is exact at any step; so like every formula it sees x one step late. One asked only inside a branch of `a if b else c` holds its last input while the branch is not taken. A lag of something that needs the lag itself at the same instant is a ring: break it with `last`.
+
 `hyst(x, on, off)` remembers which side it is on. `last(name, first)` is a value one step ago, and breaks a ring of names that need each other at the same instant (such a ring is refused, naming it).
+
+## What `lag` stands for
+
+A sensor's delay, an actuator's, or the slow build-up of lift on a surface that moves fast. `flow`, `wing` and the like answer for steady air; a surface whose angle changes quickly gets only part of its lift at once. For a thin section in two dimensions after a sudden change, that is Wagner's function (H. Wagner, ZAMM 5(1), 1925). R. T. Jones's approximation of it (Technical Note 667, 1938), with s = time x speed / half the chord, is
+
+    phi(s) = 1 - 0.165 exp(-0.0455 s) - 0.335 exp(-0.3 s)
+
+(quoted as equation 1 of Dawson and Brunton, arXiv:2104.15122, whose reference list gives both citations; the two originals were not read). It is half at once and the rest in two lags, of chord / (0.091 V) and chord / (0.6 V) seconds, so of a steady force F:
+
+    "=0.5*F + 0.165*lag(F, chord/(0.091*V)) + 0.335*lag(F, chord/(0.6*V))"
+
+with `chord` and `V` as numbers or names (in m and m/s). Checked against Wagner's function itself, from Theodorsen's by Garrick's integral (`tests/test_coupled_parts.py`): within 0.7 % of the steady lift at every instant after a sudden turn. The time constants need the speed, so with a speed that changes put it in the formula. One `lag(F, k*chord/V)` with a stated k is rougher. This is the circulatory lift of a flat section in attached, incompressible flow; it has no apparent mass, no stall, no finite span.
 
 ## The links that need more than a formula
 
@@ -39,15 +57,44 @@ A text that starts with `=`, wherever a number would go: `"=60*hyst(heat.Board, 
 - **Motion to air:** `flow`'s `pose` for where a part is. For its speed, give the wind it feels as a fan's `flow_m3_h`; never 0 (start the grid at a small speed for still air).
 - **Controller:** a sensor `{kind: "signal", of: formula}` reads any of it; `outputs {fan: 0}` are set by returning `{"fan": {"value": 1}}`.
 
+## A link that is code
+
+```python
+# links/cell.py
+def link(t, values, state):
+    last = state.get("t", t)
+    state["used"] = state.get("used", 0.0) + values["amps"] * (t - last)
+    state["t"] = t
+    return {"volts": 4.2 - 0.3 * state["used"] / values["capacity"]}
+```
+
+```json
+"code": {"cell": {"file": "links/cell.py", "values": {"amps": "=motion.m1.current", "capacity": 7200},
+                  "state": {}, "step_limit_s": 5, "seed": 0}}
+```
+
+`def link(t, values, state)` (`function` names another) returns `{name: finite number}`, the same names every time, read as `cell.volts`. `values` are numbers or formulas, read at t. `state` starts as `state` says and is the link's memory. It is called once at each instant, in time order, in a process of its own for each pass, so the half-step run starts from a fresh state; a model that counts calls instead of using `t` changes with the step, and the step check then says TOO COARSE. Its outputs are held for the step as a signal is. The same trust as a controller: the project's own code, not fenced. A link that raises, hangs past `step_limit_s` or returns something else ends the run there (CUT SHORT), with the line.
+
+## Limits a call raises
+
+| Argument | Default | Above it |
+|---|---|---|
+| `time_limit_s` | 120 | any |
+| `max_steps` | 4,000 | refused only if the kept instants would not fit in free memory (about 1.5 kB an instant and 150 B a name, measured about 930 and 110); `cost` says seconds a step |
+| `history` | 25 points a signal | any |
+| `max_formula_chars` | 2,000 | any; one that nests too deeply says so |
+
 ## How it runs
 
 Every formula is read at the instant t, what it sets is held for the step, and everything goes on to t + step: first order in the step.
 
-- **The step is checked.** The whole is run again at half the step (and half the dynamics engine's own `dt_s`), and `step_check` says how far each signal's peak, trough and end moved, as a share of its range (or of a tenth of its size, if it hardly varies). Over 5 % is TOO COARSE.
+- **The step is checked.** The whole is run again at half the step (and half the dynamics engine's own `dt_s`), and `step_check` says how far each signal moved: the largest of its peak's, its trough's, its end's and its mean distance over the whole time, as a share of its range (or of a tenth of its size, if it hardly varies). The mean distance is what sees a signal that comes late with the same peaks; a mean, so that a switch one step late is not a doubt. Over 5 % is TOO COARSE (`step_tolerance`).
 - **A grid is checked.** A run with a `grid` is solved once at each node it needs and read straight between them. Afterwards it is solved at the visited input farthest from a node, and `between_nodes` says how far off the straight line was.
-- **`doubts`** lists what makes an answer not to be judged on: cut short, too coarse, heat that does not balance, a flow that had not settled, a grid more than 20 % off. The acceptance kind reads NOT MEASURED on any of them, except that a limit already broken when a run was cut short FAILS.
+- **`doubts`** lists what makes an answer not to be judged on: cut short, too coarse, heat that does not balance, a flow that had not settled, a grid more than 20 % off (`grid_tolerance`).
+- **A doubt counts against the limits it bears on.** Each row of `limits` has its own `doubts`, found by following every name its formula reads through signals, states' rates, a run's bound inputs, code links' `values`, joints' formulas, and the whole of `heat` or `motion` (within those two, everything is taken to depend on everything). A coarse signal nothing in a limit rests on does not block it; a run cut short counts against all, heat that does not balance against whatever rests on heat. The acceptance kind reads NOT MEASURED for a limit with a doubt, except that one already broken when a run was cut short FAILS; a FAIL on one limit is a FAIL whatever the others' doubts. A doubt that bears on no limit is named in the verdict.
+- **Changed tolerances are said.** `tolerances` in the answer and the verdict's own words state them, and `set_aside` lists what would have been a doubt at the defaults.
 
-A slow query with no `grid` is solved at every new value of its inputs, which can take the whole time limit (120 s by default, at most 600).
+A slow query with no `grid` is solved at every new value of its inputs, which can take the whole time limit.
 
 ## Measured
 
@@ -63,6 +110,11 @@ A slow query with no `grid` is solved at every new value of its inputs, which ca
 | Two boards in a duct, settled, against `flow` alone | 0.1 % with the flap open; up to 2.5 % of the rise with it closed, where the wake swings |
 | Force on two blocks, against the momentum the air lost | 2 % |
 | Stress on `heat.field`, settled, against `stress`'s own thermal answer | the same to 5 digits |
+| `lag` of a step, against 1 − exp(−t/T), steps 0.5 and 0.01 s | 1e-15 |
+| The same in a run, steps 0.5 and 0.05 s (6 figures kept) | 5e-8 |
+| Sprung slider under `loads` = F sin Ωt, against the forced oscillator | 2.0 % at a 2 ms step, 0.9 % at 1 ms (first order) |
+
+The step check compared only peaks, troughs and ends until 2026-12-24, and in the forced oscillator above moved 0.005 % while the error against the exact solution was 2 %, a phase lag. It now takes the mean distance over time as well.
 
 ## Not modelled
 
@@ -71,7 +123,7 @@ A slow query with no `grid` is solved at every new value of its inputs, which ca
 - Heat is solved on the bodies as built: a part that moves does not make or break contact.
 - Bending does not change the air or the motion.
 - `heat.field` is one instant's temperatures: no creep, and no stress left from before.
-- MuJoCo's steps are a thousandth of a second or so, and one run has at most 120 s of its own computing time. For minutes of heating use `joints`, with `drive` in `runs` for the motors' heat.
+- MuJoCo's steps are a thousandth of a second or so, so minutes of motion cost minutes of computing. For long heating, `joints` with `drive` in `runs` for the motors' heat is far cheaper.
 
 ## Not verified
 

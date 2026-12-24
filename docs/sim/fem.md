@@ -91,9 +91,9 @@ The consequences, each said in the answer:
 
 `stress` and `buckling` take a peak joint reaction today as `loads: [{faces, force_n: [fx, fy, fz]}]`. That is a total force, spread evenly over the named faces.
 
-**What would help:** a load that is a force **and a moment** at a point, spread over faces by a distributing coupling (CalculiX `*COUPLING` + `*DISTRIBUTING`, the RBE3 kind). For example: `{faces, force_n, moment_nmm, about_mm}`.
+### Forces and moments at points
 
-A joint's reaction is exactly that: a force and a moment at the joint's origin, carried by a bore or a shaft face. Today a moment is NOT MEASURED, with the advice to give it as two opposite forces on two faces. That advice is awkward for a bearing bore.
+`stress` also takes `loads: [{faces, point_loads: [{at_mm, force_n, moment_nmm}]}]` (2026-12-24, `load_spread.py`): each point's force and moment goes to the nodes of the named faces near it, weighted by area and by distance, and is corrected so that the total force and moment are exactly the ones stated. It is what `wing` and `propeller` answer as `loads`, what a joint's reaction is (a force and a moment at the joint's origin, on a bore's face), and how a spring's pull goes on its mount. How the load lies close to the point is the spreading's, not the real contact's: read the stress a patch's width away.
 
 ## Validation: every number measured on this Mac
 

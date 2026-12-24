@@ -1,4 +1,6 @@
-# The controller in the loop: `simulate("motion", controller=...)`
+# The controller in the loop: `motion` with a `controller`
+
+An agent asks it of the tool `run_code` ({query: "motion", args}), not of `simulate`, which only reads ([script.md](script.md)).
 
 `CONTROLLER_SIM.md` steps 1 to 3, level 1 (the person's own Python, run
 against the simulated mechanism). Built 2026-12-09. Steps 4 to 6 of the note
@@ -66,7 +68,7 @@ Inside `simulate("coupled")` only ([coupled.md](coupled.md)), a sensor may also 
   There is one pipe round trip per control step, read with `select` and a
   time limit.
   - `setup` gets `START_LIMIT_S` (20 s) and each `step` gets `step_limit_s`
-    (default 1 s, at most 30). A step past its limit kills the child.
+    (default 1 s, the caller's to raise). A step past its limit kills the child.
   - The answer is the run up to that instant, `stopped` with the limit, and
     "nothing after it is known".
   - A raise gives the same: the controller's line, the error, the stage

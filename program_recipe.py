@@ -246,10 +246,12 @@ def resolve_parts(code: str, lib=None) -> dict[str, dict]:
 
 
 def script(code: str, parts: dict | None = None, uses: dict | None = None,
-           imports: dict | None = None, guessed: dict | None = None) -> str:
+           imports: dict | None = None, guessed: dict | None = None,
+           airfoils: dict | None = None) -> str:
     """The kernel script that runs *code* as the whole design, with the
-    library parts it names (and, for an assembly, the designs it places, and
-    the other CAD's files it imports) already resolved into numbers and files."""
+    library parts it names (and, for an assembly, the designs it places, the
+    other CAD's files it imports, and the files its sections are read from)
+    already resolved into numbers, files and text."""
     extra = ""
     if parts:
         extra += f", parts={parts!r}"
@@ -259,13 +261,16 @@ def script(code: str, parts: dict | None = None, uses: dict | None = None,
         extra += f", imports={imports!r}"
     if guessed:
         extra += f", guessed={guessed!r}"
+    if airfoils:
+        extra += f", airfoils={airfoils!r}"
     return f"program_run({code!r}{extra})"
 
 
 def script_for(code: str) -> str:
     """`script`, resolving the program's literal library parts and placed
     designs first."""
-    return script(code, resolve_parts(code), resolve_uses(code), resolve_imports(code))
+    return script(code, resolve_parts(code), resolve_uses(code), resolve_imports(code),
+                  airfoils=resolve_sections(code))
 
 
 # ── placing other designs: `use("parts/shoulder.py", at=...)` ───────────────
@@ -290,20 +295,21 @@ USE_NEEDS = "design needed: "
 
 
 @contextlib.contextmanager
-def using_designs(resolver, importer=None):
+def using_designs(resolver, importer=None, sections=None):
     """Inside the block `run` and `script_for` resolve a program's `use(path)`
     through *resolver*, a function from the path as written to the design's
     manifest `{design, tree_sha, bodies: [{name, brep, stamps}]}`, and its
     `import_step(path)` through *importer*, a function from the path as written
     to the file's manifest `{file, sha256, units, bodies: [{name, brep, ...}],
-    not_read}`. Each raises `ProgramError` with a sentence for what it cannot
+    not_read}`, and a section's {"file": path} through *sections*, to the
+    file's text. Each raises `ProgramError` with a sentence for what it cannot
     give (missing, a cycle, a build that failed, a file that cannot be read)."""
-    before = getattr(_RESOLVER, "fn", None), getattr(_RESOLVER, "importer", None)
-    _RESOLVER.fn, _RESOLVER.importer = resolver, importer
+    before = tuple(getattr(_RESOLVER, k, None) for k in ("fn", "importer", "sections"))
+    _RESOLVER.fn, _RESOLVER.importer, _RESOLVER.sections = resolver, importer, sections
     try:
         yield
     finally:
-        _RESOLVER.fn, _RESOLVER.importer = before
+        _RESOLVER.fn, _RESOLVER.importer, _RESOLVER.sections = before
 
 
 def use_calls(code: str) -> list[str]:
@@ -397,6 +403,60 @@ def import_calls(code: str) -> list[str]:
     return found
 
 
+#: What the kernel's error starts with when a wing's or a blade's section is read from a file it
+#: was not given (`lifting_build.AIRFOIL_NEEDED`), followed by the path as JSON.
+SECTION_NEEDS = "airfoil needed: "
+
+
+def section_files(code: str) -> list[str]:
+    """The path of every {"file": "..."} the program writes with a LITERAL path, in order,
+    without repeats: a section of `wing(...)`, `blade(...)` or `airfoil(...)`."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    found: list[str] = []
+    for node in ast.walk(tree):
+        for k, v in zip(node.keys, node.values) if isinstance(node, ast.Dict) else ():
+            if isinstance(k, ast.Constant) and k.value == "file" and isinstance(v, ast.Constant) \
+                    and isinstance(v.value, str) and v.value not in found:
+                found.append(v.value)
+    return found
+
+
+def _resolve_section(path: str) -> str:
+    reader = getattr(_RESOLVER, "sections", None)
+    if reader is None:
+        raise ProgramError(
+            f"the program reads a section from the file {path!r}, which works only in a project's "
+            f"design built through the MCP server: no project is attached here")
+    return reader(path)
+
+
+def resolve_sections(code: str, have: dict | None = None) -> dict[str, str]:
+    """The text of every file a section is read from by a literal path (and of those in *have*)."""
+    out = dict(have or {})
+    for path in section_files(code):
+        if path not in out:
+            out[path] = _resolve_section(path)
+    return out
+
+
+def needed_section(response: dict) -> str | None:
+    """The path a failed run says a section needed, else None."""
+    return _path_after(SECTION_NEEDS, response)
+
+
+def _path_after(words: str, response: dict) -> str | None:
+    if response.get("status") == "success":
+        return None
+    m = re.search(re.escape(words) + r'("(?:[^"\\]|\\.)*")', str(response.get("error") or ""))
+    try:
+        return str(json.loads(m.group(1))) if m else None
+    except ValueError:
+        return None
+
+
 def _resolve_import(path: str) -> dict:
     importer = getattr(_RESOLVER, "importer", None)
     if importer is None:
@@ -418,16 +478,7 @@ def resolve_imports(code: str, have: dict | None = None) -> dict[str, dict]:
 
 def needed_import(response: dict) -> str | None:
     """The path a failed run says it needed (`program.IMPORT_NEEDED`), else None."""
-    if response.get("status") == "success":
-        return None
-    m = re.search(re.escape(IMPORT_NEEDS) + r'("(?:[^"\\]|\\.)*")',
-                  str(response.get("error") or ""))
-    if not m:
-        return None
-    try:
-        return str(json.loads(m.group(1)))
-    except ValueError:
-        return None
+    return _path_after(IMPORT_NEEDS, response)
 
 
 # ── guessing the parts a program computes, before it runs ──────────────────
@@ -764,11 +815,12 @@ def run(code: str, runner, lib=None) -> dict:
     parts = resolve_parts(code, lib)
     uses = resolve_uses(code)
     imports = resolve_imports(code)
-    guessed = _guess_specs(code, lib, parts)
+    sections = resolve_sections(code)
+    guessed =_guess_specs(code, lib, parts)
     response = {}
     with _no_build_render():
         for _ in range(MAX_PASSES):
-            response = runner(script(code, parts, uses, imports, guessed))
+            response = runner(script(code, parts, uses, imports, guessed, sections))
             design = needed_design(response)
             if design is not None and design not in uses:
                 uses[design] = _resolve_use(design)
@@ -776,6 +828,10 @@ def run(code: str, runner, lib=None) -> dict:
             wanted = needed_import(response)
             if wanted is not None and wanted not in imports:
                 imports[wanted] = _resolve_import(wanted)
+                continue
+            wanted = needed_section(response)
+            if wanted is not None and wanted not in sections:
+                sections[wanted] = _resolve_section(wanted)
                 continue
             standin = needed_standin(response)
             if standin is not None and (key(*standin) not in parts

@@ -7,6 +7,8 @@ words. A name is a path: `heat.Board.mean`, or `heat["My board"].mean` where it 
 from __future__ import annotations
 
 import ast
+import bisect
+import contextvars
 import math
 import operator
 
@@ -18,9 +20,11 @@ _PLAIN = {"min": min, "max": max, "abs": abs, "sqrt": math.sqrt, "exp": math.exp
           "sin": lambda x: math.sin(math.radians(x)), "cos": lambda x: math.cos(math.radians(x)),
           "floor": lambda x: float(math.floor(x)), "clip": lambda x, low, high: min(max(x, low), high)}
 #: name -> how many arguments
-_COUNTS = {"min": None, "max": None, "clip": 3, "hyst": 3, "table": 2, "last": 2}
-FUNCTIONS = sorted([*_PLAIN, "hyst", "table", "last"])
+_COUNTS = {"min": None, "max": None, "clip": 3, "hyst": 3, "table": 2, "last": 2, "lag": 2}
+FUNCTIONS = sorted([*_PLAIN, "hyst", "table", "last", "lag"])
 MAX_LENGTH = 2000
+#: The length allowed now: `coupled`'s `max_formula_chars` raises it for its own call.
+LENGTH = contextvars.ContextVar("formula_length", default=MAX_LENGTH)
 
 
 class Wrong(ValueError):
@@ -56,15 +60,20 @@ class Formula:
     def __init__(self, text, label):
         self.label = label
         self.text = str(text).strip().lstrip("=").strip() if isinstance(text, str) else repr(text)
-        if len(self.text) > MAX_LENGTH:
-            raise Wrong(f"{label}: a formula of more than {MAX_LENGTH} characters")
+        if len(self.text) > LENGTH.get():
+            raise Wrong(f"{label}: a formula of {len(self.text)} characters, more than the {LENGTH.get()} "
+                        f"allowed: `max_formula_chars` raises it (or write it as `code`)")
         try:
             self.tree = ast.parse(self.text, mode="eval").body
         except (SyntaxError, ValueError, RecursionError) as exc:
             raise Wrong(f"{label}: {self.text!r} cannot be read as a formula "
                         f"({getattr(exc, 'msg', exc)})") from None
         self.names, self.before, self.held = [], [], {}
-        self._check(self.tree)
+        try:
+            self._check(self.tree)
+        except RecursionError:
+            raise Wrong(f"{label}: the formula nests too deeply to be walked: split it into `signals`, "
+                        f"or write it as `code`") from None
         self.constant = not self.names and not self.before
 
     def _no(self, node, why=None):
@@ -72,16 +81,23 @@ class Formula:
                     f"{self.text!r}. It takes numbers, names, + - * / ** %, comparisons, and/or/not, "
                     f"`a if b else c`, and {', '.join(FUNCTIONS)}")
 
-    def _check(self, node):
+    def _check(self, tree):
+        # a stack of its own, not the interpreter's: a long sum is a tree as deep as it is long
+        todo = [tree]
+        while todo:
+            todo.extend(reversed(self._parts(todo.pop())))
+
+    def _parts(self, node):
+        """*node* checked: what of it is left to check."""
         path = _path(node)
         if path is not None:
             if path != ("pi",):
                 self.names.append(path)
-            return
+            return []
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
                 self._no(node, f"{node.value!r} is not a number")
-            return
+            return []
         if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
             parts = [node.left, node.right]
         elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd, ast.Not)):
@@ -110,8 +126,7 @@ class Formula:
                 parts = parts[:1]
         else:
             self._no(node)
-        for part in parts:
-            self._check(part)
+        return list(parts)
 
     def _rows(self, node):
         try:
@@ -125,11 +140,15 @@ class Formula:
 
     def value(self, look, before, memory):
         """Its number. *look*(path) and *before*(path) (None at the start) give the names';
-        *memory* is where `hyst` keeps whether it is on."""
+        *memory* is where `hyst` keeps whether it is on and `lag` its past (which reads the time
+        as `look(("t",))`)."""
         try:
             got = float(self._at(self.tree, look, before, memory))
         except ZeroDivisionError:
             raise Wrong(f"{self.label}: {self.text!r} divides by zero") from None
+        except RecursionError:
+            raise Wrong(f"{self.label}: the formula nests too deeply to be walked: split it into "
+                        f"`signals`, or write it as `code`") from None
         except (OverflowError, TypeError) as exc:
             raise Wrong(f"{self.label}: {self.text!r} has no value ({exc})") from None
         except ValueError as exc:
@@ -148,7 +167,14 @@ class Formula:
         if isinstance(node, ast.Constant):
             return float(node.value)        # never whole numbers: 9**9**9 would not come back
         if isinstance(node, ast.BinOp):
-            return _OPS[type(node.op)](at(node.left), at(node.right))
+            spine = []                      # a + b + c + ...: down the left without recursing
+            while isinstance(node, ast.BinOp):
+                spine.append(node)
+                node = node.left
+            x = at(node)
+            for one in reversed(spine):
+                x = _OPS[type(one.op)](x, at(one.right))
+            return x
         if isinstance(node, ast.UnaryOp):
             x = at(node.operand)
             return -float(x) if isinstance(node.op, ast.USub) else float(not x) if isinstance(node.op, ast.Not) else x
@@ -186,7 +212,31 @@ class Formula:
             elif (x < off) if up else (x > off):
                 memory[key] = False
             return float(memory.setdefault(key, False))
+        if name == "lag":
+            x, seconds = (at(a) for a in args)
+            if seconds < 0:
+                raise Wrong(f"{self.label}: lag's time is {seconds:g} s in {self.text!r}: it is 0 or more")
+            return _lag(memory.setdefault(("lag", self.label, self.text, node.col_offset), ([], [])),
+                        look(("t",)), x, seconds)
         return _PLAIN[name](*(at(a) for a in args))
+
+
+def _lag(past, now, x, seconds):
+    """A first-order lag, T y' = u - y, with u and T held from each instant it was asked at to the
+    next: exact for that, whatever the step. y starts at u's first value. *past* is (times, [(u,
+    T, y)]), kept so that an instant asked again (a limit judged afterwards) gives the same y."""
+    times, rows = past
+    k = bisect.bisect_right(times, now)
+    if k and times[k - 1] == now:
+        return x if seconds == 0 else rows[k - 1][2]
+    if not k:
+        y = x
+    else:
+        u, held, was = rows[k - 1]
+        y = u if held == 0 else u + (was - u) * math.exp(-(now - times[k - 1]) / held)
+    times.insert(k, now)
+    rows.insert(k, (x, seconds, y))
+    return x if seconds == 0 else y
 
 
 def number_or_formula(value, label):

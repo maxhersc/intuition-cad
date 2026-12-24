@@ -40,6 +40,8 @@ import re
 import FreeCAD as App
 import Part
 
+from . import solid_props
+
 STEP_EXT = (".step", ".stp")
 MESH_EXT = (".stl", ".3mf", ".obj")
 #: The most triangles a mesh may have to be made a faceted solid. Measured on
@@ -236,8 +238,11 @@ def read(path, folder):
         index = len(bodies)
         brep = os.path.join(folder, f"{index:03d}.brep")
         solid.exportBrep(brep)
+        size = solid_props.of(solid)
+        if size["off"] is not None:
+            extra = {**extra, "notes": [*extra.get("notes", []), solid_props.note(size["off"])]}
         bodies.append({"name": _unique(name, taken), "product": product, "brep": brep,
-                       "volume_mm3": round(solid.Volume, 4), "size_mm": _size(solid),
+                       "volume_mm3": round(size["volume"], 4), "size_mm": _size(solid),
                        "faces": len(solid.Faces), **extra})
 
     if ext in STEP_EXT:

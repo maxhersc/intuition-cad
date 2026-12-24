@@ -198,6 +198,12 @@ def carry(original, copy, mass=True):
     material = model.stamp_of(original, "material")
     if material is not None:
         model.stamp(copy, "material", material)
+    # a whole copy of a wing or a blade keeps the stations it was built from: whoever reads them
+    # checks that they lie on the solid (a mirrored one is sliced). A control surface's copy is
+    # not a second control of the wing it was cut from.
+    lifting = model.stamp_of(original, "lifting") if mass else None
+    if isinstance(lifting, dict) and lifting.get("kind") in ("wing", "blade"):
+        model.stamp(copy, "lifting", lifting)
 
 
 def set_kind(obj, kind, stands_for=None, revision=None, ref=None, unresolved=None,

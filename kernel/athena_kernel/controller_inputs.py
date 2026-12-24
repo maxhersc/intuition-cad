@@ -57,10 +57,9 @@ LATER_SENSOR_FIELDS = ("noise", "latency_s", "bias", "rate_hz", "pin")
 ACTUATOR_KINDS = ("torque", "dc", "servo")
 #: Actuators with a motor model (`motors.py`).
 MOTOR_KINDS = ("dc", "servo")
-#: Wall seconds one call of step() may take, by default and at most
-#: (`dyn_control.STEP_LIMIT_S`, `MAX_STEP_LIMIT_S`).
+#: Wall seconds one call of step() may take unless `step_limit_s` says
+#: (`dyn_control.STEP_LIMIT_S`).
 STEP_LIMIT_S = 1.0
-MAX_STEP_LIMIT_S = 30.0
 #: The joints an actuator or a sensor can be on.
 MOVING = ("revolute", "slider", "cylindrical")
 
@@ -360,8 +359,8 @@ def read(raw, joints, drives, inputs, problems=None, together=False):
         raise ValueError("`controller.seed` is a whole number")
     spec["seed"] = seed
     limit = raw.get("step_limit_s")
-    spec["step_limit_s"] = STEP_LIMIT_S if limit is None else min(
-        MAX_STEP_LIMIT_S, _number(limit, "`controller.step_limit_s`", positive=True))
+    spec["step_limit_s"] = STEP_LIMIT_S if limit is None else _number(
+        limit, "`controller.step_limit_s`", positive=True)
     if raw.get("python"):
         spec["python"] = str(raw["python"])
     spec["sensors"], sensor_words = _sensors(raw.get("sensors"), joints, inputs, together)

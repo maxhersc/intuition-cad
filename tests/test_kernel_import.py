@@ -303,6 +303,41 @@ Import.export([o], OUT + "/motor.step")
           "It is a MESH" in text and "no exact cylinder" in text and "MESH of" in text, text[:800])
     bad, text = c.call("state", design="parts/pin.py")
     check("  ...and `state` says MESH too", "a MESH, faceted" in text, text[:600])
+
+    section("a wing's section from a .dat file of the project")
+    (PROJECT / "sections").mkdir()
+
+    def diamond(thick):
+        """A section of six points, *thick* chords thick."""
+        (PROJECT / "sections" / "mine.dat").write_text(
+            f"MINE\n1 0\n0.7 {thick / 2}\n0.3 {thick / 2}\n0 0\n0.3 {-thick / 2}\n0.7 {-thick / 2}\n1 0\n")
+
+    diamond(0.10)
+    (PROJECT / "parts" / "fin.py").write_text(
+        'where = "sections/" + "mine" + ".dat"\n'
+        'wing("Fin", span_mm=200, root_mm=100, te_mm=0.5, section={"file": "sections/mine.dat"})\n'
+        'wing("Aft", span_mm=100, root_mm=50, te_mm=0.5, section={"file": where}, at=(300, 0, 0))\n')
+    bad, text = c.call("build", design="parts/fin.py")
+    got = bodies_of("parts/fin.py") if not bad else {}
+    thin = vol(got.get("Fin"))
+    check("it builds, by a path written out and by one computed, and the answer names the file",
+          not bad and thin > 0 and vol(got.get("Aft")) > 0 and "Section read from sections/mine.dat" in text, text[:900])
+    check("  ...and the record keeps the file's hash", "sections/mine.dat" in (record("parts/fin.py").get("imports") or {}))
+    bad, text = c.call("state", design="parts/fin.py")
+    check("  ...and `state` says what it is", "lifting surface, span 200 mm" in text and "MINE" in text, text[:900])
+    diamond(0.14)
+    bad, text = c.call("project")
+    check("a changed file makes the design stale, naming it",
+          "parts/fin.py: STALE" in text and "sections/mine.dat (an imported file) changed" in text, text[:2500])
+    bad, text = c.call("build", design="parts/fin.py")
+    thick = vol(bodies_of("parts/fin.py").get("Fin")) if not bad else 0
+    check("  ...and a build reads the new one: 1.4 times the volume", not bad and abs(thick / thin - 1.4) < 0.03, thick / max(thin, 1))
+    bad, text = c.call("simulate", design="parts/fin.py", query="airfoil",
+                       args={"section": {"file": "sections/gone.dat"}, "reynolds": 1e5})
+    check("a query's section from a file that is not there says so", bad and "gone.dat" in text and "not a file" in text, text[:300])
+    (PROJECT / "parts" / "bad.py").write_text('wing("F", span_mm=9, root_mm=9, section={"file": "../x.dat"})\n')
+    bad, text = c.call("build", design="parts/bad.py")
+    check("a section outside the project is refused in words", bad and "outside the project" in text, text[:400])
 finally:
     c.close()
 
@@ -316,4 +351,4 @@ try:
 finally:
     d.close()
 
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=47))

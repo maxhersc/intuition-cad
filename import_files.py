@@ -36,6 +36,11 @@ MANIFEST = "manifest.json"
 STEP_EXT = (".step", ".stp")
 MESH_EXT = (".stl", ".3mf", ".obj")
 EXTENSIONS = STEP_EXT + MESH_EXT
+#: A section's points, for `wing(...)`, `blade(...)` and `airfoil(...)` in a program.
+SECTION_EXT = (".dat", ".txt")
+ANY = EXTENSIONS + SECTION_EXT
+#: More than this is no file of a section's points.
+SECTION_BYTES = 2_000_000
 #: What a kept read holds; raise it when the kernel writes out something new.
 FORMAT = 1
 #: A kept read nobody has used for this long is removed when a newer one of the
@@ -62,7 +67,17 @@ class ImportRef:
         return self.path.suffix.lower() in MESH_EXT
 
 
-def resolve(project, path) -> ImportRef:
+def section_text(ref: ImportRef) -> str:
+    """The text of a section's file. Raises `ImportFileError`."""
+    try:
+        if ref.path.stat().st_size > SECTION_BYTES:
+            raise ImportFileError(f"`{ref.rel}` is too large to be a section's points")
+        return ref.path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise ImportFileError(f"`{ref.rel}` could not be read: {exc}") from None
+
+
+def resolve(project, path, extensions=EXTENSIONS) -> ImportRef:
     """The file a program or the `import` tool named, inside the project.
     Raises `ImportFileError` in words: no project, an empty path, a path that
     leaves the project or is under `build/`, a format this does not read, no
@@ -86,7 +101,9 @@ def resolve(project, path) -> ImportRef:
     if rel.parts and rel.parts[0] == project_files.BUILD:
         raise ImportFileError(f"`{rel.as_posix()}` is under `{project_files.BUILD}/`, which "
                               f"the server writes; keep imported files in `imports/`.")
-    if resolved.suffix.lower() not in EXTENSIONS:
+    if resolved.suffix.lower() not in extensions:
+        if extensions == SECTION_EXT:
+            raise ImportFileError(f"`{rel.as_posix()}` is not a section's points ({', '.join(SECTION_EXT)}).")
         raise ImportFileError(f"`{rel.as_posix()}` is not a file this reads: a STEP "
                               f"({', '.join(STEP_EXT)}) or a mesh ({', '.join(MESH_EXT)}).")
     if not resolved.is_file():

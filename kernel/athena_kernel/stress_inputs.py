@@ -12,18 +12,19 @@ caller stated, whether an analysis can be made at all and says why not in a sent
     element cannot take) is NOT MEASURED, naming it;
   * the yield stress decides only the safety factor: absent, the stresses are still
     given and the safety factor reads NOT MEASURED;
-  * a load is a total force or a pressure on FACES. A force at a point has no finite
-    stress, a moment is not taken, and a load that names no face is nothing the solver
-    can use: each is NOT MEASURED with the reason, never a refusal and never a number.
+  * a load is a total force or a pressure on FACES, or `point_loads`: forces and moments
+    at points, spread over the faces named (`load_spread.py`). A force at a bare point has
+    no finite stress, and a load that names no face is nothing the solver can use: each is
+    NOT MEASURED with the reason, never a refusal and never a number.
 
 The harness informs, it does not refuse (the owner's standing rule), so these raise
 `NotMeasured` and the query turns it into an answer.
 """
 from . import structural
 
-#: Seconds `stress` may take in all (its own limit; the client waits a little longer).
+#: Seconds `stress` may take in all unless the call says (`time_limit_s`; the client waits a
+#: little longer than whatever it says).
 DEFAULT_SECONDS = 45.0
-MAX_SECONDS = 100.0
 #: Tetrahedra it will try to solve, by an estimate from the volume and the mesh size.
 MAX_ELEMENTS = 120_000
 #: Peak von Mises within this many mesh sizes of a constrained face is "at the constraint".
@@ -148,8 +149,8 @@ def selectors(value, name):
 
 
 def parse_loads(loads):
-    """[(selectors, kind, value)] with kind `force` (a vector in N) or `pressure` (MPa);
-    NotMeasured for what the solver cannot take."""
+    """[(selectors, kind, value)] with kind `force` (a vector in N), `pressure` (MPa) or `points`
+    (forces and moments at points, spread by `load_spread`); NotMeasured for what the solver cannot take."""
     if loads in (None, []):
         return []
     if isinstance(loads, dict):
@@ -171,18 +172,22 @@ def parse_loads(loads):
                     f"and `pressure_mpa`")
             if key in ("moment", "moment_nmm", "torque", "torque_nmm"):
                 raise NotMeasured(
-                    f"{label} is a moment, which this analysis does not take; give it as a pair "
-                    f"of opposite forces on two faces")
-            if key not in ("faces", "force_n", "pressure_mpa"):
+                    f"{label} is a moment, which needs the point it is about: `faces` and "
+                    f"`point_loads` [{{at_mm, force_n, moment_nmm}}], or a pair of opposite forces on "
+                    f"two faces")
+            if key not in ("faces", "force_n", "pressure_mpa", "point_loads"):
                 raise NotMeasured(f"{label} has no field {key!r}. Its fields are faces, "
-                                  f"force_n, pressure_mpa")
+                                  f"force_n, pressure_mpa, point_loads")
         sel = selectors(load.get("faces"), f"{label}.faces")
         if not sel:
             raise NotMeasured(f"{label} names no `faces`: a load acts over faces, never at a point")
-        if (load.get("force_n") is None) == (load.get("pressure_mpa") is None):
-            raise NotMeasured(f"{label} needs exactly one of `force_n` [fx, fy, fz] or "
-                              f"`pressure_mpa`")
-        if load.get("force_n") is not None:
+        if sum(load.get(k) is not None for k in ("force_n", "pressure_mpa", "point_loads")) != 1:
+            raise NotMeasured(f"{label} needs exactly one of `force_n` [fx, fy, fz], "
+                              f"`pressure_mpa` or `point_loads`")
+        if load.get("point_loads") is not None:
+            from . import load_spread
+            out.append((sel, "points", load_spread.parse(load["point_loads"], f"{label}.point_loads")))
+        elif load.get("force_n") is not None:
             try:
                 vec = structural.point(load["force_n"], f"{label}.force_n")
             except ValueError as exc:

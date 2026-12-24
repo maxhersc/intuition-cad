@@ -752,6 +752,7 @@ MCP_DESCRIPTIONS = {
 MCP_PREFIX = {
     "measure": "On one design, or an assembly (`design`). ",
     "simulate": "On one design, or an assembly (`design`): when you choose to test it. ",
+    "run_code": "On one design, or an assembly (`design`). ",
     "study": "On one design, or an assembly (`design`); a long one answers after minutes. ",
     "accept": ("A design's own requirements, kept in this server: for requirements every agent "
                "and server shares, write `[[requirement]]` tables in `project.toml` (see "
@@ -781,12 +782,8 @@ _SIMULATE_ONE_LINE = {
     "buckle": "- buckle: Euler's critical load of a column and whether it holds",
     "stress": ("- stress: a linear-static finite-element solve of ONE body (gmsh and ccx): "
                "peak von Mises and where, displacement, safety factor, the reaction. A peak at "
-               "a fixed or loaded face's edge is NOT a yield prediction; a point load, a "
+               "a fixed or loaded face's edge is NOT a yield prediction; a bare "
                "moment, a missing value or no solver is NOT MEASURED"),
-    "print": ("- print: a layer-by-layer slice of each made body at the stated printer "
-              "settings (or `[print]` in project.toml): what is narrower than a line, "
-              "overhangs, bridges, islands; slicer: true adds time, filament and support from "
-              "an installed slicer; a setting not stated is NOT MEASURED for what needs it"),
 }
 
 
@@ -1080,6 +1077,8 @@ ANNOTATIONS = {
     "state": {"readOnlyHint": True},
     "measure": {"readOnlyHint": True},
     "simulate": {"readOnlyHint": True},
+    # runs a Python file of the project with no fence: it can do anything a program can
+    "run_code": {"readOnlyHint": False},
     "study": {"readOnlyHint": True},
     "render": {"readOnlyHint": True},
     "show": {"readOnlyHint": True},     # writes under build/show/, as `render` its picture
@@ -1160,6 +1159,7 @@ TOOL_TIER = {
     "show": "core",             # the pictures and videos a person is given
     "measure": "core",          # gaps, overlaps, walls, sections: the commonest questions
     "simulate": "core",         # every machine and strength question (2-5 calls a run, REPORT.md)
+    "run_code": "core",  # the agent's own coupling or search over those questions
     "check": "core",            # the acceptance list and the project's requirements, measured
     "accept": "core",           # states what the part must be
     "done": "core",             # ends the run and reports what fails
@@ -1752,7 +1752,7 @@ class AthenaServer(StdioServer):
     #: The calls that only read the design: they run beside each other (and,
     #: when the home kernel is busy, on copies of the design), never beside a
     #: call that changes it. `check` without a scope builds nothing.
-    SHARED = ("measure", "simulate", "state", "render", "check")
+    SHARED = ("measure", "simulate", "run_code", "state", "render", "check")
 
     def _shared_call(self, name: str, arguments) -> bool:
         return (name in self.SHARED and self._speedy() and kernel_reads.parallel_reads_on()
@@ -1837,8 +1837,10 @@ class AthenaServer(StdioServer):
         with (slot.lock.shared() if shared else slot.lock):
             llm.set_call_hooks(poll, note)
             try:
-                with self._aim(slot), program_recipe.using_designs(
-                        self._resolve_use, importer=self._resolve_import), \
+                with llm.read_only_call(annotations_for(name).get("readOnlyHint", False)), \
+                        self._aim(slot), program_recipe.using_designs(
+                        self._resolve_use, importer=self._resolve_import,
+                        sections=self._resolve_section), \
                         self.reads.mode("balance" if shared else "home", slot.design_id):
                     if speedy:
                         self._here.carry = self._carry()
@@ -1867,9 +1869,11 @@ class AthenaServer(StdioServer):
         poll = getattr(llm._call_hooks, "poll", None)
         progress = getattr(llm._call_hooks, "progress", None)
         mode = self.reads.snapshot_mode()
+        read_only = getattr(llm._call_hooks, "read_only", False)
 
         def run(fn):
             with contextlib.ExitStack() as stack:
+                stack.enter_context(llm.read_only_call(read_only))
                 stack.enter_context(llm.scoped_design())
                 if kernel is not None:
                     stack.enter_context(kernel_client.using(kernel))
@@ -1967,7 +1971,7 @@ class AthenaServer(StdioServer):
                 "written under build/)")
 
     # tools that read a design and say so when its file has moved on
-    _NOTES_STALE = ("state", "measure", "simulate", "check")
+    _NOTES_STALE = ("state", "measure", "simulate", "run_code", "check")
 
     def _call_on(self, slot: _Slot, name: str, arguments: dict, arm):
         if name == "render":
@@ -2157,6 +2161,9 @@ class AthenaServer(StdioServer):
         lines = []
         done = {u["rel"]: u for u in outcomes}
         for rel in sorted(set(imports) | set(done)):
+            if Path(rel).suffix.lower() in import_files.SECTION_EXT:
+                lines.append(f"Section read from {rel}.")
+                continue
             got = done.get(rel)
             manifest = got["manifest"] if got else None
             if manifest is None and root is not None:
@@ -2224,6 +2231,19 @@ class AthenaServer(StdioServer):
         return {**{k: manifest.get(k) for k in keep},
                 "bodies": [{k: b.get(k) for k in ("name", "product", "brep", "mesh")}
                            for b in manifest.get("bodies") or []]}
+
+    def _resolve_section(self, path: str) -> str:
+        """The text of the file a wing's or a blade's section is read from, its hash kept with
+        the build so that a changed file makes the design stale."""
+        root = project_files.project_root(self._project_folder())
+        try:
+            ref = import_files.resolve(root, path, import_files.SECTION_EXT)
+            text = import_files.section_text(ref)
+        except import_files.ImportFileError as exc:
+            raise program_recipe.ProgramError(f"a section's file {path!r}: {exc}") from None
+        self._here.imported = [u for u in self._here.imported if u["rel"] != ref.rel] + [
+            {"rel": ref.rel, "sha256": import_files.file_sha(ref.path), "outcome": "read"}]
+        return text
 
     def _import(self, arguments: dict):
         """`import {file, design?, kind?, part?, name?}`: write a design that
@@ -2783,7 +2803,8 @@ class AthenaServer(StdioServer):
         rel = ref.rel
         with slot.lock:
             with self._aim(slot), program_recipe.using_designs(
-                    self._resolve_use, importer=self._resolve_import):
+                    self._resolve_use, importer=self._resolve_import,
+                    sections=self._resolve_section):
                 if slot.state is None:
                     self._open("(no request given; opened by a tool call)")
                 state = slot.state

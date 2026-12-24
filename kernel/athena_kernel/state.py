@@ -16,7 +16,7 @@ import threading
 
 import Part
 
-from . import kinds, model, opcache, parts
+from . import kinds, lifting_shape, model, opcache, parts, solid_props
 
 #: Coplanarity slack in mm, the same 0.1 mm the Fusion export used.
 _TOL = 0.1
@@ -197,7 +197,7 @@ def _measure_geometry(shape, valid=None):
     bb = model.bbox(shape)
     dims = (bb.XLength, bb.YLength, bb.ZLength)
     box_volume = dims[0] * dims[1] * dims[2]
-    volume = shape.Volume
+    volume = solid_props.volume(shape)
     try:
         planar = _planar_faces(shape)        # read once, used four times
     except Exception:
@@ -306,6 +306,8 @@ def body_info(obj):
         # file, its hash and the solid; `mesh` when it is a faceted mesh body
         **({"imported": imported} if (imported := model.stamp_of(obj, "imported"))
            else {}),
+        # a wing, blade or control surface: its figures; the sections stay on the body
+        **({"lifting": lifting} if (lifting := lifting_shape.summary(obj)) else {}),
         **kind_fields(obj, shape, geo["dims"], geo["volume"]),
     }
 

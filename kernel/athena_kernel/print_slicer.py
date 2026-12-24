@@ -47,9 +47,8 @@ APP_FOLDERS = ("/Applications", "~/Applications")
 _WINDOWS = (("Prusa3D", "PrusaSlicer", "prusa-slicer-console.exe"),
             ("OrcaSlicer", "orca-slicer.exe"), ("Bambu Studio", "bambu-studio.exe"))
 
-#: Seconds all bodies' slicing may take unless asked otherwise, and the most it will.
+#: Seconds all bodies' slicing may take unless the call says (`slicer_time_limit_s`).
 DEFAULT_SECONDS = 120.0
-MAX_SECONDS = 300.0
 PROBE_SECONDS = 30.0
 BED_MM = 1000
 
@@ -538,8 +537,7 @@ def run(bodies, settings, problems=(), limit_s=DEFAULT_SECONDS):
         if left <= 0:
             cut = True
             rows[body] = _unmeasured(f"not reached inside the {limit_s:g} s slicer time limit; "
-                                     f"name the body or raise `slicer_time_limit_s` "
-                                     f"(at most {MAX_SECONDS:g})")
+                                     f"name the body or raise `slicer_time_limit_s` ")
             continue
         with tempfile.TemporaryDirectory(prefix="intuition-slicer-") as folder:
             stl = os.path.join(folder, "body.stl")

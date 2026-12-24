@@ -372,10 +372,11 @@ check("core `build` carries the program's names (no `program` in the core set) a
 check("core `simulate` states each query, and every query it shortens answers its whole line to "
       "args {\"help\": true}",
       all(f"- {q}:" in core_by["simulate"]["description"] for q in ("sweep", "mass", "balance", "statics",
-                                                                 "beam", "buckle", "stress", "print"))
+                                                                 "beam", "buckle", "stress"))
       and all(one_agent.SIMULATE_HELP.split(f"\n- {q}:", 1)[1].split("\n", 1)[0].strip()
               in one_agent.simulate_answer({"query": q, "args": {"help": True}})[0]
-              for q in ("beam", "buckle", "stress", "print"))
+              for q in ("beam", "buckle", "stress"))
+      and all(f" {q} (" in core_by["simulate"]["description"] for q in ("print", "wing", "propeller"))
       and "probes" not in core_by["simulate"]["description"]
       and 'For ANY query, args {"help": true}' in core_by["simulate"]["description"])
 check("no `all` description is a core one: a runner reads exactly the text it was measured with",
