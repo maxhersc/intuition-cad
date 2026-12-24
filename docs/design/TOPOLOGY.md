@@ -262,6 +262,12 @@ the optimizer, features under two cells not resolved). The preview is read-only
 and changes no fingerprint. A load on no material, nothing held, a zero force or
 an unknown process is NOT MEASURED with the reason.
 
+**Heat** (2026-12-24, `docs/sim/cooling.md`). Every load `{at, heat_w}` in place of
+`force_n` finds the shape that carries that heat best to `fixed`, held at one
+temperature: the same optimizer with one unknown a node, an empty cell conducting
+1/1000 of a solid one. `k_w_mk` only scales the answer's temperatures. Air on the
+shape's own sides is not in it.
+
 **The surface.** The filtered density is sampled three times finer (cubic),
 blurred, unpinched, meshed by surface nets and Taubin-smoothed. Where it meets a
 keep, an avoid or the region's wall it is first extended two cells by the

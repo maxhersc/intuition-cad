@@ -708,7 +708,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     setup, fields = _solve_case(mdl, h, fixed_ids, held, load_specs, solver_mats, densities,
                                 bool(gravity), deadline, heat)
     out = _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, density,
-                  probes)
+                  probes, heat.yield_shares(setup) if heat is not None else None)
     if mdl.several:
         for row, m in zip(out["bodies"], mats):
             row["E_gpa"] = {"value": m["E"][0], "source": m["E"][2]}
@@ -1041,7 +1041,8 @@ def _print_answer(out, mdl, setup, fields, frame, constrained, away, yld):
     out["summary"] += text
 
 
-def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, density, probes):
+def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, density, probes,
+            soft=None):
     mesh = setup.mesh
     vm, disp, top, big, d_top, away_node = _measures(mdl, mesh, fields, constrained, h, away)
     peak = vm[top]
@@ -1101,10 +1102,17 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
                         f"body is small against the mesh): there is no stress away from them")
     if yld is not None:
         value, tag, text = yld
+        own = [v / share for v, share in zip(vm, soft)] if soft else vm
+        weak, weak_away = max(own), away_node
+        if soft:
+            weak_away = _far_peak(mdl, mesh, own, constrained, away)
+            spot = own.index(weak)
+            out["weakest_when_hot"] = {"at_mm": _pt(mesh.nodes[spot]), "von_mises_mpa": _r(vm[spot], 3),
+                                       "yield_there_mpa": _r(value * soft[spot], 3)}
         out["inputs"]["yield_mpa"] = {"value": value, "source": text}
-        out["safety_factor"] = _r(value / peak, 3) if peak > 0 else None
-        if away_node is not None and vm[away_node] > 0:
-            out["safety_factor_away_from_constraints"] = _r(value / vm[away_node], 3)
+        out["safety_factor"] = _r(value / weak, 3) if weak > 0 else None
+        if weak_away is not None and own[weak_away] > 0:
+            out["safety_factor_away_from_constraints"] = _r(value / own[weak_away], 3)
     else:
         out["safety_factor"] = None
         out["safety_factor_note"] = ("NOT MEASURED: no `yield_mpa` was given, so there is no "
@@ -1131,7 +1139,8 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
              f"against {[round(x, 3) for x in applied]} N applied; {len(mesh.tets)} tetrahedra "
              f"of {h:g} mm")
     if out.get("safety_factor") is not None:
-        first += f"; safety factor {out['safety_factor']:.2f} on the peak"
+        first += (f"; safety factor {out['safety_factor']:.2f} "
+                  + ("where it is weakest when hot" if soft else "on the peak"))
         if "safety_factor_away_from_constraints" in out:
             first += f", {out['safety_factor_away_from_constraints']:.2f} away from constraints"
     if estimates:

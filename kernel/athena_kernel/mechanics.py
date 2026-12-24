@@ -25,7 +25,12 @@ protocol.
                         hover and each motor's force (`aero.py`)
     drag                the silhouette area along a flow, and 1/2 rho v^2 Cd A
     thermal             steady temperatures of a body by finite elements, from stated
-                        heat, temperatures and convection (`thermal.py`)
+                        heat, temperatures and convection (`thermal.py`); and over time,
+                        with radiation, joints that resist and air that warms
+    cooling             film coefficient, pressure drop and best size of a stated heat sink
+                        or cold plate, from correlations (`cooling.py`)
+    flow                air or coolant round the bodies in three dimensions, with their
+                        heat (`flow.py`, `voxel_flow.py`)
     drive(motors)       whether each motor holds and lifts its load, what it
                         draws, and the force a tip can push with (`drive.py`)
 
@@ -59,6 +64,7 @@ from . import motion as _motion     # simulate("motion"): SIMULATION_DYNAMICS.md
 from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
 from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 12
 from . import thermal as _thermal     # simulate("thermal"): docs/sim/thermal.md
+from . import cooling as _cooling, flow as _flow     # noqa: E402  docs/sim/cooling.md
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -1753,6 +1759,6 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "joint_records": joint_records, "posed": _refuse(posing.posed),
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
-           "thermal": _thermal.thermal,
+           "thermal": _thermal.thermal, "cooling": _cooling.cooling, "flow": _flow.flow,
            "motion": _refuse(_motion.motion),
            "drive": drive.drive, "topology": topology.topology_preview, "make": manufacture.make}

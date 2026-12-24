@@ -337,7 +337,7 @@ def _object(**props) -> dict:
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
                     "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
-                    "topology", "make", "cnc", "thermal")
+                    "topology", "make", "cnc", "thermal", "cooling", "flow")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
@@ -378,7 +378,8 @@ SIMULATE_DETAIL = {
         "add_body, and the run is kept, so it costs nothing again). Args: space (the "
         "region material may fill: a body's name; in a program also a Part solid), fixed "
         "(regions held: body names or \"Body:faces(...)\"), loads ([{at: region, force_n: "
-        "[fx, fy, fz]}], the total force), keep (regions that stay solid: bosses, bolt "
+        "[fx, fy, fz]}], the total force; or {at, heat_w} in every one: the shape that carries "
+        "that heat best to `fixed`, held at one temperature; k_w_mk + k_source say how hot), keep (regions that stay solid: bosses, bolt "
         "faces, seats), avoid (regions that stay empty: clearances, mating parts), volume "
         "(fraction of the space to fill, default 0.3), min_feature_mm, cell_mm (default "
         "about 24,000 cells), E_gpa + E_source (only scale the compliance; the shape does "
@@ -445,18 +446,57 @@ SIMULATE_DETAIL = {
         "free body listed apart. Each figure is used as stated; its source is "
         "listed."),
     "thermal": (
-        "thermal: steady heat conduction, finite elements, in one body or several "
-        "bonded ones (no contact resistance). body, bodies, k_w_mk (W/(m K)) + k_source, "
+        "thermal: heat conduction, finite elements, in one body or several "
+        "bonded ones, settled or over time. body, bodies, k_w_mk (W/(m K)) + k_source, "
         "materials {body: {k_w_mk, k_source}}, temperatures [{faces, temp_c}] (deg C), heat "
         "[{faces, heat_w (total) | flux_w_m2} or {body, heat_w} (made evenly inside it)], "
         "convection [{faces, h_w_m2k, h_source, ambient_c}] (faces() is every face; where "
         "entries overlap the first counts), probes [{point}], mesh_mm, converge. Hottest and "
         "coldest point with the face, each body's, the heat in and out per entry. A face not "
-        "named is insulated. h is your figure: airflow is not simulated; no radiation, nothing "
-        "over time. With no temperature and no convection there is no steady state: NOT "
-        "MEASURED. Thermal stress is `stress` with thermal {these but body, bodies, mesh and "
+        "named is insulated. h is your figure: `cooling` or `flow` finds it. With nothing "
+        "that takes heat away there is no steady state: NOT MEASURED. "
+        "k_w_mk may be [kx, ky, kz] (world axes) or {table: [[deg C, k], ...]}. "
+        "radiation [{faces, emissivity, emissivity_source, ambient_c}]. contacts [{bodies: [a, "
+        "b], r_m2k_w | k_w_mk + thickness_mm (paste, pad), source}]. streams [{faces, h_w_m2k, "
+        "h_source, inlet_c, flow_m3_h, flow_source, fluid, direction (\"+x\")}]: air or coolant "
+        "that warms as it passes. infill {percent, wall_mm} (a printed body). transient "
+        "{duration_s, step_s, start_c (number | \"steady\"), heat_schedule [[s, factor], ...], "
+        "repeat_s, limit_c}, with density_g_cm3 and cp_j_kgk (+ _source; or per body in "
+        "materials): temperatures over time, the peak and when limit_c is passed. "
+        "Thermal stress is `stress` with thermal {these but body, bodies, mesh and "
         "probes, plus expansion_per_k (1/K) + expansion_source, reference_c (the stress-free "
-        "temperature)}, alone or with loads. Acceptance kind thermal_max"),
+        "temperature), softening [[deg C, share of E, share of yield], ...]; no contacts or "
+        "transient}, alone or with loads. Acceptance kind thermal_max"),
+    "cooling": (
+        "cooling: how well a heat sink, cold plate or bare wall is cooled, from published "
+        "correlations, in under a second and with no body drawn. shape: fins | fins_natural "
+        "(length_mm along the flow, width_mm, fin_height_mm, fin_mm, gap_mm or count, "
+        "base_mm), channels (length_mm, width_mm, channel_width_mm, channel_height_mm, "
+        "wall_mm or count, base_mm), plate | plate_natural (length_mm, width_mm); heat_w, "
+        "inlet_c, k_w_mk + k_source; fluid (\"air\", \"water\" or a coolant's own figures); "
+        "flow_m3_h + flow_source, or curve {points: [[m3/h, Pa], ...], parallel, series, "
+        "efficiency, source} with system {pressure_pa, at_flow_m3_h} (what the rest of the "
+        "path resists). vary {size: [values]} tries every combination; rank_by (base_c, "
+        "resistance_c_w, fluid_power_w, pressure_pa, mass_g with density_g_cm3), "
+        "max_base_c, max_pressure_pa, top. Answers base temperature, h, pressure drop, where "
+        "the fan settles, and `convection` and `stream` ready for `thermal`. With a stated "
+        "flow the tightest fins always win: give the fan's `curve` to size fins"),
+    "flow": (
+        "flow: air or coolant round the design's own bodies, solved in three dimensions with "
+        "its heat (box cells; read-only). bodies (default all), domain {box: [[x, y, z], [x, "
+        "y, z]]} | {body: one that fills the fluid's space} | {margin_mm}, inlet_c, fluid, "
+        "heat [{body | box, heat_w}], k_w_mk + k_source or materials {body: {k_w_mk}}; fans "
+        "[{name, side (\"min x\" ...) + blows (in | out), or box + direction inside, "
+        "flow_m3_h | curve {points: [[m3/h, Pa], ...], source}, temp_c}], openings [{side, "
+        "box}], sides {\"max y\": wall | open | symmetry | {temp_c}} (default insulated "
+        "wall), resistances [{box, pressure_pa, at_speed_m_s, source}] (filters, fin banks "
+        "too fine to draw), contacts (as `thermal`), buoyancy (default: when no fan), "
+        "turbulence (auto | laminar), cell_mm (number or [x, y, z]; default about 30,000 "
+        "cells), probes, planes [{axis, at_mm}] (flow each way: recirculation), converge, "
+        "time_limit_s (90, at most 600). Answers each body's hottest point, heat and mean h, "
+        "each fan's flow and pressure, the outlet's temperature, and the heat balance. Fins "
+        "need 4 cells or more a gap: solve one pitch between symmetry sides. Rough where "
+        "turbulent (10 to 25 % on channels). Acceptance kind flow_max"),
     "buckling": (
         "buckling: linear buckling load factors (*BUCKLE): body, fixed, loads (as "
         "stress), supports, bodies, materials, print_frame, modes (4), E_gpa, "
@@ -546,11 +586,11 @@ SIMULATE_HELP = (
     "query runs at the ends (every combination, at most 4 ranges) and answers "
     "each end's numbers and, for statics ratings, sweep and balance, whether "
     "that holds at every end or depends on the value.\n"
-    "Also: motion (dynamics: drives, or your controllers/*.py in the loop, "
+    "Also: motion (drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
-    "frequencies), buckling (load factors), thermal (heat), thrust (from a stated table), drag "
-    "(area), topology (stiffest shape; topology() builds it), make (draft, undercut, tool "
-    "reach), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
+    "frequencies), buckling (load factors), thermal (heat), cooling (heat sinks), flow (fluids), thrust (stated table), drag "
+    "(area), topology (best shape; topology() builds it), make (draft, "
+    "undercut), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
     "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")
 
 

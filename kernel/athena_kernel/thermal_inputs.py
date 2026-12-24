@@ -32,9 +32,15 @@ STRESS_ASSUMPTIONS = (
     "the thermal strain is `expansion_per_k` times the temperature less `reference_c`, the "
     "temperature at which the solid is taken to be free of stress; the shape's change does not "
     "change the heat flow",
-    "the modulus, yield stress and expansion coefficient are used as given at every temperature "
-    "(most materials soften when hot); no creep and no yielding",
+    "the expansion coefficient is used as given at every temperature; no creep and no yielding",
 )
+HARD_ASSUMPTION = (
+    "the modulus and yield stress are used as given at every temperature: most materials soften "
+    "when hot, and `softening` [[deg C, share of E, share of yield], ...] says how much")
+SOFT_ASSUMPTION = (
+    "`softening` scales the modulus and yield stress straight between its rows and holds the last "
+    "row's shares beyond them; the safety factor is the least of any place's own yield over its "
+    "own stress")
 
 NO_STEADY_STATE = (
     "there is no steady state: nothing fixes a temperature and nothing takes heat away (no "
@@ -43,10 +49,12 @@ NO_STEADY_STATE = (
     "[{faces, temp_c}], or `convection` [{faces, h_w_m2k, ambient_c}]")
 
 BODY_KEYS = ("k_w_mk", "k_source", "source")
-BODY_STRESS_KEYS = ("k_w_mk", "k_source", "expansion_per_k", "expansion_source", "source")
+BODY_STRESS_KEYS = ("k_w_mk", "k_source", "expansion_per_k", "expansion_source", "source",
+                    "softening", "softening_source")
 #: What `stress`'s `thermal` argument may hold.
 STRESS_KEYS = ("k_w_mk", "k_source", "temperatures", "heat", "convection", "materials", "source",
-               "expansion_per_k", "expansion_source", "reference_c")
+               "expansion_per_k", "expansion_source", "reference_c", "radiation", "streams",
+               "softening", "softening_source")
 
 
 def _number(value, name):
@@ -56,6 +64,7 @@ def _number(value, name):
         raise NotMeasured(str(exc)) from None
 
 
+# (`thermal_more_inputs.py` reads what the plain steady problem does not take)
 def _entries(value, name, fields):
     """The list of objects *value* holds, each with only *fields*."""
     if value in (None, []):
@@ -140,6 +149,7 @@ def body_figures(names, top, materials, keys):
     """Per body {field: (number, tag, text)}: `k` and, when *keys* takes it,
     `expansion`, from the body's own entry in *materials*, else *top* ({field: (value,
     source)}). NotMeasured names every body and figure that is missing."""
+    from .thermal_more_inputs import conductivity
     materials = materials or {}
     said = "{body: {" + ", ".join(keys) + "}}"
     if not isinstance(materials, dict):
@@ -166,6 +176,9 @@ def body_figures(names, top, materials, keys):
             value, source = (spec[key], spec.get(src) or spec.get("source")) if own else top[short]
             label = f"materials[{name}].{key}" if own else key
             try:
+                if short == "k":
+                    row["k"], row["k_figures"], *row["k_law"] = conductivity(value, source, label)
+                    continue
                 row[short] = stated(value, source, label, unit)
             except NotMeasured as exc:
                 if exc.args[0] not in problems:
@@ -174,6 +187,33 @@ def body_figures(names, top, materials, keys):
     if problems:
         raise NotMeasured(problems)
     return out
+
+
+def softening(names, thermal, materials, source=None):
+    """({body index: [(deg C, share of E, share of yield)]}, {name: figure})."""
+    out, figures = {}, {}
+    for b, name in enumerate(names):
+        spec = (materials or {}).get(name) or {}
+        own = spec.get("softening") is not None
+        rows = spec["softening"] if own else thermal.get("softening")
+        if rows is None:
+            continue
+        label = f"materials[{name}].softening" if own else "softening"
+        src = (spec.get("softening_source") or spec.get("source") if own
+               else thermal.get("softening_source")) or source
+        if not isinstance(rows, list) or not rows or not all(
+                isinstance(r, (list, tuple)) and len(r) == 3 for r in rows):
+            raise NotMeasured(f"`{label}` is [[deg C, share of E, share of yield], ...], shares of the "
+                              f"stated figures (0.8 is 80 %)")
+        table = [tuple(_number(v, label) for v in r) for r in rows]
+        if [r[0] for r in table] != sorted({r[0] for r in table}):
+            raise NotMeasured(f"`{label}`'s temperatures must rise from row to row")
+        if any(not 0 < v <= 2 for r in table for v in r[1:]):
+            raise NotMeasured(f"`{label}`'s shares are fractions of the stated figures, above 0")
+        for at, e, y in table:
+            figures[f"{label} at {at:g} C"] = (min(e, y), *stated(min(e, y), src, label, "share")[1:])
+        out[b] = table
+    return out, figures
 
 
 def reference(value):

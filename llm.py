@@ -702,6 +702,12 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             wait = max(wait, min(float(args.get("time_limit_s", 45.0)), 100.0) + 20.0)
         except (TypeError, ValueError):
             wait = max(wait, 65.0)
+    if which == "flow":
+        # its own limit is up to ten minutes (default 90 s)
+        try:
+            wait = max(wait, min(float(args.get("time_limit_s", 90.0)), 600.0) * 1.2 + 40.0)
+        except (TypeError, ValueError):
+            wait = max(wait, 150.0)
     if which == "print" and args.get("slicer"):
         # the slicer's pass comes after the slice, under a limit of its own
         try:

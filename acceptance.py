@@ -189,8 +189,9 @@ KINDS: dict[str, str] = {
                         "the same finite-element solve. Fields: as `fem_stress`, then "
                         "max_displacement_mm with limit_source. NOT MEASURED as for "
                         "`fem_stress`.",
-    "thermal_max": "the hottest point, from `simulate thermal`'s own args, then max_temp_c "
-                   "with limit_source, and of (one body).",
+    "thermal_max": "the hottest point: `simulate thermal`'s args; max_temp_c "
+                   "with limit_source, of (one body).",
+    "flow_max": "same, from `flow`.",
     "held": "the parts hold together, measured: each body slid 1.5 mm along "
             "each axis inside its part, and each joint's moving side against "
             "the rest, must meet something; and with the fasteners out it "
@@ -221,7 +222,7 @@ GROUPED = (
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
-        "thermal_max", "print_unprinted", "print_overhang", "print_islands", "make_undercut", "make_draft",
+        "thermal_max", "flow_max", "print_unprinted", "print_overhang", "print_islands", "make_undercut", "make_draft",
         "make_unreachable", "make_sharp_inside", "cnc_unreached", "cnc_leftover",
         "cnc_past_flute")
 
@@ -238,7 +239,13 @@ FEM_ARGS = ("body", "fixed", "loads", "gravity", "E_gpa", "E_source", "poisson",
 
 #: What a temperature item carries to `simulate thermal`, the query's own arguments.
 THERMAL_ARGS = ("body", "k_w_mk", "k_source", "temperatures", "heat", "convection", "source",
-                "bodies", "materials", "mesh_mm", "converge", "time_limit_s")
+                "bodies", "materials", "mesh_mm", "converge", "time_limit_s", "radiation",
+                "contacts", "streams", "transient", "infill", "density_g_cm3", "density_source",
+                "cp_j_kgk", "cp_source")
+#: The same for `simulate flow`.
+FLOW_ARGS = ("bodies", "heat", "fans", "openings", "sides", "domain", "fluid", "inlet_c", "k_w_mk",
+             "k_source", "materials", "contacts", "resistances", "buoyancy", "turbulence", "cell_mm",
+             "converge", "source", "time_limit_s")
 
 #: What a print item carries to `simulate print`, the query's own arguments (a setting
 #: left out comes from `[print]` in the project's `project.toml`).
@@ -290,6 +297,7 @@ MACHINE_ARGS = {
     "fem_stress": FEM_ARGS,
     "fem_displacement": FEM_ARGS,
     "thermal_max": THERMAL_ARGS,
+    "flow_max": FLOW_ARGS,
     "print_unprinted": PRINT_ARGS,
     "print_overhang": PRINT_ARGS,
     "print_islands": PRINT_ARGS,
@@ -306,6 +314,7 @@ MACHINE_LIMITS = {
     "fem_stress": ("max_stress_mpa", "min_safety_factor", "limit_source", "region"),
     "fem_displacement": ("max_displacement_mm", "limit_source"),
     "thermal_max": ("max_temp_c", "of", "limit_source"),
+    "flow_max": ("max_temp_c", "of", "limit_source"),
     "print_unprinted": ("max_mm3", "limit_source"),
     "print_overhang": ("max_mm2", "limit_source"),
     "print_islands": ("max", "limit_source"),
@@ -579,12 +588,16 @@ def _machine_item(kind, raw, item, label) -> list[str]:
             problems.append(f"{label}: `region` is `away` (the default) or `peak`")
         item["region"] = region if kind == "fem_stress" else None
         hi = _num(limits.get("max_stress_mpa", limits.get("max_displacement_mm")))
-    elif kind == "thermal_max":
-        if "body" not in sim:
+    elif kind in ("thermal_max", "flow_max"):
+        if kind == "flow_max" and "inlet_c" not in sim:
+            problems.append(f"{label}: needs `inlet_c` (deg C the fluid comes in at)")
+        if kind == "thermal_max" and "body" not in sim:
             problems.append(f"{label}: needs `body` (the body to solve)")
-        if "temperatures" not in sim and "convection" not in sim:
-            problems.append(f"{label}: give `temperatures` or `convection`: with neither, nothing "
-                            f"takes heat away and there is no steady state")
+        if kind == "thermal_max" and not {"temperatures", "convection", "radiation", "streams",
+                                          "transient"} & set(sim):
+            problems.append(f"{label}: give `temperatures` or `convection` (or `radiation`, `streams`, "
+                            f"`transient`): with none, nothing takes heat away and there is no steady "
+                            f"state")
         hi = _num(limits.get("max_temp_c"))
         if hi is None:
             problems.append(f"{label}: needs `max_temp_c` (deg C)")
@@ -804,8 +817,9 @@ def _describe_machine(item: dict, span: str) -> str:
                 for k, v in limits.items()]
         return (f"{what} of {sim.get('body')} under its loads: " + ", ".join(bits)
                 + (f" [limit: {item['limit_source']}]" if item.get("limit_source") else ""))
-    if kind == "thermal_max":
-        return (f"hottest point of {item.get('of') or sim.get('body')} under its heat: at most "
+    if kind in ("thermal_max", "flow_max"):
+        return (f"hottest point of {item.get('of') or sim.get('body') or 'any body'} under its "
+                f"heat{', the flow solved' if kind == 'flow_max' else ''}: at most "
                 f"{item['hi']:g} C [limit: {item.get('limit_source', '?')}]")
     if kind == "joint_torque":
         return (f"{sim.get('joint')} holds at most {item['hi']:g}{at} "
@@ -1071,6 +1085,8 @@ def _machine_result(item, state, measure) -> Result:
             return _fem_result(item, sim, limits, measure, out)
         if kind == "thermal_max":
             return _thermal_result(item, sim, measure, out)
+        if kind == "flow_max":
+            return _flow_result(item, sim, measure, out)
         if kind in PRINT_KINDS:
             return _print_result(item, sim, measure, out)
         if kind in CNC_KINDS:
@@ -1176,6 +1192,13 @@ def _thermal_result(item, sim, measure, out) -> Result:
         if value is None:
             return out(UNMEASURED, f"`of` names {of!r}, which is not one of the bodies solved: "
                                    f"{', '.join(str(r.get('body')) for r in rows)}")
+    march = got.get("transient")
+    if march:
+        # over time each body has a peak of its own, not all at the hottest one's moment
+        value = next((r["peak_c"] for r in march["bodies"] if r["body"] == of), march["peak_c"])
+        if march["still_rising"] and value <= item["hi"]:
+            return out(UNMEASURED, f"{value:.2f} C and still rising when the {march['duration_s']:g} s "
+                                   f"ran out: give a longer `transient.duration_s`")
     if not (got.get("heat_balance") or {}).get("closes", True):
         return out(UNMEASURED, next((w for w in got.get("warnings") or []
                                      if w.startswith("the heat in does not")),
@@ -1189,6 +1212,31 @@ def _thermal_result(item, sim, measure, out) -> Result:
             + (f"; {figures}" if figures else "") + ")")
     if conv.get("ran") and not conv.get("converged"):
         return out(UNMEASURED, text + "; NOT CONVERGED on halving the mesh")
+    return _estimated(out, PASS if value <= item["hi"] else FAIL, text,
+                      list(got.get("estimates") or []) + _limit_guessed(item))
+
+
+def _flow_result(item, sim, measure, out) -> Result:
+    """`_thermal_result` for `simulate flow`: a flow that had not settled, that lost heat or
+    fluid, or that was asked to converge and did not is NOT MEASURED."""
+    got = measure("flow", **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "the flow was not solved"))
+    value, of = got.get("max_temp_c"), item.get("of")
+    if of:
+        value = next((r.get("max_temp_c") for r in got["bodies"] if r.get("body") == of), None)
+    if value is None:
+        return out(UNMEASURED, f"no temperature for {of or 'any body'}: the bodies solved are "
+                               f"{', '.join(r['body'] for r in got['bodies']) or 'none'}")
+    doubt = next((w for w in got.get("warnings") or [] if "do not trust the" in w), None)
+    if doubt:
+        return out(UNMEASURED, doubt)
+    conv = got.get("convergence") or {}
+    text = (f"hottest {value:.2f} C{' in ' + of if of else ''} against a limit of {item['hi']:g} C "
+            f"[{item.get('limit_source')}] ({got['summary']}"
+            + ("" if conv.get("ran") else "; not checked for convergence") + ")")
+    if conv.get("ran") and not conv.get("converged"):
+        return out(UNMEASURED, text + "; NOT CONVERGED between two grids")
     return _estimated(out, PASS if value <= item["hi"] else FAIL, text,
                       list(got.get("estimates") or []) + _limit_guessed(item))
 

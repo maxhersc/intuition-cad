@@ -15,6 +15,9 @@ multigrid (Galerkin coarse levels, damped Jacobi smoothing, a direct solve at
 the coarsest), which a plain Jacobi preconditioner is not: with densities from
 1e-9 to 1 it needed 961 iterations a solve against 46 (TOPOLOGY.md section 10).
 
+HEAT is the same problem with one unknown a node: conductivity for stiffness, watts for
+newtons, the heat-weighted temperature rise for compliance (`heat=True`).
+
 Units: the grid is in cells; `topology.py` scales the modulus and the cell size,
 so compliance comes back in N*mm.
 
@@ -33,6 +36,9 @@ import scipy.sparse.linalg as sla
 
 #: The modulus of an empty cell, as a fraction of a solid one (keeps K invertible).
 EMIN = 1e-9
+#: The same for conductivity: air to aluminium is about 1e-4, and less than 1e-3 changes
+#: no shape but slows the solve.
+KMIN = 1e-3
 PENALTY = 3.0
 #: The projection's sharpness, doubled when the design settles or every BETA_EVERY.
 BETAS = (1, 2, 4, 8, 16)
@@ -79,11 +85,19 @@ def ke_h8(nu: float) -> np.ndarray:
     return K
 
 
+def ke_heat() -> np.ndarray:
+    """The 8x8 conductance of a unit cube of unit conductivity, corners as in `ke_h8`."""
+    ends, mass = np.array([[1, -1], [-1, 1.0]]), np.array([[2, 1], [1, 2.0]]) / 6
+    at = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+    return np.array([[sum(np.prod([(ends if a == way else mass)[p[a], q[a]] for a in range(3)])
+                          for way in range(3)) for q in at] for p in at])
+
+
 class Grid:
-    """nx x ny x nz cells; nodes (nx+1)(ny+1)(nz+1), three dofs each.
+    """nx x ny x nz cells; nodes (nx+1)(ny+1)(nz+1), three dofs each (one for heat).
     Node (i, j, k) is at i, j, k cells from the grid's origin."""
 
-    def __init__(self, nx: int, ny: int, nz: int):
+    def __init__(self, nx: int, ny: int, nz: int, dofs: int = 3):
         self.n = (nx, ny, nz)
         self.ne = nx * ny * nz
         self.nid = np.arange((nx + 1) * (ny + 1) * (nz + 1)).reshape(nx + 1, ny + 1, nz + 1)
@@ -93,8 +107,8 @@ class Grid:
         cn = np.stack([nid[i, j, k], nid[i + 1, j, k], nid[i + 1, j + 1, k], nid[i, j + 1, k],
                        nid[i, j, k + 1], nid[i + 1, j, k + 1], nid[i + 1, j + 1, k + 1],
                        nid[i, j + 1, k + 1]], 1)
-        self.edof = (3 * cn[:, :, None] + np.arange(3)).reshape(self.ne, 24)
-        self.ndof = 3 * nid.size
+        self.edof = (dofs * cn[:, :, None] + np.arange(dofs)).reshape(self.ne, 8 * dofs)
+        self.ndof = dofs * nid.size
 
 
 def round_up(n: int, to: int = 8) -> int:
@@ -112,13 +126,13 @@ def _interp_1d(n: int):
     return sp.csr_matrix((vals, (rows, cols)), shape=(n + 1, n // 2 + 1))
 
 
-def prolongations(n, levels: int = 4):
+def prolongations(n, levels: int = 4, dofs: int = 3):
     Ps, dims = [], list(n)
     for _ in range(levels):
         if any(d % 2 for d in dims) or min(dims) < 4:
             break
         Pn = sp.kron(sp.kron(_interp_1d(dims[0]), _interp_1d(dims[1])), _interp_1d(dims[2]))
-        Ps.append(sp.kron(Pn.tocsr(), sp.identity(3)).tocsr())
+        Ps.append(sp.kron(Pn.tocsr(), sp.identity(dofs)).tocsr())
         dims = [d // 2 for d in dims]
     return Ps
 
@@ -155,8 +169,9 @@ class _Stiffness:
     identity."""
 
     def __init__(self, grid: Grid, ke: np.ndarray, fixed: np.ndarray):
-        iK = np.repeat(grid.edof, 24, 1).ravel()
-        jK = np.tile(grid.edof, 24).ravel()
+        each = grid.edof.shape[1]
+        iK = np.repeat(grid.edof, each, 1).ravel()
+        jK = np.tile(grid.edof, each).ravel()
         key = iK.astype(np.int64) * grid.ndof + jK
         uniq, self.slot = np.unique(key, return_inverse=True)
         self.rows = (uniq // grid.ndof).astype(np.int64)
@@ -208,7 +223,7 @@ def project(xt, beta, eta=0.5):
 
 
 def optimize(n, design, solid, force, fixed, volume, radius, nu=0.3, max_iterations=150,
-             deadline=None, progress=None, betas=BETAS, out=None):
+             deadline=None, progress=None, betas=BETAS, out=None, heat=False):
     """The density of each cell (nx*ny*nz, in [0, 1]) and the history.
 
     *design*: cells that may change; *solid*: cells kept solid; every other cell is
@@ -218,12 +233,13 @@ def optimize(n, design, solid, force, fixed, volume, radius, nu=0.3, max_iterati
     Raises nothing for the time limit: it stops and says so in the history. A dict
     passed as *out* gets `filtered`: the filtered density before projection, a
     smooth field whose 0.5 level is the design's surface (what `smooth_surface`
-    meshes)."""
-    grid = Grid(*n)
-    ke = ke_h8(nu)
+    meshes). *heat*: *force* is watts a node, *fixed* the nodes held at one temperature."""
+    dofs, least = (1, KMIN) if heat else (3, EMIN)
+    grid = Grid(*n, dofs)
+    ke = ke_heat() if heat else ke_h8(nu)
     stiff = _Stiffness(grid, ke, np.asarray(fixed))
     H, Hs = density_filter(n, radius)
-    Ps = prolongations(n)
+    Ps = prolongations(n, dofs=dofs)
     design = np.asarray(design, bool)
     solid = np.asarray(solid, bool) & ~design
     void = ~(design | solid)
@@ -254,7 +270,7 @@ def optimize(n, design, solid, force, fixed, volume, radius, nu=0.3, max_iterati
         xp, dxp = project((H @ x) / Hs, beta)
         xp = clamp(xp)
         dxp = np.where(design, dxp, 0.0)
-        e = EMIN + xp ** PENALTY * (1 - EMIN)
+        e = least + xp ** PENALTY * (1 - least)
         K = stiff.matrix(e)
         mg = _Multigrid(K, Ps).operator() if Ps else sp.diags(1.0 / K.diagonal())
         count = [0]
@@ -263,7 +279,7 @@ def optimize(n, design, solid, force, fixed, volume, radius, nu=0.3, max_iterati
         ue = u[grid.edof]
         ce = np.einsum("ij,jk,ik->i", ue, ke, ue)
         c = float((e * ce).sum())
-        dc = -PENALTY * (1 - EMIN) * xp ** (PENALTY - 1) * ce * dxp
+        dc = -PENALTY * (1 - least) * xp ** (PENALTY - 1) * ce * dxp
         dc = H.T @ (dc / Hs)
         dv = H.T @ (dxp / Hs)
         lo_, hi_ = 0.0, 1e9
@@ -299,16 +315,17 @@ def optimize(n, design, solid, force, fixed, volume, radius, nu=0.3, max_iterati
     return xp, history, stopped
 
 
-def full_compliance(n, design, solid, force, fixed, nu=0.3):
+def full_compliance(n, design, solid, force, fixed, nu=0.3, heat=False):
     """The compliance of the whole region solid (the design that removes nothing),
     to compare the optimum with."""
-    grid = Grid(*n)
-    ke = ke_h8(nu)
+    dofs, least = (1, KMIN) if heat else (3, EMIN)
+    grid = Grid(*n, dofs)
+    ke = ke_heat() if heat else ke_h8(nu)
     stiff = _Stiffness(grid, ke, np.asarray(fixed))
     x = (np.asarray(design, bool) | np.asarray(solid, bool)).astype(float)
-    e = EMIN + x ** PENALTY * (1 - EMIN)
+    e = least + x ** PENALTY * (1 - least)
     K = stiff.matrix(e)
-    Ps = prolongations(n)
+    Ps = prolongations(n, dofs=dofs)
     mg = _Multigrid(K, Ps).operator() if Ps else sp.diags(1.0 / K.diagonal())
     free = force.copy()
     free[fixed] = 0.0

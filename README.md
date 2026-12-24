@@ -116,7 +116,7 @@ every example passes.
 | **Build** | Parts and assemblies as Python files: constrained sketches, profiles, extrusions, revolves, lofts, holes of every kind, shells, fillets, patterns, text, threads, springs, gears that mesh, hinges and joints. |
 | **See** | Renders from any side, cross-sections, the design posed at any joint angle. |
 | **Measure** | Distance, clearance, interference, wall thickness, sections, fits. |
-| **Simulate** | FEA stress, modes and buckling; mass, balance and joint loads; motion sweeps with collision detection; beams and columns; time-stepped dynamics with motors, servos and your own controller code; thrust and drag; 3D-print and CNC checks. |
+| **Simulate** | FEA stress, modes and buckling; mass, balance and joint loads; motion sweeps with collision detection; heat, settled or over time, heat-sink sizing, and air or liquid flow round the parts; beams and columns; time-stepped dynamics with motors, servos and your own controller code; thrust and drag; 3D-print and CNC checks. |
 | **Check** | An acceptance list measured on every build; project-wide requirements in `project.toml`; whether the assembly holds together and comes apart; interfaces and envelopes between parts. |
 | **Source** | A parts library with cited dimensions; web search and fetch, with facts checked against the page they came from. |
 | **Show you** | Studio-lit photos and videos of the design turning, moving, coming apart, or bending under load, with collisions in red and stress and heat in colour. |
