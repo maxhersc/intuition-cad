@@ -124,7 +124,7 @@ def _moved(row, coords, turn, move):
     return {**got, "coords": coords}, yaw
 
 
-def _wing_from_record(rec, sections, turn, move, name):
+def _wing_from_record(rec, sections, turn, move, name, opened=False):
     warnings = []
     rows = [(r, sections[r["section"]]) for r in rec["stations"]]
     controls = [{k: c[k] for k in ("name", "y_from", "y_to", "hinge", "deg")}
@@ -134,7 +134,7 @@ def _wing_from_record(rec, sections, turn, move, name):
     mirror = rec.get("mirror_y_mm") or 0.0
     across = turn[:, 1]
     both = bool(rec.get("symmetric"))
-    keep = both and across[1] > 1 - 1e-9 and abs(turn[1] @ [0, mirror, 0] + move[1]) < 1e-6
+    keep = both and not opened and across[1] > 1 - 1e-9 and abs(turn[1] @ [0, mirror, 0] + move[1]) < 1e-6
     ends = [(c["y_from"], c["y_to"]) for c in controls]
     local = [r["y_mm"] for r, _ in rows]
     if rec.get("along") != "y":
@@ -540,7 +540,8 @@ def _slice_blade(shape, axis, centre, count, hub, mode, n):
     for r in rows:
         r.pop("side"), r.pop("camber")
     return ({"stations": rows, "hub_mm": float(hub), "tip_mm": tip, "count": int(count)},
-            {"centre_mm": [float(c) for c in centre], "thrust": [float(c) for c in thrust]},
+            {"centre_mm": [float(c) for c in centre], "thrust": [float(c) for c in thrust],
+             "first_blade": list(turn.inverted().multVec(V(math.cos(a), math.sin(a), 0)))},
             hand, mode, warnings, estimates)
 
 
@@ -558,20 +559,24 @@ def _blade_from_record(rec, sections, turn, move):
     centre = turn @ np.array(rec.get("at_mm") or [0, 0, 0]) + move
     return ({"stations": rows, "hub_mm": rec["hub_mm"] if rec.get("hub_mm") else rows[0]["r_mm"],
              "tip_mm": rec["tip_mm"], "count": rec["count"]},
-            {"centre_mm": centre.tolist(), "thrust": turn[:, 2].tolist()})
+            {"centre_mm": centre.tolist(), "thrust": turn[:, 2].tolist(),
+             "first_blade": turn[:, 0].tolist()})
 
 
 def stations(body, kind=None, flow="+X", up="+Z", span=None, axis=None, centre=None, count=None,
-             hub_mm=None, mode=None, n=None, source="auto"):
+             hub_mm=None, mode=None, n=None, source="auto", posed=None, opened=False):
     """A body's (a name, or a `Part.Shape`) stations; see the module. NOT MEASURED, with what to
-    state, when they cannot be read."""
+    state, when they cannot be read. *posed*: (its solid, its placement) where a pose has them, in
+    place of where the design does. *opened*: a wing built with both its halves is given from tip to
+    tip, its controls `.R` and `.L`, so that the two sides can be set apart."""
     try:
-        return _stations(body, kind, flow, up, span, axis, centre, count, hub_mm, mode, n, source)
+        return _stations(body, kind, flow, up, span, axis, centre, count, hub_mm, mode, n, source,
+                         posed, opened)
     except NotMeasured as exc:
         return not_measured(str(exc), assumptions=[])
 
 
-def _stations(body, kind, flow, up, span, axis, centre, count, hub, mode, n, source):
+def _stations(body, kind, flow, up, span, axis, centre, count, hub, mode, n, source, posed, opened):
     if kind not in (None, "wing", "blade"):
         raise NotMeasured(f"`kind` is wing or blade, not {kind!r}")
     if source not in ("auto", "record", "slice"):
@@ -588,21 +593,24 @@ def _stations(body, kind, flow, up, span, axis, centre, count, hub, mode, n, sou
         if isinstance(rec, dict) and rec.get("kind") == "control":
             raise NotMeasured(f"{body!r} is a control surface of {rec.get('of')!r}: read that body, "
                               f"whose stations hold it")
+        placement = obj.getGlobalPlacement()
+        if posed is not None:
+            shape, placement = posed
     else:
         shape = body
     if not getattr(shape, "Solids", None):
         raise NotMeasured(f"{name} holds no solid")
     if isinstance(rec, dict) and rec.get("kind") in ("wing", "blade") and source != "slice" \
             and kind in (None, rec["kind"]):
-        turn, move = _matrix(obj.getGlobalPlacement())
-        sections = [np.array(s["coords"], float) for s in rec["sections"]]
+        turn, move = _matrix(placement)
+        sections =[np.array(s["coords"], float) for s in rec["sections"]]
         there = _still_there(rec, sections, turn, move, shape)
         if there >= 0.6 or source == "record":
             if there < 0.6:
                 warnings.append(f"only {there:.0%} of the record's points lie on {name!r} as it is "
                                 f"now: it was changed after `{rec['kind']}(...)` made it")
             if rec["kind"] == "wing":
-                surface, more = _wing_from_record(rec, sections, frame @ turn, frame @ move, name)
+                surface, more = _wing_from_record(rec, sections, frame @ turn, frame @ move, name, opened)
                 return {"measured": True, "kind": "wing", "source": "record", "surface": surface,
                         "on_solid": there, "warnings": warnings + more, "estimates": []}
             blade, where = _blade_from_record(rec, sections, turn, move)

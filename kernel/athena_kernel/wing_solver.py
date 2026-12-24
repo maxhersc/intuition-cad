@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.linalg import lu_factor, lu_solve, solve_banded
 
+from . import airfoil_shape
 from .stress_inputs import NotMeasured
 
 ASSUMPTIONS = (
@@ -89,6 +90,11 @@ class SectionReader:
         self.alpha = np.unique(np.concatenate([np.arange(low, high + 1e-9, 5.0), [high], fine]))
         #: a table made at a Mach number is not corrected for compressibility again
         self.mach = getattr(table, "mach", None) or 0.0
+
+    def prepare(self, stations, res):
+        """Tell a table that solves its polars when they are read which are about to be."""
+        if hasattr(self.table, "prepare"):
+            self.table.prepare(list(zip(map(float, stations), map(float, res))))
 
     def _sampled(self, station, re):
         key = (round(float(station), 6), re)
@@ -191,14 +197,24 @@ class LeastPressure:
         got = np.linalg.solve(whole, right)
         self.speed = t @ streams + slip @ got[:m] + spin.sum(1)[:, None] * got[m]
         self.lift = 2 * got[m] * long.sum() / np.ptp(p[:, 0])
-        self.speed = self.speed[1:-1]                               # the edge itself is not flow
+        self.mid, self.face = mid, n * long[:, None]
+
+    def _pressures(self, cl):
+        """The pressure coefficient on every panel when the section lifts *cl*."""
+        size = math.hypot(*self.lift)
+        alpha = math.asin(max(-1.0, min(1.0, cl / size))) - math.atan2(self.lift[0], self.lift[1])
+        return 1 - (self.speed @ [math.cos(alpha), math.sin(alpha)]) ** 2
 
     def at(self, cl):
         """The least pressure coefficient when the section lifts *cl*."""
-        size = math.hypot(*self.lift)
-        alpha = math.asin(max(-1.0, min(1.0, cl / size))) - math.atan2(self.lift[0], self.lift[1])
-        v = self.speed @ [math.cos(alpha), math.sin(alpha)]
-        return float(1 - (v ** 2).max())
+        return float(self._pressures(cl)[1:-1].min())               # the edge itself is not flow
+
+    def turning(self, cl, pin):
+        """What the pressures on everything behind *pin* (x, y) turn it with about that point,
+        trailing edge down +, over dynamic pressure and chord squared, when the section lifts *cl*."""
+        push = -self._pressures(cl)[:, None] * self.face
+        arm = self.mid - pin
+        return float((arm[:, 1] * push[:, 0] - arm[:, 0] * push[:, 1])[self.mid[:, 0] > pin[0]].sum())
 
 
 # ── the lattice ─────────────────────────────────────────────────────────────
@@ -580,6 +596,9 @@ class _Sections:
         key = np.round(np.log(np.maximum(re, 1)), 3).tobytes()
         if self.kept is None or self.kept[0] != key:
             rows, peaks = [None] * self.g.count, [(None, None)] * self.g.count
+            for s, reader in enumerate(self.readers):
+                if reader is not None:
+                    reader.prepare(self.g.station[self.g.surface == s], re[self.g.surface == s])
             for i in np.where(self.has)[0]:
                 reader = self.readers[self.g.surface[i]]
                 rows[i] = reader.curve(self.g.station[i], re[i])
@@ -916,6 +935,8 @@ def solve(surfaces, speed_m_s, alpha_deg=None, cl=None, lift_n=None, *, density,
     if pressure_pa is not None or vapour_pa is not None:
         out["cavitation"] = _cavitation(case, surfaces, state, got, sections, pressure_pa,
                                         vapour_pa, warnings)
+    if case.lattice.controls:
+        out["hinges"] = _hinges(case, surfaces, state, got, sections, warnings)
     if check:
         other = build(max(3, chordwise // 2), max(4, spanwise // 2), None).figures(state)
         fine = case.figures(state)
@@ -972,7 +993,8 @@ def _strip_rows(case, state, got, sections):
                "chord_mm": _r(g.mid[i, 3] * 1e3), "width_mm": _r(g.ds[i] * 1e3), "cl": _r(cl[i]),
                "load_n_per_mm": _r(got["force"][i] @ g.up[i] / g.ds[i] * 1e-3),
                "force_n": [_r(v) for v in got["force"][i]],
-               "at_mm": [_r(v * 1e3) for v in g.quarter[i]], "twist_nmm": _r(twist[i] * 1e3)}
+               "at_mm": [_r(v * 1e3) for v in g.quarter[i]], "twist_nmm": _r(twist[i] * 1e3),
+               "moment_nmm": [_r(v * 1e3) for v in about[i]]}
         if sections is not None and case.sections.has[i]:
             top = _top(case, sections, i)
             row.update(cl_section=_r(sections["cl"][i]), cl_max=_r(top),
@@ -1028,6 +1050,58 @@ def _cavitation(case, surfaces, state, got, sections, pressure, vapour, warnings
             "station_mm": _r(g.station[i]),
             "words": "margin is in dynamic pressures of the section square to its sweep; the "
                      "pressures are without friction, so a peak at the nose is the deeper one"}
+
+
+def _hinges(case, surfaces, state, got, sections, warnings):
+    """A row a control and side: what the fluid turns it with about its hinge line, trailing edge
+    down +. Each strip's pressures without friction, on its own section with the control turned, at
+    the strip's lift. A gap is taken as sealed.
+
+    COMPARED with NACA Report 721 figure 2 (NACA 0009, plain sealed flaps of 0.2 to 0.5 of the chord,
+    small angles, the measured curves read off the chart): the moment for a degree of deflection is
+    within 8 %; the moment for a unit of lift 8 % high at 0.3, 7 % low at 0.5 and 35 % high at 0.2
+    (`tests/test_wing_solver.py`)."""
+    g, speed, rows = case.lattice, case.flow.strip_speed(state), []
+    cl = (sections["cl"] if sections is not None else
+          2 * got["strengths"] / (speed * g.mid[:, 3]) / g.cos_sweep ** 2)
+    size = 0.5 * case.density * (speed * g.cos_sweep) ** 2 * (g.mid[:, 3] * g.cos_sweep) ** 2 * g.ds / g.cos_sweep
+    for number, s in enumerate(surfaces):
+        stations, _ = _read_stations(s)
+        shaped = [(row, st["coords"]) for row, st in zip(stations, s.stations) if st.get("coords") is not None]
+        for c in s.controls or []:
+            name, hinge = str(c["name"]), float(c["hinge"])
+            if not shaped:
+                warnings.append(f"the moment about the hinge of {name!r} is NOT MEASURED: no station of "
+                                f"{s.name!r} has the `coords` of its section")
+                continue
+            ruler = np.array([abs(row[2 if g.upright[number] else 0]) if s.symmetric else
+                              row[2 if g.upright[number] else 0] for row, _ in shaped])
+            order = np.argsort(ruler)
+            for left in (False, True) if s.symmetric else (False,):
+                deg = state["controls"][name] * (-1 if left and c.get("mirror") == "opposite" else 1)
+                try:
+                    panels = [_bent(shaped[k][1], hinge, deg) for k in order]
+                except NotMeasured as exc:
+                    warnings.append(f"the moment about the hinge of {name!r} is NOT MEASURED: {exc}")
+                    break
+                mine = np.where((g.surface == number) & (g.mirrored == left)
+                                & (np.abs(g.flap[name]).max(1) > 0))[0]
+                total = 0.0
+                for i in mine:
+                    each = [p.turning(cl[i] / wide, pin) for p, pin, wide in panels]
+                    total += size[i] * (np.interp(g.station[i], ruler[order], each) if len(each) > 1 else each[0])
+                rows.append({"control": name, "surface": s.name, "deg": _r(deg),
+                             "side": ("left" if left else "right") if s.symmetric else None,
+                             "moment_nm": _r(total)})
+    return rows
+
+
+def _bent(coords, hinge, deg):
+    """(its pressures, the hinge's place, its length along x) of a section with a flap turned."""
+    coords = np.asarray(coords, float)
+    turned = airfoil_shape.with_flap(coords, hinge, deg) if deg else coords
+    up, low = (float(v[0]) for v in airfoil_shape.heights(coords, np.array([hinge])))
+    return LeastPressure(turned, 160), np.array([hinge, (up + low) / 2]), float(np.ptp(turned[:, 0]))
 
 
 def _validity(case, state, got, sections, mach, out, warnings):

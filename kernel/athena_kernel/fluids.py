@@ -13,6 +13,7 @@ atmosphere, linear between the rows of a table of handbook values.
 No FreeCAD here."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from . import structural
@@ -27,7 +28,13 @@ WATER = ((0.01, 999.8, 1.792e-3, 0.561, 4220.0), (10, 999.7, 1.307e-3, 0.580, 41
          (80, 971.8, 3.55e-4, 0.670, 4197.0), (90, 965.3, 3.15e-4, 0.675, 4205.0))
 AIR_RANGE = (-50.0, 300.0)
 FIELDS = ("density_kg_m3", "viscosity_pa_s", "conductivity_w_mk", "cp_j_kgk")
-_KEYS = ("name", "pressure_pa", "source", "expansion_per_k", *FIELDS)
+_KEYS = ("name", "pressure_pa", "source", "expansion_per_k", "vapour_pa", "sound_m_s", *FIELDS)
+#: ln(p / pc) = Tc / T * sum of a (1 - T / Tc) ^ n: W. Wagner and A. Pruss, J. Phys. Chem. Ref.
+#: Data 22 (1993) 783, the IAPWS equation for water's saturation line. Its own table gives
+#: 611.657 Pa at 273.16 K and 0.101325 MPa at 373.1243 K, and both come back.
+WATER_CRITICAL = (647.096, 22.064e6)                    # K, Pa
+WATER_VAPOUR = ((-7.85951783, 1.0), (1.84408259, 1.5), (-11.7866497, 3.0), (22.6807411, 3.5),
+                (-15.9618719, 4.0), (1.80122502, 7.5))
 
 
 @dataclass
@@ -41,6 +48,8 @@ class Fluid:
     at_c: float
     words: str
     figures: dict           # {name: (number, tag, text)} the caller stated
+    vapour_pa: float = None  # the pressure it boils at, at `at_c`; None: not known
+    sound: float = None     # m/s; None: not known
 
     @property
     def nu(self):
@@ -82,9 +91,20 @@ def _water(t):
     return (*row, -(b[1] - a[1]) / (b[0] - a[0]) / row[0])
 
 
-def fluid(spec, at_c, source=None):
+def water_vapour_pa(t):
+    """The absolute pressure under which water at *t* deg C boils."""
+    k = t + 273.15
+    if not 273.15 <= k < WATER_CRITICAL[0]:
+        raise NotMeasured(f"water at {t:.4g} C has no vapour pressure here: 0 C to "
+                          f"{WATER_CRITICAL[0] - 273.15:.0f} C")
+    left = 1 - k / WATER_CRITICAL[0]
+    return WATER_CRITICAL[1] * math.exp(WATER_CRITICAL[0] / k * sum(a * left ** n for a, n in WATER_VAPOUR))
+
+
+def fluid(spec, at_c, source=None, needs=FIELDS):
     """The `Fluid` of *spec*: "air" (the default), "water", or {name, pressure_pa, and any of
-    `FIELDS` with a `source`}. One that is neither needs all four."""
+    `FIELDS` with a `source`}. One that is neither needs all of *needs*; `vapour_pa` and
+    `sound_m_s` may be stated of any."""
     if spec is None:
         spec = "air"
     if isinstance(spec, str):
@@ -112,7 +132,7 @@ def fluid(spec, at_c, source=None):
         *base, expansion = _water(at_c)
         words = f"water at {at_c:.4g} C (handbook values)"
     else:
-        missing = [k for k in FIELDS if f"fluid.{k}" not in figures]
+        missing = [k for k in needs if f"fluid.{k}" not in figures]
         if missing:
             raise NotMeasured(f"only air and water are kept: `fluid` {name!r} needs "
                               f"{', '.join(missing)}, with a `source`")
@@ -125,4 +145,10 @@ def fluid(spec, at_c, source=None):
                                                   spec.get("source") or source,
                                                   "fluid.expansion_per_k", "1/K")
         expansion = figures["fluid.expansion_per_k"][0]
-    return Fluid(name, *values, expansion, at_c, words, figures)
+    more = {"vapour_pa": water_vapour_pa(at_c) if name == "water" else None,
+            "sound_m_s": math.sqrt(1.4 * 287.05 * (at_c + 273.15)) if name == "air" else None}
+    for key, unit in (("vapour_pa", "Pa, absolute"), ("sound_m_s", "m/s")):
+        if spec.get(key) is not None:
+            figures[f"fluid.{key}"] = stated(spec[key], spec.get("source") or source, f"fluid.{key}", unit)
+            more[key] = figures[f"fluid.{key}"][0]
+    return Fluid(name, *values, expansion, at_c, words, figures, more["vapour_pa"], more["sound_m_s"])

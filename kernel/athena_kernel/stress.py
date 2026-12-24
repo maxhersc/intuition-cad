@@ -54,7 +54,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import fem, infill as _infill, kept_results, model, pick, structural
+from . import fem, infill as _infill, kept_results, load_spread, model, pick, structural
 from .model import KernelError
 
 V = App.Vector
@@ -351,8 +351,14 @@ class Setup:
             geo = _outward_normals(mesh, tris, refs, hits, mdl)
             area = sum(a for a, _ in geo)
             areas.append(area)
-            for t, (a, n) in zip(tris, geo):
-                if kind == "force":
+            spread = None
+            if kind == "points":
+                middles = [[sum(mesh.nodes[i][k] for i in mesh.tris[t][3:]) / 3 for k in range(3)] for t in tris]
+                spread = load_spread.tractions(value, middles, [a for a, _ in geo])
+            for i, (t, (a, n)) in enumerate(zip(tris, geo)):
+                if spread is not None:
+                    traction = tuple(float(x) for x in spread[i])
+                elif kind == "force":
                     traction = (value[0] / area, value[1] / area, value[2] / area)
                 else:
                     traction = (-value * n[0], -value * n[1], -value * n[2])
@@ -693,7 +699,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         raise NotMeasured("nothing loads the body: give `loads`, `gravity: true` or `thermal`")
     h, mesh_said = mesh_size(mdl, mesh_mm)
     constrained = list(dict.fromkeys(list(fixed_ids) + [r for refs, _ in held for r in refs]
-                                     + [r for _, ids, _, _ in load_specs for r in ids]))
+                                     + [r for _, ids, kind, _ in load_specs for r in ids
+                                        if kind != "points"]))
     # "Away from the constraints" means one DEPTH of the body in (the distance over
     # which the disturbance of a fixed or loaded face dies away, Saint-Venant), never
     # less than two mesh sizes; it does not move with the mesh, so a refinement series
@@ -718,6 +725,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     if fill is not None:
         _infill_answer(out, setup, fields, fill, yld, h, solver_mats.last)
     _more_estimates(out, mdl, mats, own, frame)
+    if any(kind == "points" for _, _, kind, _ in load_specs):
+        out["assumptions"].append(load_spread.WORDS)
     if heat is not None:
         heat.words(out, mdl, setup, setup.heat)
     if converge:

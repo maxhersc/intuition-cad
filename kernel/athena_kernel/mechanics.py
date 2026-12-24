@@ -67,6 +67,7 @@ from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
 from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 12
 from . import thermal as _thermal     # simulate("thermal"): docs/sim/thermal.md
 from . import cooling as _cooling, flow as _flow     # noqa: E402  docs/sim/cooling.md
+from . import lifting as _lifting   # noqa: E402  docs/sim/aerodynamics.md
 from . import coupled as _coupled   # noqa: E402  docs/sim/coupled.md
 from .model import KernelError
 
@@ -1998,6 +1999,7 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
            "thermal": _thermal.thermal, "cooling": _cooling.cooling, "flow": _flow.flow,
+           "airfoil": _lifting.airfoil, "wing": _lifting.wing, "propeller": _lifting.propeller,
            "coupled": _coupled.coupled,
            "motion": _refuse(_motion.motion),
            "drive": drive.drive, "topology": topology.topology_preview, "make": manufacture.make}

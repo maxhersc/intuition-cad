@@ -48,6 +48,12 @@ ASSUMPTIONS = (
     "no body, duct, ground or second rotor near it; the blade does not bend or twist",
 )
 MODES = ("propeller", "turbine")
+#: The NREL Phase VI rotor (NREL/TP-500-29955), its torque read off a chart: with polars solved
+#: here -0.2 % at 7 m/s, +25 % at 10, +75 % at 13 and +116 % at 15; with measured ones within 10 %
+#: at 7 and 10, and 21 to 50 % LOW at 13 and 15 (docs/sim/aerodynamics.md).
+STALLED_ROTOR = ("A stalled rotor is not predicted: against one measured turbine the torque was right within 1 % "
+                 "before stall, 25 % high as it began and up to 116 % high deep in it (with measured section data, "
+                 "up to 50 % low)")
 HOLDS = 0.4                   # the share of the stream held back past which Buhl's curve is used
 MACH_WARN, MACH_MOST = 0.7, 0.9
 _PHI = np.concatenate([np.geomspace(1e-5, 0.02, 10), np.linspace(0.03, math.pi / 2, 44)])
@@ -131,6 +137,7 @@ class _Ring:
         self.w, normal = w, w * e.cos
         self.re = normal * e.chord * e.cos / self.nu
         self.mach = np.zeros(len(w)) if self.sound is None else normal / self.sound
+        self.reader.prepare(e.r * 1e3, self.re)
         self.curves = np.array([self.reader.curve(r * 1e3, re) for r, re in zip(e.r, self.re)])
         # a polar made at rest is taken to Mach by Prandtl and Glauert's rule
         self.squeeze = (np.ones(len(w)) if self.reader.mach > 0 else
@@ -360,12 +367,24 @@ def _validity(e, ring, got, mode, v, thrust, disc, density, out, warnings):
     """Everything that puts the point outside the method, in words."""
     outside = ~got["inside"]
     out["rings_outside_polar"] = int(outside.sum())
+    carried = np.abs(got["w"] ** 2 * e.chord * got["cn"] * e.dr)
     if outside.any():
-        carried = np.abs(got["w"] ** 2 * e.chord * got["cn"] * e.dr)
         share = carried[outside].sum() / max(carried.sum(), 1e-30)
         out["thrust_share_outside_polar"] = _r(share, 3)
         warnings.append(f"{_where(e, outside)}, read outside their polar's measured range ({100 * share:.3g} % of "
                         f"the thrust): the figures there are an extension, not a measurement")
+    past = np.zeros(len(e.r), bool)
+    for i in range(len(e.r)):
+        side = 1 if got["alpha"][i] >= 0 else -1
+        top = ring.reader.peak_at(float(e.r[i] * 1e3), float(ring.re[i]),
+                                  ring.reader.curve(float(e.r[i] * 1e3), float(ring.re[i])), side)[1]
+        past[i] = top is not None and side * got["alpha"][i] >= side * top
+    out["rings_stalled"] = int(past.sum())
+    if past.any():
+        share = (carried[past].sum() / max(carried.sum(), 1e-30))
+        out["thrust_share_stalled"] = _r(share, 3)
+        warnings.append(f"STALLED: {_where(e, past)}, turn past their section's highest lift ({100 * share:.3g} % of "
+                        f"the thrust), and that angle is itself an upper bound. " + STALLED_ROTOR)
     if not got["found"].all():
         warnings.append(f"NOT CONVERGED: no inflow angle was found for {_where(e, ~got['found'])}; they are taken "
                         f"with nothing induced")
@@ -402,7 +421,7 @@ def sweep(blade, rpms, speeds, density, viscosity, sound, polar_table, mode="pro
     reader = _reader(polar_table)
     keep = ("rpm", "speed_m_s", "thrust_n", "torque_nm", "power_w", "ct", "cp", "advance_ratio",
             "tip_speed_ratio", "efficiency", "figure_of_merit", "tip_mach", "rings_outside_polar",
-            "cavitation", "warnings")
+            "thrust_share_outside_polar", "rings_stalled", "thrust_share_stalled", "cavitation", "warnings")
     return [{k: got[k] for k in keep if k in got} for rpm in rpms for v in speeds
             for got in [solve(blade, float(rpm), float(v), density, viscosity, sound, reader, mode, **more)]]
 

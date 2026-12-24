@@ -148,8 +148,8 @@ def selectors(value, name):
 
 
 def parse_loads(loads):
-    """[(selectors, kind, value)] with kind `force` (a vector in N) or `pressure` (MPa);
-    NotMeasured for what the solver cannot take."""
+    """[(selectors, kind, value)] with kind `force` (a vector in N), `pressure` (MPa) or `points`
+    (forces and moments at points, spread by `load_spread`); NotMeasured for what the solver cannot take."""
     if loads in (None, []):
         return []
     if isinstance(loads, dict):
@@ -171,18 +171,22 @@ def parse_loads(loads):
                     f"and `pressure_mpa`")
             if key in ("moment", "moment_nmm", "torque", "torque_nmm"):
                 raise NotMeasured(
-                    f"{label} is a moment, which this analysis does not take; give it as a pair "
-                    f"of opposite forces on two faces")
-            if key not in ("faces", "force_n", "pressure_mpa"):
+                    f"{label} is a moment, which needs the point it is about: `faces` and "
+                    f"`point_loads` [{{at_mm, force_n, moment_nmm}}], or a pair of opposite forces on "
+                    f"two faces")
+            if key not in ("faces", "force_n", "pressure_mpa", "point_loads"):
                 raise NotMeasured(f"{label} has no field {key!r}. Its fields are faces, "
-                                  f"force_n, pressure_mpa")
+                                  f"force_n, pressure_mpa, point_loads")
         sel = selectors(load.get("faces"), f"{label}.faces")
         if not sel:
             raise NotMeasured(f"{label} names no `faces`: a load acts over faces, never at a point")
-        if (load.get("force_n") is None) == (load.get("pressure_mpa") is None):
-            raise NotMeasured(f"{label} needs exactly one of `force_n` [fx, fy, fz] or "
-                              f"`pressure_mpa`")
-        if load.get("force_n") is not None:
+        if sum(load.get(k) is not None for k in ("force_n", "pressure_mpa", "point_loads")) != 1:
+            raise NotMeasured(f"{label} needs exactly one of `force_n` [fx, fy, fz], "
+                              f"`pressure_mpa` or `point_loads`")
+        if load.get("point_loads") is not None:
+            from . import load_spread
+            out.append((sel, "points", load_spread.parse(load["point_loads"], f"{label}.point_loads")))
+        elif load.get("force_n") is not None:
             try:
                 vec = structural.point(load["force_n"], f"{label}.force_n")
             except ValueError as exc:

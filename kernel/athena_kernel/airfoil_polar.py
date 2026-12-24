@@ -20,9 +20,14 @@ No FreeCAD here (`tests/test_airfoil_polar.py`)."""
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
+import subprocess
+import sys
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,6 +45,8 @@ COMPARED = 1e5
 PLATE = 2.0                  # drag coefficient of a long plate square to the flow
 FIGURES = ("cl", "cd", "cd_pressure", "cm", "xtr_upper", "xtr_lower", "cp_min", "x_cp_min", "mach_max")
 MAX_KEPT = 200
+#: Polars solved side by side; `AI_CAD_POLAR_WORKERS` changes it.
+WORKERS = int(os.environ.get("AI_CAD_POLAR_WORKERS") or max(1, min(6, (os.cpu_count() or 2) // 2)))
 
 _KEPT: OrderedDict = OrderedDict()
 _SOURCE = []
@@ -293,6 +300,80 @@ def _source():
     return _SOURCE[0]
 
 
+def _key(p, reynolds, mach, alphas, ncrit, trip, panels):
+    return (_source(), hashlib.sha1(np.ascontiguousarray(p, "<f8").tobytes()).hexdigest(), len(p),
+            repr(reynolds), repr(mach), alphas, repr(ncrit), trip, int(panels))
+
+
+def _kept(key):
+    got = _KEPT.get(key)
+    if got is not None:
+        _KEPT.move_to_end(key)
+        return got
+    hit, got = diskcache.get("airfoil-polar", key)
+    if hit:
+        _KEPT[key] = got
+    return got if hit else None
+
+
+def _keep(key, got):
+    if got["complete"]:
+        diskcache.put("airfoil-polar", key, got)
+        _KEPT[key] = got
+        while len(_KEPT) > MAX_KEPT:
+            _KEPT.popitem(last=False)
+
+
+def _python():
+    """This Python as a program that can be started, or None (inside FreeCAD, `sys.executable` is
+    FreeCAD and its Python lies beside it)."""
+    names = [sys.executable] if "python" in os.path.basename(sys.executable or "").lower() else []
+    return next((n for n in names + [os.path.join(sys.prefix, "bin", x) for x in ("python3", "python")]
+                 if n and os.path.isfile(n)), None)
+
+
+def solve_many(cases, deadline=None, panels=solver.PANELS):
+    """Solve and keep the polars of *cases* [(coords, reynolds, mach, ncrit, trip)], `WORKERS` at a time,
+    each in a process of its own; `polar` then finds them kept. One that fails here is left for `polar`
+    to solve or to say why."""
+    wait, exe = OrderedDict(), _python()
+    for coords, reynolds, mach, ncrit, trip in cases:
+        try:
+            p = solver.checked(coords)
+        except solver.BadSection:
+            continue
+        key = _key(p, float(reynolds), float(mach), None, float(ncrit), tuple(trip), panels)
+        if key not in wait and _kept(key) is None:
+            wait[key] = {"coords": p.tolist(), "reynolds": float(reynolds), "mach": float(mach), "ncrit": float(ncrit),
+                         "trip": list(trip), "panels": int(panels)}
+    if len(wait) < 2 or exe is None or WORKERS < 2:
+        return
+    env = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1",
+           "AI_CAD_RESULT_CACHE": "off"}
+
+    def one(item):
+        key, case = item
+        left = None if deadline is None else deadline - time.monotonic()
+        if left is not None and left < 1:
+            return
+        proc = subprocess.Popen([exe, "-I", str(Path(__file__).with_name("polar_host.py"))], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True)
+        try:
+            said, _ = proc.communicate(json.dumps({**case, "seconds": left}), None if left is None else left + 20)
+            return key, json.loads(said)
+        except (subprocess.TimeoutExpired, ValueError, OSError):
+            return None
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        for got in pool.map(one, list(wait.items())):
+            if got is not None:
+                _keep(*got)
+
+
 def polar(coords, reynolds, mach=0.0, alphas=None, ncrit=9.0, trip=(None, None), deadline=None,
           panels=solver.PANELS):
     """The section's `Polar`. *alphas* None goes up and down from 0 until both stalls are behind;
@@ -314,22 +395,12 @@ def polar(coords, reynolds, mach=0.0, alphas=None, ncrit=9.0, trip=(None, None),
         if not alphas or not all(math.isfinite(a) and abs(a) <= 45 for a in alphas):
             raise ValueError("alphas are angles in degrees, within 45 either way")
     p = solver.checked(coords)
-    key = (_source(), hashlib.sha1(np.ascontiguousarray(p, "<f8").tobytes()).hexdigest(), len(p),
-           repr(reynolds), repr(mach), alphas, repr(ncrit), trip, int(panels))
+    key = _key(p, reynolds, mach, alphas, ncrit, trip, panels)
     began = time.monotonic()
-    got = _KEPT.get(key)
+    got = _kept(key)
     if got is None:
-        hit, got = diskcache.get("airfoil-polar", key)
-        if not hit:
-            got = _solve(p, reynolds, mach, alphas, ncrit, trip, deadline, int(panels))
-            if got["complete"]:
-                diskcache.put("airfoil-polar", key, got)
-        if got["complete"]:
-            _KEPT[key] = got
-            while len(_KEPT) > MAX_KEPT:
-                _KEPT.popitem(last=False)
-    else:
-        _KEPT.move_to_end(key)
+        got = _solve(p, reynolds, mach, alphas, ncrit, trip, deadline, int(panels))
+        _keep(key, got)
     out = Polar(reynolds, mach, ncrit, trip, [dict(r) for r in got["rows"]], complete=got["complete"],
                 seconds=time.monotonic() - began)
     out.cl_max, out.alpha_stall = _stall(out.rows, 1)
@@ -430,6 +501,18 @@ class Sections(PolarTable):
         a, b = (min(max(float(f"{self.RATIO ** n:.6g}"), REYNOLDS[0]), REYNOLDS[1]) for n in (k, k + 1))
         share = math.log(re / a) / math.log(b / a)
         return [(r, w) for r, w in ((a, 1 - share), (b, share)) if w > 1e-4], held
+
+    def prepare(self, wanted):
+        """Solve side by side the polars that reading [(station, Reynolds number)] will need."""
+        need = OrderedDict()
+        for station, re in wanted:
+            s0, s1, share, _ = self._place(self.stations, float(station))
+            for s, w in ((s0, 1 - share), (s1, share)):
+                for r, _ in self.nodes(re)[0] if w > 0 else ():
+                    if (s, r) not in self._solved:
+                        need[s, r] = True
+        if len(need) > 1:
+            solve_many([(self.coords[s], r, self.mach, self.ncrit, self.trip) for s, r in need], self.deadline)
 
     def _polar(self, s, re):
         if (s, re) not in self._solved:
