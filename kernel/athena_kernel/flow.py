@@ -67,10 +67,28 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
          inlet_c=None, k_w_mk=None, k_source=None, materials=None, contacts=None, resistances=None,
          buoyancy=None, turbulence=None, cell_mm=None, probes=None, planes=None, converge=None,
          source=None, time_limit_s=DEFAULT_SECONDS, pose=None, exchange=False, max_cells=None,
-         max_iterations=None, detail=None, moving=None):
-    """See the module's own words and docs/sim/cooling.md."""
+         max_iterations=None, detail=None, moving=None, engine=None, minutes=None, cores=None, job=None,
+         stop=False):
+    """See the module's own words and docs/sim/cooling.md. *engine* "fitted" solves the same setup
+    on cells that follow the bodies' skins, with a separate program (`fitted.py`)."""
     started = time.monotonic()
     said = {"assumptions": list(ASSUMPTIONS)}
+    if job is not None or engine not in (None, "", "box"):
+        from . import fitted
+        try:
+            seconds = structural.number(time_limit_s, "time_limit_s", positive=True)
+            if job is not None:
+                return fitted.pick_up(started, str(job), bool(stop), seconds)
+            if str(engine).strip().lower() != "fitted":
+                raise NotMeasured("`engine` is \"box\" (the default) or \"fitted\"")
+            setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk, k_source, materials,
+                           contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange), detail, moving,
+                           fitted=True)
+            return fitted.flow(started, setup, fitted.Asked(
+                cell_mm=cell_mm, probes=probes, planes=planes, converge=converge is not False, max_cells=max_cells,
+                max_iterations=max_iterations, minutes=minutes, cores=cores, stop=bool(stop), seconds=seconds))
+        except (NotMeasured, KernelError, ValueError) as exc:
+            return {**not_measured(str(exc.args[0] if exc.args else exc)), "assumptions": list(fitted.ASSUMPTIONS)}
     try:
         out = _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk,
                     k_source, materials, contacts, resistances, buoyancy, turbulence, cell_mm,
@@ -154,7 +172,8 @@ class _Setup:
 
     def __init__(self, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
                  materials, contacts, resistances, buoyancy, turbulence, source, pose=None,
-                 exchanging=False, detail=None, moving=None):
+                 exchanging=False, detail=None, moving=None, fitted=False):
+        self.fitted = fitted                    # solved by `fitted.py`, not on box cells
         if inlet_c is None:
             raise NotMeasured("`inlet_c` is needed: the temperature the fluid comes in at (deg C)")
         self.inlet = _number(inlet_c, "inlet_c")
@@ -263,6 +282,7 @@ class _Setup:
         self.moving = [self._moving(n, row) for n, row in enumerate(_entries(
             moving, "moving", ("side", "body", "faces", "velocity_m_s", "rpm", "axis", "at")))]
         self.regions, self.fine = [], []        # and whose each is: a body's number, or None
+        self.layers, self.skins = {}, {}        # {body: `layers` as stated}, {body: its own cell, mm}
         for n, row in enumerate(_entries(detail, "detail", (
                 "body", "box", "faces", "cell_mm", "level", "wake", "layers", "why"))):
             self._detail(n, row)
@@ -279,9 +299,11 @@ class _Setup:
         self.pushing = bool(self.regions or self.moving or not (makes or exchanging))
         #: something here can be warmer than what comes in
         self.warms = bool(makes or any(f["temp"] != self.inlet for f in self.fans))
-        if turbulence not in (None, "auto", "laminar"):
+        self.incoming = turbulence if fitted and isinstance(turbulence, dict) else None
+        if self.incoming is None and turbulence not in (None, "auto", "laminar"):
             raise NotMeasured("`turbulence` is \"auto\" (a model where a passage's Reynolds number "
-                              "passes 2300) or \"laminar\"")
+                              "passes 2300) or \"laminar\"" + (
+                                  ", or {intensity, viscosity_ratio}: how turbulent what comes in is" if fitted else ""))
         self.turbulent = turbulence != "laminar"
 
     def _fan(self, n, row, source):
@@ -320,7 +342,8 @@ class _Setup:
             start = figure[0]
         temp = self.inlet if row.get("temp_c") is None else _number(row["temp_c"], f"fans[{n}].temp_c")
         return {"name": label, "axis": axis, "end": end, "sign": sign, "box": box, "curve": curve,
-                "flow": start / 3600, "temp": temp, "said": row.get("curve") is not None}
+                "flow": start / 3600, "temp": temp, "said": row.get("curve") is not None,
+                "points": (q / 3600, p) if curve else None}     # m3/s, Pa
 
     def _named(self, name, label):
         if name not in self.names:
@@ -443,7 +466,13 @@ class _Setup:
             cell = fd.level_cell(hi - lo, level)
         self.regions.append(fd.Region(lo, hi, cell, what))
         self.fine.append(own)
-        if row.get("layers") is not None:
+        if kind == "body":
+            self.skins[own] = float(min(np.min(cell), self.skins.get(own, np.inf)))
+        if self.fitted and row.get("layers") is not None:
+            if own is None:
+                raise NotMeasured(f"{label}.layers: layers are grown on a body: name it with `body`")
+            self.layers[own] = row["layers"]
+        elif row.get("layers") is not None:
             self.warnings.append(f"{label}.layers: box cells have no layers along a wall, so it is not "
                                  f"used here: the cells at the wall are the `cell_mm`")
         if row.get("wake"):
