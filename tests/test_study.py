@@ -51,8 +51,8 @@ check("a value written twice is tried once",
 check("a name `P` does not state is said, with what it states",
       "states no number 'rib'" in said(S.variants, CODE, {"rib": [1]})
       and "wall = 2" in said(S.variants, CODE, {"rib": [1]}))
-check("three names are said to be too many",
-      "one or two" in said(S.variants, CODE, {"a": [1], "b": [1], "c": [1]}))
+check("a table too large to hold is said, before it is made",
+      "1,000,000 combinations" in said(S.variants, CODE, {"wall": list(range(1000)), "hole": list(range(1000))}))
 for bad in ({}, None, ["wall"]):
     check(f"`vary` written as {bad!r} is said", "`vary`" in said(S.variants, CODE, bad))
 for bad in ([], "1,2", [1, "2"], [float("nan")], [True]):
@@ -198,7 +198,7 @@ check("the design as it is runs even with no time", sum(r.ran for r in rows) == 
 names, combos = S.variants(CODE, {"wall": list(range(3, 60))})
 rows = S.run(ENTRIES, {}, "", combos, [], measure=measure, build=slow,
              time_limit=900, clock=lambda: 0.0)
-check("no more than the variant limit runs", sum(r.ran for r in rows) == S.MAX_VARIANTS)
+check("only time ends a study, not a count", len(rows) == 58 and all(r.ran for r in rows))
 many = S.tests_of([{"id": f"q{i}", "query": "mass"} for i in range(4)], [], False)
 rows = S.run(ENTRIES, {}, "", combos, many, measure=measure, build=build)
 text = S.table(names, rows, many, 1.0)

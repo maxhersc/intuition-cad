@@ -47,7 +47,7 @@ A sensor's delay, an actuator's, or the slow build-up of lift on a surface that 
 
     "=0.5*F + 0.165*lag(F, chord/(0.091*V)) + 0.335*lag(F, chord/(0.6*V))"
 
-with `chord` and `V` as numbers or names (in m and m/s). One `lag(F, k*chord/V)` with a stated k is rougher. This is the circulatory lift of a flat section in attached, incompressible flow; it has no apparent mass, no stall, no finite span.
+with `chord` and `V` as numbers or names (in m and m/s). Checked against Wagner's function itself, from Theodorsen's by Garrick's integral (`tests/test_coupled_parts.py`): within 0.7 % of the steady lift at every instant after a sudden turn. The time constants need the speed, so with a speed that changes put it in the formula. One `lag(F, k*chord/V)` with a stated k is rougher. This is the circulatory lift of a flat section in attached, incompressible flow; it has no apparent mass, no stall, no finite span.
 
 ## The links that need more than a formula
 
@@ -88,7 +88,7 @@ def link(t, values, state):
 
 Every formula is read at the instant t, what it sets is held for the step, and everything goes on to t + step: first order in the step.
 
-- **The step is checked.** The whole is run again at half the step (and half the dynamics engine's own `dt_s`), and `step_check` says how far each signal's peak, trough and end moved, as a share of its range (or of a tenth of its size, if it hardly varies). Over 5 % is TOO COARSE (`step_tolerance`).
+- **The step is checked.** The whole is run again at half the step (and half the dynamics engine's own `dt_s`), and `step_check` says how far each signal moved: the largest of its peak's, its trough's, its end's and its mean distance over the whole time, as a share of its range (or of a tenth of its size, if it hardly varies). The mean distance is what sees a signal that comes late with the same peaks; a mean, so that a switch one step late is not a doubt. Over 5 % is TOO COARSE (`step_tolerance`).
 - **A grid is checked.** A run with a `grid` is solved once at each node it needs and read straight between them. Afterwards it is solved at the visited input farthest from a node, and `between_nodes` says how far off the straight line was.
 - **`doubts`** lists what makes an answer not to be judged on: cut short, too coarse, heat that does not balance, a flow that had not settled, a grid more than 20 % off (`grid_tolerance`).
 - **A doubt counts against the limits it bears on.** Each row of `limits` has its own `doubts`, found by following every name its formula reads through signals, states' rates, a run's bound inputs, code links' `values`, joints' formulas, and the whole of `heat` or `motion` (within those two, everything is taken to depend on everything). A coarse signal nothing in a limit rests on does not block it; a run cut short counts against all, heat that does not balance against whatever rests on heat. The acceptance kind reads NOT MEASURED for a limit with a doubt, except that one already broken when a run was cut short FAILS; a FAIL on one limit is a FAIL whatever the others' doubts. A doubt that bears on no limit is named in the verdict.
@@ -114,7 +114,7 @@ A slow query with no `grid` is solved at every new value of its inputs, which ca
 | The same in a run, steps 0.5 and 0.05 s (6 figures kept) | 5e-8 |
 | Sprung slider under `loads` = F sin Ωt, against the forced oscillator | 2.0 % at a 2 ms step, 0.9 % at 1 ms (first order) |
 
-The step check compares peaks, troughs and ends, so it barely sees a phase lag: in the forced oscillator above it moved 0.005 % while the error against the exact solution was 2 %.
+The step check compared only peaks, troughs and ends until 2026-12-24, and in the forced oscillator above moved 0.005 % while the error against the exact solution was 2 %, a phase lag. It now takes the mean distance over time as well.
 
 ## Not modelled
 

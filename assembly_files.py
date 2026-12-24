@@ -64,7 +64,8 @@ class Node:
     uses: list[str] = field(default_factory=list)       # direct, as rel paths
     missing: list[str] = field(default_factory=list)    # paths that name no file
     problems: list[str] = field(default_factory=list)   # unreadable, unparsable
-    #: another CAD's files it imports (`import_step`): {rel: sha256 of the bytes}
+    #: another CAD's files it imports (`import_step`) and the files its wings' and blades'
+    #: sections are read from ({"file": path}): {rel: sha256 of the bytes}
     imports: dict[str, str] = field(default_factory=dict)
     bad_imports: list[str] = field(default_factory=list)  # named, but not readable
 
@@ -105,9 +106,11 @@ def read_node(project: Path, ref: DesignRef) -> Node:
     except program_recipe.ProgramError as exc:
         node.problems.append(str(exc))
         return node
-    for path in program_recipe.import_calls(text):
+    named = [(p, import_files.EXTENSIONS) for p in program_recipe.import_calls(text)] + [
+        (p, import_files.SECTION_EXT) for p in program_recipe.section_files(text)]
+    for path, kinds in named:
         try:
-            iref = import_files.resolve(project, path)
+            iref = import_files.resolve(project, path, kinds)
         except import_files.ImportFileError as exc:
             node.bad_imports.append(f"{path} ({exc})")
             continue
@@ -220,7 +223,7 @@ def import_reasons(project: Path, record: dict, node: Node) -> list[str]:
     built = record.get("imports") or {}
     for rel, was in sorted(built.items()):
         try:
-            now = import_files.file_sha(import_files.resolve(project, rel).path)
+            now = import_files.file_sha(import_files.resolve(project, rel, import_files.ANY).path)
         except import_files.ImportFileError:
             reasons.append(f"{rel} (imported by the last build) is gone")
             continue

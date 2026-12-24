@@ -1180,6 +1180,21 @@ def image_mime(data: bytes) -> str | None:
 # State formatting (state dict → readable text for the LLM)
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _lifting_line(rec) -> str:
+    """A body `wing(...)` or `blade(...)` made, in words; its sizes across, since `hub_mm` and
+    `tip_mm` are radii in a program and a radius read as a diameter is a rotor of half the size."""
+    if not isinstance(rec, dict):
+        return ""
+    if rec.get("kind") == "control":
+        return f"  control surface {rec.get('control')} of {rec.get('of')}"
+    if rec.get("kind") == "wing":
+        return (f"  lifting surface, span {rec.get('span_mm') or 0:g} mm, {(rec.get('area_mm2') or 0) / 100:g} cm2, "
+                f"{', '.join(rec.get('sections') or [])} (`simulate wing` reads its stations)")
+    hub, tip = rec.get("hub_radius_mm"), rec.get("tip_radius_mm") or 0
+    return (f"  {rec.get('count')}-blade {rec.get('mode')}, {rec.get('hand')}-handed, {2 * tip:g} mm across"
+            + (f", hub {2 * hub:g} mm across" if hub else "") + " (`simulate propeller` reads its stations)")
+
+
 def format_state_for_prompt(state: dict | None) -> str:
     """Convert a design state dict (the kernel's; the keys the Fusion add-in
     exported) to concise human-readable text."""
@@ -1341,6 +1356,7 @@ def format_state_for_prompt(state: dict | None) -> str:
                 if imported.get("mesh"):
                     extra += (" (a MESH, faceted: no exact cylinder, fillet or hole "
                               "can be read on it)")
+            extra += _lifting_line(b.get("lifting"))
             tangent = b.get("tangent_edges")
             if isinstance(tangent, int) and not isinstance(tangent, bool):
                 if tangent > 0:

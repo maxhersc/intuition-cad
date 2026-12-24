@@ -66,7 +66,8 @@ def summary(obj):
                    area_mm2=round(both * float((step * 0.5 * (chord[1:] + chord[:-1])).sum()), 1),
                    shell_mm=rec.get("shell_mm"), controls=[c["name"] for c in rec.get("controls") or []])
     else:
-        out.update({k: rec.get(k) for k in ("count", "hub_mm", "tip_mm", "hand", "mode")})
+        out.update({k: rec.get(k) for k in ("count", "hand", "mode")}, bore_diameter_mm=rec.get("bore_mm"),
+                   hub_radius_mm=rec.get("hub_mm"), tip_radius_mm=rec.get("tip_mm"))
     return out
 
 

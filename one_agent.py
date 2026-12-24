@@ -788,8 +788,8 @@ ANALYSIS_SCRIPT_HELP = (
 
 STUDY_HELP = (
     "Try values of the design's numbers and compare the test results. `vary` "
-    "names one or two numbers the program states in `P`, each with the values to "
-    "try (two give every combination; the design as it is gets a row of its "
+    "names numbers the program states in `P`, each with the values to "
+    "try (several names give every combination; the design as it is gets a row of its "
     "own). Each variant is the design rebuilt with that value in a CAD kernel of "
     "its own: the design, its file and its history are not changed and no model "
     "is called. `tests`: objects with an `id` and either `kind` (an acceptance "
@@ -799,8 +799,8 @@ STUDY_HELP = (
     "\"total_mass_g\"). With no `tests`: the acceptance list, with `held` where "
     "`check` adds it. A number in a test may be {\"range\": [low, high]}. The "
     "answer is one table (value, volume in mm3, each test, seconds), the values "
-    "at which every judging test passed, and the total time. At most 40 "
-    "variants; those not reached inside `time_limit_s` (default 300) are listed "
+    "at which every judging test passed, and the total time. "
+    "Variants not reached inside `time_limit_s` (default 300, no most) are listed "
     "as not run. It measures what is asked and searches for "
     "nothing. Reads the design; for a design with a program.")
 
@@ -869,7 +869,7 @@ def core_tools() -> list[dict]:
          "description": STUDY_HELP,
          "input_schema": {"type": "object", "properties": {
              "vary": {"type": "object",
-                      "description": "{name in P: [values]}, one or two names"},
+                      "description": "{name in P: [values]}"},
              "tests": {"type": "array", "items": {
                  "type": "object",
                  "properties": {"id": {"type": "string"},
@@ -1024,7 +1024,8 @@ PROGRAM_HELP = (
     "a material. `import_step(\"imports/motor.step\", name=, kind=, at=, rotate=, "
     "part=)` brings in a STEP (or an STL / 3MF mesh) another CAD wrote, from the "
     "project's folder, as bodies (one per solid, named after the file's parts) and "
-    "returns their names; the harness reads the file, the program never does. No "
+    "returns their names. `wing()`, `blade()`, `airfoil()`: lifting surfaces, rotors, their "
+    "sections (arguments: `catalog`). No "
     "imports beyond math; no other files.")
 
 

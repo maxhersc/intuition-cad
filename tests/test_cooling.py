@@ -125,6 +125,16 @@ check("1 l/min of water carries 500 W with 7.2 C of rise", near(m["outlet_c"] - 
       and 59 == m["count"] and m["stream"]["flow_m3_h"] == 0.06, m["summary"])
 check("  ...the base is hotter than the water leaving it", m["base_c"] > m["outlet_c"])
 
+section("the pressure water boils at")
+fl = kernel_module("fluids")
+for at, want in ((273.16, 611.657), (373.1243, 101325.0)):      # the check values printed with the equation
+    got = fl.water_vapour_pa(at - 273.15)
+    check(f"at {at} K {got:.3f} Pa, as Wagner and Pruss (1993) print it", abs(got / want - 1) < 2e-6, got)
+check("water knows it and its own density alone; air does not boil", fl.fluid("water", 20).vapour_pa > 2000
+      and fl.fluid("air", 20).vapour_pa is None and abs(fl.fluid("air", 15).sound - 340.3) < 0.2, fl.fluid("air", 15))
+mine = fl.fluid({"density_kg_m3": 850, "viscosity_pa_s": 0.03, "vapour_pa": 10}, 20, SRC, needs=("density_kg_m3", "viscosity_pa_s"))
+check("a fluid of the caller's own may state it", mine.vapour_pa == 10 and mine.density == 850, mine)
+
 section("what is missing is asked for")
 for change, words in (({"shape": "pins"}, "`shape` is one of"), ({"flow_m3_h": None}, "give `flow_m3_h`"),
                       ({"wall_mm": 1}, "`wall_mm` is not a size"), ({"k_w_mk": None}, "`k_w_mk` is needed"),
@@ -137,4 +147,4 @@ m = c.cooling(flow_m3_h=50, **SINK)
 check("a flow with no source is used and named", m["measured"] and m["estimates"] == ["flow_m3_h"])
 check("no figure is lost to rounding noise", all(math.isfinite(v) for v in m.values()
                                                 if isinstance(v, float)))
-raise SystemExit(report(min_checks=36))
+raise SystemExit(report(min_checks=40))

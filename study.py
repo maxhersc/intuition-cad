@@ -1,6 +1,6 @@
 """A parameter study: values against results (TEST_AND_ADJUST.md section 2).
 
-One or two numbers the design's `P` states, each with the values to try, and the
+Numbers the design's `P` states, each with the values to try, and the
 tests to run. Each variant is the design's recipe replayed with those values in a
 kernel process of its own, so the design, its file and its history are not
 touched. No model is called. The answer is one table.
@@ -26,9 +26,8 @@ import program_recipe
 import ranges
 import recipe_runs
 
-PARAMS_MAX = 2
-#: Variants run in one study; the rest are listed as not run.
-MAX_VARIANTS = 40
+#: Combinations held as a table. Time (`time_limit_s`) is what ends a study; this is memory only.
+MAX_ROWS = 100_000
 #: Seconds a study runs for when the call does not say (`time_limit_s`).
 TIME_LIMIT = 300.0
 #: The id of a test that was given as the harness's own `held` item.
@@ -75,8 +74,8 @@ def variants(code: str, vary) -> tuple[list[str], list[tuple[dict, bool]]]:
     """(the names varied, [(values, is the design as it is)]), the design as it
     is first."""
     stated = program_recipe.params(code)
-    if not isinstance(vary, dict) or not 1 <= len(vary) <= PARAMS_MAX:
-        raise StudyError("`vary` names one or two numbers of `P`, each with the values "
+    if not isinstance(vary, dict) or not vary:
+        raise StudyError("`vary` names numbers of `P`, each with the values "
                          "to try, e.g. {\"wall\": [1.5, 2, 3]}")
     names = list(vary)
     unknown = [n for n in names if n not in stated]
@@ -84,6 +83,10 @@ def variants(code: str, vary) -> tuple[list[str], list[tuple[dict, bool]]]:
         have = ", ".join(f"{k} = {v:g}" for k, v in stated.items()) or "none"
         raise StudyError(f"`P` states no number {', '.join(map(repr, unknown))}. It states: {have}")
     lists = [_numbers(n, vary[n]) for n in names]
+    count = math.prod(map(len, lists))
+    if count > MAX_ROWS:
+        raise StudyError(f"`vary` makes {count:,} combinations, more than the {MAX_ROWS:,} a table holds: "
+                         "give fewer values, or search with `analysis_script`")
     now = {n: stated[n] for n in names}
     rest = [dict(zip(names, combo)) for combo in itertools.product(*lists)]
     return names, [(now, True)] + [(v, False) for v in rest if v != now]
@@ -277,14 +280,14 @@ def run(entries: list, plan: dict | None, material: str, combos: list, tests: li
         *, measure, time_limit: float = TIME_LIMIT, build=None,
         clock=time.monotonic) -> list[Row]:
     """Every variant built and tested. A variant not reached inside
-    *time_limit* or past `MAX_VARIANTS` is a row that did not run."""
+    *time_limit* is a row that did not run."""
     build = build or built
     rows = [Row(values, as_is) for values, as_is in combos]
     began = clock()
     with _lock:
         for n, row in enumerate(rows):
             llm.raise_if_cancelled()
-            if n and (n >= MAX_VARIANTS or clock() - began >= time_limit):
+            if n and clock() - began >= time_limit:
                 break
             llm.note_progress(f"study: variant {n + 1} of {len(rows)} ({_values(row.values)})",
                               n, len(rows))
@@ -339,8 +342,8 @@ def table(names: list[str], rows: list[Row], tests: list[Test], seconds: float) 
                                  f"{row.seconds:.1f}"]))
     left = [r for r in rows if not r.ran]
     if left:
-        lines.append(f"NOT RUN ({len(left)}, by the time limit or the {MAX_VARIANTS} "
-                     f"variant limit): " + _clip("; ".join(_values(r.values) for r in left)))
+        lines.append(f"NOT RUN ({len(left)}, by the time limit; `time_limit_s` raises it): "
+                     + _clip("; ".join(_values(r.values) for r in left)))
     judging, good = passing(rows, tests)
     if not tests:
         lines.append("No tests: the table shows what built and its volume.")

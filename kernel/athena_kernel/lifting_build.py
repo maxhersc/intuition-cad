@@ -1084,7 +1084,8 @@ def blade(name, stations, count=2, hub_mm=None, section="naca4412", hub_height_m
           root_fillet_mm=None, at=(0, 0, 0), process=None, min_mm=None, min_source=None,
           colour=None, finish=None):
     """A propeller, fan or turbine rotor as one body: `count` blades on a hub of RADIUS `hub_mm`
-    (`hub_height_mm` high, a hole of diameter `bore_mm` through it). With no `hub_mm` it is one
+    (`hub_height_mm` high, a hole of DIAMETER `bore_mm` through it: a 14 mm hub with a 5 mm hole
+    is hub_mm=7, bore_mm=5; the build says both back as diameters). With no `hub_mm` it is one
     blade by itself, whatever the count, and the record keeps the count.
 
     `stations` from the root out: {r_mm, chord_mm, pitch_deg | pitch_mm, sweep_mm (back, against
@@ -1202,6 +1203,9 @@ def blade(name, stations, count=2, hub_mm=None, section="naca4412", hub_height_m
                      blades_built=count if hub is not None else 1, outline_off_mm=round(off, 5))
     _file(name, solid, record, process, colour, finish)
     sandbox.NOTES.extend(f"note: {n}" for n in notes)
+    if hub is not None:                       # a radius taken for a diameter shows here
+        sandbox.NOTES.append(f"note: {who} is {2 * tip:g} mm across its tips, on a hub {2 * hub:g} mm across"
+                             + (f" with a hole of {bore:g} mm" if bore_mm is not None else ""))
     return Lifting(name, [], record["stated"], notes)
 
 

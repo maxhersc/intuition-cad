@@ -110,7 +110,8 @@ SPECS = [
                     "`ops.<id>(slot=value, ...)`, acting on bodies by name: involute "
                     "spur gears that mesh (`spur_gear` with `mesh_with`), gear "
                     "trains, hinges, pins, helices and threads, shells, drafts, "
-                    "patterns, text, perforations, ribs, holes of every kind. With no "
+                    "patterns, text, perforations, ribs, holes of every kind; and a program's "
+                    "`wing`, `blade` and `airfoil`. With no "
                     "`ids` it lists every one; name ids for their slots. "
                     "`ops.set_material(material, [bodies])` gives bodies a material "
                     "(and so a mass).",
@@ -267,6 +268,23 @@ def _slot_line(slot) -> str:
     return "".join(bits)
 
 
+#: Names a program calls plainly, not as `ops.<id>`, whose arguments are too long for `build`'s
+#: text: read from the kernel's own source, so the two cannot differ.
+LIFTING = {"wing": "a wing, tail, fin, sail, rudder, hydrofoil or vane from its sections",
+           "blade": "a propeller, fan or turbine rotor from its sections",
+           "airfoil": "a section as a flat face or wire"}
+
+
+def _lifting_text(name: str) -> str:
+    import ast
+    folder = Path(__file__).parent / "kernel" / "athena_kernel"
+    tree = ast.parse((folder / "lifting_build.py").read_text(encoding="utf-8"))
+    made = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    spec = ast.get_docstring(ast.parse((folder / "airfoil_shape.py").read_text(encoding="utf-8")))
+    spec = "A section (`section`) is" + spec.split("A spec is", 1)[1].split("\n\n`blend", 1)[0]
+    return f"{name}({ast.unparse(made.args)}), called plainly in a program:\n{ast.get_docstring(made)}\n{spec}"
+
+
 def catalog(run, args):
     """An index short enough for one tool result (each purpose's first clause),
     or the named operations in full. A tool result is clipped from the front,
@@ -276,9 +294,13 @@ def catalog(run, args):
     if not ids:
         index = [f"{a.id}: {a.purpose.split('. ')[0].split(' — ')[0][:70]}"
                  for a in fusion_actions.ACTIONS if a.id != "place_part"]
+        index += [f"{name} (called plainly, no `ops.`): {what}" for name, what in LIFTING.items()]
         return head + "\nName ids for their slots.\n" + "\n".join(index), False
     out, unknown = [head], []
     for i in ids:
+        if i in LIFTING:
+            out.append(_lifting_text(i))
+            continue
         action = fusion_actions.get(i)
         if action is None:
             unknown.append(i)

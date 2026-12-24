@@ -1838,7 +1838,8 @@ class AthenaServer(StdioServer):
             llm.set_call_hooks(poll, note)
             try:
                 with self._aim(slot), program_recipe.using_designs(
-                        self._resolve_use, importer=self._resolve_import), \
+                        self._resolve_use, importer=self._resolve_import,
+                        sections=self._resolve_section), \
                         self.reads.mode("balance" if shared else "home", slot.design_id):
                     if speedy:
                         self._here.carry = self._carry()
@@ -2157,6 +2158,9 @@ class AthenaServer(StdioServer):
         lines = []
         done = {u["rel"]: u for u in outcomes}
         for rel in sorted(set(imports) | set(done)):
+            if Path(rel).suffix.lower() in import_files.SECTION_EXT:
+                lines.append(f"Section read from {rel}.")
+                continue
             got = done.get(rel)
             manifest = got["manifest"] if got else None
             if manifest is None and root is not None:
@@ -2224,6 +2228,19 @@ class AthenaServer(StdioServer):
         return {**{k: manifest.get(k) for k in keep},
                 "bodies": [{k: b.get(k) for k in ("name", "product", "brep", "mesh")}
                            for b in manifest.get("bodies") or []]}
+
+    def _resolve_section(self, path: str) -> str:
+        """The text of the file a wing's or a blade's section is read from, its hash kept with
+        the build so that a changed file makes the design stale."""
+        root = project_files.project_root(self._project_folder())
+        try:
+            ref = import_files.resolve(root, path, import_files.SECTION_EXT)
+            text = import_files.section_text(ref)
+        except import_files.ImportFileError as exc:
+            raise program_recipe.ProgramError(f"a section's file {path!r}: {exc}") from None
+        self._here.imported = [u for u in self._here.imported if u["rel"] != ref.rel] + [
+            {"rel": ref.rel, "sha256": import_files.file_sha(ref.path), "outcome": "read"}]
+        return text
 
     def _import(self, arguments: dict):
         """`import {file, design?, kind?, part?, name?}`: write a design that
@@ -2783,7 +2800,8 @@ class AthenaServer(StdioServer):
         rel = ref.rel
         with slot.lock:
             with self._aim(slot), program_recipe.using_designs(
-                    self._resolve_use, importer=self._resolve_import):
+                    self._resolve_use, importer=self._resolve_import,
+                    sections=self._resolve_section):
                 if slot.state is None:
                     self._open("(no request given; opened by a tool call)")
                 state = slot.state

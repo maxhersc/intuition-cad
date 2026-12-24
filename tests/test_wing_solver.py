@@ -258,6 +258,23 @@ r = solve([plate(8), surface("tail", (0, 4000, 0, 500), (1000, 4000, 0, 500))], 
           polar_table={"foil": Formula()})
 check("a surface with no polar is named", any("tail" in x for x in r["warnings"]) and r["CD_profile"] > 0)
 
+section("hinge moments against NACA Report 721 (1941), figure 2")
+# NACA 0009 with sealed plain flaps, 0.2 to 0.5 of the chord; per degree and per unit of lift, over the
+# flap's own chord squared. READ OFF A CHART by eye, so good to a few per cent themselves; no reading of
+# the slope with lift at 0.4. The bounds are the errors as they came, rounded up.
+shape9 = kernel_module("airfoil_shape").section("0009").coords
+for share, by_flap, by_lift, most in ((0.2, -0.0092, -0.054, 0.40), (0.3, -0.0087, -0.083, 0.12),
+                                      (0.4, -0.0077, None, None), (0.5, -0.0064, -0.135, 0.10)):
+    def ch(cl, deg):
+        got, pin, wide = w._bent(shape9, 1 - share, deg)
+        return got.turning(cl / wide, pin) / share ** 2
+    flap, lift = (ch(0, 2) - ch(0, -2)) / 4, (ch(0.1, 0) - ch(-0.1, 0)) / 0.2
+    check(f"a flap of {share} chord: {flap:.5f} a degree against {by_flap} ({100 * (flap / by_flap - 1):+.0f} %)",
+          abs(flap / by_flap - 1) < 0.09, flap)
+    if by_lift:
+        check(f"  ...{lift:.4f} per unit of lift against {by_lift} ({100 * (lift / by_lift - 1):+.0f} %)",
+              abs(lift / by_lift - 1) < most, lift)
+
 section("in water: cavitation")
 turn = np.linspace(0, 2 * math.pi, 201)
 egg = np.column_stack([(1 + np.cos(turn)) / 2, 0.1 * np.sin(turn)])
@@ -288,4 +305,4 @@ r = w.solve(craft, 20, lift_n=900.0, trim="pitch", cg_mm=(300, 0, 0), polar_tabl
 took = time.perf_counter() - started
 check(f"three surfaces, {r['lattice']['panels']} panels, trimmed on polars with derivatives, stall and "
       f"lattice check: {took:.2f} s", took < 5, took)
-raise SystemExit(report(min_checks=77))
+raise SystemExit(report(min_checks=84))
