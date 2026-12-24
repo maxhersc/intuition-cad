@@ -783,10 +783,6 @@ _SIMULATE_ONE_LINE = {
                "peak von Mises and where, displacement, safety factor, the reaction. A peak at "
                "a fixed or loaded face's edge is NOT a yield prediction; a point load, a "
                "moment, a missing value or no solver is NOT MEASURED"),
-    "print": ("- print: a layer-by-layer slice of each made body at the stated printer "
-              "settings (or `[print]` in project.toml): what is narrower than a line, "
-              "overhangs, bridges, islands; slicer: true adds time, filament and support from "
-              "an installed slicer; a setting not stated is NOT MEASURED for what needs it"),
 }
 
 

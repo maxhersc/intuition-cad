@@ -73,6 +73,7 @@ import ranges
 import rewind_edit
 import recipe_runs
 import runtime
+import script_run
 import study
 
 AGENT = "oneAgent"
@@ -339,7 +340,7 @@ def _object(**props) -> dict:
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
                     "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
                     "topology", "make", "cnc", "thermal", "cooling", "flow",
-                    "coupled")
+                    "coupled", "script")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
@@ -352,7 +353,7 @@ SIMULATE_DETAIL = {
         "diameter_mm, flute_mm, stickout_mm, holder_dia_mm, source}]), stock_margin_mm (a "
         "number or {x, y, z, +z, ...}) or stock_body, stock_source, tolerance_mm, source, "
         "grid_mm, orientations (true: each of the six sides alone and the fewest that reach "
-        "everything; none is chosen), time_limit_s (45, at most 100); each may come from "
+        "everything; none is chosen), time_limit_s (default 45); each may come from "
         "`[cnc]` in project.toml. Answers, each with places and faces: unreached (no setup "
         "sees it: undercuts), cutter (inside corners, narrow slots), holder (stickout or "
         "holder stops short), past_flute, volume removed. Lengths are good to the grid step "
@@ -387,7 +388,7 @@ SIMULATE_DETAIL = {
         "about 24,000 cells), E_gpa + E_source (only scale the compliance; the shape does "
         "not depend on them), poisson (0.3), process (printed | machined | cast | molded "
         "| any: recorded; no manufacturing constraint shapes the result), max_iterations "
-        "(120), time_limit_s (240, at most 900) - iterations, why it stopped, the fill "
+        "(120), time_limit_s (default 240) - iterations, why it stopped, the fill "
         "reached, the stiffness against the whole space solid, the fraction left grey, the "
         "grid, and its limits: stiffest for these loads only, stiffness not strength (run "
         "stress on the result). The cells at held and loaded regions stay solid; a load on "
@@ -401,7 +402,7 @@ SIMULATE_DETAIL = {
         "(1), dt_s (0.0002), start {joint: value}, friction / damping {joint: {value, "
         "source}}, table_friction, base (auto | fixed | table), masses, extra, tip "
         "{body, at}, collisions, frame_acceleration, gravity, samples, time_limit_s "
-        "(30, at most 120), load_case {joint, side, instant, faces, body, fixed}. "
+        "(default 30), load_case {joint, side, instant, faces, body, fixed}. "
         "springs {joint (a cylindrical one: \"J:turn\" | \"J:slide\"): {stiffness, free_at, "
         "preload, damping, damping_compression / damping_extension (while the value rises / "
         "falls), stop_low, stop_high, stop_stiffness (without it the stop is rigid), curve "
@@ -420,7 +421,7 @@ SIMULATE_DETAIL = {
         "named. Gear links are couplings, not teeth in contact.\n"
         "controller {file: \"controllers/<name>.py\" (RATE_HZ, setup(io), "
         "step(t, sensors, state) -> {actuator: command}; log(name, value) is in "
-        "scope), rate_hz (wins over RATE_HZ), seed, step_limit_s (1, at most 30), "
+        "scope), rate_hz (wins over RATE_HZ), seed, step_limit_s (default 1), "
         "sensors {name: {kind: encoder | tachometer, joint, counts_per_rev | "
         "counts_per_mm, source}}, actuators {name: {kind: torque, joint, max} | "
         "{kind: dc, joint, motor, transmission {reduction, efficiency, source}} | "
@@ -503,7 +504,9 @@ SIMULATE_DETAIL = {
         "too fine to draw), contacts (as `thermal`), buoyancy (default: when no fan), "
         "turbulence (auto | laminar), cell_mm (number or [x, y, z]; default about 30,000 "
         "cells), probes, planes [{axis, at_mm}] (flow each way: recirculation), converge, "
-        "time_limit_s (90, at most 600). Answers each body's hottest point, heat and mean h, "
+        "time_limit_s (default 90), max_cells (default 200,000; more runs while memory allows, "
+        "about 4.5 kB a cell and 1 to 3 us a cell a step, both said in `cost`), max_iterations "
+        "(solver steps). Answers each body's hottest point, heat and mean h, "
         "each fan's flow and pressure, the outlet's temperature, and the heat balance. Fins "
         "need 4 cells or more a gap: solve one pitch between symmetry sides. Rough where "
         "turbulent (10 to 25 % on channels). pose {joint: deg | mm}: solved there. Each body's "
@@ -527,7 +530,8 @@ SIMULATE_DETAIL = {
         "+axis, stops in, damper not) and .spring_travel; "
         "runs {name: {query, args, grid {\"pose.Flap\": [0, 30, 60]}}}: ANY other query, formulas "
         "anywhere in its args, solved again as they change, or once at each grid node and read "
-        "between (always give a grid to `flow`, `stress`, `thermal`); or with at (\"end\", seconds, "
+        "between (a query with no grid is solved again at every new input, so a slow one such as "
+        "`flow`, `stress` or `thermal` usually wants a grid); or with at (\"end\", seconds, "
         "{max_of: formula}) and report [numbers in its answer]: asked there once the clock stops. "
         "Names in formulas: t, joint.X (.speed), heat.X (hottest; .mean .min .spread), a state, a "
         "signal, <run>.<path in its answer> (air.joints.Flap.load, air.bodies.Fin.force_n[0]), "
@@ -539,12 +543,49 @@ SIMULATE_DETAIL = {
         "constant x chord / speed), and a if b else c. stress's thermal {field: "
         "\"=heat.field\", expansion_per_k, reference_c, k_w_mk}: the heat at that instant. "
         "limits [{of: formula, max | min}], watch [names], check (true: again at half the step), "
-        "time_limit_s (120, at most 600). Example, a flap that opens when a board is hot: joints "
+        "time_limit_s (default 120). Defaults a call raises: max_steps (4000), history (25 points a "
+        "signal), max_formula_chars (2000); `cost` says what a raised one took. A doubt is cut off "
+        "at step_tolerance (0.05 of a signal's range at half the step) and grid_tolerance (0.2 "
+        "between grid nodes); a changed one is said in the verdict. code {name: {file: "
+        "\"links/x.py\", function (\"link\"), values {key: number | \"=formula\"}, state {start "
+        "values}, step_limit_s (5), seed}} is a link where a formula is too small: the project "
+        "file's `def link(t, values, state)` returns {name: number}, read as name.key, once an "
+        "instant, in a process of its own (not fenced, as controllers). `state` is its memory; it "
+        "starts again for the half-step run, so what grows per call should be scaled by the t "
+        "passed. Example, a flap that opens when a board is hot: joints "
         "{Flap: {target: \"=60*hyst(heat.Board, 60, 50)\", speed: 90}}, heat {bodies: [Board], air: "
         "[{run: air}], ...}, runs {air: {query: flow, args: {pose: {Flap: \"=joint.Flap\"}, ...}, grid: "
         "{\"pose.Flap\": [0, 20, 40, 60]}}}. Air is steady at each instant: a moving part does not "
-        "drag it, so give its speed as wind (a fan's flow_m3_h: \"=...\"), never 0. Read `doubts` "
-        "first. Acceptance kind coupled"),
+        "drag it, so give its speed as wind (a fan's flow_m3_h: \"=...\"): at 0 the air does nothing "
+        "to it. `doubts` names what makes an answer unreliable, and each limit's row lists those "
+        "that bear on it. Acceptance kind coupled"),
+    "print": (
+        "print: a layer-by-layer slice of each made body (or `body`) at the stated "
+        "printer: layer_mm, line_width_mm, perimeters, overhang_deg (from vertical), "
+        "bridge_mm, nozzle_mm, each with `layer_source`, `line_width_source`, ... or one "
+        "`source`; one left out comes from `[print]` in project.toml, and what a missing "
+        "one decides is NOT MEASURED. bed_z, orientations (true: each of six axes up, "
+        "side by side), time_limit_s (default 45) - with places: what is narrower "
+        "than a line, short of the perimeters, overhang, bridges and their span, "
+        "islands, bed contact, volume. slicer: true adds time, filament, support. "
+        "Acceptance kinds print_unprinted, print_overhang, print_islands: a cut slice "
+        "can fail one, never pass it"),
+    "script": (
+        "script: a Python file of the project that calls any query and passes results between them: "
+        "your own coupling, search, correction or model with memory. Args: file "
+        "(\"scripts/x.py\"), args (anything, the script's `args`), time_limit_s (default 300; no "
+        "most), seed. In its scope: query(name, **args) -> the whole answer as data, with "
+        "`measured` false and why when it is NOT MEASURED (the script goes on); variant({P name: "
+        "value}).query(...) -> the same on a copy of the design rebuilt with those numbers, the "
+        "design untouched; log(name, value), kept even if the script stops; set `result`. It runs "
+        "top to bottom in a process of its own, not fenced, as controllers are (numpy if this "
+        "Python has it; the file's folder is importable). The answer: status DONE | STOPPED | "
+        "ERROR (with the line), result, log, calls, and the estimates, warnings, doubts and "
+        "not_measured of the queries it called. What the script computes itself is not checked. "
+        "Example:\n  low, high = 1.0, 8.0\n  for i in range(12):\n      t = (low + high) / 2\n      "
+        "a = variant({'t': t}).query('beam', case='cantilever_tip', section={'body': 'Bar', "
+        "'axis': 'x', 'load_along': 'z'}, load_n=10, E_gpa=200, source='brief: steel')\n      low, "
+        "high = (t, high) if a['deflection_mm'] > 1 else (low, t)\n  result = high"),
     "buckling": (
         "buckling: linear buckling load factors (*BUCKLE): body, fixed, loads (as "
         "stress), supports, bodies, materials, print_frame, modes (4), E_gpa, "
@@ -619,15 +660,6 @@ SIMULATE_HELP = (
     "fixed or loaded face's edge depends on the mesh and is NOT a yield "
     "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact. "
     "A force at a POINT, a moment or a missing value is NOT MEASURED, with why\n"
-    "- print: a layer-by-layer slice of each made body (or `body`) at the stated "
-    "printer: layer_mm, line_width_mm, perimeters, overhang_deg (from vertical), "
-    "bridge_mm, nozzle_mm, each with `layer_source`, `line_width_source`, ... or one "
-    "`source`; one left out comes from `[print]` in project.toml, and what a missing "
-    "one decides is NOT MEASURED. bed_z, orientations (true: each of six axes up, "
-    "side by side), time_limit_s (45, at most 100) - with places: what is narrower "
-    "than a line, short of the perimeters, overhang, bridges and their span, "
-    "islands, bed contact, volume. slicer: true adds time, filament, support. Acceptance kinds print_unprinted, print_overhang, print_islands: a cut slice "
-    "can fail one, never pass it\n"
     "No modulus, yield, mass or torque rating is stored anywhere: give yours. "
     "Any number may be {\"range\": [low, high]}: the "
     "query runs at the ends (every combination, at most 4 ranges) and answers "
@@ -637,7 +669,8 @@ SIMULATE_HELP = (
     "springs, payload, lift-off, contacts, loads), drive (do motors hold and lift it; tip force), modal (natural "
     "frequencies), buckling (load factors), thermal (heat), cooling (heat sinks), flow (fluids), coupled (any of these together, each driving the others), thrust (stated table), drag "
     "(area), topology (best shape; topology() builds it), make (draft, "
-    "undercut), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
+    "undercut), cnc (milling), print (layer slice at your printer's settings), script (your "
+    "own Python file calling any of these, on design copies too). stress also takes bodies (bonded), supports, print_frame (layers "
     "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")
 
 
@@ -656,7 +689,7 @@ SIMULATE_DETAIL["print"] += (
     "SUPPORT material in it. Also takes infill_pct + infill_source, supports (true or "
     "false) + supports_source, density_g_cm3 (the filament's, for grams) + "
     "density_source, filament_mm (its diameter) + filament_source, slicer_time_limit_s "
-    "(120, at most 300); each may come from `[print]` too. What is not stated is the "
+    "(default 120); each may come from `[print]` too. What is not stated is the "
     "slicer's own default and is listed as that, as are its speeds and machine. No "
     "slicer, a slicer that fails or times out, no layer_mm, grams with no density and "
     "support with `supports` not stated are NOT MEASURED")
@@ -690,8 +723,8 @@ STUDY_HELP = (
     "`check` adds it. A number in a test may be {\"range\": [low, high]}. The "
     "answer is one table (value, volume in mm3, each test, seconds), the values "
     "at which every judging test passed, and the total time. At most 40 "
-    "variants; those not reached inside `time_limit_s` (default 300, at most "
-    "900) are listed as not run. It measures what is asked and searches for "
+    "variants; those not reached inside `time_limit_s` (default 300) are listed "
+    "as not run. It measures what is asked and searches for "
     "nothing. Reads the design; for a design with a program.")
 
 
@@ -1175,6 +1208,9 @@ class _Run:
     def simulate(self, args):
         query = str(args.get("query") or "").strip()
         given = args.get("args")
+        if query == "script" and isinstance(given, dict) and given.get("help") is not True:
+            return script_run.handle(self, given, text=lambda out: Sized(
+                simulate_text(out), lambda n: simulate_text(out, n)))
         if query in SIMULATE_QUERIES and isinstance(given, dict) and ranges.has(given):
             return self._simulate_ranged(query, given)
         return simulate_answer(args)

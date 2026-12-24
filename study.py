@@ -158,30 +158,55 @@ def shutdown() -> None:
         held.shutdown()
 
 
+#: What the study kernel holds built, for a caller (`script_run.py`) that asks a copy several
+#: questions and lets go of the lock between them: None when it holds nothing of theirs.
+holding = None
+
+
+@contextlib.contextmanager
+def on_copy():
+    """This thread's requests go to the study kernel's one design inside the block."""
+    member = pool().home(DESIGN)
+    with llm.scoped_design(), kernel_client.using(member), llm.no_render():
+        llm.use_design(DESIGN)
+        yield
+
+
+def rebuild(entries: list, plan: dict | None, material: str, values: dict):
+    """(error, state) of the recipe replayed with *values*, inside `on_copy`."""
+    global holding
+    holding = None
+    llm.send_request_to_fusion("new_document", label="study")
+    error, _, state = recipe_runs._replay_entries(
+        [dict(e) for e in entries], plan, {}, values=dict(values), render_last=False)
+    if not error and material:
+        recipe_runs._apply_material(material)
+    if not error:
+        state = llm.get_fusion_state().get("state") or state
+    return error, state
+
+
+def close_copy() -> None:
+    """Close the copy, inside `on_copy`. The next `rebuild` starts a new one anyway."""
+    global holding
+    holding = None
+    try:
+        llm.send_request_to_fusion("close_document", timeout=30)
+    except llm.PipelineCancelled:
+        raise
+    except Exception:       # noqa: BLE001
+        pass
+
+
 @contextlib.contextmanager
 def built(entries: list, plan: dict | None, material: str, values: dict):
     """The recipe replayed with *values* in a kernel that is not the design's.
     Yields `(error, state)`; measurements made inside the block read that copy."""
-    member = pool().home(DESIGN)
-    with llm.scoped_design(), kernel_client.using(member), llm.no_render():
-        llm.use_design(DESIGN)
-        llm.send_request_to_fusion("new_document", label="study")
+    with on_copy():
         try:
-            error, _, state = recipe_runs._replay_entries(
-                [dict(e) for e in entries], plan, {}, values=dict(values),
-                render_last=False)
-            if not error and material:
-                recipe_runs._apply_material(material)
-            if not error:
-                state = llm.get_fusion_state().get("state") or state
-            yield error, state
+            yield rebuild(entries, plan, material, values)
         finally:
-            try:
-                llm.send_request_to_fusion("close_document", timeout=30)
-            except llm.PipelineCancelled:
-                raise
-            except Exception:       # noqa: BLE001 — the next variant starts a new one anyway
-                pass
+            close_copy()
 
 
 def _clip(text) -> str:

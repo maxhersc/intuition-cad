@@ -29,8 +29,9 @@ for node in ast.walk(tree):
         kernel = {k.value for k in node.value.keys}
 check("mechanics.QUERIES was found and holds the new queries",
       set(NEW) <= kernel, sorted(kernel))
-check("every query the agent may name is one the kernel answers",
-      set(one_agent.SIMULATE_QUERIES) <= kernel,
+check("every query the agent may name is one the kernel answers, but `script`, which "
+      "`script_run.py` runs on this side",
+      set(one_agent.SIMULATE_QUERIES) - {"script"} <= kernel,
       set(one_agent.SIMULATE_QUERIES) - kernel)
 check("the new queries are offered to the agent",
       all(q in one_agent.SIMULATE_QUERIES for q in NEW))

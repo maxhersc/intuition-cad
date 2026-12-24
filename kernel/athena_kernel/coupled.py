@@ -47,7 +47,8 @@ CLOSE = 0.05
 #: `grid_tolerance`: past this, what a grid reads between its nodes is not to be judged on.
 ROUGH = 0.2
 #: What one kept instant takes, for the memory guard: its own overhead, and each name it holds
-#: (measured 2026-12-24, CPython 3.14: about 1,500 and 150 bytes).
+#: Measured 2026-12-24 on a states-only run with tracemalloc (the kernel's own Python): about
+#: 930 bytes and 110 a name, rounded up here.
 BYTES_PER_INSTANT, BYTES_PER_NAME = 1500, 150
 RESERVED = {"t", "pi", "joint", "heat", "motion", "output", "code", *ce.FUNCTIONS}
 NOT_A_RUN = ("coupled", "motion")

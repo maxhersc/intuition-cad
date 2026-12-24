@@ -1,0 +1,302 @@
+"""`simulate("script")`: a Python file of the project that calls any simulation or measurement
+and passes results between them, for what no query does: the agent's own couplings, searches,
+corrections and models with memory (docs/sim/script.md).
+
+The script runs in a process of its own (`script_host.py`). Each question it asks comes back
+here and is asked as a direct call would be (`llm.measure`, so it takes from the project what a
+call takes), on the design, or on a copy rebuilt with other values of `P` in the study's kernel
+(`study.py`). Nothing is written to the design and no model is called.
+
+THE ANSWER KEEPS THE HONESTY: what each query named as an estimate, warned of, doubted or could
+not measure is carried up, whatever the script did with the numbers. Nothing here checks the
+script's own arithmetic, and the answer says so."""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import controller_settings
+import llm
+import program_recipe
+import recipe_runs
+import study
+
+HOST = str(Path(__file__).resolve().with_name("script_host.py"))
+#: Seconds a script runs unless the call says (`time_limit_s`); there is no most.
+TIME_LIMIT = 300.0
+#: The calls listed one by one in the answer; all of them are counted.
+CALLS_LISTED = 40
+ASSUMPTIONS = (
+    "the script is the project's own code, run as controllers are: not fenced, and its process is "
+    "not a security boundary",
+    "`estimates`, `warnings`, `doubts` and `not_measured` are those of the queries it called; "
+    "nothing here checks the script's own arithmetic or what it made of them",
+)
+
+
+class _TimeUp(Exception):
+    pass
+
+
+def python() -> str:
+    return (os.environ.get("AI_CAD_DYN_PYTHON", "").strip()
+            or os.environ.get("ATHENA_ENGINE_PYTHON", "").strip() or sys.executable)
+
+
+class Carried:
+    """What the queries said about their own answers, each thing once."""
+
+    def __init__(self):
+        self.estimates, self.warnings, self.doubts, self.not_measured = {}, {}, {}, {}
+
+    def take(self, answer, tag):
+        for name, into in (("estimates", self.estimates), ("guessed", self.estimates),
+                           ("warnings", self.warnings), ("doubts", self.doubts),
+                           ("set_aside", self.doubts)):
+            said = answer.get(name)
+            for one in said if isinstance(said, list) else []:
+                into.setdefault(str(one), tag)
+        if answer.get("guessed") is True:           # one figure, its source the answer's
+            self.estimates.setdefault(str(answer.get("source") or "a figure it names a guess"), tag)
+        if answer.get("measured") is False:
+            why = answer.get("summary") or "; ".join(map(str, answer.get("reasons") or [])) or "no reason"
+            self.not_measured.setdefault(str(why)[:600], tag)
+        status = str(answer.get("status") or "")
+        if status in ("CUT SHORT", "INCOMPLETE", "COARSE STEP"):
+            self.doubts.setdefault(f"status {status}", tag)
+        for name, words in (("settled", "had not settled"), ("complete", "INCOMPLETE")):
+            if answer.get(name) is False:
+                self.doubts.setdefault(words, tag)
+        if isinstance(answer.get("convergence"), dict) and answer["convergence"].get("converged") is False \
+                and answer["convergence"].get("ran"):
+            self.doubts.setdefault("NOT CONVERGED between two grids", tag)
+
+    def answer(self):
+        return {name: [f"{words} [{tag}]" for words, tag in getattr(self, name).items()]
+                for name in ("estimates", "warnings", "doubts", "not_measured")}
+
+
+class Design:
+    """The design a script asks about, and its copies."""
+
+    def __init__(self, run):
+        self.run = run
+        self._source = None
+        self.built = None
+
+    def source(self):
+        if self._source is None:
+            if self.run is None:
+                raise study.StudyError("there is no open design to make a variant of")
+            entries, code, note = study._source(self.run)
+            materials = getattr(self.run.sess, "materials_plan", None) or {}
+            material = recipe_runs._canonical_material(materials.get("material") or "")
+            self._source = (entries, program_recipe.params(code), material, note)
+        return self._source
+
+    def check(self, values):
+        stated = self.source()[1]
+        unknown = [n for n in values if n not in stated]
+        if unknown:
+            have = ", ".join(f"{k} = {v:g}" for k, v in stated.items()) or "none"
+            raise study.StudyError(f"`P` states no number {', '.join(map(repr, unknown))}. It states: {have}")
+        for name, value in values.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise study.StudyError(f"variant: {name} is {value!r}, not a number")
+
+    def ask(self, query, args, values):
+        if values is None:
+            return llm.measure(query, **args)
+        self.check(values)
+        entries, _, material, _ = self.source()
+        key = (id(self), json.dumps(values, sort_keys=True))
+        with study._lock, study.on_copy():
+            if study.holding != key:
+                error, _ = study.rebuild(entries, self.run.ctx.plan, material, values)
+                if error:
+                    return {"measured": False, "status": "NOT MEASURED",
+                            "summary": f"NOT MEASURED: the design did not build with {values}: {error}"}
+                study.holding = key
+                self.built = key
+            return llm.measure(query, **args)
+
+    def close(self):
+        if self.built is not None and study.holding and study.holding[0] == id(self):
+            with study._lock, study.on_copy():
+                study.close_copy()
+
+
+def _one(design, msg):
+    """The reply to one question of the script's: {"answer"} or {"raise"}."""
+    query, args, values = str(msg.get("query") or "").strip().lower(), msg.get("args") or {}, msg.get("values")
+    if query == "script":
+        return {"raise": "a script does not start a script: import the file instead"}
+    try:
+        got = design.ask(query, args, values)
+        if isinstance(got, dict):
+            got.setdefault("measured", True)        # so a script can always read it
+        return {"answer": got}
+    except (study.StudyError, program_recipe.ProgramError) as exc:
+        return {"raise": str(exc)}
+    except llm.PipelineCancelled:
+        raise
+    except llm.PipelineError as exc:
+        return {"answer": {"measured": False, "status": "NOT MEASURED", "error": str(exc),
+                           "summary": f"NOT MEASURED: {exc}"}}
+    except (TypeError, ValueError) as exc:
+        return {"raise": f"{query}: {exc}"}
+
+
+def run(design, path: str, args, limit: float, seed: int) -> dict:
+    """The script at *path*, to its end or its time limit."""
+    began = time.monotonic()
+    deadline = began + limit
+    carried, log, calls, counts = Carried(), [], [], {}
+    status, result, error, running = "DONE", None, None, None
+    before_poll = getattr(llm._call_hooks, "poll", None)
+    progress = getattr(llm._call_hooks, "progress", None)
+
+    def poll():
+        if before_poll is not None:
+            before_poll()
+        if time.monotonic() > deadline:
+            raise _TimeUp
+
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as printed:
+        proc = subprocess.Popen([python(), "-I", HOST, path], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=printed, text=True, encoding="utf-8",
+                                **({"creationflags": 0x08000000} if os.name == "nt" else {}))
+        lines = queue.Queue()
+
+        def read():
+            for line in proc.stdout:
+                lines.put(line)
+            lines.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+
+        def send(obj):
+            try:
+                proc.stdin.write(json.dumps(obj, default=str) + "\n")
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError):
+                pass                              # its end says why
+
+        try:
+            llm.set_call_hooks(poll, progress)
+            send({"args": args, "seed": seed})
+            while True:
+                llm.raise_if_cancelled()
+                try:
+                    line = lines.get(timeout=0.25)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    status, error = "ERROR", {"error": f"the script's process ended (code {proc.wait()})"}
+                    break
+                msg = json.loads(line)
+                if "log" in msg:
+                    log.append(msg["log"])
+                    llm.note_progress(f"script: {msg['log'][0]} = {str(msg['log'][1])[:200]}")
+                elif "call" in msg:
+                    n = sum(counts.values()) + 1
+                    query = str(msg.get("query"))
+                    running = {"n": n, "query": query, "at": msg.get("values")}
+                    llm.note_progress(f"script: call {n}, {query}")
+                    started = time.monotonic()
+                    reply = _one(design, msg)
+                    answer = reply.get("answer")
+                    counts[query] = counts.get(query, 0) + 1
+                    running["seconds"] = round(time.monotonic() - started, 2)
+                    if isinstance(answer, dict):
+                        carried.take(answer, f"call {n}, {query}")
+                        running["measured"] = answer.get("measured") is not False
+                        running["summary"] = " ".join(str(answer.get("summary") or "").split())[:160]
+                    else:
+                        running["summary"] = str(reply.get("raise"))[:160]
+                    calls.append(running)
+                    running = None
+                    send(reply)
+                elif "done" in msg:
+                    result = msg["done"]
+                    break
+                else:
+                    status, error = "ERROR", msg
+                    break
+        except _TimeUp:
+            status = "STOPPED"
+        finally:
+            llm.set_call_hooks(before_poll, progress)
+            proc.kill()
+            proc.wait()
+            for pipe in (proc.stdin, proc.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        printed.seek(0)
+        said = printed.read()[-2000:]
+    out = {"measured": True, "status": status, "result": result, "log": log,
+           "queries": counts, "calls": calls[-CALLS_LISTED:], **carried.answer(),
+           "seconds": round(time.monotonic() - began, 2), "assumptions": list(ASSUMPTIONS)}
+    if error:
+        out["error"] = error
+    if said:
+        out["printed"] = said
+    head = [f"{status}: {sum(counts.values())} queries in {out['seconds']:g} s"
+            + (f" ({', '.join(f'{k} x{v}' for k, v in counts.items())})" if counts else "")]
+    if status == "STOPPED":
+        out["status"] = "STOPPED"
+        head.append(f"the {limit:g} s limit passed (`time_limit_s` raises it); what was logged and "
+                    f"the calls that finished are kept, and `result` is not"
+                    + (f"; call {running['n']} ({running['query']}) was given up and the kernel may "
+                       f"still be working on it" if running else ""))
+    if error:
+        where = f" at line {error['line']}: {error.get('code')}" if error.get("line") else ""
+        head.append(f"ERROR{where}: {error.get('error')}")
+    if result is not None:
+        head.append("result " + json.dumps(result, default=str, separators=(",", ":"))[:900])
+    for name, words in (("not_measured", "NOT MEASURED in a call"), ("doubts", "DOUBT from a call")):
+        if out[name]:
+            head.append(f"{len(out[name])} {words}: " + " | ".join(out[name][:3]))
+    if out["estimates"]:
+        head.append(f"rests on {len(out['estimates'])} estimate(s), see `estimates`")
+    out["summary"] = ". ".join(head)
+    return out
+
+
+def answer(run_, given: dict) -> dict:
+    """The answer as data for `simulate("script")`'s arguments. Raises ValueError for a call
+    that cannot be run as written."""
+    stray = sorted(set(given) - {"file", "args", "time_limit_s", "seed"})
+    if stray:
+        raise ValueError(f"`script` has no argument {stray[0]!r}; it takes file, args, time_limit_s, seed")
+    path = controller_settings.project_file(given.get("file"), "file")
+    limit = given.get("time_limit_s")
+    limit = TIME_LIMIT if limit is None else float(limit)
+    if not limit > 0:
+        raise ValueError("`time_limit_s` is more than 0")
+    design = Design(run_)
+    try:
+        out = run(design, path, given.get("args"), limit, int(given.get("seed") or 0))
+    finally:
+        design.close()
+    if design._source and design._source[3]:
+        out["warnings"].insert(0, design._source[3].strip())
+    return out
+
+
+def handle(run_, given: dict, *, text) -> tuple[str, bool]:
+    """For one agent run (`one_agent._Run.simulate`); *text* writes an answer for the model."""
+    try:
+        out = answer(run_, given)
+    except (TypeError, ValueError) as exc:
+        return f"No script run: {exc}.", True
+    return text(out), False
