@@ -3,7 +3,7 @@
   "name": "io.github.maxhersc/intuition-cad",
   "title": "Intuition CAD",
   "description": "Real CAD for coding agents: parametric solids, measured, simulated (FEA, motion) and checked.",
-  "version": "0.6.26",
+  "version": "0.7.0",
   "websiteUrl": "https://ai-cad-website.vercel.app",
   "repository": {
     "url": "https://github.com/maxhersc/intuition-cad",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "intuition-cad",
-      "version": "0.6.26",
+      "version": "0.7.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
