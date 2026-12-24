@@ -57,9 +57,12 @@ for hinge in (0.6, 0.75, 0.9):
     got = float(chord.share((w._XI > hinge) * 1.0) @ chord.lift)
     want = 2 * (math.pi - t + math.sin(t))
     check(f"a flap hinged at {hinge}: lift per radian {off(got, want)}", near(got, want, 5e-4))
-zero = -math.degrees(float(chord.share(w._mean_line(naca4("2412"))) @ chord.lift) / (2 * math.pi))
-# the mean line 2 % at 0.4, integrated by hand: -2.077 deg
-check(f"no-lift angle of a 2412 mean line {zero:.3f} deg for -2.077", abs(zero + 2.077) < 0.03, zero)
+# exact: Glauert's integral of the 4-digit mean line, which thickness does not enter
+for digits, want, share in (("2401", -2.0772, 3e-3), ("2412", -2.0772, 3e-3), ("4412", -4.1545, 3e-3),
+                            ("4415", -4.1545, 3e-3), ("6409", -6.2317, 3e-3), ("4424", -4.1545, 1e-2)):
+    # the solver takes a mean line's slope off the angle, so the angle that undoes it is its mean by lift
+    zero = math.degrees(float(chord.share(w._mean_line(naca4(digits))) @ chord.lift) / (2 * math.pi))
+    check(f"no-lift angle of a {digits} from its coordinates, deg: {off(zero, want)}", near(zero, want, share))
 
 section("flat rectangular plates: Tuck 1993, J. Austral. Math. Soc. B 35, table 1 (six figures)")
 for ar, want in ((0.5, 0.77352), (1, 1.46023), (2, 2.47446), (4, 3.61205), (8, 4.58606), (20, 5.43349)):
@@ -277,4 +280,4 @@ r = w.solve(craft, 20, lift_n=900.0, trim="pitch", cg_mm=(300, 0, 0), polar_tabl
 took = time.perf_counter() - started
 check(f"three surfaces, {r['lattice']['panels']} panels, trimmed on polars with derivatives, stall and "
       f"lattice check: {took:.2f} s", took < 5, took)
-raise SystemExit(report(min_checks=75))
+raise SystemExit(report(min_checks=76))

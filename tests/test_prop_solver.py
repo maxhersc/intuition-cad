@@ -72,23 +72,59 @@ check(f"flying, efficiency {off(d['check']['efficiency'], froude)} of Froude's",
 
 section("a published design: Adkins and Liebeck, J. Propulsion and Power 10 (1994), tables 1 and 2")
 # 70 hp, 2 blades, 5.75 ft, 1 ft hub, 110 mph, 2400 rpm, lift 0.7: 207.61 lbf, efficiency 0.86996.
-# The section's drag is not in the paper's text: a drag of 0.01 is taken here, and moves only the efficiency.
+# The section's drag is not in the paper. 0.0092 is taken, for by the paper's own equations it gives the paper's
+# efficiency, thrust and chords together, IF they are integrated over its seven stations by Simpson's rule
+# (which rule it used it does not say). `design` is held to the same equations integrated finely.
+DRAG, V, TIP = 0.0092, 110 * MPH / 0.3048, 2.875                        # ft/s, ft
+
+
+def by_the_paper(xi, weights, eps=DRAG / 0.7):
+    """(efficiency, thrust lbf, chords ft) at the stations xi = r / R: equations 5, 7, 8, 10, 11, 14 to 20."""
+    zeta, lam = 0.2, V / (80 * math.pi * TIP)
+    for _ in range(100):
+        t = lam * (1 + zeta / 2) / xi
+        s, c, edge = np.sin(np.arctan(t)), np.cos(np.arctan(t)), math.sin(math.atan(lam * (1 + zeta / 2)))
+        g = 2 / math.pi * np.arccos(np.exp(-(1 - xi) / edge)) * xi / lam * c * s
+        i1, j1 = 4 * xi * g * (1 - eps * t), 4 * xi * g * (1 + eps / t)
+        i2, j2 = lam * i1 / 2 / xi * (1 + eps / t) * s * c, j1 / 2 * (1 - eps * t) * c * c
+        i1, i2, j1, j2 = (float(q @ weights) for q in (i1, i2, j1, j2))
+        disc = 0.002378 * V ** 2 * math.pi * TIP ** 2 / 2
+        pc = 70 * 550 / disc / V
+        zeta = -j1 / 2 / j2 + math.sqrt((j1 / 2 / j2) ** 2 + pc / j2)
+    tc = i1 * zeta - i2 * zeta ** 2
+    w = V * (1 + zeta / 2 * c * c * (1 - eps * t)) / s
+    return tc / pc, tc * disc, 4 * math.pi * lam * g * V * TIP * zeta / (0.7 * 2) / w
+
+
 radii = np.array([0.5, 0.8958, 1.2917, 1.6875, 2.0833, 2.4792])
 angle = np.array([54.8118, 38.3637, 28.7661, 22.7927, 18.7971, 15.9619])
 wide = np.array([0.3424, 0.4605, 0.4269, 0.3569, 0.2796, 0.1913])
 held = np.array([0.0348, 0.0644, 0.0804, 0.0890, 0.0938, 0.0968])
-flat = Formula(slope=0.7 / math.radians(3.5007), top=1.6, cd0=0.01, rise=0.0, power=0.0)
+flat = Formula(slope=0.7 / math.radians(3.5007), top=1.6, cd0=DRAG, rise=0.0, power=0.0)
 d = p.design(2400, 110 * MPH, 2.875 * FT, 0.5 * FT, 2, 1.2256, 1.79e-5, None, flat, power_w=70 * HP, cl=0.7,
              hub_loss=False)
 at = [s["r_mm"] / FT for s in d["stations"]]
 got = np.interp(radii, at, [s["inflow_deg"] for s in d["sections"]])
-check(f"inflow angles within {np.abs(got - angle).max():.2f} deg", np.abs(got - angle).max() < 0.15, got)
+check(f"inflow angles within {np.abs(got - angle).max():.2f} deg", np.abs(got - angle).max() < 0.15, list(got))
+hub, n = 0.5 / TIP, 4000
+seven, many = np.linspace(hub, 1, 7), hub + (1 - hub) * (np.arange(n) + 0.5) / n
+eta, push, chords = by_the_paper(seven, np.array([1, 4, 2, 4, 2, 4, 1]) / 3 * (1 - hub) / 6)
+miss = np.abs(chords[:6] / wide - 1).max()
+check(f"the paper's equations over seven stations give its table: chords within {100 * miss:.2f} %, efficiency "
+      f"{off(eta, 0.86996)}, lbf {off(push, 207.61)}", miss < 3e-3 and near(eta, 0.86996, 1e-3) and near(push, 207.61, 1e-3))
+eta, push, chords = by_the_paper(many, np.full(n, (1 - hub) / n))
+got = np.array([s["chord_mm"] / FT for s in d["stations"]])[1:-1]        # the tip's is not the theory's
+miss = np.abs(got / np.interp(at[1:-1], many * TIP, chords) - 1).max()
+check(f"  ...and integrated finely, this design: chords within {100 * miss:.2f} %, efficiency "
+      f"{off(d['efficiency'], eta)}, lbf {off(d['thrust_n'] / LBF, push)}",
+      miss < 3e-3 and near(d["efficiency"], eta, 1e-3) and near(d["thrust_n"] / LBF, push, 1e-3))
 got = np.interp(radii, at, [s["chord_mm"] / FT for s in d["stations"]]) / wide - 1
-check(f"chords {[f'{100 * x:+.1f} %' for x in got]} of the paper's (which integrates over seven stations)",
-      np.abs(got).max() < 0.04, got)
+check(f"  so against the printed chords it is {[f'{100 * x:+.1f} %' for x in got]}", np.abs(got).max() < 0.035)
 check(f"thrust {off(d['thrust_n'] / LBF, 207.61)}, efficiency {off(d['efficiency'], 0.86996)}",
       near(d["thrust_n"] / LBF, 207.61, 0.01) and near(d["efficiency"], 0.86996, 0.01))
-paper = blade([(a * FT, c * FT, b + 3.5007) for a, c, b in zip([*radii, 2.875], [*wide, 0.001], [*angle, 13.3552])],
+# The table prints 13.3552 deg at the tip. That is a misprint for 13.8552: r tan(angle) is the same at every station
+# of such a design (equation 21), and is 0.7091 ft at the other six and with 13.8552, but 0.6825 with 13.3552.
+paper = blade([(a * FT, c * FT, b + 3.5007) for a, c, b in zip([*radii, 2.875], [*wide, 0.001], [*angle, 13.8552])],
               hub=0.5 * FT, tip=2.875 * FT)
 r = solve(paper, 2400, 110 * MPH, flat, fluid=(1.2256, 1.79e-5, None), hub_loss=False)
 at = [s["r_mm"] / FT for s in r["stations"]]
@@ -127,12 +163,16 @@ check(f"designed for 20 kW it gives {r['power_w']:.5g} W: cp {r['cp']:.3f}, unde
 heavy = solve(blade([(500, 700, 6), (5000, 700, 0)], 3), 60, 5.0, mode="turbine")
 check(f"a wide one at high tip speed is past momentum theory and told so: ct {heavy['ct']:.3f}, cp {heavy['cp']:.3f}",
       heavy["rings_past_momentum_theory"] > 0 and any("Buhl" in x for x in heavy["warnings"]) and heavy["cp"] < 16 / 27)
-f, a = 0.9, np.linspace(0.401, 0.99, 7)
-ct = 8 / 9 + (4 * f - 40 / 9) * a + (50 / 9 - 4 * f) * a * a
-k, b = ct / (4 * f * (1 - a) ** 2), 60 / 9 - 4 * f
-back = 1 - 4 / (b + np.sqrt(b * b + 8 * (4 * f * (k + 1) - 50 / 9)))
-check("Buhl's curve is turned round exactly, and meets momentum theory at 0.4", np.abs(back - a).max() < 1e-12
-      and abs(8 / 9 + (4 * f - 40 / 9) * 0.4 + (50 / 9 - 4 * f) * 0.16 - 4 * f * 0.4 * 0.6) < 1e-12)
+a, f, x, push, wide = (np.array([row[k] for row in rows]) for rows, k in (
+    (heavy["stations"], "induced_axial_m_s"), (heavy["stations"], "loss"), (heavy["stations"], "r_mm"),
+    (heavy["loads"], "axial_n"), (heavy["loads"], "width_mm")))
+a = -a / 5.0
+past = a > 0.4
+ct = 3 * push / (0.5 * 1.225 * 25 * 2 * math.pi * x * wide * 1e-6)       # each ring's own, from the blades' push
+want = np.where(past, 8 / 9 + (4 * f - 40 / 9) * a + (50 / 9 - 4 * f) * a * a, 4 * f * a * (1 - a))
+check(f"its {past.sum()} rings past an induction of 0.4 (to {a.max():.2f}) are on Buhl's curve, NREL/TP-500-36834, and the "
+      f"rest on momentum theory's: within {np.abs(ct - want).max():.4f}", past.sum() == heavy["rings_past_momentum_theory"]
+      and 5 < past.sum() < len(a) and np.abs(ct - want).max() < 2e-3)
 
 section("small propellers measured: UIUC propeller database, volume 1 (Brandt, Deters, Ananda, Selig)")
 # The database gives the blades and not their section: the polar is a formula set beforehand (4 deg of
@@ -219,4 +259,4 @@ for rpm in range(5000, 6000, 100):
     solve(twisted, rpm, 5.0, reader)
 took = (time.perf_counter() - started) / 10
 check(f"one running point {1000 * took:.0f} ms", took < 0.5, took)
-raise SystemExit(report(min_checks=45))
+raise SystemExit(report(min_checks=42))

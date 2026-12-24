@@ -39,7 +39,7 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.linalg import lu_factor, lu_solve
+from scipy.linalg import lu_factor, lu_solve, solve_banded
 
 from .stress_inputs import NotMeasured
 
@@ -187,7 +187,15 @@ class LeastPressure:
 # ── the lattice ─────────────────────────────────────────────────────────────
 
 def _mean_line(coords):
-    """The slope of a section's mean line at `_XI`."""
+    """The slope of a section's mean line at `_XI`. Thickness (t each side) is laid off square to the
+    line y, so the middle of the two sides at one x is not on it but at y + (t^2 / 2)' y', to second
+    order in the slope: that is solved for y. What it leaves open is where the line starts on the
+    round nose; the start that bends the first fifth of the line least is taken.
+
+    Against the 4-digit sections' own lines the no-lift angle is within 0.5 % to 15 % thick and 1.5 %
+    at 24 %, from 80 points a side (2.5 % at 24 % from 40 or 20). It is doubtful for a thicker section,
+    which was not tried, and from rough coordinates: a scatter of 1e-4 chords in y moves the angle by
+    about 0.2 deg."""
     if coords is None:
         return np.zeros(len(_XI))
     pts = np.asarray(coords, float)
@@ -195,7 +203,17 @@ def _mean_line(coords):
     upper, lower = pts[nose::-1], pts[nose:]
     span = pts[:, 0].max() - pts[nose, 0]
     y = [np.interp(_XI, (s[:, 0] - pts[nose, 0]) / span, s[:, 1] / span) for s in (upper, lower)]
-    return np.gradient((y[0] + y[1]) / 2, _THETA) / np.maximum(np.sin(_THETA) / 2, 1e-3)
+    across, step = np.maximum(np.sin(_THETA) / 2, 1e-3), np.diff(_XI)
+    off = (np.gradient((y[0] - y[1]) ** 2 / 8, _THETA) / across)[1:-1]
+    back, on = np.maximum(off, 0) / step[:-1], np.maximum(-off, 0) / step[1:]    # differences taken upstream
+    bands = np.zeros((3, len(_XI)))
+    bands[1] = 1
+    bands[0, 2:], bands[1, 1:-1], bands[2, :-2] = -on, 1 + back + on, -back
+    start = np.zeros(len(_XI))
+    start[0] = 1
+    line, start = solve_banded((1, 1), bands, np.column_stack([(y[0] + y[1]) / 2, start])).T
+    bend, more = (np.diff(np.interp(np.linspace(0, 0.2, 41), _XI, q), 2) for q in (line, start))
+    return np.gradient(line - (bend @ more) / (more @ more) * start, _THETA) / across
 
 
 class _Chord:
