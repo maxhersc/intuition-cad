@@ -6,7 +6,7 @@ This covers section 6 of `SIMULATION_DYNAMICS.md`: strength beyond one body. Wha
 - several bodies bonded where they touch;
 - printed parts that are weaker across their layers.
 
-Contact between bodies was **not** built (see the end).
+Contact between bodies was not built then. Since 2026-12-23 `stress` takes it, with friction and fits: [fem-contact.md](fem-contact.md). Since the same day all three take a `pose`, and a joint between the bodies can be modelled as one instead of a weld: [fem-joints.md](fem-joints.md).
 
 Everything runs inside the existing boundary. `gmsh` and `ccx` (CalculiX) are separate programs. They run on files: copies of the solids in a temporary folder, removed afterwards. Both are GPL, and the release decision is still the owner's. `fem.py` imports no FreeCAD. Every query reads and never writes: the tests compare the design's fingerprint and the temporary folders before and after.
 
@@ -64,11 +64,11 @@ So `fem.solve_buckling_scaled` solves twice. The first solve, at a 1 N reference
   - The answer lists each body's peak and material.
 - **`materials`** `{body: {E_gpa, E_source, poisson, poisson_source, density_g_cm3, density_source, source}}` gives one body its own material. A body not named takes the top-level one.
 - **`supports`** `[{faces, directions: "yz"}]` holds faces in those directions only, like a roller or a pin. The other directions move freely. `fixed` is still required; it may be `[]` when `supports` hold the body.
-- **`print_frame`** `{build_axis: "z" | [x,y,z], E_across_gpa, E_across_source, interlayer_mpa, interlayer_source, G_across_gpa?, G_across_source?}` makes the body orthotropic in its print frame.
+- **`print_frame`** `{build_axis: "z" | [x,y,z], E_across_gpa, E_across_source, interlayer_mpa, interlayer_source, G_across_gpa?, G_across_source?}` makes the body orthotropic in its print frame. The direction, the strengths judged, the closed forms, infill and `orientations` are in `layers.md` (2026-12-23).
   - `E_gpa` is the modulus along the layers, and `yield_mpa` the strength along them.
   - The answer's `print` block gives the **tension across the layers** (n·σ·n, positive pulling layers apart). It is judged against `interlayer_mpa`.
   - It gives the **stress within the layers** (the von Mises stress of P σ P) apart. That is judged against `yield_mpa`.
-  - It gives the **shear on the layer plane**, judged against nothing.
+  - It gives the **shear on the layer plane**, judged only against a stated `interlayer_shear_mpa`.
   - Each figure comes as the peak and as the figure away from the constraints. Each says which strength judged it, with that strength's source.
   - If no shear modulus across is stated, it is calculated as E_across / 2(1+ν), and the answer says so.
   - The same `Poisson` value is used in every plane.
@@ -176,19 +176,19 @@ What else was measured:
 | File | What |
 |---|---|
 | `kernel/athena_kernel/fem.py` | Writes the decks: `procedure` static / frequency / buckle; `Boundary.held`; `Mesh.regions` with one material per region; `Material.ortho` / `axes`. Reads the results: `parse_dat_frequencies`, `parse_dat_buckling`, `parse_frd_modes`. Holds `rigid_residual` and `solve_frequencies`, `solve_buckling`, `solve_buckling_scaled`. |
-| `kernel/athena_kernel/stress.py` | `_Model` (bodies, fragmenting, `Name:` selectors), `Setup` (mesh, supports, loads, connected pieces), `parse_supports`, `body_materials`, `parse_print_frame`, `layer_stresses` |
+| `kernel/athena_kernel/stress.py` | `_Model` (bodies, fragmenting, `Name:` selectors), `Setup` (mesh, supports, loads, connected pieces), `parse_supports`, `body_materials`, (`parse_print_frame` and `layer_stresses` are in `layers.py`) |
 | `kernel/athena_kernel/fem_modes.py` | `modal`, `buckling` |
 | `kernel/athena_kernel/mechanics.py` | one `QUERIES` line (`modal`, `buckling`); `stress`'s wrapper gained `bodies`, `supports`, `print_frame`, `materials` |
 
 ## Not verified
 
-- **Contact (`*CONTACT PAIR`) is not built.** ccx's node-to-surface contact gives poor pressures with quadratic tetrahedra; surface-to-surface contact or linear hexahedra near the contact would be needed. A Hertz sphere-on-flat case to validate it against was not tried.
+- **Contact** was not built here. It is now, in `stress` only: [fem-contact.md](fem-contact.md).
 - **`*TIE` is not built.** Bodies a small gap apart are not joined (bonding is by shared nodes only).
 - **A real design:** no assembly larger than two boxes has been bonded. The general fuse of many bodies, or of curved ones, has not been timed. Neither has gmsh on the fragmented result.
 - **Higher modes:** the second bending modes were not compared with theory, and neither was a torsion mode. Only the first was.
 - **Buckling of a thin wall or shell:** only bar columns have been tested. Thin shells are where imperfection matters most, and the answer says so.
-- **A print frame on a shape that is not a bar:** shear stiffness across the layers (G13) has not been validated against anything. A calculated one is said to be calculated.
-- **The interlayer judgement uses tension across the layers only.** Shear on the layers is reported but not judged, and no combined criterion is used.
+- **The shear stiffness across the layers (G13)** is checked by a twisted bar and a short beam (`layers.md`), not against a printed part.
+- **Shear on the layers is judged only against a stated `interlayer_shear_mpa`**, and no combined criterion is used.
 - **Buckling with gravity:** not taken. Buckling under a pressure has one test, of the load it applies, and none of the factor.
 - **Partial supports in `stress`:** tested only through buckling. Since 2026-12-21 `tests/test_kernel_thermal_stress.py` and `test_kernel_stress.py` check the reaction of a bar on rollers against its load (it was read short where a held face shares an edge with a loaded one; [thermal.md](thermal.md)).
 - **No acceptance kinds and no tool text:** both are for the session that integrates this.

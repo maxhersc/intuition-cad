@@ -59,6 +59,12 @@ SOURCE_KEY = {**inputs.SOURCE_KEY, **slicer.SOURCE_KEY}
 #: The bed, [width, depth] or [width, depth, height]: read by `export` (`format: "print"`)
 #: to lay parts out, and no setting of the print check.
 BED = "bed_mm"
+#: The way up a body is printed: "+x" or [x, y, z] in the design's axes for every body, or
+#: `[print.up]` with one per body. Read by `export` (`format: "print"`) and by the analyses
+#: that model the layers, and no setting of the print check, which reads a body as it stands.
+UP = "up"
+#: The analyses a `print_frame` turns into a layered part (`layers.py` in the kernel).
+LAYERED = ("stress", "modal", "buckling", "beam", "buckle")
 
 
 def load_table(folder, name, what) -> tuple[dict, list[str]]:
@@ -97,7 +103,7 @@ def merge(args, table) -> tuple[dict, list[str]]:
     args = dict(args or {})
     table = dict(table or {})
     notes: list[str] = []
-    stray = sorted(set(table) - set(KEYS) - {BED})
+    stray = sorted(set(table) - set(KEYS) - {BED, UP})
     if stray:
         notes.append(f"in {ORIGIN}, not a print setting and ignored: {', '.join(stray)} "
                      f"(the settings are {', '.join(SOURCE_KEY)})")
@@ -134,6 +140,22 @@ def for_call(args, folder=None) -> dict:
     if said:
         out["settings_notes"] = list(out.get("settings_notes") or []) + said
     return out
+
+
+def layers_for_call(args, folder=None) -> dict:
+    """A `LAYERED` query's arguments with what the project's `[print]` table says of the
+    layers as `print_table`: the way `up`, the layer height, the line width and the overhang
+    angle, each with its source. No table, or a call that hands its own over: unchanged."""
+    if args.get("print_table") is not None:
+        return args
+    table, _ = load(folder if folder is not None else project_folder())
+    if not table:
+        return args
+    known = {k: table[k] for k in (UP, *KEYS) if k in table}
+    told, _ = merge({}, {k: v for k, v in known.items() if k != UP})
+    if UP in known:
+        told[UP] = known[UP]
+    return {**args, "print_table": told or {"stated": False}}
 
 
 def signature(folder=None) -> str:

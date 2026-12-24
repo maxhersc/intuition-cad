@@ -63,6 +63,17 @@ def find_tool(name: str, nt: bool | None = None) -> str | None:
     return shutil.which(name)
 
 
+def tool_version(exe: str) -> tuple | None:
+    """(major, minor) of a ccx, from what it prints for `-v`; None when it cannot be told."""
+    try:
+        done = subprocess.run([exe, "-v"], capture_output=True, timeout=20,
+                              stdin=subprocess.DEVNULL, **NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(rb"Version (\d+)\.(\d+)", done.stdout + done.stderr)
+    return found and (int(found[1]), int(found[2]))
+
+
 # ── plain data ──────────────────────────────────────────────────────────────
 
 @dataclass
@@ -100,6 +111,12 @@ class Boundary:
     #: material's `expansion` (`thermal.py`)
     temperatures: list | None = None
     reference_c: float | None = None
+    #: the joints between bodies that are not bonded there (`fem_joints.Tie`)
+    ties: list = field(default_factory=list)
+    #: the bodies in contact (`fem_contact.Contacts`), static only
+    contacts: object = None
+    #: the equations they became in the last deck written (`fem_joints.equations`)
+    equations: list = field(default_factory=list)
 
 
 @dataclass
@@ -128,6 +145,11 @@ class Fields:
     reaction: tuple
     seconds: float = 0.0
     tool: str = ""
+    #: per joint of the boundary, the six forces and moments (N, N mm, in the joint's
+    #: frame) that its fixed side puts on its moving side
+    joint_loads: list = field(default_factory=list)
+    #: per contact pair (closed area, normal force, shear force, force vector), or None
+    contact: list = field(default_factory=list)
 
 
 # ── reading what gmsh wrote ─────────────────────────────────────────────────
@@ -276,6 +298,76 @@ def _mesh_lines(mesh: Mesh, materials: dict | None):
     return out, sets
 
 
+def _joint_deck(fem_joints, mesh, boundary):
+    """(the deck's lines of the boundary's joints, their own nodes); the equations are kept
+    on the boundary for `moved_loads`."""
+    kept = {(n, d) for n in boundary.fixed for d in (1, 2, 3)}
+    kept |= {(n, d) for n, dofs in boundary.held.items() for d in dofs}
+    try:
+        lines, own, boundary.equations = fem_joints.deck_lines(
+            boundary.ties, kept, boundary.forces, len(mesh.nodes), len(mesh.tets))
+        return lines, own
+    except ValueError as exc:
+        raise Unavailable(str(exc)) from None
+
+
+def moved_loads(mesh: Mesh, boundary: Boundary, material) -> dict:
+    """{(node, dof): force} to ADD to the force ccx prints at a joint's own node. A load on
+    the dof an equation eliminates is passed on to the equation's other nodes, and ccx's RF
+    at the own node then holds that load as well (measured: an arm's weight read 1.334 N
+    for 1.386 N at its joint)."""
+    dofs = {eq[0][0]: 0.0 for eq in boundary.equations}
+    if not dofs:
+        return {}
+    for n, d in dofs:
+        dofs[(n, d)] += boundary.forces.get(n, (0.0, 0.0, 0.0))[d - 1]
+    if boundary.gravity is not None:
+        want = {n for n, _ in dofs}
+        for e, tet in enumerate(mesh.tets):
+            if want.isdisjoint(tet):
+                continue
+            mat = material[mesh.regions[e]] if isinstance(material, dict) else material
+            for shapes, v in tet_weights(tet, mesh.nodes):
+                for w, n in zip(shapes, tet):
+                    if n in want:
+                        for d in (1, 2, 3):
+                            if (n, d) in dofs:
+                                dofs[(n, d)] += w * v * mat.density_t_mm3 * boundary.gravity[d - 1]
+    out: dict = {}
+    for eq in boundary.equations:
+        f = dofs[eq[0][0]]
+        if f:
+            for key, a in eq[1:]:
+                out[key] = out.get(key, 0.0) + a * f
+    return out
+
+
+def joint_loads(dat: str, boundary: Boundary, n_nodes: int, u, moved_on) -> list:
+    """Per joint, what its fixed side puts on its moving side, six numbers in the joint's
+    frame: the force on each held own node as printed, a spring's from its stretch."""
+    from . import fem_joints
+    out, node = [], n_nodes + 1
+    head = re.search(r"forces \(fx,fy,fz\) for set NJOINT[^\n]*\n\s*\n((?:\s*\d+ .*\n?)*)", dat)
+    printed = {int(p[0]): float(p[1]) for p in
+               (row.split() for row in (head.group(1) if head else "").splitlines())
+               if len(p) == 4}
+    for tie in boundary.ties:
+        moved = fem_joints.relative(tie, u)
+        row = [0.0] * 6
+        for c, state in enumerate(tie.state):
+            if state == "free":
+                continue
+            if state != "tied":
+                row[c] = -state * moved[c]
+            elif node not in printed:
+                raise Unavailable(f"ccx printed no force for the joint {tie.name!r}")
+            else:
+                row[c] = printed[node] + moved_on.get((node - 1, 1), 0.0)
+            node += 1
+        out.append(row)
+    return out
+
+
 #: The procedures a deck can ask for: a linear static solve, the lowest natural
 #: frequencies and their mode shapes (`*FREQUENCY`), or the linear buckling factors of
 #: the load case and their mode shapes (`*BUCKLE`).
@@ -329,6 +421,14 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
     if heated:
         out.append("*INITIAL CONDITIONS, TYPE=TEMPERATURE")
         out.append(f"NALL, {boundary.reference_c:.9g}")
+    own = []
+    if boundary.ties:
+        from . import fem_joints
+        lines, own = _joint_deck(fem_joints, mesh, boundary)
+        out += lines
+    if boundary.contacts is not None:
+        from . import fem_contact
+        out += fem_contact.model_lines(mesh, boundary.contacts)
     out.append("*STEP")
     if procedure == "frequency":
         out.append("*FREQUENCY")
@@ -342,6 +442,8 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         out.append(f"{int(modes)}")
     else:
         out.append("*STATIC")
+        if boundary.contacts is not None:
+            out.append("1., 1.")
     if heated:
         out.append("*TEMPERATURE")
         out += [f"{n + 1}, {t:.9g}" for n, t in enumerate(boundary.temperatures)]
@@ -368,6 +470,10 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
     for name in sets_printed:
         out.append(f"*NODE PRINT, NSET={name}, TOTALS=ONLY")
         out.append("RF")
+    if own:
+        out += ["*NODE PRINT, NSET=NJOINT", "RF"]
+    if boundary.contacts is not None:
+        out += fem_contact.print_lines(boundary.contacts)
     out.append("*END STEP")
     return "\n".join(out) + "\n"
 
@@ -581,7 +687,7 @@ def folded(mesh: Mesh) -> list:
 
 
 def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
-              straight: bool = False) -> Mesh:
+              straight: bool = False, finer: str = "") -> Mesh:
     """Mesh the solid in *brep_path* with `gmsh` into second-order tetrahedra of
     about *mesh_mm*. Needs a closed solid. *straight* puts the mid-side nodes on
     the straight edges (`Mesh.SecondOrderLinear`), which is exact for a FACETED
@@ -591,7 +697,7 @@ def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
     A mesh with an element folded on a curved face is made again with gmsh's own
     high-order optimiser, which slides the mid-side nodes along the faces (none
     leaves its face) until none is. It is not used otherwise: it takes longer and
-    a good mesh stays as it was."""
+    a good mesh stays as it was. *finer*: gmsh lines for a finer mesh somewhere."""
     exe = find_tool("gmsh")
     if exe is None:
         raise Unavailable("`gmsh` was not found beside the kernel or on PATH (it is not "
@@ -605,7 +711,7 @@ def mesh_gmsh(brep_path: str, mesh_mm: float, workdir: str, limit_s: float,
             handle.write(f'Merge "{brep_path}";\n'
                          f"Mesh.MshFileVersion = 2.2;\nMesh.SaveAll = 1;\nMesh.ElementOrder = 2;\n"
                          f"Mesh.MeshSizeMax = {mesh_mm:.9g};\nMesh.MeshSizeMin = {mesh_mm / 4:.9g};\n"
-                         f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n{more}")
+                         f"Mesh.MeshSizeExtendFromBoundary = 1;\nMesh.Algorithm3D = 1;\n{more}{finer}")
         done, seconds = _run([exe, geo, "-3", "-o", msh, "-format", "msh2", "-v", "1"],
                              workdir, limit_s - spent, "gmsh")
         spent += seconds
@@ -634,6 +740,29 @@ def _run_ccx(exe: str, workdir: str, limit_s: float):
     return done, seconds
 
 
+def _solve_contact(mesh, boundary, workdir, done, seconds) -> Fields:
+    """The answer of a deck with contact: only of the whole load, never of a part of it."""
+    from . import fem_contact
+    share = fem_contact.reached(workdir)
+    frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
+    if done.returncode != 0 or share < 1.0 - 1e-6 or not os.path.isfile(frd):
+        raise Unavailable(
+            f"the contact did not settle: the solver gave up with {100 * share:.0f} % of the load "
+            f"on (faces that keep opening and closing, a body its contacts do not hold, or a mesh "
+            f"too coarse for the faces that touch). Nothing is read from a part of the load")
+    with open(frd, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    # one set of blocks an increment: the last is the whole load
+    text = text[max(0, text.rfind(" -4  DISP")):]
+    u, s = parse_frd(text, len(mesh.nodes))
+    with open(dat, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    last = text.rfind("INCREMENT")
+    text = text[max(0, last):]
+    return Fields(u, s, parse_dat_reaction(text), seconds, "ccx",
+                  contact=fem_contact.pair_forces(text, len(boundary.contacts.pairs)))
+
+
 def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
               limit_s: float) -> Fields:
     """`solve(mesh, boundary, material) -> Fields` by CalculiX."""
@@ -645,6 +774,8 @@ def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
     with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
         handle.write(write_inp(mesh, boundary, material))
     done, seconds = _run_ccx(exe, workdir, limit_s - (time.monotonic() - started))
+    if boundary.contacts is not None:
+        return _solve_contact(mesh, boundary, workdir, done, seconds)
     frd, dat = os.path.join(workdir, "job.frd"), os.path.join(workdir, "job.dat")
     if done.returncode != 0 or not os.path.isfile(frd):
         tail = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-3:]
@@ -653,8 +784,28 @@ def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
     with open(frd, encoding="utf-8", errors="replace") as handle:
         u, s = parse_frd(handle.read(), len(mesh.nodes))
     with open(dat, encoding="utf-8", errors="replace") as handle:
-        reaction = parse_dat_reaction(handle.read())
-    return Fields(u, s, reaction, seconds, "ccx")
+        text = handle.read()
+    loads = []
+    reaction = parse_dat_reaction(text)
+    if boundary.ties:
+        loads = joint_loads(text, boundary, len(mesh.nodes), u,
+                            moved_loads(mesh, boundary, material))
+        reaction = _with_joints(reaction, boundary, loads)
+    return Fields(u, s, reaction, seconds, "ccx", loads)
+
+
+def _with_joints(reaction, boundary, loads):
+    """The reaction without what the joints put on the held nodes themselves: ccx's RF is the
+    whole force the elements take there, in the directions left free too (measured: 95.93 N
+    printed for a 100 N load, the joint's share on the seven held nodes of its face being
+    4.07 N)."""
+    total = list(reaction)
+    for tie, load in zip(boundary.ties, loads):
+        for c, row in tie.rows:
+            for (n, d), v in row.items():
+                if n in boundary.fixed or n in boundary.held:
+                    total[d - 1] -= load[c] * v
+    return tuple(float(v) for v in total)
 
 
 def _run_deck(deck: str, workdir: str, limit_s: float):
@@ -713,7 +864,7 @@ def solve_buckling(mesh: Mesh, boundary: Boundary, material, modes: int, workdir
 
 
 def _scaled(boundary: Boundary, k: float) -> Boundary:
-    return Boundary(fixed=boundary.fixed, held=boundary.held, gravity=None,
+    return Boundary(fixed=boundary.fixed, held=boundary.held, gravity=None, ties=boundary.ties,
                     forces={n: (f[0] * k, f[1] * k, f[2] * k) for n, f in boundary.forces.items()})
 
 

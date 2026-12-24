@@ -2949,7 +2949,8 @@ class AthenaServer(StdioServer):
         try:
             reply = llm.print_plates(folder, exports.filename(stem, "3mf")[:-4] + "-print",
                                      bodies=bodies, bed_mm=bed, up=arguments.get("up"),
-                                     together=arguments.get("together"), overhang_deg=lean)
+                                     together=arguments.get("together"), overhang_deg=lean,
+                                     default_up=table.get(print_settings.UP))
         except llm.PipelineError as exc:
             return [text_block("\n".join([*lines, f"no print file: {exc}"]))], True
         paths = [Path(p["path"]) for p in reply["plates"]]
@@ -2980,6 +2981,10 @@ class AthenaServer(StdioServer):
                      f"{reply['overhang_deg']:g} deg from vertical"
                      f"{'' if lean is not None else ' (the usual angle; none is stated)'}; "
                      f"`up` names a side for strength or looks.")
+        if reply.get("from_project"):
+            lines.append(f"Way up from {print_settings.ORIGIN}: "
+                         f"{', '.join(reply['from_project'])}.")
+        lines += reply.get("notes") or []
         if reply["left_out"]:
             lines.append("Not made here, so left out: " + ", ".join(
                 f"{n} ({k})" for n, k in sorted(reply["left_out"].items())))
