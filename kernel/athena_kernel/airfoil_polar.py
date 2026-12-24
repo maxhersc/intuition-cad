@@ -260,8 +260,8 @@ def _warnings(p):
                    "worst 10 % high) and lift up to 0.08 high; turbulence and surface finish change it (ncrit)"
                    + ("; below 100,000 nothing was compared" if p.reynolds < COMPARED else ""))
     else:
-        say.append("against measurements of four sections at 3 to 9 million, before stall, lift was up to 11 % "
-                   "high, and the least drag of a smooth one 10 to 20 % low (within 6 % where transition "
+        say.append("against measurements of three sections at 3 to 9 million, before stall, lift was up to 11 % "
+                   "high, and the least drag of a smooth one 10 to 20 % low (within 7 % where transition "
                    "was fixed)" + ("; between 200,000 and 3 million only the greatest lift was compared"
                                    if p.reynolds < 2.9e6 else ""))
     if p.cl_max is not None:
