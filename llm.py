@@ -732,6 +732,11 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             margin = 80.0 + (2 * step if isinstance(step, (int, float)) else 0)
         elif which in ("flow", "coupled", "topology", "airfoil", "wing", "propeller"):
             margin = 0.2 * limit + 40.0
+            if which == "flow":         # heat is solved after the limit, by the cell
+                try:
+                    margin += 3e-4 * float(args.get("max_cells") or 200_000)
+                except (TypeError, ValueError):
+                    margin += 60.0
         else:
             margin = 20.0
         wait = max(wait, limit + margin)

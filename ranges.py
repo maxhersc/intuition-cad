@@ -298,7 +298,9 @@ def _parts(query: str, a: dict) -> list[str]:
                 + (f", worst {_num(r['worst'])}" if r.get("worst") is not None else "")
                 for r in a.get("limits") or []] or got("reached", "reached_s", " s")
     if query == "flow":
-        return got("hottest", "max_temp_c", " C") + got("flow", "flow_m3_h", " m3/h")
+        forces = [] if (a.get("heat_balance") or {}).get("made_w") else [
+            f"{r['body']} {r['force_n']} N" for r in a.get("bodies") or [] if r.get("force_n")]
+        return got("hottest", "max_temp_c", " C") + forces + got("flow", "flow_m3_h", " m3/h")
     if query in ("airfoil", "wing", "propeller"):
         out = (got("highest lift at most", "cl_max") + got("lift", "cl") + got("drag", "cd")
                if query == "airfoil" else

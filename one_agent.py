@@ -514,14 +514,20 @@ SIMULATE_DETAIL = {
         "turbulence (auto | laminar), cell_mm (number or [x, y, z]; default about 30,000 "
         "cells), probes, planes [{axis, at_mm}] (flow each way: recirculation), converge, "
         "time_limit_s (default 90), max_cells (default 200,000; more runs while memory allows, "
-        "about 4.5 kB a cell and 1 to 3 us a cell a step, both said in `cost`), max_iterations "
+        "about 4.5 kB a cell and 0.5 to 1.3 us a cell a step, heat up to 0.3 ms a cell more at the end, said in `cost`), max_iterations "
         "(solver steps). Answers each body's hottest point, heat and mean h, "
         "each fan's flow and pressure, the outlet's temperature, and the heat balance. Fins "
         "need 4 cells or more a gap: solve one pitch between symmetry sides. Rough where "
         "turbulent (10 to 25 % on channels). pose {joint: deg | mm}: solved there. Each body's "
         "force_n (pressure + friction) and `joints`: what the fluid turns each joint with. "
         "exchange (true, with fans): W/K each body gives the air and the bodies downstream. "
-        "Acceptance kind flow_max"),
+        "detail [{body | box | faces (\"wing:faces(...)\"), cell_mm | level (coarse | normal | fine), "
+        "wake (true | mm), why}]: small cells there, cell_mm elsewhere; turns converge on, and "
+        "`convergence.bodies` gives each body's force and heat its own error and verdict. moving "
+        "[{side | body | faces, velocity_m_s | rpm + axis + at}]: a road, belt or wheel; one not "
+        "round about its axis is only roughly right. Box cells make a staircase of a slanted or round "
+        "skin: a wing section's lift came out 28 % low and its drag 5 times too high at 200 cells a "
+        "chord. Acceptance kind flow_max"),
     "coupled": (
         "coupled: several simulations over one clock, each driving the others (read-only). YOU "
         "pick which, and join them with formulas: a text starting with = where a number would "

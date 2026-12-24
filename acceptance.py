@@ -250,7 +250,8 @@ COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "sta
 #: The same for `simulate flow`.
 FLOW_ARGS = ("bodies", "heat", "fans", "openings", "sides", "domain", "fluid", "inlet_c", "k_w_mk",
              "k_source", "materials", "contacts", "resistances", "buoyancy", "turbulence", "cell_mm",
-             "converge", "source", "time_limit_s", "pose", "max_cells", "max_iterations")
+             "converge", "source", "time_limit_s", "pose", "max_cells", "max_iterations", "detail",
+             "moving")
 
 #: What a lifting surface's or a rotor's item carries to its query (docs/sim/aerodynamics.md),
 #: with the `limits` it is judged on. `test_simulate_queries` keeps these the queries' own.

@@ -166,6 +166,8 @@ class Run:
                               + ("; the dynamics engine is `motion`, beside `runs`"
                                  if self.query == "motion" else ""))
         self.args = _dict(spec.get("args"), f"runs.{name}.args", "the query's own arguments")
+        if self.query == "flow":        # `detail` would solve two grids at every instant
+            self.args = {"converge": False, **self.args}
         self.bound = {where: ce.Formula(text, f"runs.{name}.{ce.said(where)}")
                       for where, text in ce.find(self.args)}
         labels = {ce.said(w): w for w in self.bound}
