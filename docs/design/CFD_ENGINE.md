@@ -25,7 +25,8 @@ we start as a separate process.** Three reasons, in order of weight:
 
 It is not a win on every count. SU2 is far smaller, has the easier licence,
 ships threaded Windows and Linux builds, fails in plainer words, and was
-closer on the Ahmed body at 25 degrees with about a million cells.
+steadier and slightly closer on the Ahmed body at 25 degrees with about a
+million cells.
 
 The first reason is a difference of degree. gmsh's thin layers could be made
 to work on simpler parts, or by thinning them near gaps ourselves, but that
@@ -47,8 +48,8 @@ tried here.
 | Real product solid, wall layers | made only up to 0.115 mm thick, with faulty cells (section 5) | made, 1.5 mm on average of the 1.9 mm asked: 352,224 cells, 3.26 of 4 layers on average, "Mesh OK" |
 | Same solid, no layers | 177,078 cells in 6.5 s, solved | not needed |
 | NACA 0012, 10 degrees, same mesh | lift -2%, drag **+32%** against NASA's SST result | lift -0.1%, drag **+3%** |
-| Ahmed 25 degrees, finest solved | drag 0.301: +1% to +5% (975,257 cells) | drag 0.267: -7% to -10% (1,091,501 cells, half body) |
-| Ahmed 35 degrees | drag 0.361: **+29% to +39%** | drag 0.381: **+36% to +47%**, still drifting |
+| Ahmed 25 degrees, finest solved | drag 0.301: +1% to +5% (975,257 cells) | drag 0.279: -3% to -6% (1,091,501 cells, half body), wandering 0.267 to 0.286 |
+| Ahmed 35 degrees | drag 0.360: **+29% to +39%** | drag 0.377: **+35% to +45%**, wandering 0.361 to 0.389 |
 | Mesh, about 1 M cells | 18 s, 0.7 GB | 275 s, 2.4 GB, one core |
 | Solve, about 1 M cells, 4 cores | 821 s for 1300 steps, about 3 GB | 814 s for 800 steps, about 2.4 GB |
 | Moving ground | run | run |
@@ -81,7 +82,7 @@ angle) and CFL3D with SST.
 | 10 degrees, experiment | 1.059 to 1.067 | 0.0115 to 0.0119 | |
 | 10 degrees, CFL3D SST | 1.0778 | 0.01236 | |
 | 10 degrees, OpenFOAM | 1.0763 | 0.01277 | 148 s |
-| 10 degrees, SU2 | 1.0551 | 0.01634 | not recorded |
+| 10 degrees, SU2 | 1.0551 | 0.01634 | 174 s |
 
 - **A finer mesh did not help either.** With 204,750 cells at 4 degrees
   OpenFOAM gave 0.419 and 0.0091 after 3000 steps (903 s), further from the
@@ -107,22 +108,31 @@ itself says steady models do not reproduce this flow well at 25 degrees.
 | | cells | mesh | solve, 4 cores | drag | lift |
 |---|---|---|---|---|---|
 | OpenFOAM 25 | 206,285 half | 110 s, 0.5 GB | not solved | | |
-| OpenFOAM 25 | 556,080 half | 434 s, 2.5 GB | 793 s, 1.5 GB | 0.267 | 0.112 |
-| OpenFOAM 25 | 1,091,501 half | 275 s, 2.4 GB | 814 s, 2.4 GB | 0.267 | 0.257 |
-| SU2 25 | 323,639 whole | 9 s, 0.3 GB | 317 s after a 2500-step start, 1.7 GB | 0.350 | 0.313 |
-| SU2 25 | 975,257 whole | 18 s, 0.7 GB | 821 s, 3.0 GB | 0.301 | 0.235 |
-| OpenFOAM 35 | 556,783 half | 262 s, 1.2 GB | 1434 s, 1.5 GB | 0.381 | 0.273 |
-| SU2 35 | about 0.32 M whole | seconds | 739 s, 1.4 GB | 0.361 | 0.252 |
+| OpenFOAM 25 | 556,080 half | 434 s, 2.5 GB | 793 s, 1.5 GB | 0.267 | 0.116 |
+| OpenFOAM 25 | 1,091,501 half | 275 s, 2.4 GB | 814 s, 2.4 GB | 0.279 | 0.269 |
+| OpenFOAM 25 | 1,935,575 half | 1328 s, 4.9 GB | stopped at step 78, 4.7 s a step, 2.7 GB | | |
+| SU2 25 | 323,639 whole | 9 s, 0.3 GB | 317 s after a 2500-step start, 1.7 GB | 0.350 | 0.314 |
+| SU2 25 | 975,257 whole | 18 s, 0.7 GB | 821 s, 3.0 GB | 0.301 | 0.236 |
+| OpenFOAM 35 | 556,783 half | 262 s, 1.2 GB | 1434 s, 1.5 GB | 0.377 | 0.243 |
+| SU2 35 | about 0.32 M whole | seconds | 739 s, 1.4 GB | 0.360 | 0.257 |
 
 Solve memory is the largest process times four, so it is an upper figure.
+Forces are averages over the last 300 steps (200 for OpenFOAM at 35).
+OpenFOAM's still wandered at the end: at 25 degrees on the finer mesh, drag by
+0.019 and lift from 0.22 to 0.30. SU2's moved by less than 0.005 in drag.
 
-- **Drag that agrees between two meshes is not proof.** OpenFOAM's drag at 25
-  degrees did not move between meshes while its lift went from 0.11 to 0.26.
+- **Steady-looking drag is not proof.** OpenFOAM's drag at 25 degrees moved
+  about 5% between meshes while its lift went from 0.12 to 0.27.
 - **Both get 35 degrees badly wrong**, and both say 35 has more drag than 25
   when the experiment says less. A tool built on either would rank these two
   designs the wrong way round.
-- **Two million cells was not solved with either.** gmsh made a 1,728,535 cell
-  mesh in 39 s and 1.2 GB; it was not solved (estimated 5 to 7 GB).
+- **Two million cells: meshed, not solved.** OpenFOAM made 1,935,575 cells for
+  half the body, which its checker passed, in 22 minutes and 4.9 GB. Solving
+  fitted in memory, but at 4.7 s a step 800 steps would have taken about an
+  hour, on a Mac others were loading heavily, so we stopped it at step 78. It
+  has no force result. gmsh made 1,728,535 cells in 39 s and 1.2 GB; SU2 was not
+  run on them (estimated 5 to 7 GB). The largest cases solved are the two of
+  about a million.
 
 ### Inverted wing near a moving ground
 
@@ -257,7 +267,7 @@ chord, reduced frequency 0.1, against Theodorsen's closed form (lift amplitude
 
 ## 8. What the product must not promise
 
-- **Drag of a blunt body with separated flow.** 35 degrees was 29% to 47% off
+- **Drag of a blunt body with separated flow.** 35 degrees was 29% to 45% off
   in both, in the wrong order against 25 degrees.
 - **Which of two blunt designs is better,** unless the difference is far larger
   than those errors.
@@ -267,13 +277,13 @@ chord, reduced frequency 0.1, against Theodorsen's closed form (lift amplitude
   be checked by us and shown.
 - **Wall layers everywhere asked.** The good mesh still had 77% of the thickness.
 - **Stall, or agreement with Zerihan and Zhang.** Neither was tested.
-- **Two million cells on a 16 GB Mac,** or a time in minutes: not tried.
+- **Two million cells in minutes.** The mesh alone took 22, and nearly 5 GB.
 - **That it works first time.** Both needed their settings changed by hand.
 - **Intel Macs,** with a current OpenFOAM.
 
 ## 9. Not tried
 
-SU2's released Mac build; any Windows or Linux build; a 2 million cell solve;
+SU2's released Mac build; any Windows or Linux build; a finished 2 million cell solve;
 Zerihan and Zhang; turning wheels; restarting on a different mesh; overlapping,
 sliding or deforming meshes in either beyond the example above; driving either
 from outside step by step.
