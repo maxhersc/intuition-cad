@@ -4,8 +4,10 @@ measurements. SKIPS without the kernel's Python.
 
 Greatest lift: Jacobs and Sherman, NACA Report 586 (1937), table I, at its effective Reynolds
 numbers. It comes out too high every time; the limits are the errors as they came, rounded up."""
+import atexit
 import math
 import os
+import shutil
 import tempfile
 import time
 
@@ -15,6 +17,7 @@ from _tet_box import kernel_module, need_scipy
 
 need_scipy()
 os.environ["AI_CAD_RESULT_CACHE"] = tempfile.mkdtemp(prefix="polar-cache-")
+atexit.register(shutil.rmtree, os.environ["AI_CAD_RESULT_CACHE"], ignore_errors=True)
 import numpy as np  # noqa: E402
 
 from _sections import flapped, naca4  # noqa: E402
@@ -66,6 +69,10 @@ check("no stall in the angles asked for: None, and why", short.cl_max is None an
       and any("no greatest lift was found" in w for w in short.warnings), short.warnings)
 check("a chosen angle's row is the same as the whole polar's", abs(short.at(4)[0] - p.at(4)[0]) < 2e-3
       and abs(short.at(4)[1] / p.at(4)[1] - 1) < 0.01, (short.at(4), p.at(4)))
+
+alone = ap.polar(naca4("0009"), 3e5, alphas=[12])
+check("one high angle by itself is walked to", alone.rows[0]["converged"] and 0.8 < alone.at(12)[0] < 0.95
+      and len(alone.rows) == 1, alone.rows)
 
 section("the cache is by exact inputs")
 began = time.monotonic()
@@ -123,6 +130,8 @@ check("half way in span and in log Re, the mean of the four", abs(table.at(0.5, 
       and table.at(0.5, 1e6, 4)[3] is True)
 check("outside the angles or the Reynolds numbers, inside is False", not table.at(0.5, 1e6, 9)[3]
       and not table.at(0.5, 1e5, 4)[3])
+check("it says the Mach number it was made at", table.mach == 0.0
+      and ap.table([[25.0, base]], [1e6], mach=0.3, alphas=[0]).mach == 0.3)
 check("no greatest lift where a polar has none", table.cl_max(0.5, 1e6) is None and table.warnings, table.warnings)
 
 section("the greatest lift against NACA Report 586")
@@ -132,4 +141,4 @@ for code, reynolds, want, off in (("4412", 0.219e6, 1.32, 0.09), ("4415", 3.34e6
     check(f"NACA {code} at Re {reynolds:.3g}: {got or 0:.2f} against {want} ({100 * ((got or 0) / want - 1):+.0f} %)",
           got and 0 < got / want - 1 < off, off)
 
-raise SystemExit(report(min_checks=42))
+raise SystemExit(report(min_checks=44))

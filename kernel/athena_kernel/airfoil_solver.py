@@ -17,10 +17,11 @@ closure constant below are that paper's. No program's source was read.
                  through separation bubbles and up to about maximum lift
   Mach number    the Karman-Tsien correction (eqs. 29-32)
   drag           Squire and Young 1937, from the momentum thickness at the end of the wake
-Where it differs from Fidkowski's print: the turbulent friction is divided by Fc as a whole (Drela and
-Giles 1987; Nishida and Drela), a turbulent wake is two layers with no wall between and so has twice the
-dissipation (Drela and Giles 1987), and the place of transition is found by the mean growth of its
-interval's two nodes (`_change`).
+Where it differs from Fidkowski's print: the turbulent friction is divided by Fc as a whole, as Bilocq
+2020 (Liege, master's thesis, eq. 2.2.34) prints it after Nishida and Drela; a turbulent wake has twice
+the dissipation, being two layers with no wall between (the same, eq. 4.3.14, after Drela); and the
+place of transition is found by the mean growth of its interval's two nodes (`_change`). The papers by
+Drela named here were not read themselves.
 The derivatives are complex-step ones of the residuals themselves, so they are exact.
 
 Lengths are in chords and speeds in the free stream's. Inside, nodes run from the trailing edge
@@ -46,6 +47,8 @@ THIN_EDGE = 5e-4             # a trailing edge is opened to this for the viscous
 CORNER_DEG = 8.0             # a turn between two input segments that is a corner (a flap's hinge)
 HOLD_PANELS = 4.0            # how far held transition is moved at a time
 HOLD_NEAR = (0.3, 0.02, 1e-3)            # let go when the next move is under this, in panels: tighter each time
+HOMES = (0.0, 3.0, -3.0)     # angles a walk may start from, in degrees
+WALK, SMALLEST_STEP = 1.0, 0.25          # a walk's steps, in degrees: the first and the least
 LEAST_TRIP = 200.0           # Reynolds number on theta of the thinnest turbulent layer the closure knows (its eq. 53)
 GAMMA = 1.4
 GA, GB, GC = 6.7, 0.75, 18.0             # the G-beta locus
@@ -554,6 +557,7 @@ def _interval(kind, one, two, dead1, dead2, stream):
     ratio = WAKE_LENGTH if kind == WAKE else 1.0
     thick, delta = 0.5 * (a.thick + b.thick), 0.5 * (a.delta + b.delta)
     rt, hk, cf = 0.5 * (a.rt + b.rt), lean(a.hk, b.hk), lean(a.cf, b.cf)
+    # (the 0.01 here and in `At` only keeps a passing state's root real)
     off = hk - 1 if kind == WAKE else _most(hk - 1 - GC / rt, 0.01)
     pull = (0.5 * cf - (off / (GA * ratio * hk)) ** 2) / (GB * delta)
     third = (2 * thick * (np.log(z2 / z1) - pull * dx + log_u)
@@ -616,10 +620,11 @@ class State:
     u: np.ndarray                # along the flow; positive but for a moment next to stagnation
     turbulent: np.ndarray
     stag: int                    # the last node of the lower side
+    alpha_deg: float = None      # the angle it was solved at
 
     def copy(self):
         return State(*(v.copy() for v in (self.theta, self.delta, self.third, self.u, self.turbulent)),
-                     self.stag)
+                     self.stag, self.alpha_deg)
 
 
 @dataclass
@@ -969,8 +974,48 @@ class Section:
 
     def solve(self, alpha_deg, stream, start=None, trip=(None, None), iterations=MAX_ITERATIONS,
               stop=None):
-        """(Result, State) at one angle, from *start* (a neighbour's State) or from nothing.
-        A Result that is not `converged` holds no figures. *stop*() ends it early."""
+        """(Result, State) at one angle, from *start* (a neighbour's State) or from nothing. Where
+        that jump is too long it is walked to, from *start*'s angle or from the easiest one, so an
+        angle is not lost for how it was asked. A Result that is not `converged` holds no figures.
+        *stop*() ends it early."""
+        first = got, state = self.jump(alpha_deg, stream, start, trip, iterations, stop)
+        homes = [] if start is None or start.alpha_deg is None else [start]
+        for home in (*homes, *(HOMES if not got.converged else ())):
+            if got.converged or (stop is not None and stop()):
+                break
+            if not isinstance(home, State):
+                if abs(home - alpha_deg) < 1e-9:
+                    continue
+                at, home = self.jump(home, stream, None, trip, iterations, stop)
+                if not at.converged:
+                    continue
+            way = self.walk(home, alpha_deg, stream, trip, iterations, stop)
+            if way and way[-1][0].alpha_deg == alpha_deg:
+                return way[-1]
+        return first
+
+    def walk(self, home, alpha_deg, stream, trip=(None, None), iterations=MAX_ITERATIONS, stop=None):
+        """[(Result, State)] converged on the way from *home* (a State) to *alpha_deg*, in steps of
+        WALK degrees or less, halved where one fails; the last is at *alpha_deg* if it was reached."""
+        way, far = [], alpha_deg - home.alpha_deg
+        step = min(WALK, abs(far) / 2)
+        while step >= SMALLEST_STEP - 1e-9 and home.alpha_deg != alpha_deg:
+            left = alpha_deg - home.alpha_deg
+            to = alpha_deg if abs(left) <= step + 1e-9 else round(home.alpha_deg + math.copysign(step, far), 6)
+            got, state = self.jump(to, stream, home, trip, iterations, stop)
+            if got.converged:
+                way.append((got, state))
+                home = state
+            else:
+                step /= 2
+            if stop is not None and stop():
+                break
+        return way
+
+    @np.errstate(all="ignore")        # a passing state may be none a flow has; it is caught as not finite
+    def jump(self, alpha_deg, stream, start=None, trip=(None, None), iterations=MAX_ITERATIONS,
+             stop=None):
+        """`solve` in one go: Newton's method straight at the angle, and no walk if it fails."""
         co = self.coupled(alpha_deg)
         trips = self._trips(co, trip, stream)
         total = co.total
@@ -1014,6 +1059,7 @@ class Section:
             if not math.isfinite(worst):
                 break
             if worst < TOLERANCE and not held:
+                state.alpha_deg = alpha_deg
                 return self._figures(co, state, stream, alpha_deg, k, worst, turn, turns, xi, at), state
             if worst < 0.5 * best:
                 best, since = worst, 0

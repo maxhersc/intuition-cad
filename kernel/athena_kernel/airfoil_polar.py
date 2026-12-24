@@ -34,7 +34,6 @@ STEP = 1.0                   # degrees between the angles chosen here
 HIGHEST, LOWEST = 26.0, -20.0
 PAST = 3                     # angles taken past the greatest lift
 GIVE_UP = 4                  # angles failing in a row that end a side
-SMALLEST_STEP = 0.25         # a neighbour's layer is walked to a hard angle in steps down to this
 REYNOLDS = (3e4, 1e7)        # what the method is made for; COMPARED: where measurements were held against it
 COMPARED = 1e5
 PLATE = 2.0                  # drag coefficient of a long plate square to the flow
@@ -142,25 +141,19 @@ class _Run:
     def _try(self, alpha, start):
         if self._stop():
             return False
-        got, state = self.section.solve(alpha, self.stream, start, self.trip, stop=self._stop)
+        return self._keep(self.section.jump(alpha, self.stream, start, self.trip, stop=self._stop))
+
+    def _keep(self, solved):
+        got, state = solved
         if got.converged:
-            self.states[alpha], self.results[alpha] = state, got
+            self.states[got.alpha_deg], self.results[got.alpha_deg] = state, got
         return got.converged
 
     def _walk(self, alpha, home):
-        """From a converged angle to this one, in smaller and smaller steps."""
-        at, step = home, alpha - home
-        while abs(step) >= SMALLEST_STEP - 1e-9:
-            to = alpha if abs(alpha - at) <= abs(step) + 1e-9 else round(at + step, 6)
-            if self._try(to, self.states[at]):
-                at = to
-                if at == alpha:
-                    return True
-            else:
-                step /= 2
-            if self.late:
-                return False
-        return False
+        """From a converged angle to this one, in small steps, keeping what is solved on the way."""
+        for solved in self.section.walk(self.states[home], alpha, self.stream, self.trip, stop=self._stop):
+            self._keep(solved)
+        return alpha in self.results
 
     def angle(self, alpha, side=0, brief=False):
         """Solve one angle: from the nearest solved neighbour, from nothing, then in small steps.
@@ -175,7 +168,9 @@ class _Run:
             return False
         if side == 0 and self._try(alpha, None):
             return True
-        return bool(near) and abs(near[0] - alpha) < 3 and self._walk(alpha, near[0])
+        if not near and side == 0:
+            near = [a for a in solver.HOMES if self._try(a, None)][:1]
+        return bool(near) and self._walk(alpha, near[0])
 
 
 def _outward(run, angles, wanted, sign):
@@ -262,11 +257,16 @@ def _warnings(p):
     elif p.reynolds < 3e5:
         say.append("at this Reynolds number long laminar bubbles decide the drag. Against measurements of "
                    "one section at 100,000 and 200,000, before stall, drag was mostly 5 to 16 % low (at "
-                   "worst 9 % high) and lift up to 0.08 high; turbulence and surface finish change it (ncrit)"
+                   "worst 10 % high) and lift up to 0.08 high; turbulence and surface finish change it (ncrit)"
                    + ("; below 100,000 nothing was compared" if p.reynolds < COMPARED else ""))
+    else:
+        say.append("against measurements of four sections at 3 to 9 million, before stall, lift was up to 11 % "
+                   "high, and the least drag of a smooth one 10 to 20 % low (within 6 % where transition "
+                   "was fixed)" + ("; between 200,000 and 3 million only the greatest lift was compared"
+                                   if p.reynolds < 2.9e6 else ""))
     if p.cl_max is not None:
         say.append(f"the greatest lift ({p.cl_max:.2f} at {p.alpha_stall:.1f} deg) is too high: measured ones "
-                   f"were mostly 6 to 30 % lower, a thin symmetric section's near a Reynolds number of a "
+                   f"were mostly 6 to 23 % lower, a thin symmetric section's near a Reynolds number of a "
                    f"million by a third; past it the flow is unsteady and three-dimensional, so those rows "
                    f"are a trend only")
     elif any(r["converged"] for r in p.rows):
@@ -340,10 +340,12 @@ def polar(coords, reynolds, mach=0.0, alphas=None, ncrit=9.0, trip=(None, None),
 # ── over a span ─────────────────────────────────────────────────────────────
 
 class PolarTable:
-    """Polars at a few stations and Reynolds numbers, read between them."""
+    """Polars at a few stations and Reynolds numbers, read between them. `station` is in whatever
+    unit the table was made with; beyond the first or last the nearest section is read. `mach` is the
+    one the polars were made at, so that a reader does not correct for it again."""
 
-    def __init__(self, stations, reynolds, polars):
-        self.stations, self.reynolds, self.polars = stations, reynolds, polars
+    def __init__(self, stations, reynolds, polars, mach=0.0):
+        self.stations, self.reynolds, self.polars, self.mach = stations, reynolds, polars, mach
         self._log = np.log(reynolds)
 
     @staticmethod
@@ -390,9 +392,9 @@ class PolarTable:
 
 
 def table(sections, reynolds, mach=0.0, ncrit=9.0, trip=(None, None), alphas=None, deadline=None):
-    """Polars of *sections* ([coords] or [(station, coords)], stations rising; bare ones are
-    numbered from 0) at each of *reynolds*. The same section twice is solved once."""
-    pairs = [s if isinstance(s, tuple) and len(s) == 2 and np.ndim(s[0]) == 0 else (float(i), s)
+    """Polars of *sections* ([coords] or [(station, coords)], stations rising, in the unit they will
+    be asked for in; bare ones are numbered from 0) at each of *reynolds*. The same section twice is solved once."""
+    pairs = [s if isinstance(s, (tuple, list)) and len(s) == 2 and np.ndim(s[0]) == 0 else (float(i), s)
              for i, s in enumerate(sections)]
     stations = [float(s) for s, _ in pairs]
     res = sorted({float(r) for r in reynolds})
@@ -401,4 +403,4 @@ def table(sections, reynolds, mach=0.0, ncrit=9.0, trip=(None, None), alphas=Non
     if any(b <= a for a, b in zip(stations[:-1], stations[1:])):
         raise ValueError("a table's stations must rise from one to the next")
     polars = [[polar(c, r, mach, alphas, ncrit, trip, deadline) for r in res] for _, c in pairs]
-    return PolarTable(stations, res, polars)
+    return PolarTable(stations, res, polars, float(mach))

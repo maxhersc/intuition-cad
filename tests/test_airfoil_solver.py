@@ -8,6 +8,7 @@ Published figures, each read in its source:
   Fidkowski 2022, AIAA J. 60(5), table 1 (NACA 2412, Re 1e6, Mach 0.4, 2 deg)
   Karman-Schoenherr friction as printed at NASA's Turbulence Modeling Resource, flat plate page
   Ladson, NASA TM 4074, 80 and 120 grit, Re 6e6, Mach 0.15 (file CLCD_Ladson_expdata.dat there)
+  Ladson, Hill and Johnson, NASA TM 100526, Re 6e6, Mach 0.3 (file CP_Ladson.dat there)
   McGhee, Walker and Millard, NASA TM-4062, tables I (design coordinates), III and B1 (Eppler 387)"""
 import math
 
@@ -170,6 +171,27 @@ for got, (alpha, cl, cd, cm, leaves, returns) in zip(walk(one, s.Stream(2e5), [r
     check(f"  the bubble {back[0]:.2f} to {back[-1]:.2f} against {leaves} to {returns} by oil flow",
           abs(back[0] - leaves) < 0.045 and abs(back[-1] - returns) < 0.03)
 
+section("measurements: pressures on NACA 0012 at Re 6e6, Mach 0.3 (NASA TM 100526)")
+# the tunnel's angle was 10.03, its model short (1.33 chords): compared at the angle here (7.81) that has
+# the measured normal force, 0.904 from the taps
+one = s.Section(naca4("0012"))
+got, _ = one.solve(7.81, s.Stream(6e6, 0.3))
+nose, x, cp = int(np.argmin(one.nodes[:, 0])), one.nodes[:, 0], got.details["cp"]
+off = [float(np.interp(at, x[nose:], cp[nose:]) - want) for at, want in
+       ((0.0135, -3.6981), (0.0515, -2.2957), (0.1012, -1.7081), (0.2999, -0.8691), (0.5994, -0.3646), (0.8993, 0.0152))]
+off += [float(np.interp(at, x[nose::-1], cp[nose::-1]) - want) for at, want in
+        ((0.0122, 1.0067), (0.1, 0.5194), (0.4, 0.1366), (0.9, 0.0783))]
+check("ten taps are met within 0.09", max(map(abs, off)) < 0.09, [round(v, 3) for v in off])
+
+section("one high angle asked for by itself")
+for code, reynolds, alpha in (("0009", 3e5, 12.0), ("6409", 6e4, -6.0)):
+    one, stream = s.Section(naca4(code)), s.Stream(reynolds)
+    leap, _ = one.jump(alpha, stream)
+    got, state = one.solve(alpha, stream)
+    check(f"NACA {code} at {alpha:g} deg: Newton's method straight at it fails, and solve walks there",
+          not leap.converged and leap.cl is None and got.converged and got.alpha_deg == state.alpha_deg == alpha,
+          (leap.converged, got.cl))
+
 section("transition crossing a node, where Newton used to jump back and forth")
 for code, reynolds, alphas in (("0012", 1e7, (0, 1, 2, 3)), ("4415", 3e6, (0, 1)), ("6409", 6e4, (4, 4.25, 4.5, 5, 6))):
     one, state, lost = s.Section(naca4(code)), None, []
@@ -194,4 +216,4 @@ for what, bad in (("the other way round", good[::-1]), ("not chord 1", good * 10
         said = str(exc)
     check(f"{what}", len(said) > 20, said)
 
-raise SystemExit(report(min_checks=60))
+raise SystemExit(report(min_checks=69))
