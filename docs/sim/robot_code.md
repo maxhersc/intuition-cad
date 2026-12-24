@@ -134,7 +134,7 @@ run's `seed` and its own name, so adding another sensor does not change it.
 | two rates, 50 and 250 Hz, as threads and as two programs | the recursion by hand | 5e-7 deg (its rounding) |
 | the same seed twice; another | | 0 apart; differs |
 | 6 UDP and 4 multiprocessing runs with three other processes busy | each other | 0 apart |
-| `clock: "wall"`, 0.6 s | the held run | took 0.66 s; within 9e-6 deg; not repeatable by nature |
+| `clock: "wall"`, 0.6 s | the held run | took 0.66 to 0.68 s; settles at the same angle; not repeatable by nature |
 | accelerometer held at 0 and 30 deg | g cos, g sin of the joint's own angle | within 1e-4 m/s2 |
 | accelerometer 80 mm out, 20 rad/s2 up to 10 rad/s | w² r, a r | -8.0, 1.6 m/s2: exact to 1e-9 |
 | gyro at 10 rad/s | 572.9578 deg/s | 572.9578 |
@@ -166,6 +166,10 @@ message is given 1 ms of real time to arrive).
 | `os.urandom`, `secrets`, `uuid4`, numpy's `default_rng()` with no seed | not seeded, so the run does not repeat |
 | a loop that never sleeps | moved on one physics step after 900 looks at the clock or the machine at one instant (1000 calls from another language) |
 | a program not in Python | its own clock and sleeps are the computer's: it asks the seam for time (`time`, `sleep`) |
+
+With `clock: "wall"` a program is also as late as this computer makes it: a `time.sleep(0.002)` loop came
+round every 3.3 ms on the Mac used here, and later under load. A loop with little margin at 2 ms went
+unstable that way (its limit was 3.5 ms). That is this computer's timing, not the robot's.
 
 An instant asked for falls on the physics step at or after it; 5 % of a step early counts as on it,
 because `time.time()` is good to 2.4e-7 s. `time.time()` starts every run at 2026-01-01 00:00 UTC.

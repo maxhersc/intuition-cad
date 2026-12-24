@@ -498,11 +498,16 @@ check("  ...and `python: \"engine\"` is the simulation's own", "only_here" in st
 shutil.rmtree(TMP / ".venv")
 
 section("the wall's clock")
+# A softer law than the rest's: that one's damping, 0.573 N*m*s/rad on 1e-3 kg*m2, is unstable called
+# less often than every 2 J / kd = 3.5 ms, and a real sleep(0.002) comes back every 3.3 ms, or later on
+# a busy computer. This one's limit is 35 ms.
+write("controllers/soft.py", "RATE_HZ = 500\ndef step(t, s, state):\n"
+      "    return {'m': {'torque': -0.02 * s['enc'] - 0.001 * s['tach']}}\n")
 write("wall.py", """import time
 import intuition_sim as sim
 began, t0 = time.time(), sim.now()
 while True:
-    sim.write("m", torque=-0.1 * sim.read("enc") - 0.01 * sim.read("tach"))
+    sim.write("m", torque=-0.02 * sim.read("enc") - 0.001 * sim.read("tach"))
     sim.log("apart", (time.time() - began) - (sim.now() - t0))
     time.sleep(0.002)
 """)
@@ -510,7 +515,7 @@ started = time.monotonic()
 wall = drive({"main": "python wall.py"}, 0.6, clock="wall")
 took = time.monotonic() - started
 slip = max(abs(v) for _, v in wall["series"]["controller"]["logs"]["apart"])
-end = apart(value(wall)[-1:], [run({"file": "controllers/pd.py", "sensors": SENSORS, "actuators": ACTS}, 0.6)
+end = apart(value(wall)[-1:], [run({"file": "controllers/soft.py", "sensors": SENSORS, "actuators": ACTS}, 0.6)
                                ["joints"]["Pivot"][0]["end"]])
 print(f"   0.6 s in {took:.2f} s; behind at most {wall['controller']['behind_s_max']} s; clocks apart {slip:.4f} s")
 check("a program on the real clock and the physics keep pace, and the most it was behind is said",
@@ -551,9 +556,10 @@ while True:
     check("a process that a program left running is stopped with the run", child and not lives(child), str(child))
     write("killed.py", f"""import sys
 sys.path[:0] = [{str(os.path.dirname(os.path.abspath(__file__)))!r}]
-import _harness, _robot_fixture as F, shutil
-shutil.rmtree(F.TMP)
-F.TMP = F.Path({str(TMP)!r})
+import _harness, _robot_fixture as F, os, shutil
+made, F.TMP = F.TMP, F.Path({str(TMP)!r})
+os.chdir(F.TMP)
+shutil.rmtree(made)
 F.run({{"programs": {{"main": {{"run": ["sh", "-c", "echo $$ > shell.txt; sleep 600"]}}}}}}, 1.0)
 """)
     engine = subprocess.Popen([sys.executable, str(TMP / "killed.py")], stdout=subprocess.DEVNULL)
