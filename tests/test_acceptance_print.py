@@ -218,7 +218,8 @@ section("What the agent is told")
 
 check("`simulate` offers `print`, with its settings, its fallback and its kinds",
       "print" in one_agent.SIMULATE_QUERIES
-      and all(word in one_agent.SIMULATE_HELP for word in (
+      and " print (" in one_agent.SIMULATE_HELP        # its full arguments are what `help` answers
+      and all(word in one_agent.SIMULATE_DETAIL["print"] for word in (
           "layer_mm", "line_width_mm", "perimeters", "overhang_deg", "bridge_mm",
           "[print]", "orientations", "NOT MEASURED") + KINDS))
 spec = next(t for t in one_agent.tools() if t["name"] == "simulate")
