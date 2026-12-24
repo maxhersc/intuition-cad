@@ -111,7 +111,7 @@ CAUGHT = []
 #: The program and script names that change the design, watched as `ops.*` is.
 WATCHED = ("add_body", "set_body", "remove_body", "rename_body", "round_edges",
            "chamfer_edges", "boss", "rib", "hole", "counterbore", "make_part",
-           "joint", "mount", "link", "library_part", "use")
+           "joint", "mount", "link", "library_part", "use", "airfoil", "wing", "blade")
 
 #: The file names a script's and a program's own lines carry.
 _SCRIPT_FILES = ("<design program>", "<fusion_script>")
