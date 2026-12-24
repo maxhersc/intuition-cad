@@ -161,12 +161,15 @@ check("the wing and an aileron each side, each a part, each on its hinge",
       [b["name"] for b in st["bodies"]] == ["Wing", "Wing.aileron.R", "Wing.aileron.L"]
       and len(st["components"]) == 3 and [j["motion"] for j in st["joints"]] == ["revolute"] * 2, st["joints"])
 r = ask('''
-from athena_kernel import plus, assembly
+from athena_kernel import plus, assembly, mechanics
 gap = plus.clearance("Wing", "Wing.aileron.R")
-clear = [bool(plus.sweep("hinge_Wing.aileron.R", a, b, 9)) for a, b in ((0, 20), (0, -20))]
+# its own time limit: a sweep cut short on a busy computer is not clear either
+went = [plus.Sweep(mechanics.sweep(joints=[{"joint": "hinge_Wing.aileron.R", "from": a, "to": b}], steps=9,
+                                   time_limit_s=60)) for a, b in ((0, 20), (0, -20))]
+clear = [bool(s) for s in went]
 low = model.bbox(model.shape_of("Wing.aileron.R")).ZMin
 assembly.drive_joint("hinge_Wing.aileron.R", 20) if hasattr(assembly, "drive_joint") else None
-say({"gap": gap, "clear": clear, "hinge": assembly.find_joint("hinge_Wing.aileron.R")})
+say({"gap": gap, "clear": clear, "words": [s.summary for s in went], "hinge": assembly.find_joint("hinge_Wing.aileron.R")})
 ''')
 check("0.6 mm apart, and free from -20 to 20 deg", "error" not in r and abs(r["gap"] - 0.6) < 0.02 and all(r["clear"]), r)
 _, st, out = build(CTRL.format(tip=120, more=""))
