@@ -36,7 +36,7 @@ llm.measure("motion",
     tip={"body": "Link3Body", "at": [160, 18, 50]},           # its speed against time
     collisions=True,
     frame_acceleration={"value": [3, 0, 0], "source": "..."}, # m/s2: a machine on a moving vehicle
-    gravity=True, samples=21, time_limit_s=30,                # at most 120
+    gravity=True, samples=21, time_limit_s=30,                # the default; any
     load_case={"joint": "Elbow", "side": "fixed", "instant": "force",
                "faces": 'faces(at="max x")', "body": "Link1", "fixed": 'faces(at="min x")'})
 ```
@@ -141,7 +141,8 @@ llm.measure("statics", springs={...})                              # where it se
 ```
 
 - **Sign.** The spring's push toward +axis on the moving part is `preload - stiffness x (value - free_at)` (or `preload - curve(value - free_at)`). `damping_compression` acts while the value rises, `damping_extension` while it falls; turn them round if the joint's axis points the other way. Each figure is a number or `{value, source}`, with `source` on the spring for those without their own; one with no tagged source is used and named in `guessed`.
-- **What it is.** A spring between the joint's two parts, along (about) its axis. A spring mounted elsewhere is this only at its motion ratio, which the caller states, and the pulls on its mounts are not in `carried`, a load case or `stress`.
+- **What it is.** A spring between the joint's two parts, along (about) its axis. A spring mounted elsewhere is this only at its motion ratio, and the pulls on its mounts are not in `carried`, a load case or `stress`: state it `between` two points for those (below).
+- **A force law.** `force: "=formula"` of `travel`, `speed`, `t`, `u`, `length` in place of `stiffness` and `curve`, for either kind of spring: the push it adds to `preload`. The engine reads it at each of its steps (`coupled_expr.py`; `hyst` and `lag` work, `last` does not). `u` is a number, or in `coupled` a formula held for the step. Its work is in the energy balance. `statics` asks it at speed 0 and t = 0 and integrates it from `free_at` for the energy.
 - **In the engine.** A linear spring is MuJoCo's own joint `stiffness` and `springref` (the preload a shifted rest), and damping is its joint `damping`, integrated implicitly (`dof_damping` is set each step to the direction's). A curve, a preload with no stiffness and an elastic stop are explicit joint forces; the step is warned about when a spring turns more than 0.2 rad of its own swing in one. A stop with no `stop_stiffness` is a joint limit (MuJoCo's soft constraint, 10 steps): it keeps none of the impact's energy and its peak force depends on `dt_s`.
 - **Energy.** What springs and elastic stops store is in the potential energy and out of the work; a damper's work is lost. A rigid stop's work is taken as the force at the step's start on the mean of the two speeds (the trapezoid read 18 % drift for an arm hitting one; now 0.4 % in the slider case below).
 - **The answer** has `springs[]` per sprung joint: `units`, `stated`, `force_start/end/peak` (and `force_peak_t_s`; the spring alone, push toward +axis), `damper_peak`, `stop_force_peak`, `value_min/max`, `travel_min/max` (from `free_at`), `travel_used`, `share_of_stop_to_stop`, `reached_stop {low: t_s | null, high}`. The full series has `springs.<joint>.force/damper/stop/travel`. A travel outside a curve holds the end's force and is warned.
@@ -172,7 +173,31 @@ Energy drift in those runs is about ω·dt/2: 0.3 % for the 32 rad/s mass, 1.4 %
 
 Each was broken on purpose and fails: the preload dropped from the native spring, the two dampers swapped, the rigid-stop work and the stored energy left out, the stop 10 % soft, a hinge's per-degree unit not converted, the link ratio or the stop dropped from `statics`.
 
-**Not verified:** no spring against a bench; a cylindrical joint's springs, a sprung joint of a base free on the table (a vehicle on its wheels), a controller's actuator on a sprung joint, and springs on a closed loop are not tested. Rigid stops and design joint limits are soft constraints: at rest they sag a little.
+### Between two points
+
+```python
+llm.measure("motion", springs={
+    "Strut": {"between": [{"body": "Arm", "at": [100, 0, 0]},   # mm, as built
+                          {"at": [100, 0, 80]}],                # no body: the ground
+              "stiffness": 0.02, "damping": 0.002, "source": "..."},
+    "Strap": {"between": [...], "stop_high": 90}})              # a length
+```
+
+The same fields, with the **length** between the ends as the value: `free_at` is the free length (default: the length as built, and said), travel = length − `free_at`, the push is apart (+), `damping_compression` acts while it shortens. A massless straight line: no solid length, no buckling, no coil's own surge.
+
+- **In the engine** the force is put on the body at each end (`xfrc_applied`, from the ends' places at that step), explicitly, so a joint's `load`, `carried` and a load case's joint force include it; the step is warned about when it is stiff or damped for `dt_s`. A rigid stop is a MuJoCo tendon limit (soft, 10 steps). MuJoCo versions differ in whether `cfrc` counts a tendon limit's force, so it is asked on a one-mass model at the start. A spring on a base free on the table is taken out of what the table pushes.
+- **The answer** adds `between`, `length_built/start/end`, and `at_peak` / `at_end`: `{t_s, total_n, ends: [{body, at, point_mm, force_n (world), force_body_n (the body's as-built axes)}]}`. `force_body_n` at `at` is a load for `stress`; a load case does not add it to a face by itself.
+- **`statics`** gives `springs_between` (length, force, ends) at the pose and at rest, and settles the joints that move one end and not the other as well as the sprung ones. A rigid stop is settled as 10,000 N/mm and said so.
+
+| Case (arm on a hinge, spring from its far end to a ground point) | Closed form | Error |
+|---|---|---|
+| `statics`: the angle, length, pull | torque balance with dL/dθ | 3e-7, 3e-9, 5e-7 |
+| `motion`: small swing's period, ±1° | 2π√(I/V″) | 4e-5 |
+| End forces, in body axes | the same pull along the line | 1e-6 |
+| Rigid stop (strap): angle; pull | L(θ) = 90; moment balance | 7e-4 (soft constraint); 2e-6 |
+| The same spring as a `force` law: rest; `coupled` with `u` | the same angle and length | 2e-8; 4e-7 |
+
+**Not verified:** no spring against a bench; a point spring on a closed loop, on a base free on the table or between two moving parts; a cylindrical joint's springs, a sprung joint of a base free on the table (a vehicle on its wheels), a controller's actuator on a sprung joint, and springs on a closed loop are not tested. Rigid stops and design joint limits are soft constraints: at rest they sag a little.
 
 ## Loads into stress: the argument shape
 

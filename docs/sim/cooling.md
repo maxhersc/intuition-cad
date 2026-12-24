@@ -58,6 +58,7 @@ Steady incompressible flow on box cells (`voxel_flow.py`): a staggered grid, imp
 - Fluid in passages under four cells wide is warned of. For fins, solve one pitch between two `symmetry` sides.
 - Not settled, heat that does not balance, or flow lost: said first, and `flow_max` reads NOT MEASURED.
 - `converge` solves again on cells 1.4 times larger and gives the change.
+- **The caller's limits.** `time_limit_s` (90 by default, any), `max_cells` (200,000 by default) and `max_iterations`. Above 200,000 cells the run goes on while the computer's free memory holds it (about 4.5 kB a cell), and `cost` says what to expect. Measured 2026-12-24 on this Mac: 1,000 cells 0.1 s; 30,000 cells 6 s, 0.03 s a step, 200 MB; 200,000 cells 0.26 s a step, 900 MB, not settled in 45 s; 819,200 cells 2.6 s a step, 1.8 GB.
 
 ## Validation: measured on Linux, 2026-12-24
 

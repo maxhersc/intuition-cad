@@ -66,7 +66,7 @@ Inside `simulate("coupled")` only ([coupled.md](coupled.md)), a sensor may also 
   There is one pipe round trip per control step, read with `select` and a
   time limit.
   - `setup` gets `START_LIMIT_S` (20 s) and each `step` gets `step_limit_s`
-    (default 1 s, at most 30). A step past its limit kills the child.
+    (default 1 s, the caller's to raise). A step past its limit kills the child.
   - The answer is the run up to that instant, `stopped` with the limit, and
     "nothing after it is known".
   - A raise gives the same: the controller's line, the error, the stage
