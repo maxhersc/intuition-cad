@@ -76,8 +76,10 @@ class Surface:
 # ── reading a section's polar ───────────────────────────────────────────────
 
 class SectionReader:
-    """A `PolarTable` read quickly and many times: each station's curve is sampled once per
-    band of Reynolds number and interpolated in alpha and log Re after that."""
+    """A `PolarTable` read quickly and many times: each station's curve is sampled once at each
+    Reynolds number the table's polars were made at (`nodes`), between which the table is straight
+    in log Re, and interpolated in alpha and log Re after that. A table that does not say them is
+    sampled once per `BAND`."""
 
     BAND = math.log(1.3)
 
@@ -88,23 +90,25 @@ class SectionReader:
         #: a table made at a Mach number is not corrected for compressibility again
         self.mach = getattr(table, "mach", None) or 0.0
 
-    def _band(self, station, k):
-        key = (round(float(station), 6), k)
+    def _sampled(self, station, re):
+        key = (round(float(station), 6), re)
         if key not in self.kept:
-            re = math.exp(k * self.BAND)
             rows = [self.table.at(float(station), re, float(a)) for a in self.alpha]
             self.kept[key] = np.array([[float(v) for v in row[:4]] for row in rows]).T
         return self.kept[key]
 
     def curve(self, station, re):
         """(4, len(alpha)): cl, cd, cm and 1 where the polar was measured, at *re*."""
-        x = math.log(max(re, 1.0)) / self.BAND
-        k = math.floor(x)
-        if x - k < 1e-9:
-            return self._band(station, k)
-        a, b = self._band(station, k), self._band(station, k + 1)
-        out = a + (x - k) * (b - a)
-        out[3] = np.minimum(a[3], b[3])
+        if hasattr(self.table, "nodes"):
+            nodes, held = self.table.nodes(re)
+        else:
+            x = math.log(max(re, 1.0)) / self.BAND
+            k, held = math.floor(x + 1e-9), True
+            nodes = [(math.exp(n * self.BAND), w) for n, w in ((k, 1 - (x - k)), (k + 1, x - k)) if w > 1e-9]
+        got = [(self._sampled(station, r), w) for r, w in nodes]
+        out = sum(w * g for g, w in got) / sum(w for _, w in got)
+        # a node's own answer may be marked for its angle; whether *re* is in the table is `nodes`' to say
+        out[3] = np.minimum.reduce([g[3] for g, _ in got]) if held else 0.0
         return out
 
     def read(self, curves, alphas):
@@ -119,6 +123,19 @@ class SectionReader:
         inside = np.where(t < 1e-9, lo[:, 3], np.where(t > 1 - 1e-9, hi[:, 3],
                                                        np.minimum(lo[:, 3], hi[:, 3])))
         return out[:, 0], out[:, 1], out[:, 2], (inside > 0.5) & (a == alphas)
+
+    def peak_at(self, station, re, curve, sign=1):
+        """(highest lift, its alpha) of the section at *station*, whose `curve` that is; (None, None)
+        where a polar it is read from did not reach one. Polars that stall at different angles leave
+        no angle past the later stall that both have, so a table that knows its own stalls is asked."""
+        if not hasattr(self.table, "stalls"):
+            return self.peak(curve, sign)
+        stalls = self.table.stalls(float(station), re, sign)
+        if stalls is None:
+            return None, None
+        near = np.where((self.alpha >= min(stalls) - 0.5) & (self.alpha <= max(stalls) + 0.5))[0]
+        i = near[np.argmax(sign * curve[0][near])]
+        return float(curve[0][i]), float(self.alpha[i])
 
     def peak(self, curve, sign=1):
         """(highest lift, its alpha) met first going up (sign -1: down) from no lift, inside
@@ -566,7 +583,8 @@ class _Sections:
             for i in np.where(self.has)[0]:
                 reader = self.readers[self.g.surface[i]]
                 rows[i] = reader.curve(self.g.station[i], re[i])
-                peaks[i] = tuple(reader.peak(rows[i], s)[0] for s in (1, -1))
+                peaks[i] = tuple(reader.peak_at(self.g.station[i], re[i], rows[i], s)[0]
+                                 for s in (1, -1))
             self.kept = (key, re, rows, peaks)
         return self.kept[1:]
 

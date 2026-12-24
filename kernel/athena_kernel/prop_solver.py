@@ -516,7 +516,7 @@ def _best_section(reader, station, re, squeeze, cl):
     """(alpha deg, lift, drag) of the section where it lifts most for its drag, or lifts *cl*."""
     curve = reader.curve(station, re)
     a, lift, drag, ok = reader.alpha, curve[0] * squeeze, curve[1], curve[3] > 0.5
-    top, top_at = reader.peak(curve)
+    top, top_at = reader.peak_at(station, re, curve)
     use = ok & (lift > 0) & (a <= (top_at if top is not None else 90.0))
     if not use.any():
         raise NotMeasured(f"the polar at {station:.4g} mm, Reynolds {re:.3g}, has no measured lift to design with")
@@ -611,8 +611,8 @@ def design(rpm, speed_m_s, tip_mm, hub_mm, count, density, viscosity, sound, pol
     theory = float(chord[-1])
     spare = []
     for i in range(stations):
-        curve = reader.curve(r[i] * 1e3, max(w[i] * chord[min(i, stations - 2)] * density / viscosity, 1e3))
-        top, top_at = reader.peak(curve)
+        at = r[i] * 1e3, max(w[i] * chord[min(i, stations - 2)] * density / viscosity, 1e3)
+        top, top_at = reader.peak_at(*at, reader.curve(*at))
         spare.append(None if top is None else top_at - section[i, 0])
     close = [s for s in spare if s is not None and s < 2]
     if close:

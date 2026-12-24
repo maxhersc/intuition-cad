@@ -5,6 +5,7 @@ number, kept by its exact inputs, and tables of polars over a span.
     p.rows, p.cl_max, p.alpha_stall, p.warnings
     cl, cd, cm, inside = p.at(3.7)
     t = table([(0, root), (1, tip)], [1e5, 3e5]);  t.at(0.4, 1.8e5, 3.7)
+    t = Sections([(0, root), (1, tip)])      # the same, each polar solved when it is first read
 
 An angle that did not converge is a row with `converged` False and no figures. `at` outside what
 converged answers with Viterna and Corrigan's stalled section (1982, "Fixed pitch rotor
@@ -357,14 +358,23 @@ class PolarTable:
         f = (x - values[i]) / (values[i + 1] - values[i])
         return i, i + 1, float(min(1, max(0, f))), bool(-1e-6 <= f <= 1 + 1e-6)
 
-    def _corners(self, station, re):
-        s0, s1, fs, _ = self._place(self.stations, float(station))
+    def nodes(self, re):
+        """([(a Reynolds number polars were made at, its share)], whether *re* is in the table). Between
+        two of them everything here is straight in log Re, so a reader that samples these samples all."""
         log = math.log(max(float(re), 1.0))
         r0, r1, fr, held = self._place(self._log, log)
         if len(self.reynolds) == 1:
             held = abs(log - self._log[0]) < 0.1               # one polar stands for 10 % either way
-        return [(self.polars[s][r], ws * wr) for s, ws in ((s0, 1 - fs), (s1, fs))
-                for r, wr in ((r0, 1 - fr), (r1, fr)) if ws * wr > 0], held
+        return [(self.reynolds[r], w) for r, w in ((r0, 1 - fr), (r1, fr)) if w > 0], held
+
+    def _polar(self, s, re):
+        return self.polars[s][self.reynolds.index(re)]
+
+    def _corners(self, station, re):
+        s0, s1, fs, _ = self._place(self.stations, float(station))
+        nodes, held = self.nodes(re)
+        return [(self._polar(s, r), ws * wr) for s, ws in ((s0, 1 - fs), (s1, fs))
+                for r, wr in nodes if ws * wr > 0], held
 
     def at(self, station, re, alpha_deg):
         """(cl, cd, cm, inside). `inside` is False where any polar used was outside its converged
@@ -380,27 +390,73 @@ class PolarTable:
             return None
         return sum(p.cl_max * w for p, w in corners)
 
+    def stalls(self, station, re, sign=1):
+        """The angles at which the polars read there lift most (*sign* -1: least), or None when one of
+        them did not reach it. The highest lift of what is read between them lies among these."""
+        angles = [p.alpha_stall if sign > 0 else p.alpha_stall_negative for p, _ in self._corners(station, re)[0]]
+        return None if None in angles else angles
+
+    def made(self):
+        """[(station, polar)] of every polar there is."""
+        return [(s, p) for s, row in zip(self.stations, self.polars) for p in row]
+
     @property
     def warnings(self):
         """Every polar's warnings, each once, with the cases it was said of."""
         said = OrderedDict()
-        for s, row in zip(self.stations, self.polars):
-            for p in row:
-                for w in p.warnings:
-                    said.setdefault(w, []).append(f"station {s:g}, Re {p.reynolds:.3g}")
+        for s, p in self.made():
+            for w in p.warnings:
+                said.setdefault(w, []).append(f"station {s:g}, Re {p.reynolds:.3g}")
         return [f"{w} [{'; '.join(at[:3])}{'; ...' if len(at) > 3 else ''}]" for w, at in said.items()]
+
+
+class Sections(PolarTable):
+    """A `PolarTable` over all the Reynolds numbers the method is made for, whose polars are solved
+    when one is first read: a wing's or a rotor's strips say which they need, and no two calls
+    solve one twice (`polar` keeps them). The Reynolds numbers are powers of `RATIO`, the same for
+    every speed, so that a sweep of speeds reads the same polars."""
+
+    RATIO = 1.6
+
+    def __init__(self, sections, mach=0.0, ncrit=9.0, trip=(None, None), deadline=None):
+        self.stations, self.coords = _stations(sections)
+        self.mach, self.ncrit, self.trip, self.deadline = float(mach), ncrit, trip, deadline
+        self._solved = {}
+
+    def nodes(self, re):
+        re, held = float(re), REYNOLDS[0] <= re <= REYNOLDS[1]
+        re = min(max(re, REYNOLDS[0]), REYNOLDS[1])
+        k = math.floor(math.log(re) / math.log(self.RATIO))
+        a, b = (min(max(float(f"{self.RATIO ** n:.6g}"), REYNOLDS[0]), REYNOLDS[1]) for n in (k, k + 1))
+        share = math.log(re / a) / math.log(b / a)
+        return [(r, w) for r, w in ((a, 1 - share), (b, share)) if w > 1e-4], held
+
+    def _polar(self, s, re):
+        if (s, re) not in self._solved:
+            self._solved[s, re] = polar(self.coords[s], re, self.mach, None, self.ncrit, self.trip, self.deadline)
+        return self._solved[s, re]
+
+    def made(self):
+        return [(self.stations[s], p) for (s, _), p in sorted(self._solved.items())]
+
+
+def _stations(sections):
+    pairs = [s if isinstance(s, (tuple, list)) and len(s) == 2 and np.ndim(s[0]) == 0 else (float(i), s)
+             for i, s in enumerate(sections)]
+    stations = [float(s) for s, _ in pairs]
+    if not pairs:
+        raise ValueError("a table needs at least one section")
+    if any(b <= a for a, b in zip(stations[:-1], stations[1:])):
+        raise ValueError("a table's stations must rise from one to the next")
+    return stations, [c for _, c in pairs]
 
 
 def table(sections, reynolds, mach=0.0, ncrit=9.0, trip=(None, None), alphas=None, deadline=None):
     """Polars of *sections* ([coords] or [(station, coords)], stations rising, in the unit they will
     be asked for in; bare ones are numbered from 0) at each of *reynolds*. The same section twice is solved once."""
-    pairs = [s if isinstance(s, (tuple, list)) and len(s) == 2 and np.ndim(s[0]) == 0 else (float(i), s)
-             for i, s in enumerate(sections)]
-    stations = [float(s) for s, _ in pairs]
+    stations, shapes = _stations(sections)
     res = sorted({float(r) for r in reynolds})
-    if not pairs or not res:
-        raise ValueError("a table needs at least one section and one Reynolds number")
-    if any(b <= a for a, b in zip(stations[:-1], stations[1:])):
-        raise ValueError("a table's stations must rise from one to the next")
-    polars = [[polar(c, r, mach, alphas, ncrit, trip, deadline) for r in res] for _, c in pairs]
+    if not res:
+        raise ValueError("a table needs at least one Reynolds number")
+    polars = [[polar(c, r, mach, alphas, ncrit, trip, deadline) for r in res] for c in shapes]
     return PolarTable(stations, res, polars, float(mach))
