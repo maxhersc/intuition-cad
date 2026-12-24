@@ -1,6 +1,8 @@
 """What `simulate("coupled")` is made of, with no FreeCAD (docs/sim/coupled.md): its formulas, the
 heat marched with films that change, a field read onto another mesh, and what a flow gives and
 pushes. SKIPS without the kernel's Python."""
+import math
+
 from _harness import check, report, section
 
 from _tet_box import box, kernel_module, need_scipy
@@ -31,6 +33,83 @@ check("hyst turns on above one, off below the other, and holds between", got == 
 memory = {}
 got = [worth("=hyst(x, 5, 9)", memory, x=x) for x in (7, 4, 7, 10, 7)]
 check("  ...and the other way up", got == [0, 1, 1, 0, 0], got)
+section("lag: a first-order lag, exact for a held input over any step")
+
+
+def lagged(step, seconds, signal, until=4.0, again=False):
+    """[(t, y)] of lag(x, seconds) with x = signal(t), asked every *step*."""
+    f, memory, out = ce.Formula(f"=lag(x, {seconds})", "f"), {}, []
+    for k in range(round(until / step) + 1):
+        t = k * step
+        names = {("t",): t, ("x",): signal(t)}
+        out.append((t, f.value(names.__getitem__, lambda p: None, memory)))
+    if again:                       # as a limit judged after the run asks
+        out = [(t, f.value({("t",): t, ("x",): signal(t)}.__getitem__, lambda p: None, memory))
+               for t, _ in out]
+    return out
+
+
+T = 0.7
+for step in (0.5, 0.01):
+    got = lagged(step, T, lambda t: 2.0 if t > 0.999 else 0.0)
+    worst = max(abs(y - (2 * (1 - math.exp(-(t - 1) / T)) if t > 1 else 0.0)) for t, y in got)
+    print(f"   step {step}: worst {worst:.1e} from 2 (1 - exp(-t/T))")
+    check(f"a step through it is 1 - exp(-t/T), at step {step}", worst < 1e-12, worst)
+check("it starts at the signal's first value", lagged(0.5, T, lambda t: 7.0)[0][1] == 7
+      and abs(lagged(0.5, T, lambda t: 7.0)[-1][1] - 7) < 1e-12)
+check("asked again at a past instant it gives what it gave", lagged(0.5, T, lambda t: t, again=True)
+      == lagged(0.5, T, lambda t: t))
+check("no time is no lag", all(y == t for t, y in lagged(0.5, 0, lambda t: t)))
+try:
+    lagged(0.5, -1, lambda t: t)
+    said = ""
+except ce.Wrong as exc:
+    said = str(exc)
+check("a time below 0 is said", "0 or more" in said, said)
+
+section("lift building up on a surface that moves: two lags for Wagner's function")
+# docs/sim/coupled.md. Wagner's function itself, from Theodorsen's C(k) = F + iG by Garrick's integral
+# (NACA Report 629, 1938): phi(s) = 2/pi int F(k)/k sin(ks) dk, s the half chords travelled
+from scipy import integrate, special  # noqa: E402
+
+
+def wagner(s):
+    def f(k):
+        h1, h0 = special.hankel2(1, k), special.hankel2(0, k)
+        return (h1 / (h1 + 1j * h0)).real
+    # F falls from 1 to 1/2: the half is 1/2 of the step, the rest dies away as 1/k^2
+    rest = integrate.quad(lambda k: (f(k) - 0.5) / k * math.sin(k * s), 1e-9, 60, limit=2000)[0]
+    return 0.5 + 2 / math.pi * rest
+
+
+CHORD_S = 0.02                                             # chord / speed, s: s = 2 t / that
+two = ce.Formula(f"=0.5*x + 0.165*lag(x, {CHORD_S}/0.091) + 0.335*lag(x, {CHORD_S}/0.6)", "f")
+for step in (0.02, 0.005):
+    memory, worst = {}, 0.0
+    for k in range(round(0.4 / step) + 2):
+        t = (k - 1) * step
+        got = two.value({("t",): t, ("x",): 1.0 if k else 0.0}.__getitem__, lambda p: None, memory)
+        if t > 0:
+            worst = max(worst, abs(got - wagner(2 * (t + 0.0) / CHORD_S)))
+    print(f"   step {step}: worst {worst:.4f} of the steady lift")
+    check(f"0.5 x + 0.165 lag + 0.335 lag of a sudden turn is Wagner's within 1.2 % of the steady lift, step {step}",
+          worst < 0.012, worst)
+
+section("the step check")
+# `coupled` imports FreeCAD, so its one function of plain arrays is read out of the source
+import ast  # noqa: E402
+from _harness import ROOT  # noqa: E402
+tree = ast.parse((ROOT / "kernel" / "athena_kernel" / "coupled.py").read_text())
+scope = {"np": np}
+exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_compare"], []), "c", "exec"), scope)
+t, fine = np.linspace(0, 1, 101), np.linspace(0, 1, 201)
+wave = lambda t, late=0.0: np.sin(2 * np.pi * 3 * (t - late))  # noqa: E731
+apart = scope["_compare"]({"a": wave(t), "b": wave(t), "c": (t > 0.5) * 1.0},
+                          {"a": wave(fine), "b": wave(fine, 0.02), "c": (fine > 0.505) * 1.0}, t, fine)
+check("a signal 0.02 s late with the same peaks is seen, one that agrees and a switch one step late are not",
+      apart["a"] < 1e-3 and apart["b"] > 0.05 and apart["c"] < 0.02, apart)
+
+section("what a formula cannot be")
 for text in ("=__import__('os')", "=t.__class__()", "=[t for t in x]", "=(lambda: 1)()", "=open('x')", "=1 +",
              "='a'", "=table(t, [[1, 2]])", "=min()", "=f'{t}'", "=t := 2", "=1/0", "=9**9**9", "=" + "1+" * 2000 + "1"):
     try:
@@ -106,4 +185,4 @@ check("the push on both is the momentum the air lost, to 3 %", abs(drag[0] / (in
       (drag[0], into - out))
 check("nothing pushes sideways on what is symmetrical", abs(drag[1]) < 1e-3 * drag[0], drag.tolist())
 
-raise SystemExit(report(min_checks=35))
+raise SystemExit(report(min_checks=46))

@@ -35,8 +35,10 @@ study {vary: {"wall": [1.5, 2, 3]},
                {id: "m", query: "mass"}]}
 ```
 
-- `vary`: one or two numbers the design's `P` states, each with the values to
-  try. Two give every combination. The design as it is gets a row of its own.
+- `vary`: numbers the design's `P` states, each with the values to try; several
+  give every combination. The design as it is gets a row of its own. (Since
+  2026-12-24 there is no limit on how many: it was two names and 40 variants.
+  `time_limit_s` is what ends a run, and the caller sets it.)
 - `tests`: an item with a `kind` is an acceptance item, judged PASS, FAIL or
   NOT MEASURED. An item with a `query` is a `measure` or `simulate` query with
   its arguments; the table shows its headline numbers, or the ones named in

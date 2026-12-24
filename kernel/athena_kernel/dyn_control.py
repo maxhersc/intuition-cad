@@ -55,7 +55,6 @@ HOST = str(Path(__file__).with_name("controller_host.py"))
 START_LIMIT_S = 20.0
 #: Wall seconds one call of `step()` may take before the run is cut there.
 STEP_LIMIT_S = 1.0
-MAX_STEP_LIMIT_S = 30.0
 #: The end of what the controller printed (it goes to stderr), kept for the answer.
 PRINTED_CHARS = 2000
 #: The most points one `log()` trace keeps in the series file.
@@ -273,7 +272,7 @@ class Loop:
         self.calls = 0
         self.rate_asked = spec.get("rate_hz")
         self.rate = self.period = None
-        self.limit = min(float(spec.get("step_limit_s") or STEP_LIMIT_S), MAX_STEP_LIMIT_S)
+        self.limit = float(spec.get("step_limit_s") or STEP_LIMIT_S)
         self.error = None
         self.stderr_path = os.path.join(workdir, "controller_stderr.txt")
         self._last_quantised = {}

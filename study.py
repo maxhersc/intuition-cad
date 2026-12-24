@@ -1,6 +1,6 @@
 """A parameter study: values against results (TEST_AND_ADJUST.md section 2).
 
-One or two numbers the design's `P` states, each with the values to try, and the
+Numbers the design's `P` states, each with the values to try, and the
 tests to run. Each variant is the design's recipe replayed with those values in a
 kernel process of its own, so the design, its file and its history are not
 touched. No model is called. The answer is one table.
@@ -26,12 +26,10 @@ import program_recipe
 import ranges
 import recipe_runs
 
-PARAMS_MAX = 2
-#: Variants run in one study; the rest are listed as not run.
-MAX_VARIANTS = 40
-#: Seconds a study runs for when the call does not say, and at most.
+#: Combinations held as a table. Time (`time_limit_s`) is what ends a study; this is memory only.
+MAX_ROWS = 100_000
+#: Seconds a study runs for when the call does not say (`time_limit_s`).
 TIME_LIMIT = 300.0
-TIME_CAP = 900.0
 #: The id of a test that was given as the harness's own `held` item.
 HELD = acceptance.HELD_ID
 
@@ -76,8 +74,8 @@ def variants(code: str, vary) -> tuple[list[str], list[tuple[dict, bool]]]:
     """(the names varied, [(values, is the design as it is)]), the design as it
     is first."""
     stated = program_recipe.params(code)
-    if not isinstance(vary, dict) or not 1 <= len(vary) <= PARAMS_MAX:
-        raise StudyError("`vary` names one or two numbers of `P`, each with the values "
+    if not isinstance(vary, dict) or not vary:
+        raise StudyError("`vary` names numbers of `P`, each with the values "
                          "to try, e.g. {\"wall\": [1.5, 2, 3]}")
     names = list(vary)
     unknown = [n for n in names if n not in stated]
@@ -85,6 +83,10 @@ def variants(code: str, vary) -> tuple[list[str], list[tuple[dict, bool]]]:
         have = ", ".join(f"{k} = {v:g}" for k, v in stated.items()) or "none"
         raise StudyError(f"`P` states no number {', '.join(map(repr, unknown))}. It states: {have}")
     lists = [_numbers(n, vary[n]) for n in names]
+    count = math.prod(map(len, lists))
+    if count > MAX_ROWS:
+        raise StudyError(f"`vary` makes {count:,} combinations, more than the {MAX_ROWS:,} a table holds: "
+                         "give fewer values, or search with `run_code`")
     now = {n: stated[n] for n in names}
     rest = [dict(zip(names, combo)) for combo in itertools.product(*lists)]
     return names, [(now, True)] + [(v, False) for v in rest if v != now]
@@ -159,30 +161,55 @@ def shutdown() -> None:
         held.shutdown()
 
 
+#: What the study kernel holds built, for a caller (`script_run.py`) that asks a copy several
+#: questions and lets go of the lock between them: None when it holds nothing of theirs.
+holding = None
+
+
+@contextlib.contextmanager
+def on_copy():
+    """This thread's requests go to the study kernel's one design inside the block."""
+    member = pool().home(DESIGN)
+    with llm.scoped_design(), kernel_client.using(member), llm.no_render():
+        llm.use_design(DESIGN)
+        yield
+
+
+def rebuild(entries: list, plan: dict | None, material: str, values: dict):
+    """(error, state) of the recipe replayed with *values*, inside `on_copy`."""
+    global holding
+    holding = None
+    llm.send_request_to_fusion("new_document", label="study")
+    error, _, state = recipe_runs._replay_entries(
+        [dict(e) for e in entries], plan, {}, values=dict(values), render_last=False)
+    if not error and material:
+        recipe_runs._apply_material(material)
+    if not error:
+        state = llm.get_fusion_state().get("state") or state
+    return error, state
+
+
+def close_copy() -> None:
+    """Close the copy, inside `on_copy`. The next `rebuild` starts a new one anyway."""
+    global holding
+    holding = None
+    try:
+        llm.send_request_to_fusion("close_document", timeout=30)
+    except llm.PipelineCancelled:
+        raise
+    except Exception:       # noqa: BLE001
+        pass
+
+
 @contextlib.contextmanager
 def built(entries: list, plan: dict | None, material: str, values: dict):
     """The recipe replayed with *values* in a kernel that is not the design's.
     Yields `(error, state)`; measurements made inside the block read that copy."""
-    member = pool().home(DESIGN)
-    with llm.scoped_design(), kernel_client.using(member), llm.no_render():
-        llm.use_design(DESIGN)
-        llm.send_request_to_fusion("new_document", label="study")
+    with on_copy():
         try:
-            error, _, state = recipe_runs._replay_entries(
-                [dict(e) for e in entries], plan, {}, values=dict(values),
-                render_last=False)
-            if not error and material:
-                recipe_runs._apply_material(material)
-            if not error:
-                state = llm.get_fusion_state().get("state") or state
-            yield error, state
+            yield rebuild(entries, plan, material, values)
         finally:
-            try:
-                llm.send_request_to_fusion("close_document", timeout=30)
-            except llm.PipelineCancelled:
-                raise
-            except Exception:       # noqa: BLE001 — the next variant starts a new one anyway
-                pass
+            close_copy()
 
 
 def _clip(text) -> str:
@@ -253,14 +280,14 @@ def run(entries: list, plan: dict | None, material: str, combos: list, tests: li
         *, measure, time_limit: float = TIME_LIMIT, build=None,
         clock=time.monotonic) -> list[Row]:
     """Every variant built and tested. A variant not reached inside
-    *time_limit* or past `MAX_VARIANTS` is a row that did not run."""
+    *time_limit* is a row that did not run."""
     build = build or built
     rows = [Row(values, as_is) for values, as_is in combos]
     began = clock()
     with _lock:
         for n, row in enumerate(rows):
             llm.raise_if_cancelled()
-            if n and (n >= MAX_VARIANTS or clock() - began >= time_limit):
+            if n and clock() - began >= time_limit:
                 break
             llm.note_progress(f"study: variant {n + 1} of {len(rows)} ({_values(row.values)})",
                               n, len(rows))
@@ -315,8 +342,8 @@ def table(names: list[str], rows: list[Row], tests: list[Test], seconds: float) 
                                  f"{row.seconds:.1f}"]))
     left = [r for r in rows if not r.ran]
     if left:
-        lines.append(f"NOT RUN ({len(left)}, by the time limit or the {MAX_VARIANTS} "
-                     f"variant limit): " + _clip("; ".join(_values(r.values) for r in left)))
+        lines.append(f"NOT RUN ({len(left)}, by the time limit; `time_limit_s` raises it): "
+                     + _clip("; ".join(_values(r.values) for r in left)))
     judging, good = passing(rows, tests)
     if not tests:
         lines.append("No tests: the table shows what built and its volume.")
@@ -377,5 +404,5 @@ def handle(run_, args: dict, *, measure, held: bool) -> tuple[str, bool]:
     material = recipe_runs._canonical_material(materials.get("material") or "")
     began = time.monotonic()
     rows = run(entries, run_.ctx.plan, material, combos, tests, measure=measure,
-               time_limit=max(0.0, min(limit, TIME_CAP)))
+               time_limit=max(0.0, limit))
     return note + table(names, rows, tests, time.monotonic() - began), False

@@ -25,25 +25,32 @@ import inspect
 import itertools
 import json
 import math
+import os
 import time
 
 import numpy as np
 
 from . import coupled_expr as ce
-from . import fem, mechanics, structural
+from . import fem, limits as machine, links, mechanics, structural
 from .coupled_heat import STATS, Heat, guard
 from .model import KernelError
 from .stress_inputs import NotMeasured, estimate_words, not_measured, stated
 
-DEFAULT_SECONDS, MAX_SECONDS = 120.0, 600.0
+DEFAULT_SECONDS = 120.0
+#: The most steps a call takes unless it says `max_steps`, and the history points a signal keeps
+#: unless it says `history`.
 MAX_TICKS = 4000
 HISTORY = 25
-#: The half step's peaks and ends may differ by this share of a signal's own range before the
-#: answer says that the step is too coarse.
+#: `step_tolerance`: the half step's peaks and ends may differ by this share of a signal's own
+#: range before the answer says that the step is too coarse.
 CLOSE = 0.05
-#: Past this, what a grid reads between its nodes is not to be judged on.
+#: `grid_tolerance`: past this, what a grid reads between its nodes is not to be judged on.
 ROUGH = 0.2
-RESERVED = {"t", "pi", "joint", "heat", "motion", "output", *ce.FUNCTIONS}
+#: What one kept instant takes, for the memory guard: its own overhead, and each name it holds
+#: Measured 2026-12-24 on a states-only run with tracemalloc (the kernel's own Python): about
+#: 930 bytes and 110 a name, rounded up here.
+BYTES_PER_INSTANT, BYTES_PER_NAME = 1500, 150
+RESERVED = {"t", "pi", "joint", "heat", "motion", "output", "code", *ce.FUNCTIONS}
 NOT_A_RUN = ("coupled", "motion")
 ASSUMPTIONS = (
     "within a step what drives each part is held at its value at the step's start (first order in "
@@ -59,20 +66,39 @@ class _TimeUp(Exception):
 
 def coupled(duration_s=None, step_s=None, joints=None, motion=None, heat=None, runs=None, states=None,
             signals=None, limits=None, watch=None, check=True, source=None,
-            time_limit_s=DEFAULT_SECONDS):
+            time_limit_s=DEFAULT_SECONDS, code=None, max_steps=None, history=None,
+            max_formula_chars=None, step_tolerance=None, grid_tolerance=None):
     """See the module's own words and docs/sim/coupled.md."""
     started = time.monotonic()
+    longest = None
     try:
+        longest = ce.LENGTH.set(_count(max_formula_chars, "max_formula_chars", ce.MAX_LENGTH))
+        how = {"max_steps": _count(max_steps, "max_steps", MAX_TICKS),
+               "history": _count(history, "history", HISTORY),
+               "step": CLOSE if step_tolerance is None else
+               structural.number(step_tolerance, "step_tolerance", positive=True),
+               "grid": ROUGH if grid_tolerance is None else
+               structural.number(grid_tolerance, "grid_tolerance", positive=True)}
         out = _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, signals, limits,
-                       watch, check, source, time_limit_s)
+                       watch, check, source, time_limit_s, code, how)
     except NotMeasured as exc:
         out = not_measured(exc.args[0])
     except (KernelError, ValueError, fem.Unavailable) as exc:
         out = not_measured(str(exc))
+    finally:
+        if longest is not None:
+            ce.LENGTH.reset(longest)
     if not out["measured"]:
         out["assumptions"] = list(ASSUMPTIONS)
     out["seconds"] = round(time.monotonic() - started, 2)
     return out
+
+
+def _count(value, label, default):
+    """A whole number above 1 the caller may raise, or *default*."""
+    if value is None:
+        return default
+    return max(2, int(structural.number(value, label, positive=True)))
 
 
 def _s(x):
@@ -140,6 +166,8 @@ class Run:
                               + ("; the dynamics engine is `motion`, beside `runs`"
                                  if self.query == "motion" else ""))
         self.args = _dict(spec.get("args"), f"runs.{name}.args", "the query's own arguments")
+        if self.query == "flow":        # `detail` would solve two grids at every instant
+            self.args = {"converge": False, **self.args}
         self.bound = {where: ce.Formula(text, f"runs.{name}.{ce.said(where)}")
                       for where, text in ce.find(self.args)}
         labels = {ce.said(w): w for w in self.bound}
@@ -240,7 +268,8 @@ def queries():
 class World:
     """What is asked for, read once. `march(step)` runs it."""
 
-    def __init__(self, joints, motion, heat, runs, states, signals, source, duration, deadline):
+    def __init__(self, joints, motion, heat, runs, states, signals, source, duration, deadline,
+                 code=None):
         self.deadline, self.duration = deadline, duration
         self.formulas = []
         self.figures = {}
@@ -258,8 +287,24 @@ class World:
                                  self._f(s["rate"], f"states.{name}.rate"),
                                  -math.inf if s.get("min") is None else structural.number(s["min"], "min"),
                                  math.inf if s.get("max") is None else structural.number(s["max"], "max"))
+        self.links, self.keys, self.procs = {}, {}, {}
+        for name, s in _dict(code, "code", "{name: {file, function, values, state}}").items():
+            _fields(s, ("file", "path", "function", "values", "state", "step_limit_s", "seed"),
+                    f"code.{name}")
+            path = s.get("path") or s.get("file")
+            if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
+                raise NotMeasured(f"code.{name}.file: {s.get('file')!r} is not a .py file of the project")
+            state = _dict(s.get("state"), f"code.{name}.state", "{name: value}, what it starts with")
+            values = {str(k): self._f(v, f"code.{name}.values.{k}") for k, v in _dict(
+                s.get("values"), f"code.{name}.values", "{name: formula or number}").items()}
+            self.links[name] = (path, str(s.get("function") or "link"), values, state,
+                                int(structural.number(s.get("seed") or 0, f"code.{name}.seed")),
+                                links.STEP_LIMIT_S if s.get("step_limit_s") is None else
+                                structural.number(s["step_limit_s"], f"code.{name}.step_limit_s",
+                                                  positive=True))
         taken = {}
-        for kind, names in (("signals", self.signals), ("states", self.states), ("runs", self.runs)):
+        for kind, names in (("signals", self.signals), ("states", self.states), ("runs", self.runs),
+                            ("code", self.links)):
             for n in names:
                 if n in RESERVED or n in taken:
                     raise NotMeasured(f"{kind}.{n}: the name {n!r} is already "
@@ -298,9 +343,9 @@ class World:
                 if self.runs[run].at is not None:
                     raise NotMeasured(f"heat.air: the flow {run!r} is asked only `at` chosen instants")
                 self.runs[run].args = {**self.runs[run].args, "exchange": True}
-        if not (self.joints or self.motion or self.heat or self.states):
-            raise NotMeasured("nothing here changes with time: give `joints`, `motion`, `heat` or "
-                              "`states` (a single simulation is its own query)")
+        if not (self.joints or self.motion or self.heat or self.states or self.links):
+            raise NotMeasured("nothing here changes with time: give `joints`, `motion`, `heat`, "
+                              "`states` or `code` (a single simulation is its own query)")
         for r in self.runs.values():
             if r.at is None:
                 self.formulas += r.bound.values()
@@ -358,14 +403,85 @@ class World:
             got = now["motion"].get(path)
             if got is not None:
                 return got
+        if head in self.links and len(rest) == 1:
+            got = self._link(head)
+            if rest[0] in got:
+                return got[rest[0]]
         raise NotMeasured(f"no name {ce.said(path)!r}. {self.names()}")
+
+    def _link(self, name):
+        """What the code of `code.<name>` returns at this instant: called once an instant."""
+        done = self.now.setdefault("links", {})
+        if name not in done:
+            values = {k: self.formula(f) for k, f in self.links[name][2].items()}
+            got = self.procs[name].call(self.now["t"], values)
+            if set(got) != self.keys.setdefault(name, set(got)):
+                raise NotMeasured(f"code.{name}: at t = {self.now['t']:g} s it returned the names "
+                                  f"{sorted(got)}, and before {sorted(self.keys[name])}: the names are "
+                                  f"to stay the same")
+            done[name] = got
+            self.now["memo"].update({(name, k): v for k, v in got.items()})
+        return done[name]
+
+    # what a number depends on
+
+    def depends(self, formulas, run_at=()):
+        """Every name the numbers of *formulas* rest on, through signals, states, runs, code,
+        joints, heat and the dynamics engine; "heat" and "motion" stand for all of each, and
+        ("run", name) for a query's answers. A doubt about one of them bears on the formulas."""
+        seen, todo = set(), [p for f in formulas for p in (*f.names, *f.before)]
+        for name in run_at:
+            todo.append((name, ""))
+
+        def reads(*them):
+            todo.extend(p for f in them for p in (*f.names, *f.before))
+
+        while todo:
+            path = todo.pop()
+            if path in seen or path == ("t",):
+                continue
+            seen.add(path)
+            head, rest = path[0], path[1:]
+            if head in self.signals and not rest:
+                reads(self.signals[head])
+            elif head in self.states and not rest:
+                reads(self.states[head][1])
+            elif head in self.runs:
+                run = self.runs[head]
+                if ("run", head) not in seen:
+                    seen.add(("run", head))
+                    reads(*run.bound.values())
+                    for one in (run.at if isinstance(run.at, list) else [run.at]):
+                        if isinstance(one, dict):
+                            reads(*(ce.Formula(v, "at") for v in one.values()))
+            elif head in self.links:
+                reads(*self.links[head][2].values())
+            elif head == "joint" and rest:
+                seen.add(("joint", rest[0]))
+                if rest[0] in self.joints:
+                    reads(self.joints[rest[0]][0])
+                elif self.motion:
+                    todo.append(("motion",))
+                else:                           # a gear link may turn it
+                    reads(*(j[0] for j in self.joints.values()))
+            elif head == "heat" and self.heat and "heat" not in seen:
+                seen.add("heat")
+                seen.update(("heat", b) for b in self.heat.names)
+                reads(*self.heat.formulas())
+                todo.extend((r, "exchange") for r, _, _ in self.heat.air)
+            elif head in ("motion", "output") and self.motion and "motion" not in seen:
+                seen.add("motion")
+                seen.update(("joint", j) for j in self.records)
+                reads(*(f for fs in self.motion.formulas.values() for f in fs.values()))
+        return seen
 
     def names(self):
         said = ["t"] + [f"joint[{j!r}] and its .speed" if not j.isidentifier() else f"joint.{j} (.speed)"
                         for j in self.records]
         if self.heat:
             said += [f"{ce.said(('heat', b))} (.{', .'.join(STATS)})" for b in self.heat.names]
-        said += [*self.signals, *self.states, *(f"{r}.<a number in its answer>" for r in self.runs)]
+        said += [*self.signals, *self.states, *(f"{r}.<a number in its answer>" for r in self.runs),
+                 *(f"{n}.{k}" for n in self.links for k in sorted(self.keys.get(n, {"<a name it returns>"})))]
         if self.motion:
             said += [ce.said(p) for p in self.now.get("motion", {})]
         return "The names are: " + ", ".join(said)
@@ -438,6 +554,8 @@ class World:
             self.look(("joint", name))
         for path in [*((n,) for n in self.signals), *((n,) for n in self.states), *self.late]:
             self.look(path)
+        for name in self.links:                 # every one is stepped at every instant
+            self.watched.extend(p for p in ((name, k) for k in self._link(name)) if p not in self.watched)
         got = {"rates": {n: self.formula(s[1]) for n, s in self.states.items()},
                "targets": {n: self.formula(s[0]) for n, s in self.joints.items()}}
         if self.heat:
@@ -500,7 +618,13 @@ class World:
                 moved = {"speeds": speeds}
             return order
 
+        self.ticks = count
         try:
+            self.procs = {}
+            for name, (path, function, _, state, seed, step_limit) in self.links.items():
+                self.procs[name] = links.Process(
+                    f"code.{name}", path, function, state, seed, step_limit,
+                    lambda: self.deadline - time.monotonic())
             if self.motion:
                 self.motion.run(step, count, tick, self.deadline)
             else:
@@ -512,10 +636,13 @@ class World:
             if not self.frames:
                 raise
             self.cut = "; ".join([exc.args[0]] if isinstance(exc.args[0], str) else exc.args[0])
-        except (ce.Wrong, fem.Unavailable) as exc:
+        except (ce.Wrong, fem.Unavailable, links.LinkError) as exc:
             if not self.frames:
                 raise
             self.cut = str(exc)
+        finally:
+            for proc in self.procs.values():
+                proc.close()
         if not self.frames:
             raise NotMeasured(f"no instant was reached: {self.cut}")
         return self.frames
@@ -592,10 +719,12 @@ def _series(world, paths):
     return t, {p: np.array([f["memo"][p] for f in world.frames]) for p in paths}
 
 
-def _compare(a, b):
-    """{name: how far the half step's peak, trough and end are from the full step's, as a share of
-    the signal's own range (or a tenth of its size, when it hardly varies: a hundredth of a volt
-    on five is no reason for a smaller step)}."""
+def _compare(a, b, t, half):
+    """{name: how far the half step's signal is from the full step's, as a share of the signal's own
+    range (or a tenth of its size, when it hardly varies: a hundredth of a volt on five is no
+    reason for a smaller step)}: the most of its peak, its trough, its end, and the mean distance
+    between the two over the time. The last sees a signal that is right but late, which has the same
+    peak; it is the mean so that a switch one step later is not taken for a wrong answer."""
     out = {}
     for path, x in a.items():
         y = b[path]
@@ -603,23 +732,40 @@ def _compare(a, b):
         if size <= 1e-12:
             out[path] = 0.0
             continue
-        out[path] = float(max(abs(x.max() - y.max()), abs(x.min() - y.min()), abs(x[-1] - y[-1])) / size)
+        apart = float(np.abs(x - np.interp(t, half, y)).mean())
+        out[path] = float(max(abs(x.max() - y.max()), abs(x.min() - y.min()), abs(x[-1] - y[-1]), apart) / size)
     return out
 
 
+def _memory(instants, names, nodes):
+    """Bytes the kept instants are expected to take: the pass, and the one at half its step."""
+    return 3 * instants * (BYTES_PER_INSTANT + BYTES_PER_NAME * names + 8 * nodes)
+
+
+def _bears(scope, deps):
+    """Whether a doubt whose *scope* (None: the whole run) bears on what rests on *deps*."""
+    return scope is None or any(s in deps or (s[0] in ("motion", "output") and "motion" in deps)
+                                for s in scope)
+
+
 def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, signals, limits, watch, check,
-             source, limit_s):
-    limit = min(structural.number(limit_s, "time_limit_s", positive=True), MAX_SECONDS)
+             source, limit_s, code, how):
+    limit = structural.number(limit_s, "time_limit_s", positive=True)
     # the runs asked once the clock has stopped, and the half step, need some of it
     whole = started + limit * 0.95
     if duration_s is None:
         raise NotMeasured("`duration_s` is needed: how long the clock runs, s")
     duration = structural.number(duration_s, "duration_s", positive=True)
     step = duration / 100 if step_s is None else structural.number(step_s, "step_s", positive=True)
-    if duration / step > MAX_TICKS:
-        raise NotMeasured(f"{duration / step:,.0f} steps is more than {MAX_TICKS}: a larger `step_s` or a "
-                          f"shorter `duration_s`")
-    world = World(joints, motion, heat, runs, states, signals, source, duration, whole)
+    asked_steps = max(1, round(duration / step))
+    if asked_steps > how["max_steps"]:
+        raise NotMeasured(f"{asked_steps:,} steps is more than the {how['max_steps']:,} this call allows: "
+                          f"`max_steps` raises it (formulas and signals alone: about "
+                          f"{_memory(asked_steps, 5, 0) / 1e6:.3g} MB and {asked_steps * 3 * 2e-5:.2g} s "
+                          f"with the half-step check, measured; heat, motion and `runs` take what they "
+                          f"take on top, so give `time_limit_s` too); or a larger `step_s` or a shorter "
+                          f"`duration_s`")
+    world = World(joints, motion, heat, runs, states, signals, source, duration, whole, code)
     late = [r for r in world.runs.values() if r.at is not None]
     world.deadline = started + limit * (0.7 if late else 0.95)
     judged = _limits(limits, world)
@@ -631,18 +777,35 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
     paths = list(dict.fromkeys([
         *moving, *([("heat", b) for b in world.heat.names] if world.heat else []),
         *((n,) for n in world.states), *((n,) for n in world.signals), *asked]))
+    nodes = len(world.heat.nodes) if world.heat else 0
+    expected = _memory(asked_steps, len(paths) + 5, nodes)
+    if expected > 2e8:
+        big = machine.too_big(expected)
+        if big:
+            raise NotMeasured(f"{asked_steps:,} instants would not fit in this computer's memory: {big}: "
+                              f"a larger `step_s` or a shorter `duration_s`")
+    began = time.monotonic()
     world.march(step, paths)
     first, stopped = (world.frames, world.dt), world.cut
+    pace = (time.monotonic() - began) / max(len(world.frames), 1)
     t, series = _series(world, paths)
-    warnings = []
+    warnings, doubts, aside = [], [], []
+
+    def doubt(words, scope=None):
+        warnings.append(words)
+        doubts.append((words, scope))
+
     if stopped:
-        warnings.append(f"CUT SHORT at {t[-1]:g} of {duration:g} s: {stopped}. Nothing after it is known")
+        more = (f". At this pace ({pace:.3g} s a step) all of it and the half-step check would take "
+                f"about {pace * world.ticks * 3:.3g} s of `time_limit_s`"
+                if "time limit" in stopped else "")
+        doubt(f"CUT SHORT at {t[-1]:g} of {duration:g} s: {stopped}. Nothing after it is known{more}")
     balance = None
     if world.heat:
         balance = world.heat.balance(world.frames[-1]["temps"])
         if balance["closes"] is False:
-            warnings.append(f"the heat does not balance: {balance['in_j']:g} J in, {balance['out_j']:g} J "
-                            f"out, {balance['stored_j']:g} J stored")
+            doubt(f"the heat does not balance: {balance['in_j']:g} J in, {balance['out_j']:g} J "
+                  f"out, {balance['stored_j']:g} J stored", {"heat"})
         warnings += world.heat.notes
 
     # what is asked once the clock has stopped
@@ -681,20 +844,31 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
 
     # is the step fine enough, and are the grids
     trust = {"ran": False, "why": "`check` was false" if not check else "the run was cut short"}
+    coarse, moved = {}, {}
     if check and not stopped:
         spent = time.monotonic() - started
         try:
             world.march(first[1] / 2, paths)
             if world.cut:
                 raise _TimeUp
-            moved = _compare(series, _series(world, paths)[1])
+            finer, again = _series(world, paths)
+            moved = _compare(series, again, t, finer)
             worst = max(moved, key=moved.get) if moved else None
             trust = {"ran": True, "step_s": [_s(first[1]), _s(first[1] / 2)],
                      "moved": {ce.said(p): _s(v) for p, v in moved.items()},
-                     "close": all(v <= CLOSE for v in moved.values())}
-            if not trust["close"]:
-                warnings.append(f"THE STEP IS TOO COARSE: at half of it{' (and of `motion.dt_s`)' if world.motion else ''} {ce.said(worst)} moved by "
-                                f"{100 * moved[worst]:.2g} % of its range. Give a smaller `step_s`")
+                     "close": all(v <= how["step"] for v in moved.values())}
+            half = f"at half of it{' (and of `motion.dt_s`)' if world.motion else ''}"
+
+            def moved_by(p):
+                return f"{half} {ce.said(p)} moved by {100 * moved[p]:.2g} % of its range"
+
+            coarse = {p: f"THE STEP IS TOO COARSE: {moved_by(p)}. Give a smaller `step_s`"
+                      for p, v in moved.items() if v > how["step"]}
+            if coarse:
+                warnings.append(coarse[worst])
+            aside += [f"{moved_by(p)}: a doubt at the default step_tolerance {CLOSE:g}, not at the "
+                      f"{how['step']:g} this call states"
+                      for p, v in moved.items() if CLOSE < v <= how["step"]]
         except _TimeUp:
             trust = {"ran": False, "why": f"no time was left for it after {spent:.0f} s"}
         world.frames, world.dt = first
@@ -711,10 +885,17 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
                 got = {"why": "not checked: no time was left, or it could not be solved there"}
             if got:
                 row["between_nodes"] = got
-                if got.get("worst", 0) > CLOSE:
-                    warnings.append(f"runs.{run.name}: between its grid's nodes it is off by "
-                                    f"{100 * got['worst']:.2g} % of its largest: give more nodes"
-                                    + (" (NOT SMALL)" if got["worst"] > ROUGH else ""))
+                off = got.get("worst", 0)
+                if off > CLOSE:
+                    words = (f"runs.{run.name}: between its grid's nodes it is off by "
+                             f"{100 * off:.2g} % of its largest: give more nodes")
+                    if off > how["grid"]:
+                        doubt(words + " (NOT SMALL)", {("run", run.name)})
+                    else:
+                        warnings.append(words)
+                        if off > ROUGH:
+                            aside.append(f"{words}: a doubt at the default grid_tolerance {ROUGH:g}, not "
+                                         f"at the {how['grid']:g} this call states")
         row["solved"] = len(run.answers)
         for where, v in run.outside.items():
             nodes = next(n for k, n in run.grid.items() if ce.said(k) == where)
@@ -726,8 +907,10 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
             estimates += [f"runs.{run.name}: {e}" for e in (a.get("estimates") or a.get("guessed") or ())
                           if isinstance(e, str)]
             if a.get("settled") is False:
-                warnings.append(f"runs.{run.name}: a flow had not settled: do not trust it; give it a "
-                                f"larger `cell_mm`, or this query a longer `time_limit_s`")
+                words = (f"runs.{run.name}: a flow had not settled: do not trust it; give it a "
+                         f"larger `cell_mm`, or this query a longer `time_limit_s`")
+                if words not in warnings:
+                    doubt(words, {("run", run.name)})
         first_answer = next(iter(run.answers.values()), {})
         row["assumptions"] = list(first_answer.get("assumptions") or [])[:12]
         notes = [w for w in first_answer.get("warnings") or [] if isinstance(w, str)]
@@ -749,15 +932,23 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
     if engine:
         warnings += engine.pop("warnings")
         estimates += [f"motion: {g}" for g in engine.get("guessed", [])]
-    pick = np.unique(np.linspace(0, len(t) - 1, HISTORY).round().astype(int))
+    pick = np.unique(np.linspace(0, len(t) - 1, how["history"]).round().astype(int))
     table = {}
     for p, x in series.items():
         top, low = int(x.argmax()), int(x.argmin())
         table[ce.said(p)] = {"start": _s(x[0]), "end": _s(x[-1]), "max": _s(x[top]), "max_at_s": _s(t[top]),
                              "min": _s(x[low]), "min_at_s": _s(t[low]),
                              "history": [[_s(t[i]), _s(x[i])] for i in pick]}
-    doubts = [w for w in dict.fromkeys(warnings) if any(s in w for s in (
-        "CUT SHORT", "TOO COARSE", "does not balance", "had not settled", "NOT SMALL"))]
+    for (f, _, _), row in zip(judged, verdicts):
+        deps = world.depends([f], [p[0] for p in f.names if p[0] in world.runs])
+        row["doubts"] = [words for words, scope in doubts if _bears(scope, deps)]
+        mine = [p for p in coarse if _bears({p}, deps)]
+        if mine:
+            row["doubts"].append(coarse[max(mine, key=moved.get)])
+    listed = [w for w, _ in doubts]
+    if coarse:
+        listed.append(coarse[max(coarse, key=moved.get)])
+        listed += [w for row in verdicts for w in row.get("doubts", []) if w not in listed]
     ok = None if not verdicts else False if any(v["ok"] is False for v in verdicts) else (
         None if any(v["ok"] is None for v in verdicts) else True)
     estimates = list(dict.fromkeys([*names, *estimates]))
@@ -765,8 +956,18 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
            "reached_s": _s(t[-1]), "duration_s": duration, "step_s": _s(first[1]), "steps": len(t) - 1,
            "signals": table, "limits": verdicts, "runs": dict(said), "step_check": trust,
            "inputs": {k: {"value": v[0], "source": v[2]} for k, v in figures.items()},
-           "estimates": estimates, "warnings": list(dict.fromkeys(warnings)), "doubts": doubts,
-           "assumptions": assumptions}
+           "estimates": estimates, "warnings": list(dict.fromkeys(warnings)),
+           "doubts": list(dict.fromkeys(listed)), "assumptions": assumptions}
+    if aside:
+        out["set_aside"] = aside
+    changed = {name: how[key] for name, key, default in (("step_tolerance", "step", CLOSE),
+                                                         ("grid_tolerance", "grid", ROUGH))
+               if how[key] != default}
+    if changed:
+        out["tolerances"] = changed
+    if asked_steps > MAX_TICKS:
+        out["cost"] = {"steps": len(t) - 1, "default_most": MAX_TICKS, "seconds_a_step": _s(pace),
+                       "memory_mb_expected": _s(_memory(asked_steps, len(paths), nodes) / 1e6)}
     if world.heat:
         out["heat_balance"] = balance
         out["mesh"] = {"size_mm": _s(world.heat.h), "size_was": world.heat.size_was,
@@ -780,7 +981,11 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
     words += [f"{v['of']} {'at most' if 'max' in v else 'at least'} {v.get('max', v.get('min')):g}: "
               + ("NOT MEASURED, " + v["why"] if v["ok"] is None else
                  f"{'kept' if v['ok'] else 'BROKEN'}, worst {v['worst']:g} at {v['at_s']:g} s")
+              + (" (IN DOUBT, see `doubts`)" if v.get("doubts") else "")
               for v in verdicts]
+    if changed:
+        words.append("judged with " + ", ".join(f"{k} {v:g}" for k, v in changed.items())
+                     + ", not the default")
     out["summary"] = ("CUT SHORT. " if stopped else "") + "; ".join(words)
     json.dumps(out)
     return out

@@ -59,14 +59,14 @@ import FreeCAD as App
 import Part
 
 from . import (fem, fem_joints, fem_pose, infill as _infill, kept_results, layer_checks, layers,
-               model, pick, stress_contact, structural)
+               load_spread, model, pick, stress_contact, structural)
 from .layers import parse_print_frame
 from .model import KernelError
 
 V = App.Vector
 
 from .stress_inputs import (  # noqa: E402
-    ASSUMPTIONS, CONSTRAINT_BAND, CONVERGED_FRACTION, DEFAULT_SECONDS, MAX_ELEMENTS, MAX_SECONDS,
+    ASSUMPTIONS, CONSTRAINT_BAND, CONVERGED_FRACTION, DEFAULT_SECONDS, MAX_ELEMENTS,
     NotMeasured, default_mesh, estimate, estimate_words, not_measured, parse_loads,
     parse_material, selectors)
 
@@ -245,8 +245,8 @@ def _late(deadline):
     asked thousands of times) has to end there too."""
     if deadline is not None and time.monotonic() > deadline:
         raise NotMeasured("the time limit was reached while the faces and the answer were "
-                          "being worked out, after meshing (`time_limit_s`, at most "
-                          f"{MAX_SECONDS:g} s): give a coarser `mesh_mm`, or a body with "
+                          "being worked out, after meshing: raise `time_limit_s`, give a "
+                          "coarser `mesh_mm`, or a body with "
                           "fewer small faces and edges")
 
 
@@ -381,8 +381,14 @@ class Setup:
             geo = _outward_normals(mesh, tris, refs, hits, mdl)
             area = sum(a for a, _ in geo)
             areas.append(area)
-            for t, (a, n) in zip(tris, geo):
-                if kind == "force":
+            spread = None
+            if kind == "points":
+                middles = [[sum(mesh.nodes[i][k] for i in mesh.tris[t][3:]) / 3 for k in range(3)] for t in tris]
+                spread = load_spread.tractions(value, middles, [a for a, _ in geo])
+            for i, (t, (a, n)) in enumerate(zip(tris, geo)):
+                if spread is not None:
+                    traction = tuple(float(x) for x in spread[i])
+                elif kind == "force":
                     traction = (value[0] / area, value[1] / area, value[2] / area)
                 else:
                     traction = (-value * n[0], -value * n[1], -value * n[2])
@@ -814,7 +820,7 @@ def common_inputs(body, bodies, fixed, supports, time_limit_s, started, pose=Non
                   contact=None):
     """The model, its fixed refs and its partial supports, and the deadline."""
     try:
-        limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), MAX_SECONDS)
+        limit = structural.number(time_limit_s, "time_limit_s", positive=True)
     except ValueError as exc:
         raise NotMeasured(str(exc)) from None
     mdl = _Model(body, bodies, pose, joints, contact)
@@ -894,7 +900,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         raise NotMeasured("nothing loads the body: give `loads`, `gravity: true` or `thermal`")
     h, mesh_said = mesh_size(mdl, mesh_mm)
     constrained = list(dict.fromkeys(list(fixed_ids) + [r for refs, _ in held for r in refs]
-                                     + [r for _, ids, _, _ in load_specs for r in ids]
+                                     + [r for _, ids, kind, _ in load_specs for r in ids
+                                        if kind != "points"]
                                      + [r for j in mdl.joints.modelled for f in j.faces for r in f]))
     # "Away from the constraints" means one DEPTH of the body in (the distance over
     # which the disturbance of a fixed or loaded face dies away, Saint-Venant), never
@@ -922,6 +929,8 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     if fill is not None:
         _infill_answer(out, setup, fields, fill, yld, h, solver_mats.last, frame is not None)
     _more_estimates(out, mdl, mats, own, frame)
+    if any(kind == "points" for _, _, kind, _ in load_specs):
+        out["assumptions"].append(load_spread.WORDS)
     if heat is not None:
         heat.words(out, mdl, setup, setup.heat)
     _as_built(out, mdl, setup)

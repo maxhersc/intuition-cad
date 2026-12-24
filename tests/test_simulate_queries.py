@@ -12,13 +12,17 @@ text; they were wired in afterwards. Pinned here, with no kernel:
 * `args: {"help": true}` answers the query's full arguments and calls nothing.
 """
 import ast
+import re
 
 from _harness import ROOT, check, report, section
 
+import acceptance
+import athena_mcp
 import llm
 import one_agent
 
-NEW = ("motion", "drive", "modal", "buckling", "thrust", "drag", "thermal", "cooling", "flow", "coupled")
+NEW = ("motion", "drive", "modal", "buckling", "thrust", "drag", "thermal", "cooling", "flow", "coupled",
+       "airfoil", "wing", "propeller")
 
 section("The agent's list is the kernel's")
 tree = ast.parse((ROOT / "kernel" / "athena_kernel" / "mechanics.py").read_text())
@@ -32,6 +36,34 @@ check("mechanics.QUERIES was found and holds the new queries",
 check("every query the agent may name is one the kernel answers",
       set(one_agent.SIMULATE_QUERIES) <= kernel,
       set(one_agent.SIMULATE_QUERIES) - kernel)
+lifting = {f.name: {a.arg for a in f.args.args + f.args.kwonlyargs}
+           for f in ast.parse((ROOT / "kernel" / "athena_kernel" / "lifting.py").read_text()).body
+           if isinstance(f, ast.FunctionDef) and f.name in acceptance.LIFTING_ARGS}
+for name, takes in acceptance.LIFTING_ARGS.items():
+    check(f"an acceptance item takes every argument of `{name}` but `detail`, and no other",
+          set(takes) - {"limits"} == lifting[name] - {"detail"}, set(takes) ^ lifting[name])
+    told = one_agent.SIMULATE_DETAIL[name]
+    left = {a for a in lifting[name] if not re.search(rf"\b{a}\b", told)}
+    check(f"...and `{name}`'s help names them all", left <= {"n", "source", "time_limit_s"}, left)
+check("a script is a tool of its own, not marked read-only, that says it runs with no fence",
+      "script" not in one_agent.SIMULATE_QUERIES
+      and athena_mcp.ANNOTATIONS[one_agent.RUN_CODE] == {"readOnlyHint": False}
+      and "NO FENCE" in one_agent.RUN_CODE_HELP and "delete files" in one_agent.RUN_CODE_HELP)
+check("`simulate` says which of its queries run the project's own Python, and the tool they go through",
+      "so they go through `run_code` with the same query and args" in one_agent.SIMULATE_HELP)
+CODE = [("motion", {"controller": {"file": "x.py"}}), ("coupled", {"code": {"a": {"file": "x.py"}}}),
+        ("coupled", {"motion": {"controller": {"file": "x.py"}}})]
+PLAIN = [("motion", {}), ("coupled", {"motion": {"duration_s": 1}}), ("stress", {"controller": {}})]
+check("a controller and a code link are known for code, and nothing else is",
+      all(llm.runs_code(q, a) for q, a in CODE) and not any(llm.runs_code(q, a) for q, a in PLAIN))
+said = []
+for q, a in CODE:
+    with llm.read_only_call():
+        try:
+            llm.measure(q, **a)
+        except llm.PipelineError as exc:
+            said.append("`run_code`" in str(exc) and "only reads" in str(exc))
+check("...so a tool marked read-only never runs one, and names `run_code`", said == [True] * 3, said)
 check("the new queries are offered to the agent",
       all(q in one_agent.SIMULATE_QUERIES for q in NEW))
 

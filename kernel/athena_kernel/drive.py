@@ -667,7 +667,7 @@ def _drive(motors, pose, payload, force, sweep, steps, mode, tip, masses, extra,
            time_limit_s, settings_notes):
     from . import mechanics
     started = time.monotonic()
-    limit = min(100.0, structural.number(time_limit_s, "time_limit_s", positive=True))
+    limit = structural.number(time_limit_s, "time_limit_s", positive=True)
     scene = mechanics.Scene()
     if not scene.meta["joints"]:
         raise KernelError("there are no joints to drive: add them with `joint`")

@@ -117,6 +117,10 @@ check("the catalog's index fits its own result limit, and names every operation"
 full, bad = agent_tools.catalog(None, {"ids": ["spur_gear", "nonsense"]})
 check("named operations come with their slots, and an unknown id is named",
       "mesh_with" in full and "NOT IN THE CATALOG: nonsense" in full and not bad, full[-200:])
+told, bad = agent_tools.catalog(None, {"ids": ["blade", "wing"]})
+check("`blade` and `wing` answer their arguments, the forms of a section, and which size is a radius",
+      not bad and "hub_mm=None" in told and "hub of RADIUS `hub_mm`" in told and "hole of DIAMETER `bore_mm`" in told
+      and "naca2412" in told and '"file"' in told and "control surface" in told, told[:600])
 check("the materials come from the kernel's own table",
       "pla" in agent_tools.material_names() and "steel" in agent_tools.material_names())
 

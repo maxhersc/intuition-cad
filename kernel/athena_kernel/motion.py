@@ -46,6 +46,9 @@ A hold and a path report the torque they took (`drive_*`): what a motor would
 have to give. Servo gains are published nowhere, so a servo's tracking rests on
 them and the answer names them when they are the caller's own estimate.
 
+SPRINGS (`springs`, `springs.py`): a spring, damper and stops at a joint, in
+mm, N/mm and N*s/mm on a slider, deg, N*m/deg and N*m*s/deg on a hinge.
+
 A CONTROLLER (`controller`, CONTROLLER_SIM.md) puts the person's own
 `controllers/<name>.py` in charge of named actuators, reading named sensors, at
 its own rate, in a process of its own (`controller_inputs.py` reads the
@@ -63,7 +66,7 @@ import time
 
 import FreeCAD as App
 
-from . import assembly, controller_inputs, dyn_export, kept_results, model, structural
+from . import assembly, controller_inputs, dyn_export, kept_results, model, springs as sprung, structural
 from .model import KernelError
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py")
@@ -73,9 +76,8 @@ ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py
 #: 0.2 ms and 0.049 % at 0.1 ms (`test_dyn_engine`); the energy balance of every
 #: answer says whether it was fine enough for the design.
 DT_S = 0.0002
-#: The longest a run may take, by default and at most. Seconds of wall time.
+#: The longest a run may take unless the call says (`time_limit_s`). Seconds of wall time.
 TIME_LIMIT_S = 30.0
-MAX_TIME_LIMIT_S = 120.0
 #: Most steps one run may ask for.
 MAX_STEPS = 2_000_000
 #: An energy residual over this fraction of the run's energy scale says the
@@ -340,7 +342,7 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
            masses=None, extra=None, tip=None, collisions=True,
            frame_acceleration=None, gravity=True, samples=21,
            time_limit_s=TIME_LIMIT_S, load_case=None, controller=None,
-           settings_notes=None):
+           settings_notes=None, springs=None):
     """The design run forward in time (SIMULATION_DYNAMICS.md 3.4): gravity,
     the stated drives and payload; each joint's motion and load against time
     with its peak, each base's reaction and lift-off, collisions checked on
@@ -348,17 +350,18 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     faces, body, fixed} (or a list) also gives `simulate("stress")`'s
     arguments for the worst instant at that joint (`dyn_loads.py`).
     `controller` {file, rate_hz, seed, sensors, actuators} runs the person's
-    controller in the loop (`controller_inputs.py`)."""
+    controller in the loop (`controller_inputs.py`). `springs` {joint:
+    {stiffness, free_at, preload, damping, stop_low, ...}} (`springs.py`)."""
     return _motion(None, drive, payload, duration_s, dt_s, start, friction, damping,
                    table_friction, base, masses, extra, tip, collisions, frame_acceleration,
-                   gravity, samples, time_limit_s, load_case, controller, settings_notes)
+                   gravity, samples, time_limit_s, load_case, controller, settings_notes, springs)
 
 
 def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
             friction=None, damping=None, table_friction=None, base="auto", masses=None,
             extra=None, tip=None, collisions=True, frame_acceleration=None, gravity=True,
             samples=21, time_limit_s=TIME_LIMIT_S, load_case=None, controller=None,
-            settings_notes=None):
+            settings_notes=None, springs=None):
     """`motion`; *together* (a `Together`) runs the engine in step with other simulations."""
     from . import dyn_loads
     from . import mechanics
@@ -370,8 +373,7 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     bodies = {o.Label for o in scene.bodies}
     duration = structural.number(duration_s, "duration_s", positive=True)
     dt = DT_S if dt_s is None else structural.number(dt_s, "dt_s", positive=True)
-    limit = min(MAX_TIME_LIMIT_S, structural.number(time_limit_s, "time_limit_s",
-                                                    positive=True))
+    limit = structural.number(time_limit_s, "time_limit_s", positive=True)
     if duration / dt > MAX_STEPS:
         raise ValueError(f"{duration:g} s at {dt:g} s is {duration / dt:.0f} steps; at "
                          f"most {MAX_STEPS} may be asked for: a shorter run or a "
@@ -386,6 +388,17 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     drive_words.update(ctl_words)
     fr = _per_joint(friction, "friction", joints, inputs)
     dm = _per_joint(damping, "damping", joints, inputs)
+    on = sprung.read(springs, joints, inputs.tag, bodies)
+    for key, s in on.items():
+        if s.get("between"):
+            continue
+        record = joints[s["joint"]]
+        if not s["stop_stiffness"] and not (key.endswith(":turn")):
+            low, high = record.get("min"), record.get("max")
+            if (s["stop_low"] is not None and high is not None and s["stop_low"] >= high) or \
+                    (s["stop_high"] is not None and low is not None and s["stop_high"] <= low):
+                raise ValueError(f"`springs[{key}]`: its stop is outside the joint's own limits "
+                                 f"({low} to {high}), so the joint could be nowhere")
     mu = None
     if table_friction is not None:
         mu = inputs.sourced(table_friction, "the table's friction coefficient",
@@ -444,6 +457,8 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
            "table_friction": mu or 0.0, "base": base, "start": starts,
            "collisions": bool(collisions), "gravity": bool(gravity),
            "samples": int(structural.number(samples, "samples", positive=True))}
+    if on:
+        run["springs"] = on
     if acc is not None:
         run["frame_acceleration_mps2"] = list(acc)
     if tip_spec:
@@ -462,7 +477,7 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
         try:
             # a controller may take up to its step limit per call before it is
             # cut, beside the run's own limit
-            grace = 180 + (60 if ctl else 0)
+            grace = 180 + (max(60, 2 * ctl["step_limit_s"]) if ctl else 0)
             done = together.engine([python, "-I", ENGINE, req, ans], work) if together else subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
                                   text=True, timeout=limit + grace, stdin=subprocess.DEVNULL,
                                   cwd=work,    # MuJoCo writes its log where it runs
@@ -567,6 +582,21 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         lines.append(c["words"])
     if not contacts and run["collisions"]:
         lines.append("no parts met that are not meant to touch")
+    for r in got.get("springs", []):
+        u = r["units"]
+        words = (f"spring {r['joint']}: {r['force_peak']:.4g} {u['force']} at most (at t = "
+                 f"{r['force_peak_t_s']:g} s), travel {r['travel_min']:g} to {r['travel_max']:g} "
+                 f"{u['travel']} from free_at")
+        if r.get("between"):
+            words += (f"; {r['length_start']:g} to {r['length_end']:g} mm long, {r['at_peak']['total_n']:+.4g} N "
+                      f"apart on its ends at most (+ pushes them apart; where on each body: `springs`)")
+        if r["damper_peak"]:
+            words += f"; the damper up to {abs(r['damper_peak']):.4g} {u['force']}"
+        ends = [f"REACHED its {e} stop at t = {t:g} s" for e, t in r["reached_stop"].items() if t is not None]
+        if ends:
+            words += "; " + ", ".join(ends) + f" (stop up to {abs(r['stop_force_peak']):.4g} {u['force']})"
+        lines.append(words)
+    warnings += got.get("spring_notes", [])
     energy = got["energy"]
     drift = energy.get("drift_fraction")
     if drift is not None and drift > DRIFT_WARN:
@@ -621,6 +651,25 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         "the start, are not tested (listed in `excluded`)",
         f"joints not driven swing free: {', '.join(sorted(free))}" if free
         else "every joint is driven"]
+    if run.get("springs"):
+        assumptions.append(
+            "springs: " + "; ".join(r["stated"] for r in got.get("springs", [])) + ". A force is "
+            "the push toward +axis on the moving part (spring: preload - stiffness x (value - "
+            "free_at)); `damping_compression` acts while the value rises, `_extension` while it "
+            "falls. One on a joint acts between the joint's two parts along its axis: the pulls "
+            "of a real spring's mounts are then not in `carried` or a load case (state it `between` "
+            "two points for those)")
+        if any(r.get("between") for r in got.get("springs", [])):
+            assumptions.append(
+                "a spring `between` two points is a massless straight line: its force pushes (+) or "
+                "pulls (-) its two ends along it, on the bodies, so a joint's `load` and `carried` are "
+                "what the joint still has to supply with it there; a ground end pulls on the ground, "
+                "not on a base's fixing. A load case does not add the end forces to a body's own "
+                "faces: give them to `stress` from `springs[].at_peak.ends[].force_body_n`")
+        if any(r["rigid_stop"] and any(r["reached_stop"].values()) for r in got.get("springs", [])):
+            assumptions.append("a stop with no stop_stiffness is a soft constraint of 10 steps: it "
+                               "keeps none of the impact's energy, and its peak force depends on "
+                               "dt_s; give the bump stop's stiffness for a force to design to")
     if export.get("floating"):
         assumptions.append(f"a stated mass on no body does not move with anything: "
                            f"{', '.join(export['floating'])}")
@@ -650,6 +699,8 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
            "engine_wall_s": got.get("wall_s"), "seconds": _r(took, 3),
            "engine": f"MuJoCo {got.get('mujoco')} in a process of its own",
            "warnings": warnings + inputs.notes, "assumptions": assumptions}
+    if got.get("springs"):
+        out["springs"] = got["springs"]
     if block is not None:
         out["controller"] = block
         out["ideal"] = block["ideal"]
@@ -683,7 +734,7 @@ class Together:
             raise ValueError(f"`motion` here has no field {stray[0]!r}; its fields are loads, "
                              f"{', '.join(known)}")
         self.args = {k: v for k, v in spec.items() if k != "loads"}
-        self.formulas = {"loads": {}, "targets": {}, "torques": {}, "signals": {}}
+        self.formulas = {"loads": {}, "targets": {}, "torques": {}, "signals": {}, "springs": {}}
         self.every, self.first, self.deadline = 1, None, None
         for joint, v in (spec.get("loads") or {}).items():
             if joint not in world.records:
@@ -705,11 +756,17 @@ class Together:
             if isinstance(s, dict) and s.get("kind") == "signal":
                 self.formulas["signals"][name] = world._f(s.get("of"), f"motion.controller.sensors.{name}.of")
                 put["controller", "sensors", name, "of"] = self.formulas["signals"][name].text
+        for key, s in (self.args.get("springs") or {}).items():
+            if isinstance(s, dict) and ce.is_formula(s.get("u")):
+                self.formulas["springs"][key] = world._f(s["u"], f"motion.springs.{key}.u")
+                put["springs", key, "u"] = 0.0
         self.args = ce.put(self.args, put)
-        left = ce.find(self.args)
+        # a spring's own `force` law stays a text: the engine reads it at each of its steps
+        left = [w for w in ce.find(self.args) if not (w[0][:1] == ("springs",) and w[0][-1:] == ("force",))]
         if left:
             raise ValueError(f"motion.{ce.said(left[0][0])}: a formula is not taken there. It is in "
-                             f"`loads`, a drive's `torque`, a servo's `target`, and a `signal` sensor's `of`")
+                             f"`loads`, a drive's `torque`, a servo's `target`, a spring's `u` and "
+                             f"`force`, and a `signal` sensor's `of`")
 
     def order(self, world):
         return {kind: {n: world.formula(f) for n, f in fs.items()} for kind, fs in self.formulas.items()}
@@ -721,7 +778,7 @@ class Together:
         self.every = max(1, math.ceil(step / fine - 1e-9))
         self.tick, self.deadline = tick, deadline
         args = {**self.args, "dt_s": step / self.every, "duration_s": step * count,
-                "time_limit_s": max(1.0, min(MAX_TIME_LIMIT_S, deadline - time.monotonic()))}
+                "time_limit_s": max(1.0, deadline - time.monotonic())}
         got = _motion(self, **args)
         self.first = self.first or got
         if not got["measured"]:
@@ -770,6 +827,8 @@ class Together:
         names = {("output", n): v for n, v in got["outputs"].items()}
         for joint, row in got["joints"].items():
             names.update({("motion", joint, k): row[k] for k in ("torque", "torque_rms", "load")})
+        for key, row in (got.get("springs") or {}).items():
+            names.update({("motion", key, k): v for k, v in row.items()})
         for row in got["actuators"]:
             names.update({("motion", row["name"], k): v for k, v in row.items() if k != "name"})
         for base, row in got["bases"].items():
@@ -779,5 +838,5 @@ class Together:
 
     def answer(self):
         keep = ("status", "joints", "bases", "contacts", "collisions", "controller", "energy", "guessed",
-                "series_path", "summary", "warnings", "assumptions", "dt_s")
+                "series_path", "summary", "warnings", "assumptions", "dt_s", "springs")
         return {"warnings": [], **{k: self.first[k] for k in keep if k in (self.first or {})}}

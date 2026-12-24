@@ -44,9 +44,8 @@ from . import kinds, measure, model, print_inputs, print_slicer, structural
 
 V = App.Vector
 
-#: Seconds the whole query may take unless asked otherwise, and the most it will.
+#: Seconds the whole query may take unless the call says (`time_limit_s`).
 DEFAULT_SECONDS = 45.0
-MAX_SECONDS = 100.0
 #: Chord deflection of the outlines' polygons.
 DEFLECTION_MM = 0.003
 #: Places listed per question; the count says how many there are.
@@ -441,8 +440,7 @@ def _stl_writer(shape, bed_z):
 def _slicer_pass(shapes, settings, given, bed_z, limit):
     extra, problems = print_slicer.parse(given)
     try:
-        limit = min(structural.number(limit, "slicer_time_limit_s", positive=True),
-                    print_slicer.MAX_SECONDS)
+        limit = structural.number(limit, "slicer_time_limit_s", positive=True)
     except ValueError as exc:
         problems.append(f"{exc}; {print_slicer.DEFAULT_SECONDS:g} s was used")
         limit = print_slicer.DEFAULT_SECONDS
@@ -653,7 +651,7 @@ def print_check(body=None, nozzle_mm=None, nozzle_source=None, layer_mm=None,
                         filament_source=filament_source, source=source)
     problems = [str(n) for n in (settings_notes or [])] + problems
     try:
-        limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), MAX_SECONDS)
+        limit = structural.number(time_limit_s, "time_limit_s", positive=True)
         bed_z = None if bed_z is None else structural.number(bed_z, "bed_z")
     except ValueError as exc:
         return _not_measured(str(exc))
@@ -736,8 +734,7 @@ def print_check(body=None, nozzle_mm=None, nozzle_source=None, layer_mm=None,
                         f"{', '.join(guesses)}; used as stated")
     if cut:
         warnings.append(f"the {limit:g} s time limit cut short {', '.join(cut)}: their figures "
-                        f"are lower bounds. Name one `body` or raise `time_limit_s` "
-                        f"(at most {MAX_SECONDS:g})")
+                        f"are lower bounds. Name one `body` or raise `time_limit_s`")
     if orientations:
         table, partial = [], False
         for label, up in UPS:

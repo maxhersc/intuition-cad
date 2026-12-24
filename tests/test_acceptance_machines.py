@@ -58,9 +58,10 @@ def result(it, kernel, state=None):
 # ═════════════════════════════════════════════════════════════════════════════
 section("Declaring: the same fields as the query, and nothing else")
 
-check("the six kinds, `held`, the two finite-element, the two temperature, the three print, four make and three cnc "
-      "kinds are listed with their fields for the agent",
-      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 22
+check("the six kinds, `held`, the two finite-element, the two temperature, the three print, four make, three cnc "
+      "and three lifting kinds are listed with their fields for the agent",
+      all(k in A.KINDS and k in A.DEEP and k in A.kinds_text() for k in A.MACHINE) and len(A.MACHINE) == 25
+      and set(A.LIFTING_ARGS) <= set(A.MACHINE)
       and "held" in A.MACHINE and {"fem_stress", "fem_displacement", "thermal_max", "flow_max"} <= set(A.MACHINE)
       and set(A.PRINT_KINDS) <= set(A.MACHINE) and set(A.MAKE_KINDS) <= set(A.MACHINE)
       and set(A.CNC_KINDS) <= set(A.MACHINE))
@@ -527,6 +528,39 @@ check("a body it did not solve is NOT MEASURED", answers({**FLOW, "of": "ram"}, 
 check("`flow_max` needs the inlet's temperature", "inlet_c" in answers(
     {k: v for k, v in FLOW.items() if k != "inlet_c"}, AIR).measured)
 
+LIFT = dict(id="l", says="x", kind="wing", speed_m_s=15, alpha_deg=4, limits=[
+    {"of": "lift_n", "min": 10}, {"of": "drag_n", "max": 1}])
+FLEW = {"measured": True, "summary": "s", "not_held": [], "estimates": [], "lift_n": 13.0, "drag_n": 0.6,
+        "stall_onset": {"alpha_deg": 14.0}, "upper_bounds": ["stall_onset"],
+        "points": [{"lift_n": 5.0, "not_held": []}, {"lift_n": 20.0, "not_held": ["STALLED: x"]}]}
+
+
+def flown(limits, got=FLEW, **more):
+    return answers({**LIFT, "limits": limits, **more}, got)
+
+
+check("a wing's lift at least and drag at most pass, and say both", (r := answers(LIFT, FLEW)).status == A.PASS
+      and "lift_n 13 against at least 10" in r.measured and "drag_n 0.6 against at most 1" in r.measured, r.measured)
+check("  ...one broken fails", flown([{"of": "lift_n", "min": 10}, {"of": "drag_n", "max": 0.5}]).status == A.FAIL)
+check("  ...an answer that does not hold is NOT MEASURED, broken or not, and says why", all(
+    (r := flown([{"of": "lift_n", "min": n}], {**FLEW, "not_held": ["STALLED: rings"]})).status == A.UNMEASURED
+    and "STALLED: rings" in r.measured for n in (10, 20)))
+check("  ...a row of `points` rests on its own doubts", flown([{"of": "points.0.lift_n", "min": 4}]).status == A.PASS
+      and flown([{"of": "points.1.lift_n", "min": 4}]).status == A.UNMEASURED)
+check("  ...a stall angle is an upper bound: it can break an at-least and never meet it",
+      flown([{"of": "stall_onset.alpha_deg", "min": 12}]).status == A.UNMEASURED
+      and flown([{"of": "stall_onset.alpha_deg", "min": 15}]).status == A.FAIL
+      and flown([{"of": "stall_onset.alpha_deg", "max": 15}]).status == A.PASS
+      and flown([{"of": "stall_onset.alpha_deg", "max": 12}]).status == A.UNMEASURED)
+check("  ...a name the answer has not is NOT MEASURED, with the names it has",
+      "lift_n" in (r := flown([{"of": "lift", "min": 1}])).measured and r.status == A.UNMEASURED, r.measured)
+check("  ...a figure of the caller's own is judged and named",
+      "density_kg_m3" in (r := flown([{"of": "lift_n", "min": 1}], {**FLEW, "estimates": ["density_kg_m3"]})).measured
+      and r.status == A.PASS, r.measured)
+check("  ...and it needs `limits`, and takes a section by name", "limits" in flown(None).measured and answers(
+    dict(id="a", says="x", kind="airfoil", section="naca0012", reynolds=1e6, limits=[{"of": "cl_max", "max": 2}]),
+    {"measured": True, "summary": "s", "cl_max": 1.5}).status == A.PASS)
+
 TOGETHER = dict(id="c", says="x", kind="coupled", duration_s=60, limits=[{"of": "heat.Pack", "max": 60}])
 RAN = {"measured": True, "summary": "s", "doubts": [], "step_check": {"ran": True, "close": True},
        "limits": [{"of": "heat.Pack", "max": 60, "ok": True, "worst": 55.0, "at_s": 40.0}]}
@@ -537,6 +571,25 @@ check("  ...fails on one broken", answers(TOGETHER, {**RAN, "limits": [
 check("  ...a doubt about the run, or a limit not reached, is NOT MEASURED", answers(
     TOGETHER, {**RAN, "doubts": ["THE STEP IS TOO COARSE"]}).status == A.UNMEASURED and answers(
     TOGETHER, {**RAN, "limits": [{**RAN["limits"][0], "ok": None, "why": "cut short"}]}).status == A.UNMEASURED)
+COARSE = "THE STEP IS TOO COARSE: at half of it fast moved by 38 % of its range"
+CLEAR = {**RAN["limits"][0], "doubts": []}
+apart = answers(TOGETHER, {**RAN, "doubts": [COARSE], "limits": [CLEAR]})
+check("  ...a doubt that bears on none of the limits does not block, and is named in the verdict",
+      apart.status == A.PASS and "do not bear on these limits" in apart.measured and COARSE in apart.measured,
+      (apart.status, apart.measured))
+check("  ...one that bears on a limit does", answers(TOGETHER, {**RAN, "doubts": [COARSE], "limits": [
+    CLEAR, {**CLEAR, "doubts": [COARSE]}]}).status == A.UNMEASURED)
+BROKEN = {**CLEAR, "ok": False, "worst": 70.0}
+check("  ...a limit broken with no doubt fails whatever another's doubts are", answers(
+    TOGETHER, {**RAN, "doubts": [COARSE], "limits": [BROKEN, {**CLEAR, "doubts": [COARSE]}]}).status == A.FAIL)
+check("  ...a limit broken on a doubtful signal is NOT MEASURED, not FAIL", answers(
+    TOGETHER, {**RAN, "doubts": [COARSE], "limits": [{**BROKEN, "doubts": [COARSE]}]}).status == A.UNMEASURED)
+check("  ...one broken before the run was cut short stays FAIL", answers(TOGETHER, {
+    **RAN, "doubts": ["CUT SHORT at 3 s"], "limits": [{**BROKEN, "doubts": ["CUT SHORT at 3 s"]}]}).status == A.FAIL)
+said = answers(TOGETHER, {**RAN, "limits": [CLEAR], "tolerances": {"step_tolerance": 0.5},
+                          "set_aside": ["at half of it fast moved by 38 %"]})
+check("  ...and a tolerance the item changed is said, with what it set aside", said.status == A.PASS
+      and "step_tolerance 0.5" in said.measured and "set aside: at half of it" in said.measured, said.measured)
 check("  ...and needs `limits`", "limits" in answers({k: v for k, v in TOGETHER.items() if k != "limits"},
                                                      RAN).measured)
 

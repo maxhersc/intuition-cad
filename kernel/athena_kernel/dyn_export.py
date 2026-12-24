@@ -43,7 +43,7 @@ import json
 import os
 import tempfile
 
-from . import model
+from . import model, solid_props
 
 #: Chord deflection of the collision meshes, mm. A hull built on it lies on
 #: or inside the true surface by at most this much.
@@ -92,10 +92,6 @@ def design_hash(scene):
 
 # ── inertia ─────────────────────────────────────────────────────────────────
 
-def _matrix(m):
-    return [[m.A11, m.A12, m.A13], [m.A21, m.A22, m.A23], [m.A31, m.A32, m.A33]]
-
-
 def _shift(inertia, mass, d):
     """*inertia* (about a centre) moved to a point *d* away from it:
     I + m (|d|^2 E - d d^T)."""
@@ -116,19 +112,17 @@ ZERO = [[0.0] * 3 for _ in range(3)]
 
 def body_inertia(shape, mass_g, com):
     """The inertia tensor (g*mm^2, about *com*, world axes) of *shape* with
-    *mass_g* spread uniformly over its solids, from each solid's exact
-    `MatrixOfInertia`. None when the shape has no volume."""
-    solids = [s for s in shape.Solids if s.Volume > 0]
-    volume = sum(s.Volume for s in solids)
+    *mass_g* spread uniformly over its solids, from each solid's own
+    (`solid_props.of`). None when the shape has no volume."""
+    solids = [solid_props.of(s) for s in shape.Solids if s.Volume > 0]
+    volume = sum(s["volume"] for s in solids)
     if volume <= 0:
         return None
     rho = mass_g / volume                  # g per mm^3
     total = ZERO
     for s in solids:
-        c = s.CenterOfMass
-        own = [[v * rho for v in row] for row in _matrix(s.MatrixOfInertia)]
-        total = _add(total, _shift(own, s.Volume * rho,
-                                   (c.x - com[0], c.y - com[1], c.z - com[2])))
+        own = [[v * rho for v in row] for row in s["inertia"]]
+        total = _add(total, _shift(own, s["volume"] * rho, [a - b for a, b in zip(s["centre"], com)]))
     return total
 
 

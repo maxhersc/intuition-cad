@@ -35,7 +35,6 @@ from . import cnc_inputs, cnc_map, kinds, measure, model, structural
 V = App.Vector
 
 DEFAULT_SECONDS = 45.0
-MAX_SECONDS = 100.0
 #: Cells of one body's grid, at most; a stated `grid_mm` finer than this allows is
 #: coarsened and said.
 MAX_CELLS = 6_000_000
@@ -488,7 +487,7 @@ def cnc_check(body=None, setups=None, tools=None, stock_margin_mm=None, stock_bo
     settings, problems = cnc_inputs.parse({k: v for k, v in given.items() if v is not None})
     problems = [str(n) for n in (settings_notes or [])] + problems
     try:
-        limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), MAX_SECONDS)
+        limit = structural.number(time_limit_s, "time_limit_s", positive=True)
     except ValueError as exc:
         return _not_measured(str(exc))
     stock = None
@@ -574,7 +573,7 @@ def cnc_check(body=None, setups=None, tools=None, stock_margin_mm=None, stock_bo
                             "not checked")
     if not out["complete"]:
         warnings.append(f"the {limit:g} s time limit cut the check short: name one `body` or "
-                        f"raise `time_limit_s` (at most {MAX_SECONDS:g})")
+                        f"raise `time_limit_s`")
     out["warnings"] = list(dict.fromkeys(warnings))
     out["assumptions"] = list(ASSUMPTIONS)
     out["summary"] = ". ".join(lines)

@@ -33,6 +33,9 @@ protocol.
                         or cold plate, from correlations (`cooling.py`)
     flow                air or coolant round the bodies in three dimensions, with their
                         heat (`flow.py`, `voxel_flow.py`)
+    airfoil, wing, propeller
+                        lift, drag, thrust and torque of sections, lifting surfaces and
+                        rotors from their own shape (`lifting.py`)
     coupled             several of these over one clock, each driving the others
                         (`coupled.py`)
     drive(motors)       whether each motor holds and lifts its load, what it
@@ -69,7 +72,9 @@ from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
 from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 12
 from . import thermal as _thermal     # simulate("thermal"): docs/sim/thermal.md
 from . import cooling as _cooling, flow as _flow     # noqa: E402  docs/sim/cooling.md
+from . import lifting as _lifting   # noqa: E402  docs/sim/aerodynamics.md
 from . import coupled as _coupled   # noqa: E402  docs/sim/coupled.md
+from . import solid_props
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -205,15 +210,14 @@ def _tuple(v):
 
 def _solid_com(shape):
     """(volume mm3, (x, y, z)) of a shape's solids, or (0, None)."""
-    solids = [x for x in shape.Solids if x.Volume > 0]
-    total = sum(x.Volume for x in solids)
+    solids = [solid_props.of(x) for x in shape.Solids if x.Volume > 0]
+    total = sum(x["volume"] for x in solids)
     if total <= 0:
         return 0.0, None
     centre = [0.0, 0.0, 0.0]
     for x in solids:
-        c = x.CenterOfMass
-        for i, k in enumerate((c.x, c.y, c.z)):
-            centre[i] += x.Volume * k
+        for i, k in enumerate(x["centre"]):
+            centre[i] += x["volume"] * k
     return total, tuple(c / total for c in centre)
 
 
@@ -521,9 +525,11 @@ def _payload(payload, scene):
 
 
 def _force(force, scene):
-    """(name, tag, text, body, at (as built), vector N) or None."""
+    """[(body, at (as built), vector N, tag, text)] of one stated force or a list of them."""
+    if isinstance(force, list):
+        return [row for one in force for row in _force(one, scene)]
     if force is None:
-        return None
+        return []
     _only(force, ("n", "source", "body", "at"), "`force`")
     vec = structural.point(force.get("n"), "force.n")
     tag, text = structural.parse_source(force.get("source"), "the force")
@@ -532,7 +538,7 @@ def _force(force, scene):
         raise ValueError("`force` needs `body`, the body that carries it "
                          f"(one of {sorted(o.Label for o in scene.bodies)})")
     at = structural.point(force.get("at"), "force.at")
-    return body, at, vec, tag, text
+    return [(body, at, vec, tag, text)]
 
 
 def _ratings(ratings, names):
@@ -582,15 +588,17 @@ def _lever_mm(point, origin, axis):
 
 @_refuse
 def statics(pose=None, payload=None, force=None, joints=None, masses=None,
-            extra=None, ratings=None):
+            extra=None, ratings=None, springs=None):
     """The load each joint must hold at a pose, from the weight of everything
     outboard of it: a revolute or cylindrical joint, the torque about its
     axis in N*m (axis . sum(r x F) over each mass's weight); a slider, the
     force along its axis in N. `payload` {mass_g, source, body, at} and
-    `force` {n, source, body, at} are loads the caller states, carried by a
+    `force` {n, source, body, at} (or a list of them) are loads the caller states, carried by a
     body (`at` is in the as-built pose and moves with it). `ratings`
     {joint: {value, source}} compares each load with a rating the CALLER
-    gives: none is looked up, because no library part holds a sourced one."""
+    gives: none is looked up, because no library part holds a sourced one.
+    `springs` (`springs.py`, as `motion` takes it) adds each sprung joint's
+    spring at this pose, and `settles`: where the sprung joints come to rest."""
     scene = Scene()
     if not scene.meta["joints"]:
         raise KernelError("there are no joints to hold anything: add them "
@@ -719,7 +727,235 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
                "moment about the joint's origin split the same way (N*m); the "
                "moment across depends on where the origin sits along the axis"]}
     out["summary"] = "\n".join(r["summary"] for r in rows)
+    if springs not in (None, {}):
+        _spring_statics(out, scene, p, springs, mass_model(
+            scene.at(None, limits=False), masses, extras + _payload(payload, scene))[0],
+            missing, pushed, carried_by)
     return out
+
+
+def _spring_statics(out, scene, p, raw, built, missing, pushed, carried_by):
+    """Put on `statics`' answer what the springs push at its pose (`spring` on each sprung row)
+    and `settles`: the rest of the sprung joints (and of what gear links tie to them) under the
+    springs, the weights and the stated force, every other joint held where the pose has it."""
+    from . import springs as sprung
+    from .motion import _Inputs
+    inputs = _Inputs()
+    on = sprung.read(raw, scene.joints, inputs.tag, {o.Label for o in scene.bodies})
+    notes = []
+    points = {k: on.pop(k) for k in [k for k, s in on.items() if s.get("between")]}
+    for key, s in points.items():
+        if not s["stop_stiffness"] and (s["stop_low"], s["stop_high"]) != (None, None):
+            points[key] = dict(s, stop_stiffness=1e4)
+            notes.append(f"{key}: a rigid stop between two points is settled as a stop of 10,000 N/mm, "
+                         f"so it rests past it by its force / 10,000, mm")
+    for key in [k for k in on if k.endswith(":slide")]:
+        notes.append(f"{key}: a pose holds a cylindrical joint's turn only, so its slide is not "
+                     f"settled here (run `motion`)")
+        del on[key]
+    on = {s["joint"]: (key, s) for key, s in on.items()}
+
+    def ends_of(at, s):
+        return [tuple(e["at"]) if e["body"] is None else at.carried(tuple(e["at"]), e["body"])
+                for e in s["between"]]
+
+    def length(at, s):
+        return math.dist(*ends_of(at, s))
+
+    def on_ends(at, s, force):
+        """The push *force* (N, apart) as it falls on each end's mount."""
+        a, b = ends_of(at, s)
+        d = math.dist(a, b) or 1.0
+        unit = [(y - x) / d for x, y in zip(a, b)]
+        rows = []
+        for end, point, sign in zip(s["between"], (a, b), (-1.0, 1.0)):
+            vector = [sign * force * n for n in unit]
+            label = end["body"] and at.part_of(end["body"])
+            own = (_tuple(at.motions[label].Rotation.inverted().multVec(App.Vector(*vector))) if label
+                   else tuple(vector))
+            rows.append({"body": end["body"], "at": end["at"], "point_mm": _pt(point),
+                         "force_n": [_r(v, 6) for v in vector], "force_body_n": [_r(v, 6) for v in own]})
+        return rows
+
+    def moving(name):
+        return joints_of(name) not in ("ball", "rigid") and name in carried_by
+
+    def joints_of(name):
+        return scene.joints[name]["motion"]
+
+    # the joints a point spring's length hangs on: those that move one end and not the other
+    stretched = {j for s in points.values() for j in carried_by if moving(j) and
+                 len({bool(e["body"] and scene.part[e["body"]] in carried_by[j]) for e in s["between"]}) == 2}
+
+    # what each spring puts on the joints at the pose
+    between = {}
+    for key, s in points.items():
+        now = length(p, s)
+        force = sprung.at_rest(s, key, now)[0]
+        out.setdefault("springs_between", []).append(
+            {"name": key, "length_mm": _r(now, 6), "travel_mm": _r(now - s["free_at"], 6),
+             "force_n": _r(force, 6), "ends": on_ends(p, s, force)})
+        for name in stretched:
+            h = 1e-3
+            d_length = (length(scene.at({**p.wanted, name: p.wanted[name] + h}, limits=False), s)
+                        - length(scene.at({**p.wanted, name: p.wanted[name] - h}, limits=False), s)) / (2 * h)
+            if joints_of(name) != "slider":
+                d_length *= 180 / math.pi * 1e-3       # N x mm per rad -> N*m
+            between[name] = between.get(name, 0.0) + force * d_length
+    for row in out["joints"]:
+        extra = 0.0
+        if row["joint"] in on:
+            key, s = on[row["joint"]]
+            q = p.wanted[row["joint"]]
+            force = sprung.at_rest(s, key, q)[0]
+            extra = force
+            row["spring"] = {"force": _r(force, 6), "travel": _r(q - s["free_at"], 6),
+                             "units": sprung.units(s["slide"]),
+                             "load_left": _r(row["load"] + force, 6)}
+            row["summary"] += (f"; its spring pushes {force:+.4g} {row['unit']} toward +axis here, "
+                               f"which leaves {row['load'] + force:+.4g} {row['unit']}")
+        if row["joint"] in between:
+            force = between[row["joint"]]
+            row["springs_between"] = {"load": _r(force, 6), "load_left": _r(row["load"] + extra + force, 6)}
+            row["summary"] += (f"; the springs between points put {force:+.4g} {row['unit']} on it here, "
+                               f"which leaves {row['load'] + extra + force:+.4g} {row['unit']}")
+
+    # the unknowns: one joint for each group that gear links move together
+    groups, taken = [], set()
+    for name in dict.fromkeys([*on, *sorted(stretched)]):
+        if name in taken:
+            continue
+        ratios = {j: r for j, r in assembly.linked_values({name: 1.0}).items() if r}
+        taken |= set(ratios)
+        groups.append((name, ratios))
+    base = {j: v for j, v in p.wanted.items() if j not in taken}
+    bounds = []
+    for name, ratios in groups:
+        low, high = -math.inf, math.inf
+        for j, r in ratios.items():
+            record, s = scene.joints[j], on.get(j, (None, None))[1]
+            lows, highs = [record.get("min")], [record.get("max")]
+            if s and not s["stop_stiffness"]:
+                lows.append(s["stop_low"])
+                highs.append(s["stop_high"])
+            a = max((v for v in lows if v is not None), default=-math.inf)
+            b = min((v for v in highs if v is not None), default=math.inf)
+            a, b = sorted((a / r, b / r))
+            low, high = max(low, a), min(high, b)
+        if low > high:
+            raise ValueError(f"the limits and rigid stops of {sorted(ratios)} leave them nowhere "
+                             f"to be together")
+        bounds.append((None if low == -math.inf else low, None if high == math.inf else high))
+
+    def pose_of(x):
+        values = dict(base)
+        values.update({name: v for (name, _), v in zip(groups, x)})
+        return scene.at(values, limits=False)
+
+    def evaluate(x):
+        at = pose_of(x)
+        moved = []
+        V = 0.0
+        for i in built:
+            if i["mass_g"] is None or not i["part"]:
+                continue
+            com = _tuple(at.motions[i["part"]].multVec(App.Vector(*i["com"])))
+            weight = structural.weight_n(i["mass_g"])
+            V += weight * com[2] / 1000.0
+            moved.append({**i, "com": com})
+        for one in pushed:
+            if at.part_of(one[0]):
+                V -= structural.dot(one[2], at.carried(one[1], one[0])) / 1000.0
+        gradient = []
+        for _, ratios in groups:
+            g = 0.0
+            for j, r in ratios.items():
+                record = scene.joints[j]
+                if record["motion"] in ("ball", "rigid") or j not in carried_by:
+                    continue
+                load = _own_load(scene, at, j, carried_by[j], moved, pushed)["total"]
+                key, s = on.get(j, (None, None))
+                if s:
+                    load += sprung.at_rest(s, key, at.wanted[j])[0]
+                g -= load * r * sprung.work_factor(record["motion"] == "slider")
+            gradient.append(g)
+        for j, (key, s) in on.items():
+            V += sprung.at_rest(s, key, at.wanted[j])[1]
+        for key, s in points.items():
+            force, stored = sprung.at_rest(s, key, length(at, s))
+            V += stored
+            for i in range(len(groups)):
+                h = 1e-3
+                up, down = (pose_of([v + d * (k == i) for k, v in enumerate(x)]) for d in (h, -h))
+                gradient[i] -= force * (length(up, s) - length(down, s)) / (2 * h) * 1e-3
+        return V, gradient
+
+    out["springs"] = [sprung.words(key, s) for key, s in [*on.values(), *points.items()]]
+    out["guessed"] = sorted(set(inputs.guessed))
+    if not groups:
+        out["warnings"] = notes + inputs.notes
+        return
+    got = sprung.settle(evaluate, [p.wanted[name] for name, _ in groups], bounds)
+    at = pose_of(got["x"])
+    moved = [{**i, "com": _tuple(at.motions[i["part"]].multVec(App.Vector(*i["com"])))}
+             if i["part"] and i["com"] is not None else i for i in built]
+    rows = []
+    for j in dict.fromkeys(j for _, ratios in groups for j in ratios):
+        record = scene.joints[j]
+        unit = "mm" if record["motion"] == "slider" else "deg"
+        value = at.wanted[j]
+        row = {"joint": j, "value": _r(value, 5), "unit": unit}
+        if j in carried_by and record["motion"] not in ("ball", "rigid"):
+            own = _own_load(scene, at, j, carried_by[j], moved, pushed)
+            row.update(load=_r(own["total"], 6), load_unit=own["unit"])
+        if j in on:
+            key, s = on[j]
+            stop = None
+            for end, sign in (("low", -1), ("high", 1)):
+                edge = s[f"stop_{end}"]
+                if edge is not None and sign * (value - edge) >= -1e-6:
+                    stop = end
+            row.update(travel=_r(value - s["free_at"], 5),
+                       spring_force=_r(sprung.at_rest(s, key, value)[0] - sprung.stop_push(s, value), 6),
+                       stop=stop, units=sprung.units(s["slide"]))
+            if s["stop_stiffness"]:
+                row["stop_force"] = _r(sprung.stop_push(s, value), 6)
+            outside = sprung.off_curve(s, value, value)
+            if outside:
+                notes.append(f"the spring on {key}: at rest " + outside)
+        rows.append(row)
+    found = got["found"]
+    if not found:
+        words = f"DOES NOT SETTLE: {got['why']}"
+    else:
+        how = {True: "settles", False: "balances, but UNSTABLY,", None: "is in neutral balance (it "
+               "stays wherever it is put; one such place:)"}[got["stable"]]
+        words = f"it {how} at " + ", ".join(
+            f"{r['joint']} {r['value']:g} {r['unit']}" + (f" (on its {r['stop']} stop)" if r.get("stop")
+                                                          else "") for r in rows)
+        if missing:
+            words += f". INCOMPLETE: no mass for {', '.join(missing)}, so it rests elsewhere"
+    out["settles"] = {"found": found, "stable": got["stable"], "why": got["why"],
+                      "pose": {r["joint"]: r["value"] for r in rows} if found else None,
+                      "joints": rows if found else [], "complete": not missing,
+                      "iterations": got["iterations"], "summary": words}
+    if points and found:
+        rest = []
+        for key, s in points.items():
+            now = length(at, s)
+            force = sprung.at_rest(s, key, now)[0]
+            rest.append({"name": key, "length_mm": _r(now, 6), "travel_mm": _r(now - s["free_at"], 6),
+                         "force_n": _r(force, 6), "ends": on_ends(at, s, force)})
+        out["settles"]["springs_between"] = rest
+    out["warnings"] = notes + inputs.notes
+    out["assumptions"].append(
+        "`settles` is where the springs, the weights and the stated force balance, found downhill "
+        "from the pose given, so a machine with several rests answers the one it reaches from "
+        "there; a joint settles when a spring is on it, or between points it moves apart, or is "
+        "geared to such a one, and the others are held at the pose; the grounded "
+        "part is fixed (no floor under anything else); no friction or damping, and gear links "
+        "lose nothing; `load` and ratings above are the pose's, springs left out")
+    out["summary"] += "\n" + words
 
 
 def joint_frame(p, name):
@@ -751,16 +987,18 @@ def _own_load(scene, p, name, mine, items, pushed):
                           record["motion"], origin, axis, [load]), 6)})
     guessed = [i["name"] for i in items
                if i["part"] in mine and i.get("tag") == "guess"]
-    if pushed is not None and p.part_of(pushed[0]) in mine:
-        at = p.carried(pushed[1], pushed[0])
-        load = (at, pushed[2])
+    for one in pushed:
+        if p.part_of(one[0]) not in mine:
+            continue
+        at = p.carried(one[1], one[0])
+        load = (at, one[2])
         loads.append(load)
-        terms.append({"name": "the stated force", "force_n": _pt(pushed[2]),
+        terms.append({"name": "the stated force", "force_n": _pt(one[2]),
                       "at_mm": _pt(at),
                       "lever_mm": _r(_lever_mm(at, origin, axis), 3),
                       "load": _r(structural.joint_load(
                           record["motion"], origin, axis, [load]), 6)})
-        if pushed[3] == "guess":
+        if one[3] == "guess" and "the stated force" not in guessed:
             guessed.append("the stated force")
     return {"origin": origin, "axis": axis, "terms": terms, "loads": loads,
             "unknown": unknown, "guessed": guessed,
@@ -1975,6 +2213,7 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
            "thermal": _thermal.thermal, "cooling": _cooling.cooling, "flow": _flow.flow,
+           "airfoil": _lifting.airfoil, "wing": _lifting.wing, "propeller": _lifting.propeller,
            "coupled": _coupled.coupled,
            "motion": _refuse(_motion.motion),
            "drive": drive.drive, "topology": topology.topology_preview, "make": manufacture.make}

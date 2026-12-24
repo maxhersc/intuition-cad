@@ -26,6 +26,7 @@ RESPONSE_TIMEOUT_SECONDS = 90       # max wait for the CAD kernel to respond
 #: stuck run still dies fast.
 MACRO_PIECE_SECONDS = 8
 
+import contextlib
 import ast
 import builtins
 import collections
@@ -379,6 +380,28 @@ def set_call_hooks(poll=None, progress=None) -> None:
     _call_hooks.poll, _call_hooks.progress = poll, progress
 
 
+@contextlib.contextmanager
+def read_only_call(on: bool = True):
+    """Within the block this thread's call is of a tool marked read-only, so a query that would
+    run the project's own Python (`runs_code`) is refused, naming the tool that may."""
+    before = getattr(_call_hooks, "read_only", False)
+    _call_hooks.read_only = on
+    try:
+        yield
+    finally:
+        _call_hooks.read_only = before
+
+
+def runs_code(which: str, args: dict) -> bool:
+    """Does this query run a Python file of the project (a controller, a `coupled` code link)?"""
+    if which == "motion":
+        return bool(args.get("controller"))
+    if which == "coupled":
+        motion = args.get("motion")
+        return bool(args.get("code")) or (isinstance(motion, dict) and bool(motion.get("controller")))
+    return False
+
+
 def note_progress(message: str, done: float | None = None,
                   total: float | None = None) -> None:
     """Say how a long call is getting on; nothing happens unless this thread's
@@ -673,8 +696,27 @@ def _project_args(which: str, args: dict) -> dict:
                                           for a in acts.values()):
             import motor_settings
             args = motor_settings.for_call(args)
+    if which in ("airfoil", "wing", "propeller"):
+        # a section named by its file of the project, as the text in it
+        import controller_settings
+        try:
+            args = controller_settings.for_sections(args)
+        except ValueError as exc:
+            raise PipelineError(str(exc)) from None
+        if which == "propeller" and isinstance(args.get("drive"), str):
+            # a motor named by its component, as `drive`'s are
+            import motor_settings
+            named = args["drive"].removeprefix(motor_settings.PREFIX)
+            got = motor_settings.for_call({"motors": {"drive": named}})
+            args = dict(args, drive=got["motors"]["drive"])
     if which == "coupled":
         # each query inside it takes from the project what it would take alone
+        if isinstance(args.get("code"), dict):
+            import controller_settings
+            try:
+                args = dict(args, code=controller_settings.for_code(args["code"]))
+            except ValueError as exc:
+                raise PipelineError(str(exc)) from None
         if isinstance(args.get("motion"), dict):
             args = dict(args, motion=_project_args("motion", dict(args["motion"])))
         if isinstance(args.get("runs"), dict):
@@ -698,14 +740,38 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     fields = {"design": design} if design else {}
     wait = MEASURE_TIMEOUT_SECONDS
     which = str(query).strip().lower()
+    if getattr(_call_hooks, "read_only", False) and runs_code(which, args):
+        raise PipelineError(
+            f"this `{which}` runs the project's own Python (a controller or a code link), which can "
+            f"change files, and this tool only reads. Ask it of `run_code` instead, with the same "
+            f"fields: {{\"query\": \"{which}\", \"args\": {{...}}}}")
     args = _project_args(which, args)
-    if which == "motion":
-        # a run keeps its own time limit (`time_limit_s`, 30, at most 120) and a
-        # controller may add up to its step limit: the wait is that, and a margin
+    # A query keeps its own time limit (`time_limit_s`, the caller's to raise),
+    # so the wait follows it: the limit and a margin, never less than the rest.
+    usual = {"motion": 30.0, "stress": 45.0, "print": 45.0, "drive": 45.0, "cnc": 45.0,
+             "thermal": 45.0, "modal": 45.0, "buckling": 45.0, "make": 45.0,
+             "topology": 240.0, "flow": 90.0, "coupled": 120.0,
+             "airfoil": 600.0, "wing": 600.0, "propeller": 600.0}
+    if which in usual:
         try:
-            wait = max(wait, min(float(args.get("time_limit_s", 30.0)), 120.0) + 80.0)
+            limit = float(args.get("time_limit_s") or usual[which])
         except (TypeError, ValueError):
-            wait = max(wait, 200.0)
+            limit = usual[which]          # the kernel refuses it in words
+        if which == "motion":
+            # a controller may add up to its step limit before it is cut
+            ctl = args.get("controller")
+            step = ctl.get("step_limit_s") if isinstance(ctl, dict) else None
+            margin = 80.0 + (2 * step if isinstance(step, (int, float)) else 0)
+        elif which in ("flow", "coupled", "topology", "airfoil", "wing", "propeller"):
+            margin = 0.2 * limit + 40.0
+            if which == "flow":         # heat is solved after the limit, by the cell
+                try:
+                    margin += 3e-4 * float(args.get("max_cells") or 200_000)
+                except (TypeError, ValueError):
+                    margin += 60.0
+        else:
+            margin = 20.0
+        wait = max(wait, limit + margin)
     if which == "held":
         # the limit is sent, so the kernel's and the wait cannot differ
         if args.get("time_limit_s") is None:
@@ -715,24 +781,10 @@ def measure(query: str, design: str | None = None, **args) -> dict:
         except (TypeError, ValueError):
             limit = HELD_SECONDS          # the kernel refuses it in words
         wait = max(wait, limit + HELD_MARGIN_SECONDS)
-    if which in ("stress", "print", "drive", "cnc", "thermal", "modal", "buckling"):
-        # these keep their own time limit (`time_limit_s`, at most 100 s, default
-        # 45): the wait is that, and a margin, never less than the rest
-        try:
-            wait = max(wait, min(float(args.get("time_limit_s", 45.0)), 100.0) + 20.0)
-        except (TypeError, ValueError):
-            wait = max(wait, 65.0)
-    if which in ("flow", "coupled"):
-        # their own limit is up to ten minutes (default 90 s and 120 s)
-        usual = 90.0 if which == "flow" else 120.0
-        try:
-            wait = max(wait, min(float(args.get("time_limit_s", usual)), 600.0) * 1.2 + 40.0)
-        except (TypeError, ValueError):
-            wait = max(wait, usual * 1.2 + 40.0)
     if which == "print" and args.get("slicer"):
         # the slicer's pass comes after the slice, under a limit of its own
         try:
-            wait += min(float(args.get("slicer_time_limit_s", 120.0)), 300.0) + 40.0
+            wait += float(args.get("slicer_time_limit_s", 120.0)) + 40.0
         except (TypeError, ValueError):
             wait += 160.0
     reply = send_request_to_fusion("measure", query=query, args=args,
@@ -1165,6 +1217,21 @@ def image_mime(data: bytes) -> str | None:
 # State formatting (state dict → readable text for the LLM)
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _lifting_line(rec) -> str:
+    """A body `wing(...)` or `blade(...)` made, in words; its sizes across, since `hub_mm` and
+    `tip_mm` are radii in a program and a radius read as a diameter is a rotor of half the size."""
+    if not isinstance(rec, dict):
+        return ""
+    if rec.get("kind") == "control":
+        return f"  control surface {rec.get('control')} of {rec.get('of')}"
+    if rec.get("kind") == "wing":
+        return (f"  lifting surface, span {rec.get('span_mm') or 0:g} mm, {(rec.get('area_mm2') or 0) / 100:g} cm2, "
+                f"{', '.join(rec.get('sections') or [])} (`simulate wing` reads its stations)")
+    hub, tip = rec.get("hub_radius_mm"), rec.get("tip_radius_mm") or 0
+    return (f"  {rec.get('count')}-blade {rec.get('mode')}, {rec.get('hand')}-handed, {2 * tip:g} mm across"
+            + (f", hub {2 * hub:g} mm across" if hub else "") + " (`simulate propeller` reads its stations)")
+
+
 def format_state_for_prompt(state: dict | None) -> str:
     """Convert a design state dict (the kernel's; the keys the Fusion add-in
     exported) to concise human-readable text."""
@@ -1326,6 +1393,7 @@ def format_state_for_prompt(state: dict | None) -> str:
                 if imported.get("mesh"):
                     extra += (" (a MESH, faceted: no exact cylinder, fillet or hole "
                               "can be read on it)")
+            extra += _lifting_line(b.get("lifting"))
             tangent = b.get("tangent_edges")
             if isinstance(tangent, int) and not isinstance(tangent, bool):
                 if tangent > 0:
