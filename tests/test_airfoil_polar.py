@@ -1,0 +1,135 @@
+"""The section polar (kernel/athena_kernel/airfoil_polar.py), with no FreeCAD: its interface, what it
+says of an angle it did not solve, its cache, tables over a span, and the greatest lift against
+measurements. SKIPS without the kernel's Python.
+
+Greatest lift: Jacobs and Sherman, NACA Report 586 (1937), table I, at its effective Reynolds
+numbers. It comes out too high every time; the limits are the errors as they came, rounded up."""
+import math
+import os
+import tempfile
+import time
+
+from _harness import check, report, section
+
+from _tet_box import kernel_module, need_scipy
+
+need_scipy()
+os.environ["AI_CAD_RESULT_CACHE"] = tempfile.mkdtemp(prefix="polar-cache-")
+import numpy as np  # noqa: E402
+
+from _sections import flapped, naca4  # noqa: E402
+
+ap = kernel_module("airfoil_polar")
+solver = ap.solver
+
+section("a whole polar, both stalls found by itself")
+base = naca4("2412")
+p = ap.polar(base, 1e6)
+good = [r for r in p.rows if r["converged"]]
+check(f"{len(p.rows)} angles in {p.seconds:.0f} s, all converged", len(good) == len(p.rows) >= 25 and p.seconds < 30,
+      p.seconds)
+check("a row has every figure", set(p.rows[0]) >= {"alpha_deg", "cl", "cd", "cd_pressure", "cm", "xtr_upper", "xtr_lower",
+                                                   "cp_min", "x_cp_min", "converged"})
+check("greatest and least lift, with their angles", p.cl_max > 1.4 and p.cl_min < -0.9
+      and p.alpha_stall > 12 and p.alpha_stall_negative < -10, (p.cl_max, p.cl_min))
+check("lift rises by about 0.1 a degree", 0.095 < p.at(1.5)[0] - p.at(0.5)[0] < 0.125, p.at(1.5)[0] - p.at(0.5)[0])
+low = {r["alpha_deg"]: r["cp_min"] for r in good}
+check("the least pressure falls as lift rises", low[12.0] < low[8.0] < low[4.0] < 0, [low[a] for a in (4.0, 8.0, 12.0)])
+check("the greatest lift is said to be too high", any("too high" in w for w in p.warnings), p.warnings)
+
+section("reading it at an angle")
+row = next(r for r in good if r["alpha_deg"] == 4.0)
+check("at a solved angle, that row", p.at(4.0) == (row["cl"], row["cd"], row["cm"], True), p.at(4.0))
+check("between two, between their figures", min(p.at(4)[0], p.at(5)[0]) < p.at(4.4)[0] < max(p.at(4)[0], p.at(5)[0])
+      and p.at(4.4)[3] is True)
+top = good[-1]["alpha_deg"]
+check("past the last, inside is False", p.at(top + 0.1)[3] is False and p.at(-60)[3] is False)
+check("  and it joins on", abs(p.at(top + 1e-6)[0] - p.at(top)[0]) < 1e-3 and abs(p.at(top + 1e-6)[1] - p.at(top)[1]) < 1e-3)
+swept = [p.at(a) for a in np.linspace(-180, 180, 721)]
+check("  and it is finite, with drag above nothing, all the way round",
+      all(math.isfinite(v) for r in swept for v in r[:3]) and min(r[1] for r in swept) > 0)
+check("  a plate square to the flow", 1.8 < p.at(90)[1] < 2.2 and abs(p.at(90)[0]) < 0.05, p.at(90))
+
+section("an angle that is not solved has no figures")
+few = ap.polar(base, 1e6, alphas=[0, 2], deadline=time.monotonic() - 1)
+check("out of time: rows without figures, and it says so", not few.complete and [r["cl"] for r in few.rows] == [None] * 2
+      and not any(r["converged"] for r in few.rows) and "time ran out" in few.warnings[0], few.rows)
+check("  read anyway, inside is False", few.at(1)[3] is False)
+check("  and it was not kept", ap.polar(base, 1e6, alphas=[0, 2]).complete)
+holed = ap.Polar(1e6, 0, 9, (None, None), [
+    {"alpha_deg": a, "cl": c, "cd": 0.01, "cm": 0.0, "converged": c is not None}
+    for a, c in ((0.0, 0.0), (1.0, None), (2.0, 0.2), (3.0, 0.3))])
+check("between two angles with a failed one between them, inside is False",
+      [holed.at(a)[3] for a in (0.5, 1.5, 2.5, 2.0)] == [False, False, True, True])
+short = ap.polar(base, 1e6, alphas=[0, 2, 4])
+check("no stall in the angles asked for: None, and why", short.cl_max is None and short.cl_min is None
+      and any("no greatest lift was found" in w for w in short.warnings), short.warnings)
+check("a chosen angle's row is the same as the whole polar's", abs(short.at(4)[0] - p.at(4)[0]) < 2e-3
+      and abs(short.at(4)[1] / p.at(4)[1] - 1) < 0.01, (short.at(4), p.at(4)))
+
+section("the cache is by exact inputs")
+began = time.monotonic()
+again = ap.polar(base, 1e6)
+check("the same again is read back", time.monotonic() - began < 0.2 and again.rows == p.rows)
+ap._KEPT.clear()
+began = time.monotonic()
+again = ap.polar(base.copy(), 1e6)
+check("  and from the disk by another process", time.monotonic() - began < 0.2 and again.rows == p.rows)
+runs = []
+real, ap._solve = ap._solve, lambda *a: runs.append(a) or {"rows": [], "complete": False}
+moved = base.copy()
+moved[40, 1] += 1e-9
+for args, more in (((moved, 1e6), {}), ((base, 1e6 + 1), {}), ((base, 1e6), {"mach": 1e-9}), ((base, 1e6), {"ncrit": 8.9}),
+                   ((base, 1e6), {"trip": (0.5, None)}), ((base, 1e6), {"trip": (None, 0.5)}), ((base, 1e6), {"panels": 199}),
+                   ((base, 1e6), {"alphas": [0]})):
+    ap.polar(*args, **more)
+ap._solve = real
+check("a thousand-millionth of a chord, or any other input, is another answer", len(runs) == 8, len(runs))
+again.rows[0]["cl"] = 99
+check("changing what was given out does not change what is kept", ap.polar(base, 1e6).rows[0]["cl"] != 99)
+
+section("other shapes and streams")
+symmetric = ap.polar(naca4("0012"), 3e4, alphas=[-3, 0, 3])
+check("a symmetric section at Re 3e4: no lift at 0, and the same both ways", abs(symmetric.at(0)[0]) < 1e-3
+      and abs(symmetric.at(3)[0] + symmetric.at(-3)[0]) < 2e-2, [symmetric.at(a) for a in (-3, 0, 3)])
+check("  and what low Reynolds numbers do is said", any("below 100,000 nothing" in w for w in symmetric.warnings))
+turned = ap.polar(flapped(base, 0.7, 15), 1e6, alphas=[0, 4])
+check("a flap turned down 15 deg lifts and pitches the nose down", all(r["converged"] for r in turned.rows)
+      and turned.at(0)[0] - p.at(0)[0] > 0.6 and turned.at(0)[2] < p.at(0)[2] - 0.05, (turned.at(0), p.at(0)))
+blunt = ap.polar(solver.opened(naca4("0018"), 0.03), 2e6, alphas=[0, 4])
+check("a trailing edge 3 % thick costs drag", all(r["converged"] for r in blunt.rows)
+      and blunt.at(0)[1] > ap.polar(naca4("0018"), 2e6, alphas=[0]).at(0)[1], blunt.at(0))
+fast = ap.polar(naca4("0012"), 3e6, mach=0.5, alphas=[0, 2])
+check("at Mach 0.5 lift is greater, near 1/sqrt(1 - M^2)", 1.05 < fast.at(2)[0]
+      / ap.polar(naca4("0012"), 3e6, alphas=[2]).at(2)[0] < 1.25, fast.at(2))
+rough = ap.polar(naca4("0012"), 3e6, alphas=[0], trip=(0.05, 0.05))
+check("tripped at 5 %, it turns there and drags more", abs(rough.rows[0]["xtr_upper"] - 0.05) < 0.01
+      and rough.rows[0]["cd"] > 1.3 * ap.polar(naca4("0012"), 3e6, alphas=[0]).rows[0]["cd"], rough.rows)
+for what, args, more in (("no Reynolds number", (base, 0), {}), ("Mach 1", (base, 1e6), {"mach": 1}),
+                         ("ncrit 0", (base, 1e6), {"ncrit": 0}), ("a trip off the chord", (base, 1e6), {"trip": (2, None)}),
+                         ("no angles", (base, 1e6), {"alphas": []}), ("the outline backwards", (base[::-1], 1e6), {})):
+    try:
+        ap.polar(*args, **more)
+        said = ""
+    except ValueError as exc:
+        said = str(exc)
+    check(f"{what} is said in words", len(said) > 20, said)
+
+section("over a span")
+table = ap.table([(0.0, naca4("0018")), (1.0, naca4("0012"))], [5e5, 2e6], alphas=[0, 2, 4])
+corners = [[table.at(s, r, 4)[1] for r in (5e5, 2e6)] for s in (0, 1)]
+check("at a corner, that polar's", table.at(1, 2e6, 4)[:3] == ap.polar(naca4("0012"), 2e6, alphas=[0, 2, 4]).at(4)[:3])
+check("half way in span and in log Re, the mean of the four", abs(table.at(0.5, 1e6, 4)[1] - np.mean(corners)) < 1e-12
+      and table.at(0.5, 1e6, 4)[3] is True)
+check("outside the angles or the Reynolds numbers, inside is False", not table.at(0.5, 1e6, 9)[3]
+      and not table.at(0.5, 1e5, 4)[3])
+check("no greatest lift where a polar has none", table.cl_max(0.5, 1e6) is None and table.warnings, table.warnings)
+
+section("the greatest lift against NACA Report 586")
+for code, reynolds, want, off in (("4412", 0.219e6, 1.32, 0.09), ("4415", 3.34e6, 1.56, 0.18), ("2412", 6.10e6, 1.68, 0.13),
+                                  ("0012", 0.871e6, 0.91, 0.50)):
+    got = ap.polar(naca4(code), reynolds, alphas=np.arange(6.0, 22.0)).cl_max
+    check(f"NACA {code} at Re {reynolds:.3g}: {got or 0:.2f} against {want} ({100 * ((got or 0) / want - 1):+.0f} %)",
+          got and 0 < got / want - 1 < off, off)
+
+raise SystemExit(report(min_checks=42))

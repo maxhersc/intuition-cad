@@ -1,23 +1,26 @@
 """A two-dimensional airfoil section in a viscous, subcritical flow: lift, drag, moment, where
-each side turns turbulent, and the pressure, at one angle of attack (docs/sim/aero-section.md).
+each side turns turbulent, and the pressure, at one angle of attack.
 `airfoil_polar.py` runs it over angles and keeps the answers.
 
-THE METHOD, all from published papers (no program's source was read):
+THE METHOD is Drela's (1989, "XFOIL: An Analysis and Design System for Low Reynolds Number Airfoils",
+and Drela and Giles 1987, AIAA J. 25(10)), taken from its exposition in Fidkowski 2022, "A Coupled
+Inviscid-Viscous Airfoil Analysis Solver, Revisited", AIAA J. 60(5): the equation numbers and every
+closure constant below are that paper's. No program's source was read.
   outer flow     a streamfunction panel method: linear vorticity and constant sources on the
                  surface, sources on the wake, a source and a vortex panel over a blunt trailing
-                 edge (Drela 1989, "XFOIL: An Analysis and Design System for Low Reynolds Number
-                 Airfoils", eqs. 1-10 and 30-33)
+                 edge (eqs. 1-4, 37-44)
   boundary layer the integral momentum and kinetic-energy equations with a lag equation for the
-                 turbulent shear stress and the e^N amplification of the laminar layer (Drela and
-                 Giles 1987, AIAA J. 25(10); Drela 1989, eqs. 21-29), with the closure formulas,
-                 the constants and the stagnation-point equations as printed in Fidkowski 2022,
-                 "A Coupled Inviscid-Viscous Airfoil Analysis Solver, Revisited", AIAA J. 60(5),
-                 eqs. 9-22 and 45-79
+                 turbulent shear stress and the e^N amplification of the laminar layer (eqs. 5-19),
+                 the closure (eqs. 45-79, table 2) and the equations at the stagnation point (IV.C)
   coupling       every equation solved at once by Newton's method, the edge velocity being the
-                 inviscid one plus what the displacement thickness blows (Drela 1989, eq. 33), so
-                 it goes through separation bubbles and up to about maximum lift
-  Mach number    the Karman-Tsien correction (Drela 1989, eq. 35)
+                 inviscid one plus what the displacement thickness blows (eqs. 23-28), so it goes
+                 through separation bubbles and up to about maximum lift
+  Mach number    the Karman-Tsien correction (eqs. 29-32)
   drag           Squire and Young 1937, from the momentum thickness at the end of the wake
+Where it differs from Fidkowski's print: the turbulent friction is divided by Fc as a whole (Drela and
+Giles 1987; Nishida and Drela), a turbulent wake is two layers with no wall between and so has twice the
+dissipation (Drela and Giles 1987), and the place of transition is found by the mean growth of its
+interval's two nodes (`_change`).
 The derivatives are complex-step ones of the residuals themselves, so they are exact.
 
 Lengths are in chords and speeds in the free stream's. Inside, nodes run from the trailing edge
@@ -34,7 +37,7 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.linalg import lu_factor, lu_solve
 
-PANELS = 180                 # nodes round the section
+PANELS = 200                 # nodes round the section
 WAKE_CHORDS = 1.0
 MAX_ITERATIONS = 100
 TOLERANCE = 1e-7             # largest residual (the equations are in logarithms, of order one)
@@ -43,7 +46,7 @@ THIN_EDGE = 5e-4             # a trailing edge is opened to this for the viscous
 CORNER_DEG = 8.0             # a turn between two input segments that is a corner (a flap's hinge)
 HOLD_PANELS = 4.0            # how far held transition is moved at a time
 HOLD_NEAR = (0.3, 0.02, 1e-3)            # let go when the next move is under this, in panels: tighter each time
-LEAST_TRIP = 200.0           # Reynolds number on theta below which a trip cannot turn the layer
+LEAST_TRIP = 200.0           # Reynolds number on theta of the thinnest turbulent layer the closure knows (its eq. 53)
 GAMMA = 1.4
 GA, GB, GC = 6.7, 0.75, 18.0             # the G-beta locus
 KLAG, WAKE_LENGTH = 5.6, 0.9             # the lag constant; the wake's dissipation length ratio
@@ -124,12 +127,14 @@ def panelled(coords, n=PANELS):
     # density of nodes: even, plus the square root of the curvature, plus the trailing edge
     even = np.linspace(0, total, 1501)
     k = np.interp(even, t, k)
-    dense = 1.0 + 0.55 * np.sqrt(k)
+    # (a nose turns by about 12 degrees a panel at 200 nodes: with twice that, the stagnation point
+    # passing a node changed the lift by 3 % at a low Reynolds number)
+    dense = 1.0 + 1.3 * np.sqrt(k)
     edge = np.minimum(even, total - even) / (0.5 * total)
     dense += 2.5 * np.exp(-edge / 0.03)
     for a, b, _ in pieces[1:]:
         dense += 2.5 * np.exp(-np.abs(even - a) / (0.03 * 0.5 * total))
-    width = np.exp(-0.5 * (np.arange(-60, 61) / 14.0) ** 2)
+    width = np.exp(-0.5 * (np.arange(-60, 61) / 5.0) ** 2)
     dense = np.convolve(np.pad(dense, 60, mode="edge"), width / width.sum(), "valid")
     count = np.r_[0, np.cumsum(0.5 * (dense[1:] + dense[:-1]) * np.diff(even))]
     count *= (n - 1) / count[-1]
@@ -630,6 +635,8 @@ class Result:
     cm: float = None
     xtr_upper: float = None
     xtr_lower: float = None
+    cp_min: float = None              # the least pressure coefficient on the section, and where
+    x_cp_min: float = None
     mach_max: float = 0.0
     separated_upper: float = None     # x where the turbulent upper layer leaves for good, or None
     separated_lower: float = None
@@ -1267,7 +1274,9 @@ class Section:
             gone[name] = float(self.nodes[side[k], 0]) if k < len(side) else None
         _, m2, _ = stream.edge(state.u[:n])
         return Result(alpha_deg, True, count, worst, cl, cd, friction, cd - friction, cm,
-                      places["upper"], places["lower"], float(np.sqrt(np.max(m2))),
+                      places["upper"], places["lower"], float(cp.min()),
+                      float((self.nodes[int(cp.argmin()), 0] - self.chord_x[0])
+                            / (self.chord_x[1] - self.chord_x[0])), float(np.sqrt(np.max(m2))),
                       gone["upper"], gone["lower"],
                       {"cp": cp, "cf": cf_all, "hk": hk_all, "theta": state.theta.copy(),
                        "delta": state.delta.copy(), "u": state.u.copy(), "xi": xi, "stag": state.stag})

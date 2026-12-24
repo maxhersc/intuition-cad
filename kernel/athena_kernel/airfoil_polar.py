@@ -1,6 +1,5 @@
 """The polar of an airfoil section: `airfoil_solver.py` over angles of attack at one Reynolds
-number, kept by its exact inputs, and tables of polars over a blade's or a wing's span
-(docs/sim/aero-section.md).
+number, kept by its exact inputs, and tables of polars over a span.
 
     p = polar(coords, 2e5)                   # finds both stalls by itself
     p.rows, p.cl_max, p.alpha_stall, p.warnings
@@ -11,6 +10,10 @@ An angle that did not converge is a row with `converged` False and no figures. `
 converged answers with Viterna and Corrigan's stalled section (1982, "Fixed pitch rotor
 performance of large horizontal axis wind turbines", NASA CP-2230) and a flat plate, and says
 `inside` False: it is there so that an iteration can pass through, not as an answer.
+
+A row's `cp_min` is the least pressure coefficient on the section and `x_cp_min` where it is: a liquid
+of pressure p and vapour pressure pv at speed V starts to cavitate there when (p - pv) / (rho V^2 / 2)
+is under -cp_min.
 
 No FreeCAD here (`tests/test_airfoil_polar.py`)."""
 from __future__ import annotations
@@ -32,9 +35,10 @@ HIGHEST, LOWEST = 26.0, -20.0
 PAST = 3                     # angles taken past the greatest lift
 GIVE_UP = 4                  # angles failing in a row that end a side
 SMALLEST_STEP = 0.25         # a neighbour's layer is walked to a hard angle in steps down to this
-REYNOLDS = (3e4, 1e7)        # where the method was compared with measurements
+REYNOLDS = (3e4, 1e7)        # what the method is made for; COMPARED: where measurements were held against it
+COMPARED = 1e5
 PLATE = 2.0                  # drag coefficient of a long plate square to the flow
-FIGURES = ("cl", "cd", "cd_pressure", "cm", "xtr_upper", "xtr_lower", "mach_max")
+FIGURES = ("cl", "cd", "cd_pressure", "cm", "xtr_upper", "xtr_lower", "cp_min", "x_cp_min", "mach_max")
 MAX_KEPT = 200
 
 _KEPT: OrderedDict = OrderedDict()
@@ -87,7 +91,7 @@ class Polar:
         """The converged row of least drag, or None."""
         return min((r for r in self.rows if r["converged"]), key=lambda r: r["cd"], default=None)
 
-    def best_glide(self):
+    def best_lift_to_drag(self):
         """The converged row of the greatest cl / cd, or None."""
         return max((r for r in self.rows if r["converged"]), key=lambda r: r["cl"] / r["cd"], default=None)
 
@@ -255,14 +259,16 @@ def _warnings(p):
     if not REYNOLDS[0] <= p.reynolds <= REYNOLDS[1]:
         say.append(f"Reynolds number {p.reynolds:.3g} is outside 30,000 to 10 million, the range the "
                    f"method was made for")
-    elif p.reynolds < 1.5e5:
-        say.append("below a Reynolds number of about 150,000 long laminar bubbles decide the drag: "
-                   "measured drag there was up to about twice what this gives, and it differs between "
-                   "tunnels and with surface finish and turbulence (ncrit)")
+    elif p.reynolds < 3e5:
+        say.append("at this Reynolds number long laminar bubbles decide the drag. Against measurements of "
+                   "one section at 100,000 and 200,000, before stall, drag was mostly 5 to 16 % low (at "
+                   "worst 9 % high) and lift up to 0.08 high; turbulence and surface finish change it (ncrit)"
+                   + ("; below 100,000 nothing was compared" if p.reynolds < COMPARED else ""))
     if p.cl_max is not None:
-        say.append(f"the greatest lift ({p.cl_max:.2f} at {p.alpha_stall:.1f} deg) is usually too high, by "
-                   f"up to about 15 % against the measurements compared; past it the flow is unsteady and "
-                   f"three-dimensional, so those rows are a trend only")
+        say.append(f"the greatest lift ({p.cl_max:.2f} at {p.alpha_stall:.1f} deg) is too high: measured ones "
+                   f"were mostly 6 to 30 % lower, a thin symmetric section's near a Reynolds number of a "
+                   f"million by a third; past it the flow is unsteady and three-dimensional, so those rows "
+                   f"are a trend only")
     elif any(r["converged"] for r in p.rows):
         top = max((r for r in p.rows if r["converged"]), key=lambda r: r["cl"])
         say.append(f"no greatest lift was found: the highest solved is {top['cl']:.2f} at "
