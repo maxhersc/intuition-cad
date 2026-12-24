@@ -170,7 +170,8 @@ turn = tunnel(x1=120, top=60, cell_mm=[2, 5, 2], converge=False, moving=[
     {"body": "wheel", "rpm": RPM, "axis": "+y"}, {"body": "paddle", "rpm": RPM, "axis": "+y"},
     {"faces": "belt:faces(at=\"max z\")", "velocity_m_s": [-SPEED, 0, 0]}],
     detail=[{"body": "wheel", "cell_mm": FINE}], probes=[[70, 5, 5.5]])
-two = tunnel(x1=120, top=60, cell_mm=[3, 5, 3], detail=[{"body": "wheel", "level": "normal"}])
+# settled or not, it is the same skin: a few steps are enough to be told of it
+two = tunnel(x1=120, top=60, cell_mm=[3, 5, 3], detail=[{"body": "wheel", "level": "coarse"}], max_iterations=50)
 rows = {r["body"]: r for r in two["convergence"]["bodies"]}
 check("a round body's verdict says its staircase is on both grids; a block's does not",
       rows["wheel"]["slanted_share"] > 0.5 and rows["wheel"]["verdict"] != "good"
@@ -199,7 +200,7 @@ section("the limits a caller raises")
 m = tunnel(x1=120, top=60, cell_mm=[0.5, 0.5, 0.5])
 check("more cells than the default is not solved, and `max_cells` and the cost are said", m["measured"] is False
       and "`max_cells`" in m["summary"] and "GB" in m["summary"], m["summary"])
-m = tunnel(x1=120, top=60, cell_mm=[0.5, 0.5, 0.5], max_cells=2_000_000)
+m = tunnel(x1=120, top=60, cell_mm=[0.5, 0.5, 0.5], max_cells=2_000_000, max_iterations=2)
 check("raised, what would not fit in the free memory is still not begun", m["measured"] is False
       and "memory" in m["summary"], m["summary"])
 m = tunnel(x1=120, top=60, cell_mm=[1, 0.6, 1], max_cells=250_000, max_iterations=10)

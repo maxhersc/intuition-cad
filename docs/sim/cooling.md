@@ -88,15 +88,15 @@ The lines between the cells run right through the domain, so a small part's fine
 
 ### What it takes
 
-A block in a stream, no heat, three threads, on a 16 GB Apple-silicon Mac with other work on it, 2026-12-24. The solver before is the one without `detail`; both ran in turn and give the same flow.
+A block in a stream, no heat, three threads, on a 16 GB Apple-silicon Mac, 2026-12-24. The solver before is the one without `detail`; both ran in turn and give the same flow. Quickest to slowest of the runs, some with the machine quiet and some with other work on it; memory is the most seen (30 to 100 steps; a long run keeps up to 1 kB a cell more).
 
 | Cells | A step before | A step now | Memory before | Memory now |
 |---|---|---|---|---|
-| 27,648 | 0.052 to 0.059 s | 0.033 to 0.038 s | 202 MB | 163 MB |
-| 65,536 | 0.155 to 0.163 s | 0.085 to 0.088 s | 338 MB | 250 MB |
-| 194,672 | 0.58 to 0.63 s | 0.25 s | 833 MB | 554 MB |
-| 432,000 | 3.2 s | 0.55 s | 1.5 GB | 0.95 GB |
-| 810,448 | | 0.86 s | | 1.9 GB |
+| 27,648 | 0.024 to 0.059 s | 0.015 to 0.038 s | 202 MB | 168 MB |
+| 65,536 | 0.072 to 0.163 s | 0.031 to 0.088 s | 352 MB | 264 MB |
+| 194,672 | 0.22 to 0.63 s | 0.09 to 0.25 s | 912 MB | 578 MB |
+| 432,000 | 1.8 to 3.2 s | 0.30 to 0.55 s | 1.5 GB | 0.95 GB |
+| 810,448 | | 0.66 to 0.86 s | | 1.9 GB |
 | 1,024,000 | | 0.81 s | | 2.2 GB |
 
 A flow that settles takes some 200 to 1,000 steps; one whose wakes swing takes the most. A car-like trial (a box, two turning wheels, a moving road and one wing of `normal` detail 3 cells thick: 188,000 cells) had not settled after 12 minutes and 1,700 steps, and its answer called no part's force better than 50 %; the same at 32,000 cells settled in 1,400 steps and 111 s, both grids together, with the box's force said to be good to 21 % and the thin wing's and the wheels' not to be used. Heat is solved once at the end, past `time_limit_s`: 40 s at 195,000 cells (0.87 GB), 130 s at 432,000 (1.4 GB).

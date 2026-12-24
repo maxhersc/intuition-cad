@@ -28,12 +28,12 @@ DEFAULT_CELLS = 30_000
 #: The most cells a call is solved with unless it says `max_cells`.
 MAX_CELLS = 200_000
 DEFAULT_SECONDS = 90.0
-#: Measured 2026-12-24 on a 16 GB Apple-silicon Mac with other work on it (a block in a stream,
-#: three threads): peak memory and the seconds one step takes, per cell: 2.9 kB and 1.3 us at
-#: 195,000 cells, 2.2 kB and 0.8 us at 1,024,000. Heat takes 4.5 kB, and is solved once at the end:
+#: Measured 2026-12-24 on a 16 GB Apple-silicon Mac, quiet and with other work on it (a block in
+#: a stream, three threads): peak memory and the seconds one step takes, per cell: 3 kB and 0.46
+#: to 1.3 us at 195,000 cells, 2.2 kB and 0.8 us at 1,024,000. Heat takes 4.5 kB, and is solved once at the end:
 #: 40 s at 195,000 cells, 130 s at 432,000. The memory is taken at the larger.
 BYTES_PER_CELL = 4500.0
-SECONDS_PER_CELL_STEP = (0.8e-6, 1.3e-6)
+SECONDS_PER_CELL_STEP = (0.5e-6, 1.3e-6)
 SECONDS_PER_CELL_HEAT = 3e-4
 
 
