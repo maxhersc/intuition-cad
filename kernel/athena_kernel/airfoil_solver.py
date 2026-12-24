@@ -36,12 +36,13 @@ from scipy.linalg import lu_factor, lu_solve
 
 PANELS = 180                 # nodes round the section
 WAKE_CHORDS = 1.0
-MAX_ITERATIONS = 60
+MAX_ITERATIONS = 100
 TOLERANCE = 1e-7             # largest residual (the equations are in logarithms, of order one)
 SHARP = 1e-5                 # a trailing edge thinner than this is taken as sharp
 THIN_EDGE = 5e-4             # a trailing edge is opened to this for the viscous solution
 CORNER_DEG = 8.0             # a turn between two input segments that is a corner (a flap's hinge)
-HOLD_SHARE, HOLD_PANELS = 0.8, 4.0       # how far held transition is moved at a time: of the way, in panels
+HOLD_PANELS = 4.0            # how far held transition is moved at a time
+HOLD_NEAR = (0.3, 0.02, 1e-3)            # let go when the next move is under this, in panels: tighter each time
 LEAST_TRIP = 200.0           # Reynolds number on theta below which a trip cannot turn the layer
 GAMMA = 1.4
 GA, GB, GC = 6.7, 0.75, 18.0             # the G-beta locus
@@ -982,13 +983,14 @@ class Section:
             laminar = np.flatnonzero(state.turbulent[side])
             places[name] = self._place(co, state, side, int(laminar[0]) if len(laminar) else len(side))
         kept = state.copy(), dict(places)
-        held, holds, short_steps, off = False, 0, 0, {}
+        held, near, holds, short_steps = False, False, 0, 0
+        seen = {}
         turn = self._flags(co, state, stream, trips)
         for k in range(1, iterations + 1):
             if stop is not None and stop():
                 break
-            if held and worst < 0.5 and all(abs(v[0]) < 0.4 for v in off.values()):
-                held, best, since = False, math.inf, 0
+            if held and near:
+                held, near, best, since = False, False, math.inf, 0
                 kept = state.copy(), dict(places)
                 turn = self._flags(co, state, stream, trips)
             with np.errstate(all="ignore"):
@@ -1032,13 +1034,14 @@ class Section:
             dd = (dm - state.delta * du) / state.u
             keep = self._relax(state, dt, dd, dz, du)
             short_steps = short_steps + 1 if keep < 0.1 else 0
-            if not held and short_steps >= 2 and holds < 3:
+            if not held and holds < len(HOLD_NEAR) and (short_steps >= 2 or since >= 8):
                 # transition wants out of its interval further than a tangent can say
-                held, holds, best, since, worst = True, holds + 1, math.inf, 0, math.inf
+                held, holds, best, since, short_steps = True, holds + 1, math.inf, 0, 0
+                seen = {}
                 state, places = kept[0].copy(), dict(kept[1])
                 turn, off = self._held_flags(co, state, stream, trips, places)
                 continue
-            if since >= 4:
+            if since >= 4 and not held:
                 # the place of transition jumping back and forth in its interval: go part of the way
                 keep *= 0.5 if since < 12 else 0.25
             state.theta += keep * dt
@@ -1054,12 +1057,36 @@ class Section:
                 turn = self._flags(co, state, stream, trips)
                 continue
             turn, off = self._held_flags(co, state, stream, trips, places)
-            if worst < 0.5 and any(abs(v[0]) >= 0.4 for v in off.values()):
+            if worst < (0.1 if holds == 1 else 0.01):
+                near = True
                 for name, (_, by, panel) in off.items():
-                    places[name] += float(np.clip(HOLD_SHARE * by, -HOLD_PANELS * panel, HOLD_PANELS * panel))
-                turn, off = self._held_flags(co, state, stream, trips, places)
+                    step = self._next_place(seen.setdefault(name, {}), places[name], by, panel)
+                    near = near and abs(step) < HOLD_NEAR[holds - 1] * panel
+                    places[name] += step
                 since = 0
+                turn, off = self._held_flags(co, state, stream, trips, places)
         return Result(alpha_deg, False, k, worst), state
+
+    @staticmethod
+    def _next_place(seen, place, by, panel):
+        """How far to move held transition that wants to move *by* (both along the outline). A bubble
+        grows as transition moves back, and calls it forward by several times the move, so what is
+        wanted is followed to where it is nothing: by its slope, and between two places once it has
+        wanted to go both ways."""
+        if by == 0:
+            return 0.0
+        last, seen["last"] = seen.get("last"), (place, by)
+        seen[by > 0] = (place, by)
+        if True in seen and False in seen:
+            (a, u), (b, v) = seen[True], seen[False]
+            if abs(b - a) > 1e-9 and (b - a) * u > 0:
+                to = a + (b - a) * min(0.9, max(0.1, u / (u - v)))
+                return to - place
+            seen.pop(by < 0)                                   # the other side has moved on: start again
+        steep = 2.0
+        if last and abs(place - last[0]) > 1e-7 * panel:
+            steep = min(50.0, max(1.0, (last[1] - by) / (place - last[0])))
+        return float(np.clip(by / steep, -HOLD_PANELS * panel, HOLD_PANELS * panel))
 
     @staticmethod
     def _relax(state, dt, dd, dz, du):
