@@ -27,9 +27,24 @@ A text that starts with `=`, wherever a number would go: `"=60*hyst(heat.Board, 
 | `motion.Elbow.torque`, `.torque_rms`, `.load` | over the last step |
 | `motion.m1.current`, `.heat_w` | a controller's motor: mean current, and I²R |
 | `motion.BasePart.x`, `.speed` | a base free on the table: mm, m/s |
+| `motion.Strut.spring`, `.spring_travel` | a joint in `motion.springs` at this instant: the spring's and stop's push toward +axis (N or N*m, damper not in it), and its value from `free_at` |
 | `output.fan` | what the controller last set |
 
+`lag(x, seconds)` is a first-order lag, `seconds x y' = x - y`, starting at x's first value. x and `seconds` are held from each step to the next, and for that it is exact at any step; so like every formula it sees x one step late. One asked only inside a branch of `a if b else c` holds its last input while the branch is not taken. A lag of something that needs the lag itself at the same instant is a ring: break it with `last`.
+
 `hyst(x, on, off)` remembers which side it is on. `last(name, first)` is a value one step ago, and breaks a ring of names that need each other at the same instant (such a ring is refused, naming it).
+
+## What `lag` stands for
+
+A sensor's delay, an actuator's, or the slow build-up of lift on a surface that moves fast. `flow`, `wing` and the like answer for steady air; a surface whose angle changes quickly gets only part of its lift at once. For a thin section in two dimensions after a sudden change, that is Wagner's function (H. Wagner, ZAMM 5(1), 1925). R. T. Jones's approximation of it (Technical Note 667, 1938), with s = time x speed / half the chord, is
+
+    phi(s) = 1 - 0.165 exp(-0.0455 s) - 0.335 exp(-0.3 s)
+
+(quoted as equation 1 of Dawson and Brunton, arXiv:2104.15122, whose reference list gives both citations; the two originals were not read). It is half at once and the rest in two lags, of chord / (0.091 V) and chord / (0.6 V) seconds, so of a steady force F:
+
+    "=0.5*F + 0.165*lag(F, chord/(0.091*V)) + 0.335*lag(F, chord/(0.6*V))"
+
+with `chord` and `V` as numbers or names (in m and m/s). One `lag(F, k*chord/V)` with a stated k is rougher. This is the circulatory lift of a flat section in attached, incompressible flow; it has no apparent mass, no stall, no finite span.
 
 ## The links that need more than a formula
 
@@ -63,6 +78,11 @@ A slow query with no `grid` is solved at every new value of its inputs, which ca
 | Two boards in a duct, settled, against `flow` alone | 0.1 % with the flap open; up to 2.5 % of the rise with it closed, where the wake swings |
 | Force on two blocks, against the momentum the air lost | 2 % |
 | Stress on `heat.field`, settled, against `stress`'s own thermal answer | the same to 5 digits |
+| `lag` of a step, against 1 − exp(−t/T), steps 0.5 and 0.01 s | 1e-15 |
+| The same in a run, steps 0.5 and 0.05 s (6 figures kept) | 5e-8 |
+| Sprung slider under `loads` = F sin Ωt, against the forced oscillator | 2.0 % at a 2 ms step, 0.9 % at 1 ms (first order) |
+
+The step check compares peaks, troughs and ends, so it barely sees a phase lag: in the forced oscillator above it moved 0.005 % while the error against the exact solution was 2 %.
 
 ## Not modelled
 

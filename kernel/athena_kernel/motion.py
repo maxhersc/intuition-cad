@@ -46,6 +46,9 @@ A hold and a path report the torque they took (`drive_*`): what a motor would
 have to give. Servo gains are published nowhere, so a servo's tracking rests on
 them and the answer names them when they are the caller's own estimate.
 
+SPRINGS (`springs`, `springs.py`): a spring, damper and stops at a joint, in
+mm, N/mm and N*s/mm on a slider, deg, N*m/deg and N*m*s/deg on a hinge.
+
 A CONTROLLER (`controller`, CONTROLLER_SIM.md) puts the person's own
 `controllers/<name>.py` in charge of named actuators, reading named sensors, at
 its own rate, in a process of its own (`controller_inputs.py` reads the
@@ -63,7 +66,7 @@ import time
 
 import FreeCAD as App
 
-from . import assembly, controller_inputs, dyn_export, kept_results, model, structural
+from . import assembly, controller_inputs, dyn_export, kept_results, model, springs as sprung, structural
 from .model import KernelError
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py")
@@ -340,7 +343,7 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
            masses=None, extra=None, tip=None, collisions=True,
            frame_acceleration=None, gravity=True, samples=21,
            time_limit_s=TIME_LIMIT_S, load_case=None, controller=None,
-           settings_notes=None):
+           settings_notes=None, springs=None):
     """The design run forward in time (SIMULATION_DYNAMICS.md 3.4): gravity,
     the stated drives and payload; each joint's motion and load against time
     with its peak, each base's reaction and lift-off, collisions checked on
@@ -348,17 +351,18 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     faces, body, fixed} (or a list) also gives `simulate("stress")`'s
     arguments for the worst instant at that joint (`dyn_loads.py`).
     `controller` {file, rate_hz, seed, sensors, actuators} runs the person's
-    controller in the loop (`controller_inputs.py`)."""
+    controller in the loop (`controller_inputs.py`). `springs` {joint:
+    {stiffness, free_at, preload, damping, stop_low, ...}} (`springs.py`)."""
     return _motion(None, drive, payload, duration_s, dt_s, start, friction, damping,
                    table_friction, base, masses, extra, tip, collisions, frame_acceleration,
-                   gravity, samples, time_limit_s, load_case, controller, settings_notes)
+                   gravity, samples, time_limit_s, load_case, controller, settings_notes, springs)
 
 
 def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
             friction=None, damping=None, table_friction=None, base="auto", masses=None,
             extra=None, tip=None, collisions=True, frame_acceleration=None, gravity=True,
             samples=21, time_limit_s=TIME_LIMIT_S, load_case=None, controller=None,
-            settings_notes=None):
+            settings_notes=None, springs=None):
     """`motion`; *together* (a `Together`) runs the engine in step with other simulations."""
     from . import dyn_loads
     from . import mechanics
@@ -386,6 +390,15 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     drive_words.update(ctl_words)
     fr = _per_joint(friction, "friction", joints, inputs)
     dm = _per_joint(damping, "damping", joints, inputs)
+    on = sprung.read(springs, joints, inputs.tag)
+    for key, s in on.items():
+        record = joints[s["joint"]]
+        if not s["stop_stiffness"] and not (key.endswith(":turn")):
+            low, high = record.get("min"), record.get("max")
+            if (s["stop_low"] is not None and high is not None and s["stop_low"] >= high) or \
+                    (s["stop_high"] is not None and low is not None and s["stop_high"] <= low):
+                raise ValueError(f"`springs[{key}]`: its stop is outside the joint's own limits "
+                                 f"({low} to {high}), so the joint could be nowhere")
     mu = None
     if table_friction is not None:
         mu = inputs.sourced(table_friction, "the table's friction coefficient",
@@ -444,6 +457,8 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
            "table_friction": mu or 0.0, "base": base, "start": starts,
            "collisions": bool(collisions), "gravity": bool(gravity),
            "samples": int(structural.number(samples, "samples", positive=True))}
+    if on:
+        run["springs"] = on
     if acc is not None:
         run["frame_acceleration_mps2"] = list(acc)
     if tip_spec:
@@ -567,6 +582,18 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         lines.append(c["words"])
     if not contacts and run["collisions"]:
         lines.append("no parts met that are not meant to touch")
+    for r in got.get("springs", []):
+        u = r["units"]
+        words = (f"spring {r['joint']}: {r['force_peak']:.4g} {u['force']} at most (at t = "
+                 f"{r['force_peak_t_s']:g} s), travel {r['travel_min']:g} to {r['travel_max']:g} "
+                 f"{u['travel']} from free_at")
+        if r["damper_peak"]:
+            words += f"; the damper up to {abs(r['damper_peak']):.4g} {u['force']}"
+        ends = [f"REACHED its {e} stop at t = {t:g} s" for e, t in r["reached_stop"].items() if t is not None]
+        if ends:
+            words += "; " + ", ".join(ends) + f" (stop up to {abs(r['stop_force_peak']):.4g} {u['force']})"
+        lines.append(words)
+    warnings += got.get("spring_notes", [])
     energy = got["energy"]
     drift = energy.get("drift_fraction")
     if drift is not None and drift > DRIFT_WARN:
@@ -621,6 +648,18 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         "the start, are not tested (listed in `excluded`)",
         f"joints not driven swing free: {', '.join(sorted(free))}" if free
         else "every joint is driven"]
+    if run.get("springs"):
+        assumptions.append(
+            "springs: " + "; ".join(r["stated"] for r in got.get("springs", [])) + ". A force is "
+            "the push toward +axis on the moving part (spring: preload - stiffness x (value - "
+            "free_at)); `damping_compression` acts while the value rises, `_extension` while it "
+            "falls. Each acts between the joint's two parts along its axis: a spring mounted "
+            "elsewhere is this only at its motion ratio, and the pulls on its mounts are not in "
+            "`carried` or a load case")
+        if any(r["rigid_stop"] and any(r["reached_stop"].values()) for r in got.get("springs", [])):
+            assumptions.append("a stop with no stop_stiffness is a soft constraint of 10 steps: it "
+                               "keeps none of the impact's energy, and its peak force depends on "
+                               "dt_s; give the bump stop's stiffness for a force to design to")
     if export.get("floating"):
         assumptions.append(f"a stated mass on no body does not move with anything: "
                            f"{', '.join(export['floating'])}")
@@ -650,6 +689,8 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
            "engine_wall_s": got.get("wall_s"), "seconds": _r(took, 3),
            "engine": f"MuJoCo {got.get('mujoco')} in a process of its own",
            "warnings": warnings + inputs.notes, "assumptions": assumptions}
+    if got.get("springs"):
+        out["springs"] = got["springs"]
     if block is not None:
         out["controller"] = block
         out["ideal"] = block["ideal"]
@@ -770,6 +811,8 @@ class Together:
         names = {("output", n): v for n, v in got["outputs"].items()}
         for joint, row in got["joints"].items():
             names.update({("motion", joint, k): row[k] for k in ("torque", "torque_rms", "load")})
+        for key, row in (got.get("springs") or {}).items():
+            names.update({("motion", key, k): v for k, v in row.items()})
         for row in got["actuators"]:
             names.update({("motion", row["name"], k): v for k, v in row.items() if k != "name"})
         for base, row in got["bases"].items():
@@ -779,5 +822,5 @@ class Together:
 
     def answer(self):
         keep = ("status", "joints", "bases", "contacts", "collisions", "controller", "energy", "guessed",
-                "series_path", "summary", "warnings", "assumptions", "dt_s")
+                "series_path", "summary", "warnings", "assumptions", "dt_s", "springs")
         return {"warnings": [], **{k: self.first[k] for k in keep if k in (self.first or {})}}

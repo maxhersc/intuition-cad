@@ -7,6 +7,7 @@ words. A name is a path: `heat.Board.mean`, or `heat["My board"].mean` where it 
 from __future__ import annotations
 
 import ast
+import bisect
 import math
 import operator
 
@@ -18,8 +19,8 @@ _PLAIN = {"min": min, "max": max, "abs": abs, "sqrt": math.sqrt, "exp": math.exp
           "sin": lambda x: math.sin(math.radians(x)), "cos": lambda x: math.cos(math.radians(x)),
           "floor": lambda x: float(math.floor(x)), "clip": lambda x, low, high: min(max(x, low), high)}
 #: name -> how many arguments
-_COUNTS = {"min": None, "max": None, "clip": 3, "hyst": 3, "table": 2, "last": 2}
-FUNCTIONS = sorted([*_PLAIN, "hyst", "table", "last"])
+_COUNTS = {"min": None, "max": None, "clip": 3, "hyst": 3, "table": 2, "last": 2, "lag": 2}
+FUNCTIONS = sorted([*_PLAIN, "hyst", "table", "last", "lag"])
 MAX_LENGTH = 2000
 
 
@@ -125,7 +126,8 @@ class Formula:
 
     def value(self, look, before, memory):
         """Its number. *look*(path) and *before*(path) (None at the start) give the names';
-        *memory* is where `hyst` keeps whether it is on."""
+        *memory* is where `hyst` keeps whether it is on and `lag` its past (which reads the time
+        as `look(("t",))`)."""
         try:
             got = float(self._at(self.tree, look, before, memory))
         except ZeroDivisionError:
@@ -186,7 +188,31 @@ class Formula:
             elif (x < off) if up else (x > off):
                 memory[key] = False
             return float(memory.setdefault(key, False))
+        if name == "lag":
+            x, seconds = (at(a) for a in args)
+            if seconds < 0:
+                raise Wrong(f"{self.label}: lag's time is {seconds:g} s in {self.text!r}: it is 0 or more")
+            return _lag(memory.setdefault(("lag", self.label, self.text, node.col_offset), ([], [])),
+                        look(("t",)), x, seconds)
         return _PLAIN[name](*(at(a) for a in args))
+
+
+def _lag(past, now, x, seconds):
+    """A first-order lag, T y' = u - y, with u and T held from each instant it was asked at to the
+    next: exact for that, whatever the step. y starts at u's first value. *past* is (times, [(u,
+    T, y)]), kept so that an instant asked again (a limit judged afterwards) gives the same y."""
+    times, rows = past
+    k = bisect.bisect_right(times, now)
+    if k and times[k - 1] == now:
+        return x if seconds == 0 else rows[k - 1][2]
+    if not k:
+        y = x
+    else:
+        u, held, was = rows[k - 1]
+        y = u if held == 0 else u + (was - u) * math.exp(-(now - times[k - 1]) / held)
+    times.insert(k, now)
+    rows.insert(k, (x, seconds, y))
+    return x if seconds == 0 else y
 
 
 def number_or_formula(value, label):

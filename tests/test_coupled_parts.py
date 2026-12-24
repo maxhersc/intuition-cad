@@ -1,6 +1,8 @@
 """What `simulate("coupled")` is made of, with no FreeCAD (docs/sim/coupled.md): its formulas, the
 heat marched with films that change, a field read onto another mesh, and what a flow gives and
 pushes. SKIPS without the kernel's Python."""
+import math
+
 from _harness import check, report, section
 
 from _tet_box import box, kernel_module, need_scipy
@@ -31,6 +33,40 @@ check("hyst turns on above one, off below the other, and holds between", got == 
 memory = {}
 got = [worth("=hyst(x, 5, 9)", memory, x=x) for x in (7, 4, 7, 10, 7)]
 check("  ...and the other way up", got == [0, 1, 1, 0, 0], got)
+section("lag: a first-order lag, exact for a held input over any step")
+
+
+def lagged(step, seconds, signal, until=4.0, again=False):
+    """[(t, y)] of lag(x, seconds) with x = signal(t), asked every *step*."""
+    f, memory, out = ce.Formula(f"=lag(x, {seconds})", "f"), {}, []
+    for k in range(round(until / step) + 1):
+        t = k * step
+        names = {("t",): t, ("x",): signal(t)}
+        out.append((t, f.value(names.__getitem__, lambda p: None, memory)))
+    if again:                       # as a limit judged after the run asks
+        out = [(t, f.value({("t",): t, ("x",): signal(t)}.__getitem__, lambda p: None, memory))
+               for t, _ in out]
+    return out
+
+
+T = 0.7
+for step in (0.5, 0.01):
+    got = lagged(step, T, lambda t: 2.0 if t > 0.999 else 0.0)
+    worst = max(abs(y - (2 * (1 - math.exp(-(t - 1) / T)) if t > 1 else 0.0)) for t, y in got)
+    print(f"   step {step}: worst {worst:.1e} from 2 (1 - exp(-t/T))")
+    check(f"a step through it is 1 - exp(-t/T), at step {step}", worst < 1e-12, worst)
+check("it starts at the signal's first value", lagged(0.5, T, lambda t: 7.0)[0][1] == 7
+      and abs(lagged(0.5, T, lambda t: 7.0)[-1][1] - 7) < 1e-12)
+check("asked again at a past instant it gives what it gave", lagged(0.5, T, lambda t: t, again=True)
+      == lagged(0.5, T, lambda t: t))
+check("no time is no lag", all(y == t for t, y in lagged(0.5, 0, lambda t: t)))
+try:
+    lagged(0.5, -1, lambda t: t)
+    said = ""
+except ce.Wrong as exc:
+    said = str(exc)
+check("a time below 0 is said", "0 or more" in said, said)
+
 for text in ("=__import__('os')", "=t.__class__()", "=[t for t in x]", "=(lambda: 1)()", "=open('x')", "=1 +",
              "='a'", "=table(t, [[1, 2]])", "=min()", "=f'{t}'", "=t := 2", "=1/0", "=9**9**9", "=" + "1+" * 2000 + "1"):
     try:
@@ -106,4 +142,4 @@ check("the push on both is the momentum the air lost, to 3 %", abs(drag[0] / (in
       (drag[0], into - out))
 check("nothing pushes sideways on what is symmetrical", abs(drag[1]) < 1e-3 * drag[0], drag.tolist())
 
-raise SystemExit(report(min_checks=35))
+raise SystemExit(report(min_checks=43))

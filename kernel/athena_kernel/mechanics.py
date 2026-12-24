@@ -580,7 +580,7 @@ def _lever_mm(point, origin, axis):
 
 @_refuse
 def statics(pose=None, payload=None, force=None, joints=None, masses=None,
-            extra=None, ratings=None):
+            extra=None, ratings=None, springs=None):
     """The load each joint must hold at a pose, from the weight of everything
     outboard of it: a revolute or cylindrical joint, the torque about its
     axis in N*m (axis . sum(r x F) over each mass's weight); a slider, the
@@ -588,7 +588,9 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
     `force` {n, source, body, at} are loads the caller states, carried by a
     body (`at` is in the as-built pose and moves with it). `ratings`
     {joint: {value, source}} compares each load with a rating the CALLER
-    gives: none is looked up, because no library part holds a sourced one."""
+    gives: none is looked up, because no library part holds a sourced one.
+    `springs` (`springs.py`, as `motion` takes it) adds each sprung joint's
+    spring at this pose, and `settles`: where the sprung joints come to rest."""
     scene = Scene()
     if not scene.meta["joints"]:
         raise KernelError("there are no joints to hold anything: add them "
@@ -717,7 +719,157 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
                "moment about the joint's origin split the same way (N*m); the "
                "moment across depends on where the origin sits along the axis"]}
     out["summary"] = "\n".join(r["summary"] for r in rows)
+    if springs not in (None, {}):
+        _spring_statics(out, scene, p, springs, mass_model(
+            scene.at(None, limits=False), masses, extras + _payload(payload, scene))[0],
+            missing, pushed, carried_by)
     return out
+
+
+def _spring_statics(out, scene, p, raw, built, missing, pushed, carried_by):
+    """Put on `statics`' answer what the springs push at its pose (`spring` on each sprung row)
+    and `settles`: the rest of the sprung joints (and of what gear links tie to them) under the
+    springs, the weights and the stated force, every other joint held where the pose has it."""
+    from . import springs as sprung
+    from .motion import _Inputs
+    inputs = _Inputs()
+    on = sprung.read(raw, scene.joints, inputs.tag)
+    notes = []
+    for key in [k for k in on if k.endswith(":slide")]:
+        notes.append(f"{key}: a pose holds a cylindrical joint's turn only, so its slide is not "
+                     f"settled here (run `motion`)")
+        del on[key]
+    on = {s["joint"]: (key, s) for key, s in on.items()}
+    for row in out["joints"]:
+        if row["joint"] in on:
+            key, s = on[row["joint"]]
+            q = p.wanted[row["joint"]]
+            force = sprung.push(s, q) + sprung.stop_push(s, q)
+            row["spring"] = {"force": _r(force, 6), "travel": _r(q - s["free_at"], 6),
+                             "units": sprung.units(s["slide"]),
+                             "load_left": _r(row["load"] + force, 6)}
+            row["summary"] += (f"; its spring pushes {force:+.4g} {row['unit']} toward +axis here, "
+                               f"which leaves {row['load'] + force:+.4g} {row['unit']}")
+
+    # the unknowns: one joint for each group that gear links move together
+    groups, taken = [], set()
+    for name in on:
+        if name in taken:
+            continue
+        ratios = {j: r for j, r in assembly.linked_values({name: 1.0}).items() if r}
+        taken |= set(ratios)
+        groups.append((name, ratios))
+    base = {j: v for j, v in p.wanted.items() if j not in taken}
+    bounds = []
+    for name, ratios in groups:
+        low, high = -math.inf, math.inf
+        for j, r in ratios.items():
+            record, s = scene.joints[j], on.get(j, (None, None))[1]
+            lows, highs = [record.get("min")], [record.get("max")]
+            if s and not s["stop_stiffness"]:
+                lows.append(s["stop_low"])
+                highs.append(s["stop_high"])
+            a = max((v for v in lows if v is not None), default=-math.inf)
+            b = min((v for v in highs if v is not None), default=math.inf)
+            a, b = sorted((a / r, b / r))
+            low, high = max(low, a), min(high, b)
+        if low > high:
+            raise ValueError(f"the limits and rigid stops of {sorted(ratios)} leave them nowhere "
+                             f"to be together")
+        bounds.append((None if low == -math.inf else low, None if high == math.inf else high))
+
+    def pose_of(x):
+        values = dict(base)
+        values.update({name: v for (name, _), v in zip(groups, x)})
+        return scene.at(values, limits=False)
+
+    def evaluate(x):
+        at = pose_of(x)
+        moved = []
+        V = 0.0
+        for i in built:
+            if i["mass_g"] is None or not i["part"]:
+                continue
+            com = _tuple(at.motions[i["part"]].multVec(App.Vector(*i["com"])))
+            weight = structural.weight_n(i["mass_g"])
+            V += weight * com[2] / 1000.0
+            moved.append({**i, "com": com})
+        if pushed is not None and at.part_of(pushed[0]):
+            point = at.carried(pushed[1], pushed[0])
+            V -= structural.dot(pushed[2], point) / 1000.0
+        gradient = []
+        for _, ratios in groups:
+            g = 0.0
+            for j, r in ratios.items():
+                record = scene.joints[j]
+                if record["motion"] in ("ball", "rigid") or j not in carried_by:
+                    continue
+                load = _own_load(scene, at, j, carried_by[j], moved, pushed)["total"]
+                s = on.get(j, (None, None))[1]
+                if s:
+                    load += sprung.push(s, at.wanted[j]) + sprung.stop_push(s, at.wanted[j])
+                g -= load * r * sprung.work_factor(record["motion"] == "slider")
+            gradient.append(g)
+        for j, (_, s) in on.items():
+            V += sprung.stored(s, at.wanted[j])
+        return V, gradient
+
+    if not groups:
+        out["warnings"] = notes + inputs.notes
+        return
+    got = sprung.settle(evaluate, [p.wanted[name] for name, _ in groups], bounds)
+    at = pose_of(got["x"])
+    moved = [{**i, "com": _tuple(at.motions[i["part"]].multVec(App.Vector(*i["com"])))}
+             if i["part"] and i["com"] is not None else i for i in built]
+    rows = []
+    for j in dict.fromkeys(j for _, ratios in groups for j in ratios):
+        record = scene.joints[j]
+        unit = "mm" if record["motion"] == "slider" else "deg"
+        value = at.wanted[j]
+        row = {"joint": j, "value": _r(value, 5), "unit": unit}
+        if j in carried_by and record["motion"] not in ("ball", "rigid"):
+            own = _own_load(scene, at, j, carried_by[j], moved, pushed)
+            row.update(load=_r(own["total"], 6), load_unit=own["unit"])
+        if j in on:
+            key, s = on[j]
+            stop = None
+            for end, sign in (("low", -1), ("high", 1)):
+                edge = s[f"stop_{end}"]
+                if edge is not None and sign * (value - edge) >= -1e-6:
+                    stop = end
+            row.update(travel=_r(value - s["free_at"], 5), spring_force=_r(sprung.push(s, value), 6),
+                       stop=stop, units=sprung.units(s["slide"]))
+            if s["stop_stiffness"]:
+                row["stop_force"] = _r(sprung.stop_push(s, value), 6)
+            outside = sprung.off_curve(s, value, value)
+            if outside:
+                notes.append(f"the spring on {key}: at rest " + outside)
+        rows.append(row)
+    found = got["found"]
+    if not found:
+        words = f"DOES NOT SETTLE: {got['why']}"
+    else:
+        how = {True: "settles", False: "balances, but UNSTABLY,", None: "is in neutral balance (it "
+               "stays wherever it is put; one such place:)"}[got["stable"]]
+        words = f"it {how} at " + ", ".join(
+            f"{r['joint']} {r['value']:g} {r['unit']}" + (f" (on its {r['stop']} stop)" if r.get("stop")
+                                                          else "") for r in rows)
+        if missing:
+            words += f". INCOMPLETE: no mass for {', '.join(missing)}, so it rests elsewhere"
+    out["settles"] = {"found": found, "stable": got["stable"], "why": got["why"],
+                      "pose": {r["joint"]: r["value"] for r in rows} if found else None,
+                      "joints": rows if found else [], "complete": not missing,
+                      "iterations": got["iterations"], "summary": words}
+    out["springs"] = [sprung.words(key, s) for key, s in on.values()]
+    out["guessed"] = sorted(set(inputs.guessed))
+    out["warnings"] = notes + inputs.notes
+    out["assumptions"].append(
+        "`settles` is where the springs, the weights and the stated force balance, found downhill "
+        "from the pose given, so a machine with several rests answers the one it reaches from "
+        "there; joints with no spring (and no link to one) are held at the pose; the grounded "
+        "part is fixed (no floor under anything else); no friction or damping, and gear links "
+        "lose nothing; `load` and ratings above are the pose's, springs left out")
+    out["summary"] += "\n" + words
 
 
 def joint_frame(p, name):
