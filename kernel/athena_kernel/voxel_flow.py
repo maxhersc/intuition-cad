@@ -776,6 +776,7 @@ class Solver:
             self.u[a] = np.where(self.active[a] | self.open[a], got, self.u[a])
         self.p = np.where(self.fluid, between(other.p, other.mid, self.mid), 0.0)
         self.nu_t = np.where(self.fluid, between(other.nu_t, other.mid, self.mid), 0.0)
+        self.temp = between(other.temp, other.mid, self.mid)
         self.at_open = self._openings()
         for (fan, _, _), (was, _, _) in zip(self.fans, other.fans):
             if fan.curve is not None:
