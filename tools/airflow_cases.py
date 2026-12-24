@@ -191,6 +191,11 @@ def wing_small():
     return half_wing(10)
 
 
+@case(30, "the same with cells half as long", {"lift": 0.3162}, HELMBOLD)
+def wing_middle():
+    return half_wing(5)
+
+
 @case(90, "a wing of aspect ratio 6 at 4 degrees", {"lift": 0.3162}, HELMBOLD)
 def wing():
     return half_wing(4, max_cells=2000000)

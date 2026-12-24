@@ -69,6 +69,12 @@ Through the product's own call, `python3 tools/airflow_cases.py NAME`, on a 16 G
 | two blocks over a moving floor, Re 100 | 50,530 | | drag 1.829 and 0.217, lift 0.576 and 0.313 | 1.92, 0.229, 0.586, 0.326 (10.3389/fmech.2025.1727981) | -4.7, -5.3, -1.8, -4.0 % |
 | shaft turning in a bore | 25,236 | | torque 4.721e-10 N m | 4.737e-10, closed form | -0.3 % |
 
+| wing, aspect ratio 6, 4 deg, half of it, 10 mm cells on a 300 mm chord | 268,051 | 3.7 | lift 0.283 | 0.316, Helmbold's formula for a frictionless wing | -10 % |
+| the same, 5 mm cells | 542,155 | 7.4 | lift 0.294 | | -7.0 % |
+| Ahmed's car body, 25 degree back, few cells | 14,567 | 0.5 | drag 0.337, verdict "not to be used" | 0.298 (secondary) | +13 % |
+
+**Thin edges.** Before the mesher looked for them, that wing lifted 29 % too little with 10 mm cells and 43 % too little with 5 mm: its 1.2 mm trailing edge was lost between the cells, and what its lift hangs on with it, while two meshes agreed to 4 %. An edge on whose two sides the skin faces opposite ways (a trailing edge, a plate's rim) now gets cells of half its thickness, down to a sixteenth of the skin's own, within `max_cells`. A body under 8 cells across is never called better than rough.
+
 At 10 degrees NASA's own program with the same turbulence model gives 1.0778 and 0.01236, so most of what is left there is the model's and the experiment's difference, not the cells'.
 
 The box engine on the two blocks gives a drag of 1.971 in front: the published figure lies between the two.

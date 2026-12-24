@@ -371,8 +371,34 @@ class _Case:
                 break
             usual *= 1.12
         self.own = own
+        self._thin()
         self.expected = cfd_mesh.expected_cells(self.mesh)
         self.most_words(self.expected)
+
+    def _thin(self):
+        """Cells small enough for a body's thin edges. One lost between them (a wing's trailing edge)
+        takes the lift with it: a wing whose 1.2 mm edge stood in 5 mm cells lifted 43 % too little,
+        and two meshes agreed on it to 4 %."""
+        for b in self.present:
+            cell = self.mesh.size(self.own[b])
+            found = [(line, max(width / 2, cell / 16) if width else cell / 4)
+                     for line, width in _thin_edges(self.setup.shapes[b])]
+            found = [(line, c) for line, c in found if c < 0.7 * cell and
+                     ((line.max(0) > self.lo) & (line.min(0) < self.hi)).all()]
+            if not found:
+                continue
+            size = min(c for _, c in found)
+            while size < 0.7 * cell:
+                self.mesh.thin.append((b, [line for line, _ in found], size))
+                if cfd_mesh.expected_cells(self.mesh) <= self.most:
+                    break
+                self.mesh.thin.pop()
+                size *= 2
+            got = self.mesh.size(size) if size < 0.7 * cell else cell
+            if got > 1.5 * min(c for _, c in found):
+                self.notes.append(f"{self.setup.names[b]} has thin edges that want cells of "
+                                  f"{1000 * min(c for _, c in found):.3g} mm and get {1000 * got:.3g}: what its lift hangs on "
+                                  f"is lost there. More `max_cells`, or a \"symmetry\" side through its middle")
 
     def most_words(self, expected):
         if expected > self.most:
@@ -572,6 +598,42 @@ def _creases(shape, fine):
     return out
 
 
+def _thin_edges(shape):
+    """[(line in m, how thick the body is there in m, 0 where it is sharp)]: edges on whose two
+    sides the skin faces opposite ways, a trailing edge or a plate's rim. A corner of a block, a
+    chamfer or a fillet is none: the skins it joins stand across each other."""
+    edges = {}
+    for i, face in enumerate(shape.Faces):
+        for edge in face.Edges:
+            if not edge.Degenerated and edge.Length > 1e-9:
+                edges.setdefault(edge.hashCode(), (edge, set()))[1].add(i)
+
+    def out(i, edge):
+        face = shape.Faces[i]
+        n = face.normalAt(*face.Surface.parameter(edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)))
+        return np.array((n.x, n.y, n.z))
+
+    def line(edge):
+        return np.array([(p.x, p.y, p.z) for p in edge.discretize(Deflection=1e-3 * edge.Length)]) / 1000
+    found, beside = {}, {}
+    for key, (edge, on) in edges.items():
+        if len(on) != 2:
+            continue
+        i, j = on
+        if float(out(i, edge) @ out(j, edge)) < -0.5:
+            found[key] = (line(edge), 0.0)
+        beside.setdefault(i, []).append((key, edge, j))
+        beside.setdefault(j, []).append((key, edge, i))
+    for i, rows in beside.items():
+        face = shape.Faces[i]
+        wide = 2 * face.Area / face.Length
+        rows = [(key, edge, out(j, edge)) for key, edge, j in rows if edge.Length > 3 * wide]
+        for key, edge, n in rows:
+            if any(float(n @ m) < -0.5 for _, _, m in rows) and key not in found:
+                found[key] = (line(edge), wide / 1000)
+    return list(found.values())
+
+
 def cost(cells, cores, both=True):
     """What a mesh of *cells* (and the coarser one before it) is expected to take, in words."""
     whole = cells * (1 + 1 / fd.COARSER ** 3 if both else 1)
@@ -627,7 +689,8 @@ def flow(started, setup, asked):
     key = {"scheme": SCHEME, "program": program.version, "spec": spec, "max_iterations": asked.max_iterations,
            "converge": asked.converge, "most": case.most, "lo": mesh.lo, "hi": mesh.hi, "base": mesh.base,
            "skins": [(s.name, s.cell, s.layers, s.first, hashlib.sha1(np.round(s.triangles, 9).tobytes()).hexdigest())
-                     for s in mesh.skins], "boxes": mesh.boxes, "side_layers": mesh.side_layers, "cut": case.cut}
+                     for s in mesh.skins], "boxes": mesh.boxes, "side_layers": mesh.side_layers, "cut": case.cut,
+           "thin": [(b, c) for b, _, c in getattr(mesh, "thin", ())]}
     job = hashlib.sha1(json.dumps(_plain(key), sort_keys=True).encode()).hexdigest()[:16]
     said = cfd_engine.look(job)
     if asked.stop:
@@ -1122,6 +1185,10 @@ def _converge(plan, fine, coarse):
         if facts["halved"].get(key):
             row["words"] += (f"; it is cut by a symmetry side, so what pushes it across that ("
                              f"{', '.join(facts['halved'][key])}) is the other half's to cancel and is not judged")
+        if mine["across"] is not None and mine["across"] < 8 and row["verdict"] == "good":
+            # a wing 3.6 cells thick: its two meshes agreed to 3.7 % and its lift was 10 % low
+            row["verdict"] = "rough"
+            row["words"] += "; so few cells across it on both meshes that their agreement does not make it good"
         left = fine["bodies"][key].get("left_share") or 0.0
         if left > LEFT and not facts["laminar"]:
             row["verdict"] = "rough" if row["verdict"] == "good" else row["verdict"]

@@ -49,6 +49,7 @@ class Mesh:
     sides: dict = field(default_factory=dict)       # "x0" -> "wall" | "patch" | "symmetry"
     side_layers: tuple = (0, 0.0)
     inside: tuple = ()
+    thin: list = field(default_factory=list)        # (body, its thin edges as lines, cell): a wing's trailing edge
 
     def level(self, cell):
         """How many halvings bring the largest cell to *cell* (a tenth over is let be)."""
@@ -113,6 +114,12 @@ def expected_cells(mesh):
             off += BETWEEN * wide
     for lo, hi, cell in mesh.boxes:
         total += float(np.prod(np.maximum(np.minimum(hi, mesh.hi) - np.maximum(lo, mesh.lo), 0))) / mesh.size(cell) ** 3
+    for body, lines, cell in mesh.thin:
+        long = sum(float(np.linalg.norm(np.diff(x, axis=0), axis=1).sum()) for x in lines)
+        around, size = max([mesh.size(s.cell) for s in mesh.skins if s.body == body], default=0.0), mesh.size(cell)
+        while size < 0.99 * around:
+            total += long / size * (2 * BETWEEN + 1) ** 2 / 2       # the two edges of a rim share theirs
+            size *= 2
     return int(total)
 
 
@@ -121,7 +128,7 @@ def coarser(mesh, by):
     return Mesh(mesh.lo, mesh.hi, mesh.base * by, [
         Skin(s.name, s.body, s.triangles, s.cell * by, s.layers, s.first * by, s.lines) for s in mesh.skins],
         [(a, b, c * by) for a, b, c in mesh.boxes], dict(mesh.sides),
-        (mesh.side_layers[0], mesh.side_layers[1] * by), mesh.inside)
+        (mesh.side_layers[0], mesh.side_layers[1] * by), mesh.inside, [(b, x, c * by) for b, x, c in mesh.thin])
 
 
 # ── the surface ─────────────────────────────────────────────────────────────
@@ -213,8 +220,14 @@ def write(case, mesh, processes, most_cells):
     geometry = "\n".join(f"{s.name}.stl {{type triSurfaceMesh; name {s.name};}}" for s in mesh.skins)
     geometry += "".join(f"\nbox{i} {{type box; min {vec(a)}; max {vec(b)};}}" for i, (a, b, _) in enumerate(mesh.boxes))
     features = " ".join(f'{{file "{s.name}.eMesh"; level {mesh.level(s.cell)};}}' for s in mesh.skins if s.lines)
-    surfs = "\n".join(f"{s.name} {{level ({mesh.level(s.cell)} {mesh.level(s.cell)}); patchInfo {{type wall;}}}}"
-                      for s in mesh.skins)
+    for body, lines, cell in mesh.thin:
+        write_lines(surfaces / f"thin{body}.eMesh", [through_the_sides(x, lo, hi, 0.5 * mesh.size(cell)) for x in lines])
+        features += f' {{file "thin{body}.eMesh"; level {mesh.level(cell)};}}'
+    # what has a thin edge has a tight nose as often: there the skin's own cells may be halved once
+    # more where it turns by more than `resolveFeatureAngle` within one
+    keen = {body for body, _, _ in mesh.thin}
+    surfs = "\n".join(f"{s.name} {{level ({mesh.level(s.cell)} {mesh.level(s.cell) + (s.body in keen)}); "
+                      f"patchInfo {{type wall;}}}}" for s in mesh.skins)
     regions = "\n".join(f"box{i} {{mode inside; levels ((1e15 {mesh.level(c)}));}}"
                         for i, (_, _, c) in enumerate(mesh.boxes))
     rows = [(s.name, s.layers, s.first) for s in mesh.skins if s.layers]

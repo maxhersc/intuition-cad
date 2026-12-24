@@ -81,6 +81,20 @@ for change, words in (
 m = look(job="0123456789abcdef")
 check("a run nobody started is not there", m["measured"] is False and "no run" in m["summary"], m["summary"])
 
+def cells(shape):
+    """How many cells it says a body in the open would take."""
+    fresh()
+    ok(f'add_body("it", {shape})')
+    said = ask(domain={"box": [[-300, -300, -300], [600, 300, 300]]}, inlet_c=25, openings=[{"side": "max x"}],
+               fans=[{"side": "min x", "flow_m3_h": 10 * 0.36 * 3600}], detail=[{"body": "it", "cell_mm": 8}])["summary"]
+    return int(said.split(" cells")[0].split()[-1].replace(",", "")) if " cells" in said else 0
+
+
+block = "Part.makeBox(100, 100, 40)"
+n = [cells(s) for s in (block, f"(lambda b: b.makeChamfer(1.0, b.Edges))({block})", "Part.makeBox(100, 100, 2)")]
+check("a plate's thin rim gets cells of its own; a block's corners and its chamfers do not", abs(n[1] / max(n[0], 1) - 1) < 0.03
+      and n[2] > n[0] + 20000, n)
+
 K.stop()
 os.environ.pop("AI_CAD_OPENFOAM")
 if FOUND is not None:

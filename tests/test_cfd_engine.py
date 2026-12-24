@@ -138,6 +138,13 @@ text = (where / "system" / "snappyHexMeshDict").read_text()
 check("skin, box, ground and layers are asked for by name", all(w in text for w in (
     "b0 {level (3 3)", "levels ((1e15 2))", "z0 {nSurfaceLayers 4", "b0 {nSurfaceLayers 4; firstLayerThickness 0.001",
     'file "b0.eMesh"')), text)
+edge = [np.array([[-0.1, 0.1, 0.0], [0.1, 0.1, 0.0]])]
+T = mesh.Mesh(M.lo, M.hi, M.base, M.skins, M.boxes, M.sides, M.side_layers, M.inside, [(0, edge, 0.0125)])
+mesh.write(TMP / "thin", T, 1, 10 ** 6)
+keen = (TMP / "thin" / "system" / "snappyHexMeshDict").read_text()
+check("a body's thin edges get cells of their own, its skin leave to halve once more, and they are counted",
+      'file "thin0.eMesh"; level 5' in keen and "b0 {level (3 4)" in keen and mesh.coarser(T, 1.4).thin[0][2] == 0.0125 * 1.4
+      and mesh.expected_cells(T) > mesh.expected_cells(M) + 400, (mesh.expected_cells(T), mesh.expected_cells(M)))
 check("four processes share the domain by its long ways", mesh.hierarchical(4, [6, 2, 2]) == [4, 1, 1]
       and mesh.hierarchical(6, [2, 2, 1]) in ([3, 2, 1], [2, 3, 1]), mesh.hierarchical(6, [2, 2, 1]))
 moved = mesh.through_the_sides(BALL + [0, 0, 0.9], M.lo, M.hi, 0.02)
