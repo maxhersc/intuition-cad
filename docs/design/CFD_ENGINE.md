@@ -15,8 +15,9 @@ we start as a separate process.** Three reasons, in order of weight:
 1. **Its mesher took the product's own messy export unaided.** The
    desk-robot-arm example (16 bodies, a 4 mm plate, screws, servos that touch)
    went from the exported STL to a mesh its own checker passes, with wall
-   layers, on the first try. gmsh meshed the same solid without wall layers,
-   and failed in every setup tried with them.
+   layers, on the first try: 1.5 mm of layer on average. gmsh reached at most
+   0.115 mm, after several corrections to our own script, and every layered
+   mesh it made failed OpenFOAM's checker (section 5).
 2. **A build that runs on an Apple silicon Mac exists.** SU2's released Mac
    programs are Intel only and would not start here.
 3. **The stock build already holds the moving parts a later wave needs**
@@ -25,6 +26,10 @@ we start as a separate process.** Three reasons, in order of weight:
 It is not a win on every count. SU2 is far smaller, has the easier licence,
 ships threaded Windows and Linux builds, fails in plainer words, and was
 closer on the Ahmed body at 25 degrees with about a million cells.
+
+The first reason is a difference of degree. gmsh's thin layers could be made
+to work on simpler parts, or by thinning them near gaps ourselves, but that
+would be a mesher we write and keep.
 
 **What would change this:** an arm64 SU2 release together with a mesher that
 makes wall layers on real CAD; or the OpenFOAM Mac app being dropped or
@@ -39,7 +44,7 @@ tried here.
 |---|---|---|
 | Released build runs on this Mac | **No.** Intel only; "Bad CPU type in executable" without Rosetta | Yes, arm64 |
 | What was tested | our own arm64 compile of its 8.6.0 source | the released build |
-| Real product solid, wall layers | **failed in every setup** (section 5) | made: 352,224 cells, 3.26 of 4 layers on average, 77% of the thickness asked, "Mesh OK" |
+| Real product solid, wall layers | made only up to 0.115 mm thick, with faulty cells (section 5) | made, 1.5 mm on average of the 1.9 mm asked: 352,224 cells, 3.26 of 4 layers on average, "Mesh OK" |
 | Same solid, no layers | 177,078 cells in 6.5 s, solved | not needed |
 | NACA 0012, 10 degrees, same mesh | lift -2%, drag **+32%** against NASA's SST result | lift -0.1%, drag **+3%** |
 | Ahmed 25 degrees, finest solved | drag 0.301: +1% to +5% (975,257 cells) | drag 0.267: -7% to -10% (1,091,501 cells, half body) |
@@ -147,7 +152,29 @@ The desk-robot-arm example, exported by the product.
 - **gmsh without layers:** joining the 16 solids took about a second, 177,078
   cells 6.5 s. SU2 solved it in 63 s: 0.446. Without layers the skin
   friction and any separation from a curved face are not to be trusted.
-- **gmsh with layers: no usable mesh.** See the retest below.
+- **gmsh with layers, from the exact solid: only very thin ones.** It grows
+  one uniform thickness from every face and does not thin it where two faces
+  are close, so the tightest gap on the part sets the limit for all of it.
+
+| total thickness | layers | result |
+|---|---|---|
+| 0.005 mm | 1 | meshed; 22 open cells, no negative volumes |
+| 0.045 mm | 2 | meshed, 239,594 cells in 9 s; 20 cells of negative volume |
+| 0.100 mm | 1 | meshed; 22 open cells |
+| 0.114 mm | 3 | meshed; 43 cells of negative volume |
+| 0.115 mm | 4 | meshed, 271,187 cells in 8 s; 73 cells of negative volume |
+| 0.15 to 0.82 mm (six tries) | 1 to 5 | failed: the layer tops run into each other |
+
+  None passed OpenFOAM's checker. SU2 warned that 42 and 76 prisms were
+  "distorted", ran anyway, and gave 0.497 (0.045 mm) and 0.480 (0.115 mm)
+  after 400 steps.
+- **gmsh with layers, from the exported STL:** failed in all four setups
+  retested, "Wrong topology of boundary mesh for parametrization".
+
+**An earlier version of this note said gmsh failed in every setup. That was
+wrong.** Those tries had two mistakes of ours in them: a gmsh loop written on
+one line, which runs once, and the wrong face taken as the top of each layer.
+The table is from runs where each top was checked.
 
 gmsh can also write a broken mesh without saying so. A mistake in our script
 left gaps in the layer tops; gmsh reported nothing and OpenFOAM's checker
@@ -205,19 +232,28 @@ owner. This is a reading, not legal advice.
 | Whole mesh moving | run (below) | run, no usable answer (below) |
 | Sliding interface | read | read |
 | Deforming mesh | read | read |
-| **Overlapping meshes** | **none found** in its settings template | read: solvers and library are in the stock build |
+| **Overlapping meshes** | **none found** in its settings template | run: a shipped example, in the stock build (below) |
 | Movement from a table | not found | read (`tabulated6DoFMotion`) |
 | Movement driven step by step from outside | read: only through its Python wrapper, **which is not in the released builds** | read: `externalCoupled` and `lumpedPointMotion` exchange files with an outside program |
 | Forces each step | run | run |
 
-Tried once each: the NACA 0012 pitching 2 degrees about its quarter chord,
-reduced frequency 0.1, against Theodorsen's closed form (lift amplitude
+**Overlapping meshes, OpenFOAM's own `simpleRotor` example** (2-D, a rotor mesh
+turning inside a fixed one), with our addition of forces written each step:
+half a turn, 249 steps, in 25 s on one core with the released build. It shows
+the machinery works, not that its forces are right.
+
+**A pitching aerofoil in both:** the NACA 0012, 2 degrees about its quarter
+chord, reduced frequency 0.1, against Theodorsen's closed form (lift amplitude
 0.186, lagging 2.6 degrees).
 
 - **SU2:** 0.180, lagging 4.1 degrees, 80 steps in 62 s. A good match.
-- **OpenFOAM:** the first run was too slow and was stopped by us; the second,
-  with coarser steps, finished in 27 s with lift swinging between -53 and +18.
-  That is a diverged run that still reported success.
+- **OpenFOAM: no usable answer in five tries.** The first was too slow and we
+  stopped it at a quarter of the run. The second finished in 27 s and reported
+  success with lift swinging between -53 and +18. Two more diverged within a
+  few steps, and one stopped on a mistake of ours in its settings file. We
+  think our settings are at fault, on a mesh with very thin wall cells, but
+  did not show it. Whoever takes the moving wave should start from a shipped
+  example, and budget time for this.
 
 ## 8. What the product must not promise
 
@@ -239,7 +275,8 @@ reduced frequency 0.1, against Theodorsen's closed form (lift amplitude
 
 SU2's released Mac build; any Windows or Linux build; a 2 million cell solve;
 Zerihan and Zhang; turning wheels; restarting on a different mesh; overlapping,
-sliding or deforming meshes; driving either from outside step by step.
+sliding or deforming meshes in either beyond the example above; driving either
+from outside step by step.
 
 SU2's numbers come from our own compile, with CGNS and Tecplot output off and
 typed-in output formulas stubbed out. Its speed says nothing certain about the
