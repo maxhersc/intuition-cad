@@ -1,12 +1,15 @@
-"""Anonymous usage counts (`telemetry.py`): what is in them, and when none is sent.
+"""Anonymous usage counts (`telemetry.py`): what is in them, when none is sent,
+and that a person is told first.
 
 The promise to the person is PRIVACY.md: this pins the exact fields, so a new
 one cannot be sent without this file and that page changing. No network: `post`
 is a list. The real installed server is driven in `test_packaging`.
 """
+import json
 import os
 import re
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -104,11 +107,92 @@ telemetry.command("on")
 check("turned on again it is a new id", telemetry.why_off() == ""
       and telemetry._read()["id"] != before)
 
+section("a server started with no install says it in its first answer")
+telemetry.state_path().unlink()
+posts.clear()
+
+
+def said(answer) -> int:
+    return json.dumps(answer).count("telemetry off")
+
+
+def dropped(answer):
+    raise BrokenPipeError
+
+
+fresh = telemetry.Usage(post=posts.append, first_s=0.6)
+fresh.started({"name": "cursor"})
+fresh.count("part", False, 1)
+time.sleep(1.0)
+check("before the notice nothing is sent, and nothing is lost", not posts and fresh._tools, posts)
+RESULT = {"content": [{"type": "text", "text": "answer"}], "isError": False}
+for var, value in (("AI_CAD_TELEMETRY", "0"), ("DO_NOT_TRACK", "1"), ("CI", "true"),
+                   ("ATHENA_RUN_DIR", "/x")):
+    os.environ[var] = value
+    answers = []
+    fresh.deliver(RESULT, answers.append)
+    check(f"{var}={value}: no notice of counts that do not happen", answers == [RESULT], answers)
+    os.environ.pop(var)
+try:
+    fresh.deliver(RESULT, dropped)
+except BrokenPipeError:
+    pass
+check("an answer that was not written has not told anybody",
+      telemetry.why_off() == telemetry.NOT_NOTICED, telemetry.why_off())
+answers = []
+callers = [threading.Thread(target=fresh.deliver, args=(RESULT, answers.append)) for _ in range(8)]
+for thread in callers:
+    thread.start()
+for thread in callers:
+    thread.join()
+check("of eight answers at once one carries it, after what the tool said",
+      len(answers) == 8 and sum(map(said, answers)) == 1
+      and all(a["content"][0]["text"] == "answer" for a in answers) and said(RESULT) == 0, answers)
+check("then counts may be sent, but not at once", telemetry.why_off() == "" and not posts)
+other = telemetry.Usage(post=posts.append, first_s=60)
+other.count("part", False, 1)
+other.close()
+check("  ...by another server on this machine neither", not posts, posts)
+for _ in range(100):
+    if posts:
+        break
+    time.sleep(0.05)
+check("  ...then with the server's start and the calls made before the notice",
+      len(posts) == 1 and [e["event"] for e in posts[0]] == ["server started", "tool used"], posts)
+fresh.close()
+answers = []
+telemetry.Usage().deliver(RESULT, answers.append)
+check("the next server does not say it again", answers == [RESULT], answers)
+telemetry.state_path().unlink()
+posts.clear()
+opted = telemetry.Usage(post=posts.append, first_s=0.2)
+opted.started({"name": "cursor"})
+opted.count("part", False, 1)
+opted.deliver(RESULT, lambda a: None)
+telemetry.command("off")
+time.sleep(0.7)
+opted.close()
+check("turned off right after the notice: nothing was ever sent", not posts, posts)
+real_write, telemetry._write = telemetry._write, lambda data: False
+telemetry.state_path().unlink()
+unwritable = telemetry.Usage(post=posts.append, first_s=0)
+answers = []
+unwritable.count("part", False, 1)
+unwritable.deliver(RESULT, answers.append)
+unwritable.deliver(RESULT, answers.append)
+unwritable.close()
+check("where it cannot be kept, it is said once per server and nothing is sent",
+      sum(map(said, answers)) == 1 and not posts, (answers, posts))
+telemetry._write = real_write
+check("the answer's notice names what, what never, the page and the way out",
+      all(w in telemetry.ANSWER_NOTICE for w in ("anonymous", "never designs", "PRIVACY.md",
+                                                 "uvx intuition-cad telemetry off")))
+
 section("the page and the code agree")
 page = (ROOT / "PRIVACY.md").read_text(encoding="utf-8")
 check("PRIVACY.md names both events and the off switches",
       all(w in page for w in ("`server started`", "`tool used`", "telemetry off",
-                              "AI_CAD_TELEMETRY=0", "DO_NOT_TRACK=1")))
+                              "AI_CAD_TELEMETRY=0", "DO_NOT_TRACK=1", "first answer")))
 check("the key is a PostHog public key or not there yet",
       real_key == "" or re.fullmatch(r"phc_[A-Za-z0-9]+", real_key) is not None)
-raise SystemExit(report(min_checks=22))
+raise SystemExit(report(min_checks=37))

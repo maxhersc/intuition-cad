@@ -31,6 +31,8 @@ each part.
 An installed copy sends anonymous usage counts (which tools, how often, whether they
 failed), never designs, prompts or file names; `uvx intuition-cad telemetry off` stops
 it, and [PRIVACY.md](PRIVACY.md) says exactly what is in them. A checkout sends none.
+`install` tells the person first; a client that starts `serve` without it (the MCP
+Registry's entry) is told in the server's first tool answer, and no count is sent before.
 
 No API key is needed. From the packaged release the same commands are
 `uvx intuition-cad install`, `uvx intuition-cad try` (from PyPI,

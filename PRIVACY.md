@@ -6,12 +6,18 @@ never sent to us.
 ## Anonymous usage counts
 
 An installed copy counts how it is used, so we know how many people use it and
-what breaks. It is on by default, and `install` says so before anything is sent.
+what breaks. It is on by default, and no count is sent before you are told:
+
+- `install` says so when it runs.
+- If your client was set up another way (the MCP Registry, or an entry you added
+  yourself), Intuition CAD's first answer in your client says so, once, and asks
+  the agent to tell you. No count leaves your machine for at least 30 seconds
+  after that; then the counts of that session, from its start, are sent.
 
 | Event | When | What is in it |
 |---|---|---|
 | `server started` | your client starts Intuition CAD | the client (Claude Code, Cursor, ...; a name not on our list is sent as `other`) |
-| `tool used` | 30 seconds after it starts, then every 5 minutes, and when it stops | a tool's name (`build`, `check`, ...), the client, how many calls, how many answered an error, how many seconds |
+| `tool used` | from 30 seconds after it starts, then every 5 minutes, and when it stops | a tool's name (`build`, `check`, ...), the client, how many calls, how many answered an error, how many seconds |
 
 Both also carry a random id made on your machine, Intuition CAD's version, your
 operating system, its processor type (`arm64`) and Python's version.
