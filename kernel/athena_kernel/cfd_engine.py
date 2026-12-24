@@ -36,7 +36,7 @@ if not __package__:                     # started as a file (`start`): its neigh
 
 import numpy as np  # noqa: E402
 
-from . import cfd_case, cfd_fetch, cfd_mesh  # noqa: E402
+from . import cfd_case, cfd_fetch, cfd_flat, cfd_mesh  # noqa: E402
 
 #: Of the time given, the coarser mesh may take this much.
 COARSE_SHARE = 0.35
@@ -251,17 +251,18 @@ class Runner:
         if free < FREE_BYTES:
             raise Failed(f"only {free / 1e9:.1f} GB was left on the disk, so it was ended")
 
-    def do(self, case, words, log, ends, parallel=False, watch=None):
-        """One of OpenFOAM's programs on *case*, its output in *log*. Returns the exit code, or
-        None when the time ran out and it was ended. *watch* is asked every second or so."""
-        exe = shutil.which(words[0], path=self.env["PATH"])
+    def do(self, case, words, log, ends, parallel=False, watch=None, plain=False):
+        """One of OpenFOAM's programs on *case* (or with *plain* any other), its output in *log*.
+        Returns the exit code, or None when the time ran out and it was ended. *watch* is asked
+        every second or so."""
+        exe = words[0] if plain else shutil.which(words[0], path=self.env["PATH"])
         if exe is None:
             raise Failed(f"{words[0]} is not in this OpenFOAM")
-        argv = [exe, *words[1:], "-case", str(case)]
+        argv = [exe, *words[1:], *([] if plain else ["-case", str(case)])]
         if parallel and self.plan["cores"] > 1:
             argv = [*self.mpi(self.plan["cores"]), *argv, "-parallel"]
         with open(case / log, "w") as out:
-            self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=self.env,
+            self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=None if plain else self.env,
                                           cwd=str(case), start_new_session=True)
             self.say(child=self.child.pid)
             tick = 0.05
@@ -319,11 +320,21 @@ class Runner:
         case, cores = self.where / row["folder"], self.plan["cores"]
         began = time.monotonic()
         self.say(mesh=row["name"], doing="making the mesh", step=0)
-        self.need(case, ["blockMesh"], "log.block", ends)
-        layers = {}
+        layers, flat = {}, row.get("flat")
+        if flat:
+            code = self.do(case, [flat["gmsh"], str(case / "section.geo"), "-2", "-format", "msh22", "-o",
+                                  str(case / "section.msh")], "log.gmsh", ends, plain=True)
+            if code or not (case / "section.msh").is_file():
+                raise Failed(f"gmsh could not mesh the section: {why(case / 'log.gmsh')}")
+            try:
+                cfd_flat.to_foam(case, flat["axis"], flat["low"], flat["high"], flat["sides"])
+            except cfd_flat.BadMesh as exc:
+                raise Failed(f"{exc}. Fewer or thinner `layers`, or smaller cells in `detail`, may mend it") from None
+        else:
+            self.need(case, ["blockMesh"], "log.block", ends)
         if cores > 1:
             self.need(case, ["decomposePar", "-force"], "log.decompose", ends)
-        if row["skins"]:
+        if row["skins"] and not flat:
             text = self.need(case, ["snappyHexMesh", "-overwrite"], "log.snappy", ends, True)
             layers = cfd_mesh.read_layers(text, set(row["skins"]))
         if row["openings"]:
@@ -366,7 +377,10 @@ class Runner:
     def begin(self, case, before, ends):
         """The first guess: the flow of a solved run, else the flow with no friction."""
         if before:
-            code = self.do(case, ["mapFieldsPar" if self.plan["cores"] > 1 else "mapFields", before, "-consistent",
+            # never `-consistent`: that takes the other run's stream at the sides as well
+            (case / "system" / "mapFieldsDict").write_text(
+                cfd_mesh.HEAD % ("dictionary", "mapFieldsDict") + "patchMap ();\ncuttingPatches ();\n")
+            code = self.do(case, ["mapFieldsPar" if self.plan["cores"] > 1 else "mapFields", before,
                                   "-sourceTime", "latestTime"], "log.map", ends, True)
             if code == 0:
                 return "a neighbour" if before == self.plan.get("seed") else "the coarser mesh"
@@ -482,6 +496,10 @@ def gather(case, row, plan):
         _, p = cfd_case.pressure_on(case, name, rho)
         if len(p):
             out["pressure"][name] = float(p[-n:].mean())
+    for name, want in (plan.get("stated_m3_s") or {}).items():
+        got = -out["through"].get(name, 0.0)
+        if abs(got - want) > 0.01 * abs(want):
+            raise Failed(f"{got:.4g} m3/s came in where {want:.4g} was stated, so what was solved is not what was asked")
     if plan.get("probes"):
         out["probes"] = cfd_case.points(case, len(plan["probes"]), rho)
     planes = []

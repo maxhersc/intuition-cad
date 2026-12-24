@@ -22,8 +22,9 @@ from dataclasses import dataclass
 
 import FreeCAD as App
 import numpy as np
+import Part
 
-from . import cfd_case, cfd_engine, cfd_fetch, cfd_mesh, limits, mechanics, model, opcache, structural
+from . import cfd_case, cfd_engine, cfd_fetch, cfd_flat, cfd_mesh, fem, limits, mechanics, model, opcache, structural
 from . import flow_detail as fd
 from . import voxel_flow as vf
 from .stress_inputs import NotMeasured, estimate_words, not_measured
@@ -110,9 +111,132 @@ class _Case:
         self.patches, self.cut, self.fan_patch = {}, [], {}
         self._sides()
         self._speeds()
-        self._cells(asked)
+        self.flat = self._same_along()
+        (self._cells if self.flat is None else self._section)(asked)
         self._turbulence()
         self._skins()
+
+    # the same all the way along one axis ------------------------------------
+    def _same_along(self):
+        """The axis along which nothing changes between two symmetry sides, or None."""
+        setup = self.setup
+        for a in range(3):
+            ends = [cfd_mesh.SIDE_NAMES[2 * a + e] for e in (0, 1)]
+            if self.cut or not self.present or any(self.patches[e]["kind"] != "symmetry" for e in ends):
+                continue
+            if any(abs(np.array(r["velocity"])[a]) > 0 or np.linalg.norm(np.delete(r["spin"], a)) > 1e-9
+                   for r in setup.moving) or (self.stream is not None and self.stream[a]):
+                continue
+            if all(self._prism(b, a) for b in self.present) and self._outlines(a):
+                return a
+        return None
+
+    def _prism(self, b, a):
+        lo, hi = self.setup.boxes[b]
+        low, high = self.setup.lo[a], self.setup.hi[a]
+        near = 1e-6 * (high - low)
+        if lo[a] > low + near or hi[a] < high - near:
+            return False
+        way = App.Vector(*np.eye(3)[a])
+        seen = []
+        for share in (0.01, 0.5, 0.99):
+            wires = self.setup.shapes[b].slice(way, float(low + share * (high - low)))
+            if not wires or not all(w.isClosed() for w in wires):
+                return False
+            row = []
+            for w in wires:
+                c, box = w.CenterOfMass, w.BoundBox
+                row.append([w.Length, box.XLength, box.YLength, box.ZLength, *np.delete([c.x, c.y, c.z], a)])
+            seen.append(np.array(sorted(row)))
+        size = max(seen[0][0][0], 1e-9)
+        return all(s.shape == seen[0].shape and np.abs(s - seen[0]).max() < 1e-5 * size for s in seen[1:])
+
+    def _outlines(self, a):
+        """The bodies' outlines half way along: [(body, [(line in m, patch)])]; holes in a body are shut
+        away from the fluid and left out. None when they cannot be read or bodies meet."""
+        out, u, v = [], (a + 1) % 3, (a + 2) % 3
+        at = float(self.setup.lo[a] + self.setup.hi[a]) / 2
+        for b in self.present:
+            shape = self.setup.shapes[b]
+            wires = shape.slice(App.Vector(*np.eye(3)[a]), at)
+            boxes = [w.BoundBox for w in wires]
+            if any(i != j and x.isInside(y) for i, x in enumerate(boxes) for j, y in enumerate(boxes)):
+                return None                     # a hole, which may be the fluid's own way
+            for wire in wires:
+                rows = []
+                for edge in wire.OrderedEdges:
+                    points = edge.discretize(400)
+                    if edge.Orientation == "Reversed":
+                        points = points[::-1]
+                    line = np.array([(p.x, p.y, p.z) for p in points])[:, [u, v]] / 1000
+                    middle = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
+                    rows.append((line, self._patch_at(b, middle)))
+                whole = max(np.ptp(np.concatenate([r[0] for r in rows]), 0))
+                for (p, _), (q, _) in zip(rows, rows[1:] + rows[:1]):
+                    if np.linalg.norm(p[-1] - q[0]) > 1e-5 * whole:
+                        return None
+                out.append((b, rows))
+        for i, (b, rows) in enumerate(out):
+            box = np.concatenate([r[0] for r in rows])
+            if (box.min(0) <= self.lo[[u, v]]).any() or (box.max(0) >= self.hi[[u, v]]).any():
+                return None                     # it stands on a side
+            for other, more in out[:i]:
+                far = np.concatenate([r[0] for r in more])
+                if cfd_flat._gap(box[::4], far[::4]) < 2e-3 * float(np.ptp(box, 0).max()):
+                    return None                 # they touch
+        self.lines = out
+        return out
+
+    def _patch_at(self, b, point):
+        """The patch a point on a body's skin belongs to."""
+        spot = Part.Vertex(point)
+        for n, row in enumerate(self.setup.moving):
+            if row["kind"] == "body" and row["where"] == b:
+                return f"b{b}m{n}"
+            if row["kind"] == "faces" and any(
+                    self.setup.shapes[b].Faces[i].distToShape(spot)[0] < 1e-4 for i in row["where"].get(b, [])):
+                return f"b{b}m{n}"
+        return f"b{b}"
+
+    def _section(self, asked):
+        """`_cells` for a section: its outlines, sizes and boxes."""
+        setup, a = self.setup, self.flat
+        self.most = int(_positive(asked.max_cells, "max_cells", MAX_CELLS))
+        stated = None if asked.cell_mm is None else float(np.min(setup.cell(asked.cell_mm)[0])) / 1000
+        self.own, loops, boxes = {}, [], []
+        way = None if self.stream is None else self.stream / np.linalg.norm(self.stream)
+        for b, rows in self.lines:
+            lo, hi = self.spans[b]
+            wide = float(np.delete(hi - lo, a).max())
+            cell = setup.skins[b] / 1000 if b in setup.skins else stated or wide / 100
+            self.own[b] = cell
+
+            def drawn(size, rows=rows):
+                return cfd_flat.outline(rows, size)
+            points, patches = drawn(cell)
+            loops.append(cfd_flat.Loop(points, patches, b, cell, drawn=drawn))
+            for r, move in enumerate(setup.moving):
+                if f"b{b}m{r}" in patches:
+                    self.patches[f"b{b}m{r}"] = {"kind": "wall", "move": self._move(move)}
+            if f"b{b}" in patches:
+                self.patches[f"b{b}"] = {"kind": "wall", "move": None}
+            if way is not None:
+                near = [lo - 0.1 * wide, hi + 0.1 * wide]
+                near[0], near[1] = np.minimum(near[0], near[0] + 1.5 * wide * way), np.maximum(
+                    near[1], near[1] + 1.5 * wide * way)
+                boxes.append((*near, 2 * cell))
+        for r, b in zip(setup.regions, setup.fine):
+            if b is None or r.what not in setup.names:
+                boxes.append((r.lo / 1000, r.hi / 1000, float(np.min(r.cell)) / 1000))
+        for end in (0, 1):
+            self.patches[cfd_mesh.SIDE_NAMES[2 * a + end]] = {"kind": "empty"}
+        kinds = {s: "wall" if p["kind"] == "wall" else "symmetry" if p["kind"] == "symmetry" else "patch"
+                 for s, p in self.patches.items() if s in cfd_mesh.SIDE_NAMES}
+        self.mesh = cfd_flat.Flat(a, self.lo, self.hi, loops, kinds, boxes, float(np.delete(self.size, a).min()) / 12)
+        self.expected = cfd_flat.expected_cells(self.mesh)
+        self.most_words(self.expected)
+        self.notes.append(f"nothing changes along {'xyz'[a]} between the two symmetry sides, so one slice is solved, with "
+                          f"layers that resolve the skin; the forces are for the domain's own width of it")
 
     # sides ------------------------------------------------------------------
     def _whole(self, axis, box):
@@ -248,7 +372,10 @@ class _Case:
             usual *= 1.12
         self.own = own
         self.expected = cfd_mesh.expected_cells(self.mesh)
-        if self.expected > self.most:
+        self.most_words(self.expected)
+
+    def most_words(self, expected):
+        if expected > self.most:
             raise NotMeasured(f"about {self.expected:,} cells are expected, more than the {self.most:,} this call "
                               f"allows: `max_cells` raises it ({cost(self.expected, 4)}); or larger cells in `detail` "
                               f"or `cell_mm`, a smaller `domain`, or half of it with a \"symmetry\" side")
@@ -367,13 +494,19 @@ class _Case:
                 more["count"] = int(_number(own, label))
             if more.get("count") == 0:
                 continue
-            skin.layers, skin.first = cfd_mesh.layers_for(
+            way = cfd_mesh if self.flat is None else cfd_flat
+            skin.layers, skin.first = way.layers_for(
                 self.mesh.size(skin.cell), self.speed, self._along(skin.body), self.nu, laminar=self.laminar, **more)
-            self.patches[skin.name]["resolved"] = more.get("y_plus", 99) < 5
+            self.patches[skin.name]["resolved"] = more.get("y_plus", 99 if self.flat is None else 0) < 5
+            if self.flat is not None:
+                for loop in self.mesh.loops:
+                    if loop.body == skin.body:
+                        loop.layers, loop.first = skin.layers, skin.first
             if not most[0] or skin.first < most[1]:
                 most = (skin.layers, skin.first)
         self.mesh.side_layers = most
-        self.mesh.inside = self._point()
+        if self.flat is None:
+            self.mesh.inside = self._point()
 
     def _point(self):
         """A place in the fluid, near where it comes in, on no cell's face."""
@@ -558,7 +691,12 @@ def _prepare(job, case, spec, program, minutes, cores, asked, before):
         (where / name).unlink(missing_ok=True)
     meshes = [("finer", "b", mesh)]
     if asked.converge:
-        meshes.insert(0, ("coarser", "a", cfd_mesh.coarser(mesh, fd.COARSER)))
+        meshes.insert(0, ("coarser", "a", (cfd_mesh if case.flat is None else cfd_flat).coarser(mesh, fd.COARSER)))
+    gmsh = None
+    if case.flat is not None:
+        gmsh = fem.find_tool("gmsh")
+        if gmsh is None:
+            raise NotMeasured("a section is meshed with gmsh, which was not found beside the CAD kernel")
     bodies = case.bodies()
     flows = [n for n, p in case.patches.items() if p["kind"] in ("stream", "flow", "curve", "open")]
     # with a fan on its curve, or no body to push on, the flow itself is what must settle
@@ -569,11 +707,17 @@ def _prepare(job, case, spec, program, minutes, cores, asked, before):
     for name, folder, m in meshes:
         at = where / folder
         at.mkdir(parents=True, exist_ok=True)
-        cfd_mesh.write(at, m, cores, case.most)
+        flat = None
+        if case.flat is None:
+            cfd_mesh.write(at, m, cores, case.most)
+        else:
+            cfd_flat.write(at, m, cores)
+            flat = {"gmsh": gmsh, "axis": case.flat, "low": case.lo[case.flat], "high": case.hi[case.flat],
+                    "sides": m.sides}
         if case.cut:
             cfd_mesh.write_openings(at, case.cut)
         cfd_case.write(at, spec)
-        rows.append({"name": name, "folder": folder, "skins": [s.name for s in m.skins], "bodies": list(bodies),
+        rows.append({"name": name, "folder": folder, "flat": flat, "skins": [s.name for s in m.skins], "bodies": list(bodies),
                      "flows": flows, "watched": watched, "openings": bool(case.cut),
                      "most_steps": None if asked.max_iterations is None else int(
                          structural.number(asked.max_iterations, "max_iterations", positive=True))})
@@ -581,7 +725,8 @@ def _prepare(job, case, spec, program, minutes, cores, asked, before):
     facts = {
         "names": {k: setup.names[int(k[1:])] for k in bodies}, "bodies": list(setup.names),
         "keys": [opcache.shape_key(s) for s in setup.shapes],
-        "cells_across": {f"b{b}": float(np.min(z - a)) / mesh.size(case.own[b]) for b, (a, z) in case.spans.items()},
+        "cells_across": {f"b{b}": float(np.min(z - a if case.flat is None else np.delete(z - a, case.flat))) / mesh.size(
+            case.own[b]) for b, (a, z) in case.spans.items()},
         "cell_mm": {f"b{b}": round(1000 * mesh.size(c), 5) for b, c in case.own.items()},
         "halved": {f"b{b}": ["xyz"[a] for a in range(3) if any(
             case.patches[cfd_mesh.SIDE_NAMES[2 * a + e]]["kind"] == "symmetry" and
@@ -599,6 +744,8 @@ def _prepare(job, case, spec, program, minutes, cores, asked, before):
         {k: float(v) for k, v in setup.pose.wanted.items()}, "moving": _moving(setup),
         "detail": [{"what": r.what, "cell_mm": round(float(np.min(r.cell)), 5)} for r in setup.regions]}
     plan = {"program": {"kind": program.kind, "path": program.path, "version": program.version}, "cores": cores,
+            "stated_m3_s": {case.fan_patch[n]: f["flow"] * (1 if f["sign"] == (1 if f["end"] == 0 else -1) else -1)
+                            for n, f in enumerate(setup.fans) if f["curve"] is None},
             "minutes": minutes, "within": WITHIN, "meshes": rows, "seed": str(seed) if seed else None,
             "density": case.rho, "stream": spec["stream"], "names": facts["names"], "turning": sorted(turning),
             "probes": spec["probes"], "planes": spec["planes"], "family": family, "numbers": numbers,

@@ -62,7 +62,63 @@ def coefficients(answer, body, speed, area_m2, density=1.225):
             "verdict": trust.get("verdict"), "words": trust.get("words")}
 
 
-@case(6, "a sphere at Reynolds 100, laminar: a quarter of it between two symmetry sides", {"drag": 1.09}, "PENDING")
+def in_wind(answer, body, speed, area_m2, deg, density=1.225):
+    """`coefficients` along and across a stream that rises *deg* from +x toward +z."""
+    got = coefficients(answer, body, speed, area_m2, density)
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    x, z = got["drag"], got["lift"]
+    good = [v or 0.0 for v in (got.pop("drag_good_to"), got.pop("lift_good_to"))]
+    return {**got, "drag": x * c + z * s, "lift": z * c - x * s, "drag_good_to": good[0] * abs(c) + good[1] * abs(s),
+            "lift_good_to": good[1] * abs(c) + good[0] * abs(s)}
+
+
+def slanting(lo, hi, speed, deg, sides, **more):
+    """A stream that comes in at two sides together and leaves at the other two."""
+    ask = call(lo, hi, speed * math.cos(math.radians(deg)), sides, **more)
+    if deg:
+        ask["fans"].append({"name": "rising", "side": "min z", "flow_m3_h": speed * math.sin(math.radians(deg)) * (
+            hi[0] - lo[0]) * (hi[1] - lo[1]) * 1e-6 * 3600})
+    ask["openings"].append({"side": "max z"})
+    if not deg:
+        ask["openings"].append({"side": "min z"})
+    return ask
+
+
+TM4074 = ("Ladson, NASA TM 4074 (1988), 80-grit strip, Mach 0.15, as listed by the NASA turbulence modeling resource "
+          "(tmbwg.github.io/turbmodels), between its two nearest angles")
+
+
+def naca0012(deg, **more):
+    speed, far = 90.0, 40000
+    lo, hi = [-far, 0, -far], [1.5 * far, 100, far]
+    shape = ('add_body("wing", airfoil("naca0012", 1000, at=(0, 0, 0), plane="xz").extrude(App.Vector(0, 100, 0)))')
+    ask = slanting(lo, hi, speed, deg, {"min y": "symmetry", "max y": "symmetry"}, **more)
+    return shape, ask, lambda a: in_wind(a, "wing", speed, 0.1, deg)
+
+
+@case(12, "NACA 0012 section at 4 degrees, Reynolds 6 million, one slice", {"lift": 0.4272, "drag": 0.00823}, TM4074)
+def naca0012_4():
+    return naca0012(4)
+
+
+@case(30, "the same with cells half as long", {"lift": 0.4272, "drag": 0.00823}, TM4074)
+def naca0012_4_fine():
+    return naca0012(4, detail=[{"body": "wing", "cell_mm": 5}])
+
+
+@case(60, "the same with cells a quarter as long", {"lift": 0.4272, "drag": 0.00823}, TM4074)
+def naca0012_4_finest():
+    return naca0012(4, detail=[{"body": "wing", "cell_mm": 2.5}])
+
+
+@case(15, "NACA 0012 section at 10 degrees, Reynolds 6 million, one slice", {"lift": 1.0586, "drag": 0.01191}, TM4074)
+def naca0012_10():
+    return naca0012(10)
+
+
+@case(6, "a sphere at Reynolds 100, laminar: a quarter of it between two symmetry sides", {"drag": 1.0917},
+      "Schiller and Naumann's correlation, 24/Re (1 + 0.15 Re^0.687), the value the MFiX-Exa guide's sphere page gives "
+      "(mfix.netl.doe.gov, steady flow around a sphere)")
 def sphere_100():
     d, speed = 10.0, 100 * NU / 0.010
     lo, hi = [-80, 0, 0], [160, 80, 80]
@@ -117,7 +173,8 @@ def main():
 
 def run(kernel, name, c, args):
     shape, ask, read = c["make"]()
-    reply = kernel.request("execute_script", script=shape, timeout=300)
+    import program_recipe
+    reply = kernel.request("execute_script", script=program_recipe.script(shape), timeout=300)
     if reply["status"] != "success":
         return {"status": "NOT BUILT", "why": str(reply["error"])[-600:]}
     ask = {**ask, "engine": "fitted", "minutes": args.minutes or c["minutes"], "time_limit_s": 30}
