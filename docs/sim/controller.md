@@ -3,8 +3,11 @@
 An agent asks it of the tool `run_code` ({query: "motion", args}), not of `simulate`, which only reads ([script.md](script.md)).
 
 `CONTROLLER_SIM.md` steps 1 to 3, level 1 (the person's own Python, run
-against the simulated mechanism). Built 2026-12-09. Steps 4 to 6 of the note
-(the other sensors, the `electrical.json` pin and rail binding) are not built.
+against the simulated mechanism). Built 2026-12-09. This is the one-file form.
+A robot's whole code (packages, own loops, several programs, other languages),
+the other sensors and their errors (step 4), and which Python runs it are in
+[robot_code.md](robot_code.md). The `electrical.json` pin and rail binding
+(steps 5 and 6) is not built.
 
 ## What was built
 
@@ -55,8 +58,8 @@ clipped at `max` when one is stated. `dc` takes `{duty: -1..1}` or `{volts}`;
 volts are clipped at the motor's voltage. `servo` takes `{target_deg}`.
 
 A joint has either a drive or one actuator. A joint with neither is free, as
-before. Units, as everywhere in `motion`, are degrees and mm. A sensor reads
-in radians and rad/s (or m and m/s on a slider), quantised to the stated
+before. Units, as everywhere in `motion`, are degrees and mm: a sensor reads
+in deg and deg/s (or mm and mm/s on a slider), quantised to the stated
 counts.
 
 Inside `simulate("coupled")` only ([coupled.md](coupled.md)), a sensor may also be `{kind: "signal", of: "=heat.Board"}`, any formula there, as a thermistor or a flow sensor would read it; and `outputs {fan: 0}` names what else the code sets, by returning `{"fan": {"value": 1}}`, for the other simulations to read as `output.fan`. On its own, `motion` refuses both and says where they belong.
@@ -157,9 +160,9 @@ Four mutations were each caught by `test_dyn_controller`:
   - a servo's travel limit, beyond the joint's own limits.
 - Gear trains are couplings, so a geared joint shows no chatter.
 - The efficiency is applied the same way when the load backdrives the motor.
-- **Sensors are ideal** apart from quantisation: no noise, bias, latency or
-  rate of their own. `imu`, `switch`, `distance`, `force` and `current` are
-  step 4 and are refused, saying so.
+- **Sensors are ideal** unless they state otherwise (`rate_hz`, `delay_s`,
+  `bias`, `noise_rms`, `resolution`, `range`: [robot_code.md](robot_code.md)).
+  `imu` is refused, naming the accelerometer and the gyro it is made of.
 - **No `electrical.json` binding.** There are no pins, and no rail current
   over time (step 5). A motor's current is per actuator only.
 - **`dc` and `servo` are revolute only.** A cylindrical joint with a

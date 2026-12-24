@@ -746,7 +746,7 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
     loop, stop, act_ids = None, None, {}
     if run.get("controller"):
         ctl = _beside("dyn_control")
-        loop = ctl.Loop(run["controller"], dt, jinfo, workdir=os.getcwd())
+        loop = ctl.make(run["controller"], dt, jinfo, os.getcwd(), m)
         act_ids = {n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act:{n}")
                    for n in loop.actuators}
         try:
@@ -1184,6 +1184,8 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             if loop is not None:
                 loop.signals = got.get("signals") or {}
         if loop is not None:
+            if stop is None:
+                loop.sample(k - 1, d)
             if stop is None and (k - 1) % loop.period == 0:
                 try:
                     # the time from the step count: d.time sums dt and drifts

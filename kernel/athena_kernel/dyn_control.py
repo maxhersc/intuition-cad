@@ -64,14 +64,28 @@ LOG_POINTS = 20000
 COMMANDS = {"torque": ("torque",), "dc": ("duty", "volts"), "servo": ("target_deg",)}
 
 
-def _motors():
-    name = "athena_dyn_motors"
+def _beside(file):
+    """The module *file*.py beside this one, loaded by path (this process has no package)."""
+    name = f"athena_dyn_{file}"
     if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("motors.py"))
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{file}.py"))
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
     return sys.modules[name]
+
+
+def _motors():
+    return _beside("motors")
+
+
+def make(spec, dt, jinfo, workdir=".", model=None):
+    """What runs the person's code: `step()` called at a rate (`Loop`), or their own programs
+    (`controller_programs.py`)."""
+    if spec.get("programs"):
+        return _beside("controller_programs").programs_class(sys.modules[__name__])(
+            spec, dt, jinfo, workdir, model)
+    return Loop(spec, dt, jinfo, workdir, model)
 
 
 def _f(x, places=6):
@@ -253,7 +267,7 @@ class Actuator:
 class Loop:
     """The controller process and the actuators and sensors it is wired to."""
 
-    def __init__(self, spec, dt, jinfo, workdir="."):
+    def __init__(self, spec, dt, jinfo, workdir=".", model=None):
         self.spec, self.dt = spec, dt
         self.by_joint = {}
         for j in jinfo:
@@ -276,6 +290,16 @@ class Loop:
         self.error = None
         self.stderr_path = os.path.join(workdir, "controller_stderr.txt")
         self._last_quantised = {}
+        self.amps = {}                                  # each actuator's current, last step
+        self.python = None
+        self.senses = _beside("controller_sensors").Sensors(
+            self.sensors, self.by_joint, dt, spec.get("seed", 0), model,
+            current=self.amps.get, signals=lambda: self.signals)
+
+    def sample(self, k, d):
+        """Before physics step *k*: the sensors that keep their own instants take theirs."""
+        if self.senses.every:
+            self.senses.sample(k, d)
 
     # events
 
@@ -296,8 +320,8 @@ class Loop:
         err = open(self.stderr_path, "w+b")
         try:
             self.proc = subprocess.Popen(
-                [python or sys.executable, "-I", HOST, path], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=err, cwd=os.path.dirname(path) or None,
+                [python or sys.executable, "-I", HOST, path, *self.spec.get("roots", ())],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=os.path.dirname(path) or None,
                 # no console window on Windows (portable.py)
                 **({"creationflags": 0x08000000} if os.name == "nt" else {}))
         except OSError as exc:
@@ -306,6 +330,7 @@ class Loop:
             err.close()
         self.pipe = _Pipe(self.proc)
         hello = self._recv(START_LIMIT_S, "its import")
+        self.python = hello.get("python")
         file_rate = hello.get("rate_hz")
         rate = self.rate_asked if self.rate_asked is not None else file_rate
         if rate is None or not rate > 0:
@@ -315,19 +340,22 @@ class Loop:
         self.period = max(1, int(round(1.0 / (float(rate) * self.dt))))
         self.rate = 1.0 / (self.period * self.dt)
         self.rate_wanted = float(rate)
-        io = {"sensors": {n: {"kind": s["kind"], "joint": s.get("joint"),
+        self._send({"setup": self._io()})
+        got = self._recv(START_LIMIT_S, "setup()")
+        self._logs(got.get("log"))
+
+    def _io(self):
+        """What there is to read and command, for `setup(io)`."""
+        return {"sensors": {n: {"kind": s["kind"], "joint": s.get("joint"),
                               "unit": self._unit(s)} for n, s in sorted(self.sensors.items())},
               "actuators": {n: {"kind": a.kind, "joint": a.joint,
                                 "command": list(COMMANDS[a.kind])}
                             for n, a in self.actuators.items()},
               "outputs": {n: {"command": ["value"]} for n in self.outputs},
               "rate_hz": self.rate, "dt_s": self.dt, "seed": self.spec.get("seed", 0)}
-        self._send({"setup": io})
-        got = self._recv(START_LIMIT_S, "setup()")
-        self._logs(got.get("log"))
 
     def _unit(self, s):
-        if s["kind"] == "signal":
+        if s["kind"] not in ("encoder", "tachometer"):
             return s.get("unit")
         j = self.by_joint[s["joint"]]
         return j["unit"] if s["kind"] == "encoder" else j["unit"] + "/s"
@@ -356,6 +384,9 @@ class Loop:
             self.error = got
             self.close()
             where = f" at line {got['line']} ({got.get('code')})" if got.get("line") else ""
+            if where and got.get("file") and os.path.realpath(got["file"]) != os.path.realpath(
+                    self.spec["path"]):
+                where = f" at {got['where']} ({got.get('code')})"       # a module it imports
             raise Stop(f"the controller raised {got['error']}{where} in "
                        f"{got.get('stage', what)}", got)
         return got
@@ -402,8 +433,8 @@ class Loop:
     def read_sensors(self, d):
         out = {}
         for name, s in sorted(self.sensors.items()):
-            if s["kind"] == "signal":
-                out[name] = self.signals.get(name, 0.0)
+            if s["kind"] not in ("encoder", "tachometer") or s.get("as_read"):
+                out[name] = self.senses.read(name, int(round(d.time / self.dt)), d)
                 continue
             j = self.by_joint[s["joint"]]
             q = float(d.qpos[j["qadr"]]) / j["scale"]
@@ -438,24 +469,28 @@ class Loop:
                       f"not {{actuator: command}}", t)
         elif commands:
             for name, cmd in commands.items():
-                a = self.actuators.get(name)
-                if a is None and name in self.outputs:
-                    v = cmd.get("value") if isinstance(cmd, dict) and len(cmd) == 1 else None
-                    if isinstance(v, (int, float)) and math.isfinite(v):
-                        self.outputs[name] = float(v)
-                    else:
-                        self.said("ignored", name, f"a command for the output {name} is "
-                                  f"{{'value': a number}}", t)
-                elif a is None:
-                    self.said("ignored", name, f"{name!r} is not an actuator (the actuators "
-                              f"are {', '.join(self.actuators) or 'none'})", t)
-                else:
-                    a.take(cmd, self.said, t)
+                self._command(name, cmd, t)
         self.times.append(t)
         for name, v in readings.items():
             self.readings.setdefault(name, []).append(v)
         for name, a in self.actuators.items():
             self.commands.setdefault(name, []).append(a.commanded())
+
+    def _command(self, name, cmd, t):
+        """Hold *cmd* on the actuator or output *name*; what cannot be taken is said."""
+        a = self.actuators.get(name)
+        if a is None and name in self.outputs:
+            v = cmd.get("value") if isinstance(cmd, dict) and len(cmd) == 1 else None
+            if isinstance(v, (int, float)) and math.isfinite(v):
+                self.outputs[name] = float(v)
+            else:
+                self.said("ignored", name, f"a command for the output {name} is "
+                          f"{{'value': a number}}", t)
+        elif a is None:
+            self.said("ignored", name, f"{name!r} is not an actuator (the actuators "
+                      f"are {', '.join(self.actuators) or 'none'})", t)
+        else:
+            a.take(cmd, self.said, t)
 
     def _logs(self, entries):
         for name, t, value in entries or []:
@@ -469,6 +504,7 @@ class Loop:
             j = self.by_joint[a.joint]
             got = a.force(float(d.qpos[j["qadr"]]), float(d.qvel[j["vadr"]]))
             d.ctrl[act_ids[name]] = got[0]
+            self.amps[name] = got[2]
             out[name] = got
         return out
 
@@ -538,6 +574,11 @@ class Loop:
                "ignored": [e for e in self.events.values() if e["kind"] == "ignored"],
                "logs": sorted(self.logs), "printed": self.printed(),
                "actuators": acts}
+        if self.python:
+            out["python_version"] = self.python
+        notes = [w for w in map(self.senses.rate_note, self.sensors) if w]
+        if notes:
+            out["sensor_notes"] = notes
         if self.rate and abs(self.rate - self.rate_wanted) > 1e-9 * self.rate_wanted:
             out["rate_note"] = (f"{self.rate_wanted:g} Hz is not a whole number of "
                                 f"{self.dt:g} s steps: step() was called every "
@@ -547,6 +588,9 @@ class Loop:
     def series(self, step):
         """The controller's series: at each control step the time, the sensors
         read and the commands held; every `log()` trace."""
+        def _f(x, places=6, one=globals()["_f"]):
+            return [one(v, places) for v in x] if isinstance(x, list) else one(x, places)
+
         def thin(xs):
             k = max(1, len(xs) // 20000)
             return xs[::k]

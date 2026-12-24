@@ -3,9 +3,9 @@
 THIS FILE IS THE CHILD. The dynamics engine (`dyn_control.py`, inside
 `dyn_engine.py`'s process) starts it with its own Python:
 
-    python3 -I controller_host.py <controllers/name.py>
+    python3 -I controller_host.py <controllers/name.py> [the project's root, its src/]
 
-and talks to it over the child's stdin and stdout, one JSON object per line,
+(the project's own Python, when it has an environment) and talks to it over the child's stdin and stdout, one JSON object per line,
 one round trip per control step:
 
     child  -> {"ready": true, "rate_hz": RATE_HZ or null}     after the import
@@ -29,7 +29,10 @@ Stdout belongs to the protocol: the protocol keeps a duplicate of fd 1 and fd
 controller goes to stderr, which the engine keeps and shows the end of.
 
 The controller's own folder is put first on `sys.path` (so it can import a
-helper beside it) and is the working directory. `random` is seeded with the
+helper beside it) and is the working directory; the project's root and its
+`src/` come after it. An error names the file and line of the project it came
+from, in whichever module, and the project's modules are never read from cached
+bytecode (`robot_seam/_intuition_where.py`). `random` is seeded with the
 call's seed before `setup()`, and numpy's global generator too when numpy is
 there. `log(name, value)` is in the controller's scope.
 """
@@ -56,19 +59,21 @@ def _plain(x):
     return str(x)
 
 
-def _where(exc, path):
-    """(line, code) of the deepest frame of *exc* in the controller's file."""
-    line, code = None, ""
-    for frame in traceback.extract_tb(exc.__traceback__):
-        if os.path.abspath(frame.filename) == path:
-            line, code = frame.lineno, (frame.line or "").strip()
-    if line is None and isinstance(exc, SyntaxError) and exc.lineno:
-        line, code = exc.lineno, (exc.text or "").strip()
-    return line, code
+def _shared():
+    """`robot_seam/_intuition_where.py`, loaded by path: `-I` leaves this folder off the path."""
+    spec = importlib.util.spec_from_file_location("_intuition_where", os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "robot_seam", "_intuition_where.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def main(argv):
     path = os.path.abspath(argv[1])
+    roots = argv[2:]                      # the project's folders to import from; its root first
+    shared = _shared()
+    root = roots[0] if roots else os.path.dirname(path)
+    shared.fresh_sources(root)
     out = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1, newline="\n")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
@@ -79,13 +84,11 @@ def main(argv):
         out.flush()
 
     def failed(exc, stage):
-        line, code = _where(exc, path)
-        say({"error": f"{type(exc).__name__}: {exc}", "line": line, "code": code,
-             "stage": stage, "where": f"{os.path.basename(path)}:{line}" if line else None,
-             "traceback": traceback.format_exc()[-1500:]})
+        say({"error": f"{type(exc).__name__}: {exc}", **shared.where(exc, root, path),
+             "stage": stage, "traceback": traceback.format_exc()[-1500:]})
 
     folder = os.path.dirname(path)
-    sys.path.insert(0, folder)
+    sys.path[:0] = [folder] + [r for r in roots if r != folder]
     try:
         os.chdir(folder)
     except OSError:
@@ -113,7 +116,8 @@ def main(argv):
     say({"ready": True,
          "rate_hz": rate if isinstance(rate, (int, float)) and not isinstance(rate, bool)
          and math.isfinite(rate) else None,
-         "has_setup": callable(getattr(module, "setup", None))})
+         "has_setup": callable(getattr(module, "setup", None)),
+         "python": "python" + ".".join(map(str, sys.version_info[:3]))})
     state = {}
     for raw in inp:
         msg = json.loads(raw)

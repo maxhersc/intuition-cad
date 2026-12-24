@@ -6,6 +6,8 @@ The kernel never reads the project: this turns `controller.file`
 into the absolute `controller.path` the engine starts. A file that is not there
 is refused in a sentence naming the controllers the project has. Nothing is
 written and the file is not read here: the engine's own process imports it.
+`controller.programs`, the project's own programs, have their folders and files
+found the same way, and both the Python the project keeps (`python_for`).
 
 `controllers/` is where a project keeps them (beside `parts/` and
 `assemblies/`); `init` does not make the folder.
@@ -76,14 +78,117 @@ def for_code(code, folder=None):
             if isinstance(link, dict) else link for name, link in code.items()}
 
 
+#: Where a project's own Python environment usually is (uv, poetry in the project, `python -m venv`).
+ENVIRONMENTS = (".venv", "venv", "env")
+
+
+def _python_in(path: Path):
+    """The interpreter of the environment *path*, or *path* itself when it is one. Links are kept:
+    an environment's Python is a link to the one it was made from."""
+    if path.is_file():
+        return path
+    for inside in ("bin/python", "Scripts/python.exe", "python.exe"):
+        if (path / inside).is_file():
+            return path / inside
+    return None
+
+
+def python_for(ctl, root: Path) -> tuple[str | None, str]:
+    """(the Python the project's code runs in, or None for the simulation's own; why, in words)."""
+    named = ctl.get("python")
+    if named == "engine":
+        return None, "the call asked for it"
+    if named:
+        path = Path(str(named)).expanduser()
+        found = _python_in(path if path.is_absolute() else root / path)
+        if found is None:
+            raise ValueError(f"controller.python {named!r} is neither a Python nor an environment with one "
+                             f"({path}); \"engine\" is the simulation's own")
+        return str(found.absolute()), "the call's `python`"
+    for name in ENVIRONMENTS:
+        if (root / name / "pyvenv.cfg").is_file():
+            found = _python_in(root / name)
+            if found:
+                return str(found.absolute()), f"the project's {name}"
+    return None, ("the project has no .venv, venv or env folder; it has mujoco and numpy, and `python` in the "
+                  "call names another")
+
+
+def _import_folders(root: Path) -> list[str]:
+    """Where the modules of a file with step() are looked for, after its own folder."""
+    return [str(root)] + ([str(root / "src")] if (root / "src").is_dir() else [])
+
+
+def _programs(ctl, root: Path) -> dict:
+    """`controller.programs` and `replace` with every folder and file found in the project."""
+    out = dict(ctl)
+    if isinstance(ctl.get("programs"), dict):
+        found = {}
+        for name, p in ctl["programs"].items():
+            if isinstance(p, (str, list)):
+                p = {"run": p}
+            if isinstance(p, dict):
+                p = dict(p)
+                cwd = Path(str(p.get("folder") or ".")).expanduser()
+                cwd = (cwd if cwd.is_absolute() else root / cwd).resolve()
+                if not cwd.is_dir():
+                    raise ValueError(f"controller.programs.{name}.folder {p.get('folder')!r} is not a folder ({cwd})")
+                p["cwd"] = str(cwd)
+                if p.get("file"):
+                    p["path"] = project_file(p["file"], f"controller.programs.{name}.file", root, "robot/drive.py")
+            found[name] = p
+        out["programs"] = found
+    if isinstance(ctl.get("replace"), dict):
+        swapped = {}
+        for module, raw in ctl["replace"].items():
+            path = Path(str(raw)).expanduser()
+            path = path if path.is_absolute() else root / path
+            if not path.exists():
+                raise ValueError(f"controller.replace.{module} {raw!r} is not a file ({path})")
+            swapped[module] = str(path.resolve())
+        out["replace"] = swapped
+    return out
+
+
+#: Folders of a project that hold no code of its own.
+NOT_CODE = {".git", "__pycache__", "node_modules", *ENVIRONMENTS}
+
+
+def code_signature(ctl, folder=None) -> str:
+    """A key that changes when any file of the project a controller could run changes, by every
+    file's path, size and time: a program may import, include or read any of them."""
+    import hashlib
+    import os
+    root = folder if folder is not None else project_folder()
+    said = hashlib.sha256(repr(ctl).encode())
+    for here, folders, files in os.walk(root or "."):
+        folders[:] = sorted(f for f in folders if f not in NOT_CODE)
+        for name in sorted(files):
+            path = os.path.join(here, name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            said.update(f"{path}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+    return said.hexdigest()
+
+
 def for_call(args, folder=None) -> dict:
-    """*args* with `controller.path` set. Raises ValueError for a file that is
-    not there."""
+    """*args* with everything `controller` names found in the project: its `file` (`path`) or its
+    `programs`' folders and files, the Python they run in, and where they import from. Raises
+    ValueError for what is not there."""
     args = dict(args or {})
     ctl = args.get("controller")
-    if not isinstance(ctl, dict) or not isinstance(ctl.get("file"), str):
+    if not isinstance(ctl, dict) or not (isinstance(ctl.get("file"), str) or ctl.get("programs")):
         return args                     # the kernel says what the shape is
     folder = folder if folder is not None else project_folder()
+    root = Path(folder or Path.cwd()).resolve()
+    if ctl.get("programs"):
+        ctl = _programs(ctl, root)
+        python, why = python_for(ctl, root)
+        ctl.update(root=str(root), roots=_import_folders(root), python=python, python_from=why)
+        args["controller"] = ctl
+        return args
     raw = ctl["file"].strip()
     path = Path(raw).expanduser()
     notes = []
@@ -99,9 +204,9 @@ def for_call(args, folder=None) -> dict:
                  f"the project has no {FOLDER}/ folder with a .py file" if folder else
                  "there is no project folder")
         raise ValueError(f"controller.file {raw!r} is not a file ({path}); {where}")
-    ctl = dict(ctl)
-    ctl["path"] = str(path.resolve())
-    args["controller"] = ctl
+    python, why = python_for(ctl, root)
+    args["controller"] = dict(ctl, path=str(path.resolve()), root=str(root), roots=_import_folders(root),
+                              python=python, python_from=why)
     if notes:
         args["settings_notes"] = list(args.get("settings_notes") or []) + notes
     return args
