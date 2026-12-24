@@ -5,6 +5,9 @@ closed form and with `cooling`'s correlations. The solver's own checks are
 import os
 
 os.environ["AI_CAD_BACKEND"] = "kernel"     # before llm is imported
+os.environ["AI_CAD_FREE_MEMORY_MB"] = "2500"    # what the memory guard takes to be free, on any machine
+
+import numpy as np
 
 from _harness import check, report, section
 
@@ -96,4 +99,106 @@ for change, words in (({"inlet_c": None}, "`inlet_c` is needed"), ({"openings": 
     args = {**BOX, "fans": [FAN], **change}
     m = ask("flow", **{k: v for k, v in args.items() if v is not None})
     check(f"  {change}", m["measured"] is False and words in m["summary"], m["summary"])
-raise SystemExit(report(min_checks=19))
+
+section("`detail` and `moving`: two blocks 10 mm square over a moving floor, Reynolds 100")
+# Front. Mech. Eng. 2025, 10.3389/fmech.2025.1727981: drag 1.92 and 0.229, lift 0.586 and 0.326
+fresh()
+ok('add_body("front", Part.makeBox(10, 10, 10, App.Vector(0, 0, 5)))\n'
+   'add_body("back", Part.makeBox(10, 10, 10, App.Vector(15, 0, 5)))')
+NU, RHO = 1.5e-5, 1.2
+SPEED = 100 * NU / 0.01
+AIR = {"name": "air", "density_kg_m3": RHO, "viscosity_pa_s": NU * RHO, "conductivity_w_mk": 0.026, "cp_j_kgk": 1006,
+       "source": SRC}
+
+
+def tunnel(x0=-100, x1=435, top=95, **more):
+    return ask("flow", **{**dict(
+        domain={"box": [[x0, 0, 0], [x1, 10, top]]}, inlet_c=25, fluid=AIR, turbulence="laminar",
+        fans=[{"side": "min x", "flow_m3_h": SPEED * 0.01 * top / 1000 * 3600}], openings=[{"side": "max x"}],
+        sides={"min y": "symmetry", "max y": "symmetry", "max z": "symmetry"},
+        moving=[{"side": "min z", "velocity_m_s": [SPEED, 0, 0]}], cell_mm=[10, 5, 10], time_limit_s=120), **more})
+
+
+def coefficients(m, name):
+    row = next(r for r in m["bodies"] if r["body"] == name)
+    return [v / (0.5 * RHO * SPEED ** 2 * 1e-4) for v in row["force_n"]]
+
+
+FINE = [1, 5, 1]
+both = tunnel(detail=[{"body": "front", "cell_mm": FINE}, {"body": "back", "cell_mm": FINE}])
+check("it settles", both["measured"] and both["settled"], both["summary"])
+c = coefficients(both, "front"), coefficients(both, "back")
+check("the published drag and lift: 6 % and 15 % in front, 0.04 behind", near(c[0][0], 1.92, 0.06)
+      and near(c[0][2], 0.586, 0.15) and abs(c[1][0] - 0.229) < 0.04 and abs(c[1][2] - 0.326) < 0.04, c)
+check("no `k_w_mk` is asked for where nothing makes heat, and no heat is judged", both["heat_balance"]["closes"]
+      and not both["estimates"] and "hottest" not in both["summary"], both["estimates"])
+rows = {r["body"]: r for r in both["convergence"]["bodies"]}
+check("each body has its own error and verdict, without `converge` being asked", set(rows) == {"front", "back"}
+      and all(r["verdict"] in ("good", "rough", "not to be used") and len(r["force_good_to_n"]) == 3
+              for r in rows.values()), rows)
+check("small cells where asked, wide ones elsewhere", both["grid"]["cell_mm"][0] < 1.1
+      and both["grid"]["largest_cell_mm"][0] > 7, both["grid"])
+one = tunnel(cell_mm=[4, 5, 4], detail=[{"body": "back", "cell_mm": FINE}])
+said = " ".join(one["warnings"])
+check("a fine body in a rough one's wake is said to be, with the box that would refine it",
+      "back stands in what front leaves behind it" in said and '"box"' in said, one["warnings"])
+wake = tunnel(cell_mm=[4, 5, 4], detail=[{"body": "back", "cell_mm": FINE, "wake": True}])
+check("`wake` makes the way between finer, and it is no longer said", any(
+    r["what"] == "wake of front before back" for r in wake["detail"])
+      and "leaves behind it" not in " ".join(wake["warnings"]), (wake.get("detail"), wake["warnings"]))
+near_by = dict(x0=-40, x1=80, top=50)
+even = tunnel(**near_by, cell_mm=FINE, converge=False)
+uneven = tunnel(**near_by, cell_mm=[4, 5, 4], converge=False, detail=[
+    {"box": [[-3, 0, 0], [30, 10, 20]], "cell_mm": FINE}])
+a, b = (np.array([coefficients(m, n) for n in ("front", "back")]) for m in (even, uneven))
+check("even cells and uneven ones give the same forces, to 0.04", even["settled"] and uneven["settled"]
+      and np.abs(a - b).max() < 0.04, (a.tolist(), b.tolist()))
+check("  with fewer cells", np.prod(uneven["grid"]["cells"]) < 0.45 * np.prod(even["grid"]["cells"]),
+      (uneven["grid"]["cells"], even["grid"]["cells"]))
+picked = tunnel(**near_by, cell_mm=[4, 5, 4], converge=False, detail=[
+    {"faces": "back:faces(at=\"min x\")", "cell_mm": [0.5, 5, 1]}])
+check("faces can be named", picked["measured"] and picked["detail"][0]["box"][0][0] == 15
+      and picked["detail"][0]["box"][1][0] == 15 and picked["grid"]["cell_mm"][0] < 0.55, picked.get("detail"))
+
+section("parts that turn, and a belt")
+fresh()
+ok('add_body("wheel", Part.makeCylinder(5, 10, App.Vector(0, 0, 20), App.Vector(0, 1, 0)))\n'
+   'add_body("paddle", Part.makeBox(10, 10, 4, App.Vector(30, 0, 18)))\n'
+   'add_body("belt", Part.makeBox(20, 10, 5, App.Vector(60, 0, 0)))')
+RPM = SPEED / 0.005 * 60 / (2 * np.pi)
+turn = tunnel(x1=120, top=60, cell_mm=[2, 5, 2], converge=False, moving=[
+    {"body": "wheel", "rpm": RPM, "axis": "+y"}, {"body": "paddle", "rpm": RPM, "axis": "+y"},
+    {"faces": "belt:faces(at=\"max z\")", "velocity_m_s": [-SPEED, 0, 0]}],
+    detail=[{"body": "wheel", "cell_mm": FINE}], probes=[[70, 5, 5.5]])
+by = {r["what"]: r for r in turn.get("moving", [])}
+wheel = by.get("wheel", {})
+check("a wheel turns about its centre of mass unless `at` says, and is braked by the fluid",
+      wheel.get("round") is True and np.allclose(wheel["at_mm"], [0, 5, 20], atol=0.01)
+      and wheel["fluid_torque_nm"] < 0 < wheel["drive_w"], turn.get("moving") or turn["summary"])
+lift = turn["bodies"][0]["force_n"][2]
+check("turning over the top with the wind, it is lifted", lift > 0, lift)
+check("a part that is not round about its axis is said to be only roughly right", by["paddle"]["round"] is False
+      and any("paddle is not round" in w for w in turn["warnings"]), turn["warnings"])
+check("the belt drags the air over it backward", turn["probes"][0]["velocity_m_s"][0] < 0, turn["probes"])
+for change, words in (
+        ({"moving": [{"side": "min z", "velocity_m_s": [0, 0, 1]}]}, "a side runs along itself"),
+        ({"moving": [{"side": "max x", "velocity_m_s": [0, 1, 0]}]}, "not a wall anywhere"),
+        ({"moving": [{"body": "wheel", "rpm": 100}]}, "needs `axis`"),
+        ({"moving": [{"body": "wheel"}]}, "needs `velocity_m_s`"),
+        ({"detail": [{"body": "wheel"}]}, "needs `cell_mm`, or a `level`"),
+        ({"detail": [{"body": "wing", "level": "fine"}]}, "'wing'")):
+    m = tunnel(x1=120, top=60, **change)
+    check(f"  {change}", m["measured"] is False and words in m["summary"], m["summary"])
+
+section("the limits a caller raises")
+m = tunnel(x1=120, top=60, cell_mm=[0.5, 0.5, 0.5])
+check("more cells than the default is not solved, and `max_cells` and the cost are said", m["measured"] is False
+      and "`max_cells`" in m["summary"] and "GB" in m["summary"], m["summary"])
+m = tunnel(x1=120, top=60, cell_mm=[0.5, 0.5, 0.5], max_cells=2_000_000)
+check("raised, what would not fit in the free memory is still not begun", m["measured"] is False
+      and "memory" in m["summary"], m["summary"])
+m = tunnel(x1=120, top=60, cell_mm=[1, 0.6, 1], max_cells=250_000, max_iterations=10)
+check("raised, it runs, stops after `max_iterations`, says it had not settled, and what it cost", m["measured"]
+      and np.prod(m["grid"]["cells"]) > 200_000 and m["grid"]["steps"] == 10 and not m["settled"]
+      and "NOT SETTLED" in m["summary"] and m["cost"]["cells"] > 200_000, (m["summary"], m.get("cost")))
+raise SystemExit(report(min_checks=42))

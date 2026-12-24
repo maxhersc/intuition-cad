@@ -106,7 +106,7 @@ def _words(share):
 
 
 def _percent(share):
-    return f"{100 * share:.2g} %"
+    return "0.1 % or less" if share < 1e-3 else f"{100 * share:.2g} %"
 
 
 def trust(name, fine, coarse, largest):

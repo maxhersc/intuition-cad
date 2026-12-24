@@ -56,6 +56,10 @@ MAX_STEPS = 4000
 FORCE_SETTLED = 1e-2
 #: Fluid cells up to which the pressure equation is factorised once and for all.
 DIRECT = 9_000
+#: How many times longer a cell's step may be for its fluid being slow, and after how many looks
+#: the steps are set anew by the speeds there are.
+SLOWER = 8.0
+PACES = (1, 2, 4, 8, 16, 32)
 #: Cells swept at a time.
 SLAB = 30_000
 #: The three velocities are solved side by side from this many cells up.
@@ -288,9 +292,10 @@ class Solver:
             self._distances()
         else:
             self._passages()
-        self._pressure_matrix()
+        self._own_pace(not self.even and case.expansion <= 0)
         self._drive()
         self.nu_t = np.zeros(n)
+        self.swung = False                      # found never to stand still
         self.nu_wall = np.full(n, self.nu)
         self.shear = None
 
@@ -475,6 +480,24 @@ class Solver:
             run = np.minimum(run, np.moveaxis(up + down - w, 0, a))
         self.half = np.where(self.fluid, run / 2, 0.0)
 
+    def _own_pace(self, own):
+        """Whether each cell steps in time by its own size. The state a flow settles to does not
+        know how it was reached, so wide cells need not wait for the narrowest one's step. A flow
+        that never settles has a mean over TIME, and then all cells must keep the same one."""
+        self.paced = own
+        self.pace = [1.0] * 3
+        if own:
+            cell = np.broadcast_to(self.least / self.d.min(), self.n)
+            fast = self.speed_scale()
+            if fast > 1e-9:             # and by its own speed, once there is one, so that a slow eddy
+                speed = np.sqrt(sum(m ** 2 for m in self._centred()))       # need not wait either
+                cell = cell / np.maximum(ndimage.maximum_filter(speed, 3) / fast, 1 / SLOWER)
+            for a in range(3):
+                m = np.moveaxis(cell, a, 0)
+                self.pace[a] = np.moveaxis(np.concatenate(
+                    [m[:1], np.minimum(m[:-1], m[1:]), m[-1:]]), 0, a).copy()
+        self._pressure_matrix()
+
     def _pressure_matrix(self):
         ids = np.full(self.n, -1)
         self.cells = np.flatnonzero(self.fluid.ravel())
@@ -484,7 +507,7 @@ class Solver:
         # each cell's balance times its volume over the mean one, so that it stays symmetrical
         self.gain = []
         for a in range(3):
-            w = np.moveaxis(self.area[a] / _col(self.gap[a], a) / self.each, a, 0)
+            w = np.moveaxis(self.area[a] / _col(self.gap[a], a) / self.each * self.pace[a], a, 0)
             act = np.moveaxis(self.active[a], a, 0)[1:-1]
             m = np.moveaxis(ids, a, 0)
             i, j = m[:-1][act], m[1:][act]
@@ -657,6 +680,8 @@ class Solver:
         if self.case.loss is not None:
             total += 0.5 * both(np.transpose(self.case.loss[..., a], order)) * np.abs(old)
         live = mv(self.active[a])[1:-1]
+        if self.paced:
+            dt = dt * mv(self.pace[a])[1:-1]
         top = live / (total + 1 / dt)
         fixed = (rest + old / dt) * top + np.where(live, 0, old)
         for c in coef:
@@ -715,12 +740,13 @@ class Solver:
         gap = self.gap[a]
         old, u, p = (np.moveaxis(x, a, 0) for x in (self.u[a], new, self.p))
         live = np.moveaxis(self.active[a], a, 0)
+        steps = np.moveaxis(np.broadcast_to(dt * self.pace[a], self.u[a].shape), a, 0)
         for end, inner, cell, beyond, sign in ((0, 1, 0, 1, 1), (-1, -2, -1, -2, -1)):
-            push = np.where(live[inner], (u[inner] - old[inner]) / dt
+            push = np.where(live[inner], (u[inner] - old[inner]) / steps[inner]
                             + sign * (p[beyond] - p[cell]) / gap[inner], 0)
             room = outside[0 if end == 0 else 1]
             slope = sign * (p[cell] - room) / gap[end]
-            u[end] = np.where(o[end], old[end] + dt * (push - slope), u[end])
+            u[end] = np.where(o[end], old[end] + steps[end] * (push - slope), u[end])
 
     def step(self, dt):
         self._viscosity()
@@ -750,9 +776,10 @@ class Solver:
             u, f = np.moveaxis(self.u[a], a, 0), np.moveaxis(phi, a, 0)
             act, o = np.moveaxis(self.active[a], a, 0), np.moveaxis(self.open[a], a, 0)
             gap = self.gap[a]
-            u[1:-1] -= dt * act[1:-1] * np.diff(f, axis=0) / _col(gap[1:-1], 0)
-            u[0] -= dt * o[0] * (f[0] - (now[a][0] - before[a][0])) / gap[0]
-            u[-1] -= dt * o[-1] * ((now[a][1] - before[a][1]) - f[-1]) / gap[-1]
+            steps = np.moveaxis(np.broadcast_to(dt * self.pace[a], self.u[a].shape), a, 0)
+            u[1:-1] -= steps[1:-1] * act[1:-1] * np.diff(f, axis=0) / _col(gap[1:-1], 0)
+            u[0] -= steps[0] * o[0] * (f[0] - (now[a][0] - before[a][0])) / gap[0]
+            u[-1] -= steps[-1] * o[-1] * ((now[a][1] - before[a][1]) - f[-1]) / gap[-1]
         self.p += phi
         self.at_open = now
 
@@ -782,6 +809,8 @@ class Solver:
             if fan.curve is not None:
                 fan.flow = was.flow
         self._drive()
+        if other.swung:                 # then this one will too: time as it is, from the start
+            self._own_pace(False)
 
     def _read_fans(self, relax):
         """Each fan's pressure rise, and its flow moved toward what its curve gives there."""
@@ -807,7 +836,7 @@ class Solver:
 
     def _hurry(self):
         """Cells crossed a second, at the most: the speed there over the cell's least width."""
-        if self.even:
+        if self.even or self.paced:             # where each has its own step, that sees to it
             return max(self.speed_scale(), self.fastest_wall) / self.d.min()
         out = max(1e-9, self.fastest_wall) / self.d.min()
         for a in range(3):
@@ -861,8 +890,8 @@ class Solver:
                 self._read_fans(0.25)
             if not np.isfinite(self.p).all() or self.speed_scale() > 1e4:
                 raise Broken("the flow ran away: give a smaller `cell_mm`")
-            passed += dt * sum(float(np.einsum("i,j,k,ijk->", *s, np.abs(u), optimize=True))
-                               for s, u in zip(spread, self.u)) / long
+            passed += dt * sum(float(np.einsum("i,j,k,ijk->", *s, np.abs(u) * f, optimize=True))
+                               for s, u, f in zip(spread, self.u, self.pace)) / long
             now = [*self.u, self.p]
             if total is None:
                 total = [x.copy() for x in now]
@@ -890,17 +919,25 @@ class Solver:
                     # each look's change being a share of the last one's, all that is still to come
                     share = crept / before if before and np.isfinite(before) else 1.0
                     ahead = crept * share / (1 - share) if share < 0.98 else 50 * crept
-                    if np.isfinite(crept):
-                        moving = max(moving, max(crept, ahead) * SETTLED / FORCE_SETTLED)
+                    if not (np.isfinite(crept) and max(crept, ahead) < FORCE_SETTLED):
+                        moving = max(moving, min(crept, 1.0), SETTLED)
                 if moving < SETTLED:
                     settled = True
                     break
+                if self.paced and len(blocks) in PACES:
+                    self._own_pace(True)
                 # the last quarter against the one before it
                 quarter = len(blocks) // 4
                 if not warm and quarter >= 2 and passed > PASSES and len(blocks) % 4 == 0:
                     late, early = (_mean(blocks[-quarter:]), _mean(blocks[-2 * quarter:-quarter]))
                     apart = float(np.sqrt(sum(((x - y) ** 2).sum() for x, y in zip(late[:3], early)))
                                   / u_rms)
+                    if apart < MEAN_SETTLED and self.paced:
+                        # it swings, so its mean is wanted, and that is over time
+                        self._own_pace(False)
+                        self.swung = True
+                        blocks, marks, pushed, passed = [], [], None, 0.0
+                        continue
                     if apart < MEAN_SETTLED:
                         differ = self._differ(early, late)
                         if differ < ALIKE:
@@ -1272,9 +1309,18 @@ class Solver:
         return max(out, float((np.abs(got[1] - got[0]) / np.maximum(np.abs(got[1]), 1e-9)).max()))
 
     def _pushes(self):
-        """N on each body that is in the cells, in rows."""
+        """N on each body that is in the cells, in rows; and for one that turns, what holds it
+        back as a force at its rim (a round one in still fluid is pushed nowhere)."""
         solid = self.case.solid
-        return np.array([sum(self.forces(b)[:2]) for b in np.unique(solid[solid >= 0])]).reshape(-1, 3)
+        rows = [sum(self.forces(b)[:2]) for b in np.unique(solid[solid >= 0])]
+        for wall in self.case.moving:
+            if isinstance(wall.where, (int, np.integer)) and any(wall.spin) and (solid == wall.where).any():
+                about = np.asarray(wall.about, float)
+                at = np.argwhere(solid == wall.where)
+                arm = np.stack([self.mid[a][at[:, a]] - about[a] for a in range(3)], 1)
+                rim = np.linalg.norm(np.cross(arm, wall.spin), axis=1).max() / np.linalg.norm(wall.spin)
+                rows.append(self.forces(wall.where, about)[2] / max(rim, 1e-12))
+        return np.array(rows).reshape(-1, 3)
 
     @staticmethod
     def _apart(was, now):

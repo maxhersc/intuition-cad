@@ -188,10 +188,12 @@ class _Setup:
 
         materials = materials or {}
         self.k = []
-        if k is None and not (heat or materials or exchanging or any(
-                isinstance(v, dict) for v in (sides or {}).values())):
-            k, k_source = 1.0, "not used: nothing here makes heat"
+        heatless = k is None and not (heat or materials or exchanging or any(
+            isinstance(v, dict) for v in (sides or {}).values()))
         for name in self.names:
+            if heatless:                        # nothing makes heat, so nothing asks how it is conducted
+                self.k.append(1.0)
+                continue
             own = materials.get(name) or {}
             value = own.get("k_w_mk", k)
             label = f"materials[{name}].k_w_mk" if "k_w_mk" in own else "k_w_mk"
@@ -586,14 +588,17 @@ class _Setup:
                        self.fluid.k, self.fluid.cp, self.k, heat, fans, self.inlet, self.expansion,
                        turbulent=self.turbulent, loss=loss, joints=self.joints, fixed=self.held,
                        exchanging=self.exchanging, pushing=self.pushing,
-                       moving=self._walls(solid, edges, mid))
+                       moving=self._walls(solid, edges, mid, sides))
         return case, {"n": n, "d": d, "mid": mid, "edges": edges, "wide": wide, "volumes": volumes,
                       "solid": solid}
 
-    def _walls(self, solid, edges, mid):
+    def _walls(self, solid, edges, mid, sides):
         """The `moving` rows as the solver's own, in m from the domain's lowest corner."""
         out = []
-        for row in self.moving:
+        for n, row in enumerate(self.moving):
+            if row["kind"] == "side" and not (np.asarray(sides[row["where"]]) == vf.WALL).any():
+                raise NotMeasured(f"moving[{n}]: the side {row['what']} is not a wall anywhere, so there is "
+                                  f"nothing there to move")
             more = dict(velocity=tuple(row["velocity"]), spin=tuple(row["spin"]),
                         about=tuple((row["about"] - self.lo) / 1000))
             if row["kind"] == "side" or (row["kind"] == "body" and row["round"]):
@@ -713,7 +718,8 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
         made = float(case.heat[mine].sum())
         row.update(max_temp_c=round(float(t.max()), 3),
                    at_mm=[round(float(grid["mid"][a][at[a]]), 3) for a in range(3)],
-                   mean_temp_c=round(float(got.temp[mine].mean()), 3), heat_made_w=round(made, 6),
+                   mean_temp_c=round(float(np.average(got.temp[mine], weights=np.broadcast_to(
+                       solver.vol, n)[mine])), 3), heat_made_w=round(made, 6),
                    heat_to_fluid_w=round(q, 5), wetted_mm2=round(area * 1e6, 2),
                    volume_in_cells=round(1 + off, 4))
         if wall is not None and abs(wall - setup.inlet) > 1e-3 and area:
@@ -746,7 +752,8 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
                         "time")
     f = got.heat
     made, left = f["made_w"], f["carried_w"] + f["held_w"]
-    closes = abs(made - left) <= 0.01 * max(abs(made), abs(f["carried_w"]), abs(f["held_w"]), 1e-6)
+    closes = not setup.warms or \
+        abs(made - left) <= 0.01 * max(abs(made), abs(f["carried_w"]), abs(f["held_w"]), 1e-6)
     if not closes:
         warnings.insert(0, f"the heat made ({made:.4g} W) does not equal the heat carried away "
                            f"({left:.4g} W): do not trust the temperatures")
@@ -821,9 +828,10 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
                         "the figures move")
     out["summary"] = (
         ("" if got.settled else "NOT SETTLED: ")
-        + (f"hottest {hot['max_temp_c']:.1f} C in {hot['body']}; " if hot else "")
+        + (f"hottest {hot['max_temp_c']:.1f} C in {hot['body']}; " if hot and setup.warms else "")
+        + ("" if setup.warms else "".join(f"{r['body']} {r['force_n']} N; " for r in warm))
         + f"{out['flow_m3_h']:.4g} m3/h through"
-        + (f", leaving at {out['outlet_c']:.1f} C" if out["outlet_c"] is not None else "")
+        + (f", leaving at {out['outlet_c']:.1f} C" if out["outlet_c"] is not None and setup.warms else "")
         + "".join(f"; {r['name']} {r['flow_m3_h']:.4g} m3/h at {r['pressure_rise_pa']:.3g} Pa"
                   for r in fan_rows)
         + "".join(f"; {r['words']}" for r in out.get("convergence", {}).get("bodies", []))
@@ -858,16 +866,19 @@ def _joints(setup, solver):
 
 
 def _across(setup, grid, b):
-    """Cells across a body the way it is thinnest, where it stands."""
+    """Cells across a body the way it is thinnest, where it stands; an axis along which it runs
+    right through the domain has no ends to resolve. None where all three do."""
     lo, hi = setup.boxes[b]
     out = []
     for a in range(3):
+        if lo[a] <= setup.lo[a] + 1e-6 and hi[a] >= setup.hi[a] - 1e-6:
+            continue
         low, high = max(lo[a], setup.lo[a]), min(hi[a], setup.hi[a])
         mid = grid["mid"][a]
         inside = (mid > low) & (mid < high)
         cell = grid["wide"][a][inside].min() if inside.any() else grid["wide"][a][_nearest(mid, (low + high) / 2)]
         out.append((high - low) / cell)
-    return round(float(min(out)), 1)
+    return round(float(min(out)), 1) if out else None
 
 
 def _moved(setup, solver):
@@ -981,7 +992,7 @@ def _parts(setup, rough, solver, grid):
     for b in sorted({b for b in setup.fine if b is not None}):
         name = setup.names[b]
         rougher = [i for i, other in enumerate(setup.names) if other in fine and i != b
-                   and i not in setup.fine and across[other] < 1.5 * across.get(name, 0)]
+                   and i not in setup.fine and across[other] and across[other] < 1.5 * (across.get(name) or 0)]
         if name not in fine or not rougher:
             continue
         shares = {setup.names[i]: s for i, s in solver.came_past(b, rougher).items() if s >= 0.1}
