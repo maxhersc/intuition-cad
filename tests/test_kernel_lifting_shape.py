@@ -248,6 +248,39 @@ check("one valid solid, the same volume and faces, still splines", r.get("ok") a
 check("  ...and the file's solid, with no record, is sliced: 3 blades to 50 mm, right-handed", r["read"].get("source") == "sliced"
       and r["read"]["blade"]["count"] == 3 and abs(r["read"]["blade"]["tip_mm"] - 50) < 0.02 and r["read"]["hand"] == "right", r["read"])
 
+section("a solid with one face right round it, as another CAD writes a wing")
+# the CAD kernel's own Volume reads such a solid 13 % light (`solid_props.py`); the figures are held
+# against the section's own area and centroid, by arithmetic
+_, st, _ = build('''
+c = airfoil({"section": "naca0012", "te_thickness": 0.002}, 100, wire=True)
+pts = []
+for e in c.OrderedEdges[:-1] if len(c.OrderedEdges) % 2 else c.OrderedEdges:
+    pts += e.discretize(40)[bool(pts):]
+s = Part.BSplineCurve(); s.interpolate(pts)
+face = Part.Face(Part.Wire([s.toShape(), Part.makeLine(pts[-1], pts[0])]))
+add_body("One", face.extrude(V(0, 500, 0)))
+ops.set_material("aluminum", ["One"])
+''')
+r = ask(f'''
+from athena_kernel import solid_props as sp, imports, mechanics, dyn_export
+s = model.shape_of("One"); path = {str(TMP / "one.step")!r}; s.exportStep(path)
+c = np.array(af.section({{"section": "naca0012", "te_thickness": 0.002}}, 1000).coords) * 100
+d, e = c, np.roll(c, -1, axis=0); w = d[:, 0] * e[:, 1] - e[:, 0] * d[:, 1]
+true, mid = 500 * abs(float(w.sum())) / 2, float(((d[:, 0] + e[:, 0]) * w).sum() / w.sum() / 3)
+got, box = sp.of(s), sp.of(Part.makeBox(1, 2, 3))
+mass, com = mechanics._solid_com(s)
+turn = dyn_export.body_inertia(s, 1000.0, com)
+say({{"occ": s.Volume, "got": got, "true": true, "mid": mid, "mass": [mass, com], "turn": turn, "box": box, "read": imports.read(path, {str(TMP / "one")!r})["bodies"][0]}})''')
+if "error" not in r:
+    print(f"   the kernel's own volume {r['occ']:.0f}, by triangles {r['got']['volume']:.0f}, by arithmetic {r['true']:.0f} mm3")
+true = r.get("true") or float("nan")
+check("its volume is its section's area times its span, within the 0.2 % of its triangles", abs(r["got"]["volume"] / true - 1) < 2.5e-3 and r["got"]["off"] < -0.05, r)
+check("...in the state, in `mass` and its centre, and in the inertia `motion` is given", abs(1000 * body(st, "One")["volume_cm3"] / true - 1) < 2.5e-3
+      and abs(r["mass"][0] / true - 1) < 2.5e-3 and abs(r["mass"][1][0] - r["mid"]) < 0.05
+      and abs(r["mass"][1][1] - 250) < 0.01 and abs(r["turn"][0][0] / (1000 * 500 ** 2 / 12) - 1) < 2e-3, (body(st, "One"), r["mass"], r["turn"]))
+check("...and an import says so", abs(r["read"]["volume_mm3"] / true - 1) < 2.5e-3 and "wraps right round" in " ".join(r["read"].get("notes", [])), r["read"])
+check("a box keeps the kernel's exact figures", r["box"]["off"] is None and abs(r["box"]["volume"] - 6) < 1e-12, r["box"])
+
 section("slicing a solid finds the stations it was built from")
 # the record and the slices put the nose a little apart on a cambered section (the slices take the
 # point farthest from the tail), so the outlines are compared where they lie, not number by number
@@ -330,6 +363,12 @@ r = ask('say(ls.stations("Wing"))')
 check("cut in half it no longer fits, so it is sliced and that is said", r["source"] == "sliced"
       and "sliced instead" in r["warnings"][0], (r.get("source"), r.get("warnings")))
 
+_, st, _ = build(WING + 'ops.transform("Wing", dz_mm=300, rotate_deg=5, axis="y", copy_as="Copy")\n'
+                 'ops.mirror("Wing", plane="xy", offset_mm=-200, operation="copy", result_name="Under")\n')
+r = ask('say([ls.stations("Wing"), ls.stations("Copy", kind="wing"), ls.stations("Under", kind="wing")])')
+check("a copy moved and turned keeps the record, on its solid", "error" not in r and r[1]["source"] == "record" and r[1]["on_solid"] == 1
+      and abs(r[1]["surface"]["stations"][0]["twist_deg"] - r[0]["surface"]["stations"][0]["twist_deg"] - 5) < 1e-6, r)
+check("one mirrored upside down is not what the record says, so it is sliced", "error" not in r and r[2]["source"] == "sliced", r)
 folder = TMP / "bodies"
 build(WING)
 sent = K.request("export_bodies", dir=str(folder))
@@ -398,4 +437,4 @@ r = F.request("execute_script", script=pr.script('try:\n    wing("Wing", span_mm
 check("one that failed inside a try is said", "Caught inside the program and not done: `wing`" in " ".join(r["notes"]), r["notes"])
 F.stop()
 
-raise SystemExit(report(min_checks=100))
+raise SystemExit(report(min_checks=106))

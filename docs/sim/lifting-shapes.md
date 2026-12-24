@@ -23,7 +23,13 @@ face = airfoil("naca2412", 100, te_mm=1)
 ```
 
 - x is downstream, y along the right-hand side, z up; a rotor turns about z with its thrust along +z.
-  `hub_mm` is a radius, `bore_mm` a diameter. `span_mm` is tip to tip when `symmetric`.
+  `hub_mm` is a radius (as every `r_mm` is), `bore_mm` a diameter: a 14 mm hub with a 5 mm hole is
+  `hub_mm=7, bore_mm=5`. The build and `state` say the rotor's and the hub's size ACROSS, and the
+  state's `lifting` record names them `hub_radius_mm`, `tip_radius_mm`, `bore_diameter_mm`.
+  `span_mm` is tip to tip when `symmetric`.
+- An agent gets these arguments from `catalog({"ids": ["wing", "blade", "airfoil"]})`.
+- `{"file": "sections/mine.dat"}` is a path in the project. The harness reads it (the program cannot),
+  its hash is in the design's record, and a changed file makes the design stale.
 - A section is `"naca2412"`, `"naca0012-64"`, `"naca23012"`, `"naca16-012"`, `"circle"`, `{"file"}`,
   `{"dat"}`, `{"points"}`, `{"cst"}` or `{"section": ...}` with `thickness`, `te_thickness` or `flap`.
   The 6-series has no closed equation: give a file.
@@ -33,7 +39,8 @@ face = airfoil("naca2412", 100, te_mm=1)
 
 ## The record
 
-Each body keeps its stations (the `lifting` stamp) through save, reload, replay and `use(...)`. The
+Each body keeps its stations (the `lifting` stamp) through save, reload, replay, `use(...)` and a whole
+copy (`ops.transform(..., copy_as=)`; a mirrored one is sliced). The
 record holds the solid's true stations, which between two stated ones are not always evenly spaced:
 a straight-ruled wing with 2 deg of washout has 0.75 deg half way, not 1. `lifting_shape.stations`
 uses the record only when it still lies on the solid; else it slices, and says so.
@@ -54,6 +61,19 @@ uses the record only when it still lies on the solid; else it slices, and says s
 
 A sliced cambered section takes the point farthest from its tail as the nose, which is not quite the
 equations' nose: that is most of the twist difference, and the outline in space is the same.
+
+## Volume and mass of another CAD's wing
+
+The CAD kernel (OCC, as FreeCAD 1.1 has it) integrates a face with a fixed number of points. On one
+free-form face that wraps right round a body, as another program may write a wing, that is too few: a
+500 mm extrusion of NACA 0012, one valid closed solid, reads 13 % light, before and after a STEP file,
+against its section's area times its span; the same solid cut in two at the nose is within 0.4 %.
+`solid_props.py` finds such faces (their normals look both ways), measures the solid from fine
+triangles as well (0.1 to 0.2 % light, about a second), and where the two differ by over 0.5 % uses the
+triangles: in `state`, `mass`, the
+inertia `motion` uses, and an import, which says so. Bodies `wing` and `blade` build have two faces
+round the section and do not have the fault. Checks that compare volumes before and after an
+operation still use the kernel's own.
 
 ## Not verified, and limits
 

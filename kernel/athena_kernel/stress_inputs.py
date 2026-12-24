@@ -12,9 +12,10 @@ caller stated, whether an analysis can be made at all and says why not in a sent
     element cannot take) is NOT MEASURED, naming it;
   * the yield stress decides only the safety factor: absent, the stresses are still
     given and the safety factor reads NOT MEASURED;
-  * a load is a total force or a pressure on FACES. A force at a point has no finite
-    stress, a moment is not taken, and a load that names no face is nothing the solver
-    can use: each is NOT MEASURED with the reason, never a refusal and never a number.
+  * a load is a total force or a pressure on FACES, or `point_loads`: forces and moments
+    at points, spread over the faces named (`load_spread.py`). A force at a bare point has
+    no finite stress, and a load that names no face is nothing the solver can use: each is
+    NOT MEASURED with the reason, never a refusal and never a number.
 
 The harness informs, it does not refuse (the owner's standing rule), so these raise
 `NotMeasured` and the query turns it into an answer.

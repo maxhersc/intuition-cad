@@ -241,6 +241,9 @@ def build_xml(export, run, exclude=(), hulls=None):
     damping = run.get("damping", {})
     springs = run.get("springs") or {}
     mu = float(run.get("table_friction") or 0.0)
+    # no friction is a contact with no friction directions: a friction of 0 in a cone that has
+    # them is ill-conditioned, and threw a machine on four sprung legs off the table
+    slip = f'friction="{mu} 0.005 0.0001"' if mu > 0 else 'condim="1"'
     # An accelerating frame (a machine on a moving vehicle) is the same as
     # gravity minus that acceleration (d'Alembert): g_eff = g - a.
     acc = run.get("frame_acceleration_mps2") or [0.0, 0.0, 0.0]
@@ -254,6 +257,7 @@ def build_xml(export, run, exclude=(), hulls=None):
                 if a.get("armature_kgm2")}
     assets, worldbody, actuators, equalities = [], [], [], []
     mesh_ids = {}
+    standing = _standing(export, bases)
 
     def geoms(body_names, owner):
         out = []
@@ -266,10 +270,11 @@ def build_xml(export, run, exclude=(), hulls=None):
                 mesh_ids[(b, k)] = mname
                 assets.append(f'<mesh name="{mname}" vertex="{_vec(piece)}" '
                               f'inertia="convex"/>')
-                flags = ('contype="1" conaffinity="1"' if collide
-                         else 'contype="0" conaffinity="0"')
+                # with `collisions` off a machine standing free still stands on the table
+                flags = ('contype="1" conaffinity="1"' if collide else
+                         f'contype="0" conaffinity="{int(owner in standing)}"')
                 out.append(f'<geom name="{owner}|{b}|{k}" type="mesh" mesh="{mname}" '
-                           f'{flags} friction="{mu} 0.005 0.0001" '
+                           f'{flags} {slip} '
                            f'solref="{tc:.6g} 1" group="1"/>')
         return out
 
@@ -369,7 +374,7 @@ def build_xml(export, run, exclude=(), hulls=None):
         return lines
 
     worldbody.append(f'<geom name="table" type="plane" size="0 0 1" '
-                     f'friction="{mu} 0.005 0.0001" solref="{tc:.6g} 1" '
+                     f'{slip} solref="{tc:.6g} 1" '
                      f'contype="1" conaffinity="1"/>')
     worldbody += sites.get("world", [])
     for loose in export.get("loose", []):
@@ -645,6 +650,13 @@ def _set_start(m, d, export, run):
         d.qpos[m.jnt_qposadr[jid]] = value * scale
 
 
+def _standing(export, bases):
+    """The parts of every machine whose base stands free on the table: {part: its base}. It may
+    stand on its legs or wheels, so the table holds up all of them."""
+    return {part: p["name"] for p in export["parts"] if bases.get(p["name"]) == "table"
+            for part in (p.get("subtree") or [p["name"]])}
+
+
 def start_contacts(m, d):
     """Part pairs whose collision shapes are within START_CLEAR_MM at the
     start: {(a, b): least distance mm}."""
@@ -686,9 +698,12 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
     excluded = {}
     if run.get("collisions", True):
         # a base standing free on the table must stand on it: its own contact
-        # with the table is never excluded
+        # with the table is never excluded, nor that of a leg or a wheel of its
+        # machine that touches the table (one drawn below it still is)
+        standing = _standing(export, bases)
         excluded = {k: v for k, v in start_contacts(m, d).items()
-                    if not ("table" in k and any(bases.get(p) == "table" for p in k))}
+                    if not ("table" in k and any(bases.get(p) == "table" or (p in standing and v > -START_CLEAR_MM)
+                                                 for p in k))}
         # parts a joint or a gear link ties together are never tested
         for j in export["joints"]:
             excluded.setdefault(tuple(sorted((j["moving"], j["fixed"]))), None)
@@ -756,6 +771,20 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
         allp = np.vstack(pts) if pts else np.zeros((0, 3))
         # in the base body's own frame (identity at the start)
         supports[b] = allp - d.xpos[bid]
+    # and the legs or wheels each stands on: a part is on the table while its lowest point is
+    legs, feet = {b: [] for b in free_bases}, set()
+    table_geom = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "table")
+    owner = {mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, p): b
+             for p, b in _standing(export, bases).items() if p != b}
+    for bid, b in owner.items():
+        for g in range(m.ngeom):
+            if m.geom_bodyid[g] == bid and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
+                mid = m.geom_dataid[g]
+                local = m.mesh_vert[m.mesh_vertadr[mid]:m.mesh_vertadr[mid] + m.mesh_vertnum[mid]]
+                low = float((d.geom_xpos[g] + local @ d.geom_xmat[g].reshape(3, 3).T)[:, 2].min())
+                if abs(low) < START_CLEAR_MM * 1e-3:
+                    legs[b].append((g, local))
+                    feet.add(_part_of_geom(m, g))
 
     nsteps = int(round(duration / dt))
     nj = len(jinfo)
@@ -985,12 +1014,22 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                 BASEF[b][k] = d.cfrc_ext[bid][3:] - (springs_on[bid, :3] if points else 0.0)
             else:
                 BASEF[b][k] = d.cfrc_int[bid][3:]
+        for i in range(d.ncon if owner else 0):         # and what it pushes on the legs
+            pair = int(d.contact.geom1[i]), int(d.contact.geom2[i])
+            other = pair[1] if pair[0] == table_geom else pair[0]
+            if table_geom in pair and int(m.geom_bodyid[other]) in owner:
+                mujoco.mj_contactForce(m, d, i, res6)
+                push = d.contact.frame[i].reshape(3, 3).T @ res6[:3]        # on geom2
+                BASEF[owner[int(m.geom_bodyid[other])]][k] += push if other == pair[1] else -push
         for b in free_bases:
             bid = base_ids[b]
             R = d.xmat[bid].reshape(3, 3)
             if len(supports[b]):
                 z = (d.xpos[bid] + supports[b] @ R.T)[:, 2]
                 RISE[b][k] = float(z.max()) * 1e3
+            for g, local in legs[b]:
+                low = d.geom_xpos[g][2] + float((local @ d.geom_xmat[g].reshape(3, 3)[2]).min())
+                RISE[b][k] = max(RISE[b][k], low * 1e3)
             TILT[b][k] = math.degrees(math.acos(max(-1.0, min(1.0, R[2, 2]))))
         if sprung:
             spring_record(k)
@@ -1033,6 +1072,8 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                 if a == b:
                     continue
                 key = tuple(sorted((a, b)))
+                if "table" in key and feet.intersection(key):
+                    continue                    # what it stands on, sunk by the soft contact's own hair
                 hit = contacts.get(key)
                 if hit is None:
                     contacts[key] = {"parts": list(key), "t_s": _f(d.time, 5),
@@ -1255,7 +1296,7 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                          tilt_peak_deg=_f(TILT[b][:n].max(), 4),
                          lifts_off=bool(len(lifted)),
                          lifts_off_t_s=_f(times[lifted[0]], 5) if len(lifted) else None,
-                         support_points=int(len(supports[b])))
+                         support_points=int(len(supports[b])), stands_on=len(legs[b]))
         base_out[b] = entry
 
     # the series, decimated to SERIES_POINTS

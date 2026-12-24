@@ -186,7 +186,7 @@ llm.measure("motion", springs={
 The same fields, with the **length** between the ends as the value: `free_at` is the free length (default: the length as built, and said), travel = length − `free_at`, the push is apart (+), `damping_compression` acts while it shortens. A massless straight line: no solid length, no buckling, no coil's own surge.
 
 - **In the engine** the force is put on the body at each end (`xfrc_applied`, from the ends' places at that step), explicitly, so a joint's `load`, `carried` and a load case's joint force include it; the step is warned about when it is stiff or damped for `dt_s`. A rigid stop is a MuJoCo tendon limit (soft, 10 steps). MuJoCo versions differ in whether `cfrc` counts a tendon limit's force, so it is asked on a one-mass model at the start. A spring on a base free on the table is taken out of what the table pushes.
-- **The answer** adds `between`, `length_built/start/end`, and `at_peak` / `at_end`: `{t_s, total_n, ends: [{body, at, point_mm, force_n (world), force_body_n (the body's as-built axes)}]}`. `force_body_n` at `at` is a load for `stress`; a load case does not add it to a face by itself.
+- **The answer** adds `between`, `length_built/start/end`, and `at_peak` / `at_end`: `{t_s, total_n, ends: [{body, at, point_mm, force_n (world), force_body_n (the body's as-built axes)}]}`. `stress` takes it as `{faces: <the mount's>, point_loads: [{at_mm: at, force_n: force_body_n}]}`; a load case does not add it by itself, so a body with a spring's mount on it needs both.
 - **`statics`** gives `springs_between` (length, force, ends) at the pose and at rest, and settles the joints that move one end and not the other as well as the sprung ones. A rigid stop is settled as 10,000 N/mm and said so.
 
 | Case (arm on a hinge, spring from its far end to a ground point) | Closed form | Error |
@@ -197,7 +197,19 @@ The same fields, with the **length** between the ends as the value: `free_at` is
 | Rigid stop (strap): angle; pull | L(θ) = 90; moment balance | 7e-4 (soft constraint); 2e-6 |
 | The same spring as a `force` law: rest; `coupled` with `u` | the same angle and length | 2e-8; 4e-7 |
 
-**Not verified:** no spring against a bench; a point spring on a closed loop, on a base free on the table or between two moving parts; a cylindrical joint's springs, a sprung joint of a base free on the table (a vehicle on its wheels), a controller's actuator on a sprung joint, and springs on a closed loop are not tested. Rigid stops and design joint limits are soft constraints: at rest they sag a little.
+| Case (`tests/test_kernel_springs_more.py`) | By hand | Error |
+|---|---|---|
+| A hull on four sprung legs, free on the table: the ride | M g / 4 k | 6e-5 |
+| The same with springs between points of the hull and of each leg, all free | M g / 4 k | 6e-5; the force 4e-4 |
+| A controller's constant torque on a sprung hinge | k θ = m g L cos θ − T | 5e-9 |
+| A cylindrical joint sprung along and about its axis | m g / k; the turn spring's free angle | 0; 4e-3 (still dying away) |
+| One spring on a closed parallelogram of links | k θ = g cos θ (2 m L/2 + M L) | 9e-9 |
+
+**A machine that stands on its legs or wheels** (2026-12-24): every part of a free base's machine that touches the table at the start is held up by it, whatever `collisions` says, its push is in the base's reaction, and it leaves the table when its lowest point does. Before, only the base itself was: a machine on its legs fell freely and the answer said it stayed on the table. With no table friction stated the contact has no friction directions (`condim` 1); a friction of 0 in MuJoCo's cone threw the four-legged hull off the table.
+
+**`statics`** takes one `force` or a list of them. It holds the grounded part fixed, so it does not find the ride of a base standing free on its supports: run `motion` until it rests.
+
+**Not verified:** no spring against a bench; a point spring on a closed loop; a vehicle that rolls. Rigid stops and design joint limits are soft constraints: at rest they sag a little.
 
 ## Loads into stress: the argument shape
 

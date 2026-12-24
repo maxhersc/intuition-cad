@@ -531,6 +531,10 @@ def match(blade, drive, speed_m_s, density, viscosity, sound, polar_table, mode=
 
 # ── the blade of least induced loss ─────────────────────────────────────────
 
+class _NoLift(NotMeasured):
+    """No polar where one station works."""
+
+
 def _best_section(reader, station, re, squeeze, cl):
     """(alpha deg, lift, drag) of the section where it lifts most for its drag, or lifts *cl*."""
     curve = reader.curve(station, re)
@@ -538,7 +542,7 @@ def _best_section(reader, station, re, squeeze, cl):
     top, top_at = reader.peak_at(station, re, curve)
     use = ok & (lift > 0) & (a <= (top_at if top is not None else 90.0))
     if not use.any():
-        raise NotMeasured(f"the polar at {station:.4g} mm, Reynolds {re:.3g}, has no measured lift to design with")
+        raise _NoLift(f"the polar at {station:.4g} mm, Reynolds {re:.3g}, has no measured lift to design with")
     if cl is None:
         i = np.where(use)[0][np.argmax(lift[use] / drag[use])]
         return float(a[i]), float(lift[i]), float(drag[i])
@@ -610,13 +614,21 @@ def design(rpm, speed_m_s, tip_mm, hub_mm, count, density, viscosity, sound, pol
                                   f"{'N' if which == 0 else 'W'} in this stream")
         new = brentq(lambda x: totals(x)[which] - aim, 1e-9 * max(v, 1.0), most, xtol=1e-12, rtol=1e-10)
         phi, whole, w = flow(new, r, section[:, 2] / section[:, 1])
-        fresh = section.copy()
+        fresh, lost = section.copy(), {}
         for i in range(stations):
             here = min(i, stations - 2)                          # at the tip there is no chord: its neighbour's
             chord = 2 * whole[here] / count / (w[here] * section[here, 1])
             mach = 0.0 if sound is None or reader.mach > 0 else min(w[i] / sound, MACH_MOST)
-            fresh[i] = _best_section(reader, r[i] * 1e3, max(w[i] * chord * density / viscosity, 1e3),
-                                     1 / math.sqrt(1 - mach ** 2), None if np.isnan(wants[i]) else float(wants[i]))
+            try:
+                fresh[i] = _best_section(reader, r[i] * 1e3, max(w[i] * chord * density / viscosity, 1e3),
+                                         1 / math.sqrt(1 - mach ** 2), None if np.isnan(wants[i]) else float(wants[i]))
+            except _NoLift as exc:
+                lost[i] = exc
+        found = [i for i in range(stations) if i not in lost]
+        if not found:
+            raise lost[0]
+        for i in lost:                                           # its neighbour's angle and lift
+            fresh[i] = fresh[min(found, key=lambda j: abs(j - i))]
         still = (wake is not None and abs(new / wake - 1) < 1e-6 and np.abs(fresh - section).max() < 1e-6)
         # sections that swing between two neighbours of one flat best are drawn together
         section, wake = (fresh if wake is None or cl is not None else (section + fresh) / 2), new
@@ -624,6 +636,10 @@ def design(rpm, speed_m_s, tip_mm, hub_mm, count, density, viscosity, sound, pol
             break
     warnings = [] if still or np.abs(fresh - section).max() < 0.3 else [
         "NOT CONVERGED: the sections' best angles were still changing"]
+    if lost:
+        warnings.append(f"{len(lost)} of {stations} stations (radius {', '.join(f'{r[i] * 1e3:.4g}' for i in lost)} mm) have a "
+                        "Reynolds number outside the sections' polars (a chord that narrows to the tip does): they "
+                        "are drawn at their neighbour's lift")
     phi, whole, w = flow(wake, r, section[:, 2] / section[:, 1])
     chord = 2 * whole / count / (w * section[:, 1])
     phi_t, whole_t, w_t = flow(wake, np.array([0.99 * tip]), section[-1:, 2] / section[-1:, 1])

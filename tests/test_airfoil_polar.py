@@ -171,6 +171,25 @@ check(f"  lift {got[0]:.4f} for the exact {p.at(4)[0]:.4f}, drag {got[1]:.5f} fo
 check("outside 30,000 to 10 million it reads the end and says so", [lazy.nodes(x)[1] for x in (2e4, 3e4, 1e7, 2e7)]
       == [False, True, True, False] and lazy.nodes(1e3)[0][0][0] == 3e4 and lazy.nodes(1e9)[0][-1][0] == 1e7)
 
+section("several solved side by side")
+cases = [(naca4("0010"), re, 0.0, 9.0, (None, None)) for re in (2.2e5, 4.4e5)]
+kept, seen = ap._keep, []
+ap._keep = lambda key, got: (seen.append(key), kept(key, got))
+before = time.monotonic()
+ap.solve_many(cases, time.monotonic() + 300)
+ap._keep = kept
+check("two polars asked for together are solved in processes of their own and kept", len(seen) == 2 or ap._python() is None
+      or ap.WORKERS < 2, seen)
+again = time.monotonic()
+beside = [ap.polar(c[0], c[1]) for c in cases]
+check("...`polar` then finds them", len(seen) < 2 or time.monotonic() - again < 1.0, time.monotonic() - again)
+os.environ["AI_CAD_RESULT_CACHE"], folder = "off", os.environ["AI_CAD_RESULT_CACHE"]
+getattr(ap, "_MEMORY", {}).clear()
+alone = ap.polar(cases[0][0], cases[0][1])
+os.environ["AI_CAD_RESULT_CACHE"] = folder
+check("...and they are what this process finds alone, to the last figure", [(r["alpha_deg"], r["cl"], r["cd"]) for r in beside[0].rows]
+      == [(r["alpha_deg"], r["cl"], r["cd"]) for r in alone.rows], (beside[0].cl_max, alone.cl_max))
+
 section("the greatest lift against NACA Report 586")
 for code, reynolds, want, off in (("4412", 0.219e6, 1.32, 0.09), ("4415", 3.34e6, 1.56, 0.18), ("2412", 6.10e6, 1.68, 0.13),
                                   ("0012", 0.871e6, 0.91, 0.50)):
@@ -178,4 +197,4 @@ for code, reynolds, want, off in (("4412", 0.219e6, 1.32, 0.09), ("4415", 3.34e6
     check(f"NACA {code} at Re {reynolds:.3g}: {got or 0:.2f} against {want} ({100 * ((got or 0) / want - 1):+.0f} %)",
           got and 0 < got / want - 1 < off, off)
 
-raise SystemExit(report(min_checks=55))
+raise SystemExit(report(min_checks=58))

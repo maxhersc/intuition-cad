@@ -31,6 +31,9 @@ protocol.
                         or cold plate, from correlations (`cooling.py`)
     flow                air or coolant round the bodies in three dimensions, with their
                         heat (`flow.py`, `voxel_flow.py`)
+    airfoil, wing, propeller
+                        lift, drag, thrust and torque of sections, lifting surfaces and
+                        rotors from their own shape (`lifting.py`)
     coupled             several of these over one clock, each driving the others
                         (`coupled.py`)
     drive(motors)       whether each motor holds and lifts its load, what it
@@ -69,6 +72,7 @@ from . import thermal as _thermal     # simulate("thermal"): docs/sim/thermal.md
 from . import cooling as _cooling, flow as _flow     # noqa: E402  docs/sim/cooling.md
 from . import lifting as _lifting   # noqa: E402  docs/sim/aerodynamics.md
 from . import coupled as _coupled   # noqa: E402  docs/sim/coupled.md
+from . import solid_props
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -204,15 +208,14 @@ def _tuple(v):
 
 def _solid_com(shape):
     """(volume mm3, (x, y, z)) of a shape's solids, or (0, None)."""
-    solids = [x for x in shape.Solids if x.Volume > 0]
-    total = sum(x.Volume for x in solids)
+    solids = [solid_props.of(x) for x in shape.Solids if x.Volume > 0]
+    total = sum(x["volume"] for x in solids)
     if total <= 0:
         return 0.0, None
     centre = [0.0, 0.0, 0.0]
     for x in solids:
-        c = x.CenterOfMass
-        for i, k in enumerate((c.x, c.y, c.z)):
-            centre[i] += x.Volume * k
+        for i, k in enumerate(x["centre"]):
+            centre[i] += x["volume"] * k
     return total, tuple(c / total for c in centre)
 
 
@@ -520,9 +523,11 @@ def _payload(payload, scene):
 
 
 def _force(force, scene):
-    """(name, tag, text, body, at (as built), vector N) or None."""
+    """[(body, at (as built), vector N, tag, text)] of one stated force or a list of them."""
+    if isinstance(force, list):
+        return [row for one in force for row in _force(one, scene)]
     if force is None:
-        return None
+        return []
     _only(force, ("n", "source", "body", "at"), "`force`")
     vec = structural.point(force.get("n"), "force.n")
     tag, text = structural.parse_source(force.get("source"), "the force")
@@ -531,7 +536,7 @@ def _force(force, scene):
         raise ValueError("`force` needs `body`, the body that carries it "
                          f"(one of {sorted(o.Label for o in scene.bodies)})")
     at = structural.point(force.get("at"), "force.at")
-    return body, at, vec, tag, text
+    return [(body, at, vec, tag, text)]
 
 
 def _ratings(ratings, names):
@@ -586,7 +591,7 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
     outboard of it: a revolute or cylindrical joint, the torque about its
     axis in N*m (axis . sum(r x F) over each mass's weight); a slider, the
     force along its axis in N. `payload` {mass_g, source, body, at} and
-    `force` {n, source, body, at} are loads the caller states, carried by a
+    `force` {n, source, body, at} (or a list of them) are loads the caller states, carried by a
     body (`at` is in the as-built pose and moves with it). `ratings`
     {joint: {value, source}} compares each load with a rating the CALLER
     gives: none is looked up, because no library part holds a sourced one.
@@ -856,9 +861,9 @@ def _spring_statics(out, scene, p, raw, built, missing, pushed, carried_by):
             weight = structural.weight_n(i["mass_g"])
             V += weight * com[2] / 1000.0
             moved.append({**i, "com": com})
-        if pushed is not None and at.part_of(pushed[0]):
-            point = at.carried(pushed[1], pushed[0])
-            V -= structural.dot(pushed[2], point) / 1000.0
+        for one in pushed:
+            if at.part_of(one[0]):
+                V -= structural.dot(one[2], at.carried(one[1], one[0])) / 1000.0
         gradient = []
         for _, ratios in groups:
             g = 0.0
@@ -980,16 +985,18 @@ def _own_load(scene, p, name, mine, items, pushed):
                           record["motion"], origin, axis, [load]), 6)})
     guessed = [i["name"] for i in items
                if i["part"] in mine and i.get("tag") == "guess"]
-    if pushed is not None and p.part_of(pushed[0]) in mine:
-        at = p.carried(pushed[1], pushed[0])
-        load = (at, pushed[2])
+    for one in pushed:
+        if p.part_of(one[0]) not in mine:
+            continue
+        at = p.carried(one[1], one[0])
+        load = (at, one[2])
         loads.append(load)
-        terms.append({"name": "the stated force", "force_n": _pt(pushed[2]),
+        terms.append({"name": "the stated force", "force_n": _pt(one[2]),
                       "at_mm": _pt(at),
                       "lever_mm": _r(_lever_mm(at, origin, axis), 3),
                       "load": _r(structural.joint_load(
                           record["motion"], origin, axis, [load]), 6)})
-        if pushed[3] == "guess":
+        if one[3] == "guess" and "the stated force" not in guessed:
             guessed.append("the stated force")
     return {"origin": origin, "axis": axis, "terms": terms, "loads": loads,
             "unknown": unknown, "guessed": guessed,

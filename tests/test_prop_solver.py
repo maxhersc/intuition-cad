@@ -239,6 +239,30 @@ check(f"a turbine settles against its load's curve: {load['rpm']} rpm", near(
 rows = p.sweep(twisted, [4000, 6000], [0, 5, 10], *AIR, Formula())
 check("a sweep is the single points", len(rows) == 6 and rows[4]["thrust_n"] == solve(twisted, 6000, 5.0)["thrust_n"])
 
+section("a design whose tip narrows to a Reynolds number no polar has")
+
+
+class Short(Formula):
+    """Nothing measured under Reynolds number *least*."""
+    least = 1.8e4
+
+    def at(self, station, re, alpha_deg):
+        cl, cd, cm, inside = super().at(station, re, alpha_deg)
+        return cl, cd, cm, inside and re > self.least
+
+
+ASK = dict(rpm=7000, speed_m_s=8, tip_mm=100, hub_mm=12, count=2, density=1.225, viscosity=1.81e-5, sound=None, thrust_n=3.0)
+whole, short = p.design(polar_table=Formula(), **ASK), p.design(polar_table=Short(), **ASK)
+check("it is still drawn, its thrust the one asked for, and it says which stations took their neighbour's section",
+      near(short["thrust_n"], 3.0, 0.02) and any("neighbour's lift" in w for w in short["warnings"])
+      and not any("neighbour's lift" in w for w in whole["warnings"]), (short["thrust_n"], short["warnings"]))
+Short.least = 1e9
+try:
+    said = str(p.design(polar_table=Short(), **ASK))
+except NotMeasured as exc:
+    said = str(exc)
+check("with no polar anywhere it is refused in words", "no measured lift to design with" in said, said[:200])
+
 section("asked wrongly")
 for text, call in (("speed_m_s", lambda: solve(twisted, 6000, -3.0)), ("rpm", lambda: solve(twisted, 0, 3.0)),
                    ("polar_table", lambda: p.solve(twisted, 6000, 1.0, *AIR, None)),
@@ -259,4 +283,4 @@ for rpm in range(5000, 6000, 100):
     solve(twisted, rpm, 5.0, reader)
 took = (time.perf_counter() - started) / 10
 check(f"one running point {1000 * took:.0f} ms", took < 0.5, took)
-raise SystemExit(report(min_checks=42))
+raise SystemExit(report(min_checks=44))

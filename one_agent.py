@@ -417,7 +417,8 @@ SIMULATE_DETAIL = {
         "replaces stiffness and curve (the push it adds to preload); u a number. Answers "
         "per spring its peak force, travel used, whether and when it reached a stop, and for "
         "one between points the force on each end in world and body axes (at_peak, at_end; "
-        "force_body_n goes to `stress`); "
+        "for `stress`: {faces of the mount, point_loads: [{at_mm: at, force_n: force_body_n}]}, which "
+        "load_case leaves out); "
         "`statics` with the same springs says where they settle (a `start`). "
         "Answers per joint start, end, range, peak speed, the load it must hold "
         "(statics' sign, gravity and inertia) with its peak and time, what its "
@@ -759,7 +760,8 @@ SIMULATE_DETAIL["statics"] += (
     "spring's push at the pose and what is left, and `settles` gives where the sprung joints "
     "(and what gear links tie to them) rest under gravity and the stated loads, stops included, "
     "or that they do not; joints no spring acts on are held at the pose, the grounded part is "
-    "fixed. {name: {between: [two {body, at} or {at}], ...}} (a spring between two points, as "
+    "fixed; for the ride of a base standing free on its supports, run `motion` until it rests. "
+    "force: one {n: [x, y, z], source, body, at} or a list of them. {name: {between: [two {body, at} or {at}], ...}} (a spring between two points, as "
     "`motion` takes it) also settles the joints that move its ends apart, and gives "
     "springs_between: length, force and the force on each end")
 del _line, _query
