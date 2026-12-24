@@ -337,7 +337,8 @@ def _object(**props) -> dict:
 #: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
                     "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
-                    "topology", "make", "cnc", "thermal", "cooling", "flow")
+                    "topology", "make", "cnc", "thermal", "cooling", "flow",
+                    "coupled")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
@@ -496,7 +497,41 @@ SIMULATE_DETAIL = {
         "time_limit_s (90, at most 600). Answers each body's hottest point, heat and mean h, "
         "each fan's flow and pressure, the outlet's temperature, and the heat balance. Fins "
         "need 4 cells or more a gap: solve one pitch between symmetry sides. Rough where "
-        "turbulent (10 to 25 % on channels). Acceptance kind flow_max"),
+        "turbulent (10 to 25 % on channels). pose {joint: deg | mm}: solved there. Each body's "
+        "force_n (pressure + friction) and `joints`: what the fluid turns each joint with. "
+        "exchange (true, with fans): W/K each body gives the air and the bodies downstream. "
+        "Acceptance kind flow_max"),
+    "coupled": (
+        "coupled: several simulations over one clock, each driving the others (read-only). YOU "
+        "pick which, and join them with formulas: a text starting with = where a number would "
+        "go. duration_s, step_s (default a hundredth). Any of: "
+        "heat {bodies, start_c, k_w_mk, cp_j_kgk, density_g_cm3, heat [{body | faces, heat_w}], "
+        "convection [{faces, h_w_m2k, ambient_c}], air [{run, bodies}] (cooled by that `flow` in "
+        "runs, one body in another's warm air), radiation, contacts, materials, mesh_mm}; "
+        "joints {joint: formula | {target, speed (its top, deg/s), start}}; "
+        "or motion {`motion`'s args} (MuJoCo in step; formulas in a drive's torque, a servo's "
+        "target, loads {joint: N*m from outside}; a controller also takes sensors {name: {kind: "
+        "signal, of: formula}} and outputs {fan: 0} it sets with {\"fan\": {\"value\": 1}}); "
+        "states {name: {start, rate (per s), min, max}} (a battery's charge); "
+        "signals {name: formula}; "
+        "runs {name: {query, args, grid {\"pose.Flap\": [0, 30, 60]}}}: ANY other query, formulas "
+        "anywhere in its args, solved again as they change, or once at each grid node and read "
+        "between (always give a grid to `flow`, `stress`, `thermal`); or with at (\"end\", seconds, "
+        "{max_of: formula}) and report [numbers in its answer]: asked there once the clock stops. "
+        "Names in formulas: t, joint.X (.speed), heat.X (hottest; .mean .min .spread), a state, a "
+        "signal, <run>.<path in its answer> (air.joints.Flap.load, air.bodies.Fin.force_n[0]), "
+        "motion.<joint>.torque_rms, motion.<motor>.current .heat_w, motion.<base>.speed, "
+        "output.fan; heat[\"My body\"] with a space. Functions: min max abs sqrt exp log sin cos "
+        "(deg) floor clip(x, low, high) table(x, [[x, y], ...]) hyst(x, on, off) last(name, first) "
+        "(one step ago: breaks a ring), and a if b else c. stress's thermal {field: "
+        "\"=heat.field\", expansion_per_k, reference_c, k_w_mk}: the heat at that instant. "
+        "limits [{of: formula, max | min}], watch [names], check (true: again at half the step), "
+        "time_limit_s (120, at most 600). Example, a flap that opens when a board is hot: joints "
+        "{Flap: {target: \"=60*hyst(heat.Board, 60, 50)\", speed: 90}}, heat {bodies: [Board], air: "
+        "[{run: air}], ...}, runs {air: {query: flow, args: {pose: {Flap: \"=joint.Flap\"}, ...}, grid: "
+        "{\"pose.Flap\": [0, 20, 40, 60]}}}. Air is steady at each instant: a moving part does not "
+        "drag it, so give its speed as wind (a fan's flow_m3_h: \"=...\"), never 0. Read `doubts` "
+        "first. Acceptance kind coupled"),
     "buckling": (
         "buckling: linear buckling load factors (*BUCKLE): body, fixed, loads (as "
         "stress), supports, bodies, materials, print_frame, modes (4), E_gpa, "
@@ -564,14 +599,13 @@ SIMULATE_HELP = (
     "force_n: [fx, fy, fz]} (the total, spread over the faces) or {faces, "
     "pressure_mpa} (positive pushes in)]) and/or gravity, E_gpa + E_source, poisson "
     "+ poisson_source, yield_mpa + yield_source (or one `source` for all), mesh_mm "
-    "(default from the body's size, stated), converge (solves again at half the "
+    "(default by size), converge (solves again at half the "
     "size and says how far each answer moved), away_mm, probes ([{point}]: the "
     "stress at the nearest node) - peak von Mises and where, max displacement, "
     "safety factor, the reaction against the load, mesh size and count. A peak at a "
     "fixed or loaded face's edge depends on the mesh and is NOT a yield "
     "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact. "
-    "A force at a POINT, a moment, a missing value or a solver that is not here "
-    "is answered NOT MEASURED with the reason\n"
+    "A force at a POINT, a moment or a missing value is NOT MEASURED, with why\n"
     "- print: a layer-by-layer slice of each made body (or `body`) at the stated "
     "printer: layer_mm, line_width_mm, perimeters, overhang_deg (from vertical), "
     "bridge_mm, nozzle_mm, each with `layer_source`, `line_width_source`, ... or one "
@@ -588,7 +622,7 @@ SIMULATE_HELP = (
     "that holds at every end or depends on the value.\n"
     "Also: motion (drives, or your controllers/*.py in the loop, "
     "payload, lift-off, contacts, loads), drive (do the motors hold and lift it; tip force), modal (natural "
-    "frequencies), buckling (load factors), thermal (heat), cooling (heat sinks), flow (fluids), thrust (stated table), drag "
+    "frequencies), buckling (load factors), thermal (heat), cooling (heat sinks), flow (fluids), coupled (any of these together, each driving the others), thrust (stated table), drag "
     "(area), topology (best shape; topology() builds it), make (draft, "
     "undercut), cnc (milling). stress also takes bodies (bonded), supports, print_frame (layers "
     "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")

@@ -62,6 +62,7 @@ stress {..., thermal: {k_w_mk, k_source, temperatures, heat, convection, materia
                        expansion_per_k + expansion_source, reference_c}}
 ```
 
+- Inside `coupled`, `field: "=heat.field"` takes the place of the heat, films and temperatures: the stress at that instant of a heat run over time ([coupled.md](coupled.md)).
 - `expansion_per_k` is in 1/K, so 12 µm/(m K) is `12e-6`. A thermal strain past 5 % is solved and warned of, because it usually means a missing `e-6`.
 - `reference_c` is the temperature at which the solid is free of stress. It has no default.
 - `materials` inside `thermal` holds each body's conductivity and expansion. `stress`'s own `materials` still holds the moduli.

@@ -115,11 +115,18 @@ def _joint(spec, what, joints):
     return name, motion
 
 
-def _sensors(raw, joints, inputs):
+def _sensors(raw, joints, inputs, together=False):
     out, words = {}, {}
     for name, s in sorted(_named(raw, "sensors").items()):
         what = f"controller.sensors.{name}"
         kind = s.get("kind")
+        if kind == "signal":
+            if not together:
+                raise ValueError(f"`{what}`: a \"signal\" reads another simulation, so it is for "
+                                 f"`simulate(\"coupled\")`")
+            out[name] = {"kind": "signal", "unit": s.get("unit")}
+            words[name] = f"the signal {s.get('of')}, exact, as of the last exchange"
+            continue
         if kind in LATER_SENSORS:
             raise ValueError(f"`{what}`: a {kind} sensor is not built yet "
                              f"(CONTROLLER_SIM.md step 4); this build reads "
@@ -302,7 +309,20 @@ def _actuators(raw, joints, drives, inputs, notes, problems):
     return out, words
 
 
-def read(raw, joints, drives, inputs, problems=None):
+def _outputs(raw, together):
+    """{name: its value until the controller sets it}: what the controller commands besides
+    joints (a fan, a heater), read by the other simulations of `coupled`."""
+    if raw in (None, {}):
+        return {}
+    if not together:
+        raise ValueError("`controller.outputs` drive other simulations, so they are for "
+                         "`simulate(\"coupled\")`")
+    if not isinstance(raw, dict):
+        raise ValueError("`controller.outputs` is {name: its value at the start}")
+    return {str(n): _number(v, f"`controller.outputs.{n}`") for n, v in raw.items()}
+
+
+def read(raw, joints, drives, inputs, problems=None, together=False):
     """(the engine's controller spec, {joint: words}, {sensor: words}) or
     (None, {}, {}) when there is no controller. Raises ValueError with a
     sentence for a name that is not there or a wrong shape. A motor that cannot
@@ -316,10 +336,10 @@ def read(raw, joints, drives, inputs, problems=None):
     if not isinstance(raw, dict):
         raise ValueError("`controller` is {file, rate_hz, seed, sensors, actuators}")
     stray = sorted(set(raw) - {"file", "path", "rate_hz", "seed", "step_limit_s",
-                               "sensors", "actuators", "python"})
+                               "sensors", "actuators", "outputs", "python"})
     if stray:
         raise ValueError(f"`controller` has no field {stray[0]!r} (it takes file, rate_hz, "
-                         f"seed, step_limit_s, sensors, actuators)")
+                         f"seed, step_limit_s, sensors, actuators, outputs)")
     file = raw.get("file")
     if not isinstance(file, str) or not file.strip():
         raise ValueError("`controller.file` names the controller, e.g. "
@@ -344,9 +364,13 @@ def read(raw, joints, drives, inputs, problems=None):
         MAX_STEP_LIMIT_S, _number(limit, "`controller.step_limit_s`", positive=True))
     if raw.get("python"):
         spec["python"] = str(raw["python"])
-    spec["sensors"], sensor_words = _sensors(raw.get("sensors"), joints, inputs)
+    spec["sensors"], sensor_words = _sensors(raw.get("sensors"), joints, inputs, together)
+    spec["outputs"] = _outputs(raw.get("outputs"), together)
     spec["actuators"], words = _actuators(raw.get("actuators"), joints, drives, inputs,
                                           notes, problems)
+    both = sorted(set(spec["outputs"]) & set(spec["actuators"]))
+    if both:
+        raise ValueError(f"`controller`: {both[0]!r} is both an actuator and an output")
     return spec, words, sensor_words
 
 
@@ -356,6 +380,10 @@ def ideal(spec):
     """What the run takes as ideal (CONTROLLER_SIM.md 7)."""
     out = []
     for name, s in sorted(spec["sensors"].items()):
+        if s["kind"] == "signal":
+            out.append(f"sensor {name}: another simulation's value, held between exchanges, with no "
+                       f"noise or delay of its own")
+            continue
         out.append(f"sensor {name} ({s['kind']} on {s['joint']}): no noise, delay or "
                    f"bias, read at every control step"
                    + ("" if "resolution" in s else ", and not quantised"))

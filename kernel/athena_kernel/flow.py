@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from . import fluids, model, structural
+from . import fluids, mechanics, model, structural
 from . import voxel_flow as vf
 from .cooling import Curve
 from .model import KernelError
@@ -34,6 +34,8 @@ ASSUMPTIONS = (
     "is compared with its own)",
     "bodies conduct, and touch perfectly except where `contacts` says otherwise; no radiation",
     "a fan is an even flow through its faces, with no swirl and no hub",
+    "`force_n` is the pressure and friction on the cells' faces: the pressure's part sees the right "
+    "frontal area, but where the flow leaves a round body is not resolved",
     "turbulence is LVEL, a wall-distance model for crowded boxes: right to about 10 to 25 % on "
     "the channels it was checked on, not a prediction to design a margin away with",
 )
@@ -42,14 +44,14 @@ ASSUMPTIONS = (
 def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=None, fluid=None,
          inlet_c=None, k_w_mk=None, k_source=None, materials=None, contacts=None, resistances=None,
          buoyancy=None, turbulence=None, cell_mm=None, probes=None, planes=None, converge=False,
-         source=None, time_limit_s=DEFAULT_SECONDS):
+         source=None, time_limit_s=DEFAULT_SECONDS, pose=None, exchange=False):
     """See the module's own words and docs/sim/cooling.md."""
     started = time.monotonic()
     said = {"assumptions": list(ASSUMPTIONS)}
     try:
         out = _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk,
                     k_source, materials, contacts, resistances, buoyancy, turbulence, cell_mm,
-                    probes, planes, converge, source, time_limit_s)
+                    probes, planes, converge, source, time_limit_s, pose, exchange)
     except NotMeasured as exc:
         return {**not_measured(exc.args[0]), **said}
     except vf.Broken as exc:
@@ -111,11 +113,20 @@ def _side(value, label):
     return SIDES[key]
 
 
+def posed_at(pose):
+    """The design with its joints at *pose* ({joint: deg or mm}), or None when it has none."""
+    scene = mechanics.Scene()
+    if not scene.joints and not pose:
+        return None
+    return scene.at(pose)
+
+
 class _Setup:
     """The stated problem, read once; `case(cell)` cuts it at a cell size."""
 
     def __init__(self, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
-                 materials, contacts, resistances, buoyancy, turbulence, source):
+                 materials, contacts, resistances, buoyancy, turbulence, source, pose=None,
+                 exchanging=False):
         if inlet_c is None:
             raise NotMeasured("`inlet_c` is needed: the temperature the fluid comes in at (deg C)")
         self.inlet = _number(inlet_c, "inlet_c")
@@ -131,7 +142,11 @@ class _Setup:
         self.names = [bodies] if isinstance(bodies, str) else list(bodies)
         if inside in self.names:
             self.names.remove(inside)
+        self.pose, self.exchanging = posed_at(pose), exchanging
         self.shapes = [model.shape_of(model.get_body(n)) for n in self.names]
+        if pose:
+            placed = self.pose.shapes()
+            self.shapes = [placed.get(n, s) for n, s in zip(self.names, self.shapes)]
         if inside is not None:
             b = model.bbox(model.shape_of(model.get_body(inside)))
             lo, hi = np.array([b.XMin, b.YMin, b.ZMin]), np.array([b.XMax, b.YMax, b.ZMax])
@@ -349,7 +364,8 @@ class _Setup:
                     loss[(*at, a)] += each / deep
         case = vf.Case(solid, tuple(d / 1000), sides, self.fluid.density, self.fluid.viscosity,
                        self.fluid.k, self.fluid.cp, self.k, heat, fans, self.inlet, self.expansion,
-                       turbulent=self.turbulent, loss=loss, joints=self.joints, fixed=self.held)
+                       turbulent=self.turbulent, loss=loss, joints=self.joints, fixed=self.held,
+                       exchanging=self.exchanging)
         return case, {"n": n, "d": d, "mid": mid, "volumes": volumes, "solid": solid}
 
 
@@ -361,10 +377,10 @@ def _run(setup, want, deadline):
 
 def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
           materials, contacts, resistances, buoyancy, turbulence, cell_mm, probes, planes, converge,
-          source, limit):
+          source, limit, pose, exchange):
     seconds = min(structural.number(limit, "time_limit_s", positive=True), MAX_SECONDS)
     setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
-                   materials, contacts, resistances, buoyancy, turbulence, source)
+                   materials, contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange))
     want, was = setup.cell(cell_mm)
     # the coarser of two runs takes about a third of the finer one's time
     deadline = started + seconds * (0.7 if converge else 0.9)
@@ -395,6 +411,9 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
         if wall is not None and abs(wall - setup.inlet) > 1e-3 and area:
             row["mean_h_w_m2k"] = round(q / area / (wall - setup.inlet), 4)
             row["mean_surface_c"] = round(wall, 3)
+        push, rub, _ = solver.forces(b)
+        row["force_n"] = [float(f"{v:.5g}") for v in push + rub]
+        row["friction_n"] = [float(f"{v:.5g}") for v in rub]
         box = model.bbox(shape)
         whole = all(getattr(box, f"{a}Min") >= setup.lo[i] - 1e-6
                     and getattr(box, f"{a}Max") <= setup.hi[i] + 1e-6 for i, a in enumerate("XYZ"))
@@ -448,6 +467,21 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
            "inputs": {key: {"value": v[0], "source": v[2]} for key, v in setup.figures.items()},
            "estimates": names, "warnings": warnings,
            "assumptions": list(ASSUMPTIONS) + ([said] if said else [])}
+    turned = _joints(setup, solver)
+    if turned:
+        out["joints"] = turned
+    if setup.pose is not None:
+        out["pose"] = {k: round(float(v), 6) for k, v in setup.pose.wanted.items()}
+    if exchange:
+        if setup.expansion:
+            raise NotMeasured("`exchange` is of a flow that fans drive: with `buoyancy` the flow itself "
+                              "changes with the temperatures")
+        matrix, fixed = solver.exchange()
+        out["exchange"] = {
+            "bodies": list(setup.names), "room_c": setup.inlet,
+            "w_per_k": [[float(f"{v:.6g}") for v in line] for line in matrix],
+            "fixed_w": [float(f"{v:.6g}") for v in fixed],
+            "wetted_mm2": [r.get("wetted_mm2", 0.0) for r in rows]}
     if hot:
         out["max_temp_c"], out["hottest_body"] = hot["max_temp_c"], hot["body"]
     if setup.expansion:
@@ -472,6 +506,30 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
                   for r in fan_rows)
         + f"; {n[0]} x {n[1]} x {n[2]} cells of {', '.join(f'{v:.3g}' for v in d)} mm"
         + (f"; resting on the caller's own estimate of {', '.join(names)}" if names else ""))
+    return out
+
+
+def _joints(setup, solver):
+    """What the fluid turns (or pushes) each joint with, positive toward a larger value: a load
+    from outside, on every part the joint carries."""
+    if setup.pose is None:
+        return []
+    out = []
+    outboard = mechanics._outboard(setup.pose.scene)
+    for name, parts in outboard.items():
+        record = setup.pose.scene.joints[name]
+        if record["motion"] not in ("revolute", "slider", "cylindrical"):
+            continue
+        origin, axis = mechanics.joint_frame(setup.pose, name)
+        total, moment = np.zeros(3), np.zeros(3)
+        for b, body in enumerate(setup.names):
+            if setup.pose.part_of(body) in parts:
+                push, rub, turn = solver.forces(b, (np.array(origin) - setup.lo) / 1000)
+                total += push + rub
+                moment += turn
+        slides = record["motion"] == "slider"
+        out.append({"joint": name, "load": float(f"{float(np.dot(total if slides else moment, axis)):.5g}"),
+                    "unit": "N" if slides else "N*m"})
     return out
 
 

@@ -54,7 +54,7 @@ BODY_STRESS_KEYS = ("k_w_mk", "k_source", "expansion_per_k", "expansion_source",
 #: What `stress`'s `thermal` argument may hold.
 STRESS_KEYS = ("k_w_mk", "k_source", "temperatures", "heat", "convection", "materials", "source",
                "expansion_per_k", "expansion_source", "reference_c", "radiation", "streams",
-               "softening", "softening_source")
+               "softening", "softening_source", "field")
 
 
 def _number(value, name):

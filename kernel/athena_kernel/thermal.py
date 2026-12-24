@@ -548,6 +548,17 @@ class StressCase:
             thermal.get("materials"), ti.BODY_STRESS_KEYS)
         self.softening, self.soft_figures = ti.softening(mdl.names, thermal, thermal.get("materials"),
                                                          source)
+        self.field = thermal.get("field")
+        if self.field is not None:
+            # another solve's temperatures (`coupled`'s heat at one instant), read onto this mesh
+            if not isinstance(self.field, dict) or set(self.field) != {"nodes", "tets", "temps"}:
+                raise NotMeasured("`thermal.field` is \"=heat.field\" in a run of `coupled`: the "
+                                  "temperatures of its heat at that instant")
+            if any(thermal.get(k) for k in ("temperatures", "heat", "convection", "radiation", "streams")):
+                raise NotMeasured("`thermal.field` is the temperatures themselves: leave out "
+                                  "`temperatures`, `heat`, `convection`, `radiation` and `streams`")
+            self.case = None
+            return
         self.case = Case(mdl, thermal.get("temperatures"), thermal.get("heat"),
                          thermal.get("convection"), self.figures, source,
                          More(mdl, radiation=thermal.get("radiation"),
@@ -556,7 +567,7 @@ class StressCase:
     def apply(self, setup, materials, work, deadline):
         """Solve the heat on *setup*'s mesh, load its boundary with the temperatures and
         return (the solved heat, {region: material with its expansion})."""
-        solved = self.case.solve(setup, work, deadline)
+        solved = self._read(setup) if self.case is None else self.case.solve(setup, work, deadline)
         setup.boundary.temperatures = solved.temps
         setup.boundary.reference_c = self.reference_c
         return solved, {
@@ -564,6 +575,18 @@ class StressCase:
                        expansion=self.figures[b]["expansion"][0],
                        softening=[row[:2] for row in self.softening[b]] if b in self.softening else None)
             for r, b in setup.model.region_body.items()}
+
+    def _read(self, setup):
+        from .heat_march import onto
+        f = self.field
+        temps, outside = onto(f["nodes"], f["tets"], f["temps"], setup.mesh.nodes)
+        far = outside / len(temps)
+        if far > 0.2:
+            raise NotMeasured(f"{100 * far:.0f} % of the stressed body lies outside the bodies whose "
+                              f"temperatures were followed: name the same bodies in `heat`")
+        notes = [f"{outside} of {len(temps)} nodes lie just outside the mesh the temperatures were solved "
+                 f"on and take its nearest node's"] if far > 0.02 else []
+        return Solved(temps.tolist(), {}, {"closes": True}, 0.0, notes, "coupled")
 
     def yield_shares(self, setup):
         """Each node's share of the stated yield stress at its own temperature (None when
@@ -582,9 +605,11 @@ class StressCase:
         """Say in `stress`'s answer what the temperatures were and what they rest on."""
         got = temperatures_answer(mdl, setup, solved)
         out["thermal"] = {"reference_c": self.reference_c, **got}
-        out["inputs"].update(self.case.inputs())
+        figures = {} if self.case is None else self.case.named_figures()
+        out["inputs"].update({} if self.case is None else self.case.inputs())
         out["inputs"]["reference_c"] = {"value": self.reference_c, "source": "stated"}
-        out["assumptions"] += _said(self.case) + list(ti.STRESS_ASSUMPTIONS) + [
+        out["assumptions"] += (["the temperatures are another solve's at one instant (`coupled`), read "
+                                "onto this mesh"] if self.case is None else _said(self.case)) + list(ti.STRESS_ASSUMPTIONS) + [
             ti.SOFT_ASSUMPTION if self.softening else ti.HARD_ASSUMPTION]
         out["inputs"].update({k: {"value": v[0], "source": v[2]} for k, v in self.soft_figures.items()})
         out["warnings"] += solved.notes
@@ -599,7 +624,7 @@ class StressCase:
                 f"the thermal strain reaches {100 * strain:.3g} %, past what this "
                 f"small-displacement analysis describes: is `expansion_per_k` in 1/K (12 "
                 f"um/(m K) is 12e-6)?"))
-        names, said = estimate_words({**self.case.named_figures(), **self.soft_figures})
+        names, said = estimate_words({**figures, **self.soft_figures})
         if names:
             out["estimates"] += names
             out["assumptions"].append(said)

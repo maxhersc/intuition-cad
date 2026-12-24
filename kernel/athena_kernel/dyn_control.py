@@ -262,6 +262,8 @@ class Loop:
         self.actuators = {n: Actuator(n, a, self.by_joint[a["joint"]])
                           for n, a in sorted(spec.get("actuators", {}).items())}
         self.sensors = spec.get("sensors", {})
+        self.outputs = dict(spec.get("outputs") or {})  # what other simulations read (`coupled`)
+        self.signals = {}                               # what they give the sensors
         self.workdir = workdir
         self.proc = self.pipe = None
         self.events = {}
@@ -314,17 +316,20 @@ class Loop:
         self.period = max(1, int(round(1.0 / (float(rate) * self.dt))))
         self.rate = 1.0 / (self.period * self.dt)
         self.rate_wanted = float(rate)
-        io = {"sensors": {n: {"kind": s["kind"], "joint": s["joint"],
+        io = {"sensors": {n: {"kind": s["kind"], "joint": s.get("joint"),
                               "unit": self._unit(s)} for n, s in sorted(self.sensors.items())},
               "actuators": {n: {"kind": a.kind, "joint": a.joint,
                                 "command": list(COMMANDS[a.kind])}
                             for n, a in self.actuators.items()},
+              "outputs": {n: {"command": ["value"]} for n in self.outputs},
               "rate_hz": self.rate, "dt_s": self.dt, "seed": self.spec.get("seed", 0)}
         self._send({"setup": io})
         got = self._recv(START_LIMIT_S, "setup()")
         self._logs(got.get("log"))
 
     def _unit(self, s):
+        if s["kind"] == "signal":
+            return s.get("unit")
         j = self.by_joint[s["joint"]]
         return j["unit"] if s["kind"] == "encoder" else j["unit"] + "/s"
 
@@ -398,6 +403,9 @@ class Loop:
     def read_sensors(self, d):
         out = {}
         for name, s in sorted(self.sensors.items()):
+            if s["kind"] == "signal":
+                out[name] = self.signals.get(name, 0.0)
+                continue
             j = self.by_joint[s["joint"]]
             q = float(d.qpos[j["qadr"]]) / j["scale"]
             qd = float(d.qvel[j["vadr"]]) / j["scale"]
@@ -432,7 +440,14 @@ class Loop:
         elif commands:
             for name, cmd in commands.items():
                 a = self.actuators.get(name)
-                if a is None:
+                if a is None and name in self.outputs:
+                    v = cmd.get("value") if isinstance(cmd, dict) and len(cmd) == 1 else None
+                    if isinstance(v, (int, float)) and math.isfinite(v):
+                        self.outputs[name] = float(v)
+                    else:
+                        self.said("ignored", name, f"a command for the output {name} is "
+                                  f"{{'value': a number}}", t)
+                elif a is None:
                     self.said("ignored", name, f"{name!r} is not an actuator (the actuators "
                               f"are {', '.join(self.actuators) or 'none'})", t)
                 else:

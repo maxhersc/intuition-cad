@@ -31,6 +31,8 @@ protocol.
                         or cold plate, from correlations (`cooling.py`)
     flow                air or coolant round the bodies in three dimensions, with their
                         heat (`flow.py`, `voxel_flow.py`)
+    coupled             several of these over one clock, each driving the others
+                        (`coupled.py`)
     drive(motors)       whether each motor holds and lifts its load, what it
                         draws, and the force a tip can push with (`drive.py`)
 
@@ -65,6 +67,7 @@ from . import topology  # noqa: E402  simulate("topology"): TOPOLOGY.md
 from . import manufacture  # noqa: E402  simulate("make"): TOPOLOGY.md section 12
 from . import thermal as _thermal     # simulate("thermal"): docs/sim/thermal.md
 from . import cooling as _cooling, flow as _flow     # noqa: E402  docs/sim/cooling.md
+from . import coupled as _coupled   # noqa: E402  docs/sim/coupled.md
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -717,14 +720,19 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
     return out
 
 
+def joint_frame(p, name):
+    """A joint's (origin, axis) where the pose *p* has them."""
+    record = p.scene.joints[name]
+    moved = p.motions[record["part_two"]]
+    return (_tuple(moved.multVec(App.Vector(*record["origin"]))),
+            _tuple(moved.Rotation.multVec(App.Vector(*assembly.AXES[record["axis"]]))))
+
+
 def _own_load(scene, p, name, mine, items, pushed):
     """What the weights outboard of joint *name* (and a stated force carried
     there) put on it, with no motion link counted."""
     record = scene.joints[name]
-    parent = record["part_two"]
-    origin = _tuple(p.motions[parent].multVec(App.Vector(*record["origin"])))
-    axis = _tuple(p.motions[parent].Rotation.multVec(
-        App.Vector(*assembly.AXES[record["axis"]])))
+    origin, axis = joint_frame(p, name)
     terms, loads, unknown = [], [], []
     for i in items:
         if i["part"] not in mine:
@@ -1760,5 +1768,6 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "thrust": aero.thrust, "drag": aero.drag,
            "modal": fem_modes.modal, "buckling": fem_modes.buckling,
            "thermal": _thermal.thermal, "cooling": _cooling.cooling, "flow": _flow.flow,
+           "coupled": _coupled.coupled,
            "motion": _refuse(_motion.motion),
            "drive": drive.drive, "topology": topology.topology_preview, "make": manufacture.make}

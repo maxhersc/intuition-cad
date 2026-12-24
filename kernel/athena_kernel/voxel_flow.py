@@ -112,6 +112,7 @@ class Case:
     loss: np.ndarray | None = None  # per cell and axis, 1/m: pressure lost = loss u^2 rho / 2 a metre
     joints: dict = field(default_factory=dict)  # {(body, body): m2 K/W}
     fixed: dict = field(default_factory=dict)   # {(axis, end): deg C} walls held at a temperature
+    exchanging: bool = False        # `exchange` will be asked: the mean has settled when it has
 
 
 @dataclass
@@ -551,8 +552,8 @@ class Solver:
             if not np.isfinite(self.p).all() or self.speed_scale() > 1e4:
                 raise Broken("the flow ran away: give a smaller `cell_mm`")
             passed += dt * float(np.mean([np.abs(u).mean() for u in self.u]) * 3) / long
-            total = [u.copy() for u in self.u] if total is None else [
-                x + u for x, u in zip(total, self.u)]
+            now = [*self.u, self.p]
+            total = [x.copy() for x in now] if total is None else [x + y for x, y in zip(total, now)]
             if steps % WINDOW == 0:
                 blocks.append([x / WINDOW for x in total])
                 total = None
@@ -574,10 +575,10 @@ class Solver:
                 quarter = len(blocks) // 4
                 if not warm and quarter >= 2 and passed > PASSES and len(blocks) % 4 == 0:
                     late, early = (_mean(blocks[-quarter:]), _mean(blocks[-2 * quarter:-quarter]))
-                    apart = float(np.sqrt(sum(((x - y) ** 2).sum() for x, y in zip(late, early)))
+                    apart = float(np.sqrt(sum(((x - y) ** 2).sum() for x, y in zip(late[:3], early)))
                                   / u_rms)
                     if apart < MEAN_SETTLED:
-                        differ = self._differ(early, late)
+                        differ = self._differ(early[:3], late[:3])
                         if differ < ALIKE:
                             swinging = settled = True
                             moving = differ
@@ -589,7 +590,7 @@ class Solver:
                 break
         if not warm and blocks and (swinging or not settled):
             # a mean of flows that each add up to nothing in every cell does too
-            self.u = _mean(blocks[-max(1, len(blocks) // 2):])
+            *self.u, self.p = _mean(blocks[-max(1, len(blocks) // 2):])
             for fan, face, area in self.fans:
                 fan.flow = float(np.abs(self.u[fan.axis][face]).mean()) * area
         self._read_fans(0.0)
@@ -704,12 +705,26 @@ class Solver:
 
     def heat_steady(self, tries=12):
         mat, right, flux = self._heat_matrix()
-        size = mat.shape[0]
-        d = 1 / np.sqrt(np.maximum(mat.diagonal(), 1e-30))
-        scaled = (sp.diags(d) @ mat @ sp.diags(d)).tocsc()
         if not self._heat_leaves():
             raise Broken("nothing takes the heat away: no fluid leaves the domain and no side is held "
                          "at a temperature, so there is no steady state")
+        solve = self._heat_solver(mat)
+        temp = solve(right.ravel(), self.temp.ravel()).reshape(self.n)
+        span = float(np.ptp(temp)) + 1e-12
+        for i in range(tries - 1):
+            new = solve((right + self._more(temp, flux)).ravel(), temp.ravel()).reshape(self.n)
+            change = float(np.abs(new - temp).max()) / span
+            temp = temp + (1.0 if i < 4 else 0.6) * (new - temp)
+            if change < 1e-4:
+                break
+        return temp
+
+    @staticmethod
+    def _heat_solver(mat):
+        """x of *mat* x = b, as a function of b and a first guess."""
+        size = mat.shape[0]
+        d = 1 / np.sqrt(np.maximum(mat.diagonal(), 1e-30))
+        scaled = (sp.diags(d) @ mat @ sp.diags(d)).tocsc()
         if size <= DIRECT * 2:
             lu = sla.splu(scaled + 1e-14 * sp.identity(size, format="csc"))
             solve = lambda b, x0: d * lu.solve(d * b)               # noqa: E731
@@ -722,20 +737,84 @@ class Solver:
                 if not there:
                     raise Broken("the heat equation did not settle")
                 return d * x
-        temp = solve(right.ravel(), self.temp.ravel()).reshape(self.n)
-        span = float(np.ptp(temp)) + 1e-12
-        for i in range(tries - 1):
-            new = solve((right + self._more(temp, flux)).ravel(), temp.ravel()).reshape(self.n)
-            change = float(np.abs(new - temp).max()) / span
-            temp = temp + (1.0 if i < 4 else 0.6) * (new - temp)
-            if change < 1e-4:
-                break
-        return temp
+        return solve
+
+    def exchange(self, tries=8):
+        """What this flow does with ANY temperatures of the bodies, each taken as one
+        temperature throughout: (W/K matrix, W each gives the fluid with every body at the
+        room's temperature). Body i gives the fluid
+        `fixed[i] + sum_j matrix[i, j] (T_j - room)`: off the diagonal is one body standing in
+        another's warm air. The flow is held as it is, so not for one that heat drives."""
+        c, was = self.case, self.temp
+        bodies = range(len(c.k))
+        mat, right, flux = self._heat_matrix()
+        live = self.fluid.ravel()
+        rows = mat[live]
+        inner, outer = rows[:, live].tocsr(), rows[:, ~live].tocsr()
+        solve = self._heat_solver(inner)
+
+        def given(temps):
+            """W each body gives with the bodies held at *temps*."""
+            self.temp = np.where(self.fluid, c.room, np.array([*temps, c.room], float)[c.solid])
+            held = right.ravel()[live] - outer @ self.temp.ravel()[~live]
+            span = max(np.ptp([*temps, c.room]), 1e-9)
+            for i in range(tries):
+                more = self._more(self.temp, flux).ravel()[live] if i else 0.0
+                now = self.temp.ravel()[live]
+                new = solve(held + more, now)
+                self.temp[self.fluid] = now + (1.0 if i < 5 else 0.6) * (new - now)
+                if i and np.abs(new - now).max() < 1e-4 * span:
+                    break
+            return np.array([self.wall_heat(b)[0] for b in bodies])
+
+        try:
+            fixed = given([c.room] * len(c.k))
+            matrix = np.array([given([c.room + (b == j) for b in bodies]) - fixed for j in bodies]).T
+        finally:
+            self.temp = was
+        return matrix.reshape(len(c.k), len(c.k)), fixed
+
+    def forces(self, body, about=(0.0, 0.0, 0.0)):
+        """What the fluid does to one body: (N by pressure, N by friction, N m of both about
+        the point *about*, m from the domain's lowest corner). Buoyancy at rest is not in it."""
+        c, n = self.case, self.n
+        push, rub, turn = np.zeros(3), np.zeros(3), np.zeros(3)
+        mine = c.solid == body
+        middle = [0.5 * (np.take(u, range(n[a]), a) + np.take(u, range(1, n[a] + 1), a))
+                  for a, u in enumerate(self.u)]
+        stick = c.density * self.nu_wall
+        for a in range(3):
+            area = np.prod(self.d) / self.d[a]
+            for step in (1, -1):                    # the fluid lies *step* along the axis
+                here = [slice(None)] * 3
+                there = [slice(None)] * 3
+                here[a], there[a] = (slice(None, -1), slice(1, None))[::step]
+                hit = mine[tuple(here)] & self.fluid[tuple(there)]
+                at = np.nonzero(hit)
+                if not len(at[0]):
+                    continue
+                solid = [x + (0 if step > 0 or b != a else 1) for b, x in enumerate(at)]
+                fluid = [x + (step if b == a else 0) for b, x in enumerate(solid)]
+                f = np.zeros((len(at[0]), 3))
+                # the last cell's fluid still moves toward the face, and stops there
+                f[:, a] = -step * (self.p[tuple(fluid)] + middle[a][tuple(fluid)] ** 2) * c.density * area
+                push += f.sum(0)
+                for b in range(3):
+                    if b != a:
+                        f[:, b] = stick[tuple(fluid)] * middle[b][tuple(fluid)] / (self.d[a] / 2) * area
+                        rub[b] += f[:, b].sum()
+                place = np.array([(x + 0.5 + (0.5 * step if b == a else 0)) * self.d[b]
+                                  for b, x in enumerate(solid)]).T - np.asarray(about, float)
+                turn += np.cross(place, f).sum(0)
+        return push, rub, turn
 
     def _differ(self, early, late):
         """How far two mean flows are apart in what is asked of them: the largest change of a
         body's hottest rise, or of a fan's flow, as a fraction."""
         c, now, was = self.case, self.u, self.temp
+        made = c.heat
+        if c.exchanging and not made.any() and (c.solid >= 0).any():
+            c.heat = np.where(c.solid >= 0, 1.0 / (c.solid >= 0).sum(), 0.0)
         bodies = [c.solid == b for b in np.unique(c.solid[c.solid >= 0])] if c.heat.any() or c.fixed else []
         got = []
         for u in (early, late):
@@ -745,7 +824,7 @@ class Solver:
                 temp = self.heat_steady(tries=3)
                 row += [float(np.abs(temp[mine] - c.room).max()) for mine in bodies]
             got.append(np.array(row))
-        self.u, self.temp = now, was
+        self.u, self.temp, c.heat = now, was, made
         if not len(got[0]):
             return 0.0
         return float((np.abs(got[1] - got[0]) / np.maximum(np.abs(got[1]), 1e-9)).max())

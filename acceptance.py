@@ -192,11 +192,12 @@ KINDS: dict[str, str] = {
     "thermal_max": "the hottest point: `simulate thermal`'s args; max_temp_c "
                    "with limit_source, of (one body).",
     "flow_max": "same, from `flow`.",
+    "coupled": "its `limits`.",
     "held": "the parts hold together, measured: each body slid 1.5 mm along "
             "each axis inside its part, and each joint's moving side against "
             "the rest, must meet something; and with the fasteners out it "
-            "must come apart, one piece at a time along an axis. The harness "
-            "checks this itself on every design; declare it only to add "
+            "must come apart, one piece at a time along an axis. Always "
+            "checked; declare it only to add "
             "`bonded` ([[body, body, why]] for glue or a press fit), `snap` "
             "([[body, body, why]] for a clip that flexes; both reported as "
             "stated) or `move_mm`.",
@@ -222,7 +223,8 @@ GROUPED = (
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
-        "thermal_max", "flow_max", "print_unprinted", "print_overhang", "print_islands", "make_undercut", "make_draft",
+        "thermal_max", "flow_max", "coupled", "print_unprinted", "print_overhang", "print_islands",
+        "make_undercut", "make_draft",
         "make_unreachable", "make_sharp_inside", "cnc_unreached", "cnc_leftover",
         "cnc_past_flute")
 
@@ -242,10 +244,13 @@ THERMAL_ARGS = ("body", "k_w_mk", "k_source", "temperatures", "heat", "convectio
                 "bodies", "materials", "mesh_mm", "converge", "time_limit_s", "radiation",
                 "contacts", "streams", "transient", "infill", "density_g_cm3", "density_source",
                 "cp_j_kgk", "cp_source")
+#: The same for `simulate coupled`; what it is judged on are its own `limits`.
+COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "states", "signals",
+                "limits", "source", "time_limit_s")
 #: The same for `simulate flow`.
 FLOW_ARGS = ("bodies", "heat", "fans", "openings", "sides", "domain", "fluid", "inlet_c", "k_w_mk",
              "k_source", "materials", "contacts", "resistances", "buoyancy", "turbulence", "cell_mm",
-             "converge", "source", "time_limit_s")
+             "converge", "source", "time_limit_s", "pose")
 
 #: What a print item carries to `simulate print`, the query's own arguments (a setting
 #: left out comes from `[print]` in the project's `project.toml`).
@@ -298,6 +303,7 @@ MACHINE_ARGS = {
     "fem_displacement": FEM_ARGS,
     "thermal_max": THERMAL_ARGS,
     "flow_max": FLOW_ARGS,
+    "coupled": COUPLED_ARGS,
     "print_unprinted": PRINT_ARGS,
     "print_overhang": PRINT_ARGS,
     "print_islands": PRINT_ARGS,
@@ -315,6 +321,7 @@ MACHINE_LIMITS = {
     "fem_displacement": ("max_displacement_mm", "limit_source"),
     "thermal_max": ("max_temp_c", "of", "limit_source"),
     "flow_max": ("max_temp_c", "of", "limit_source"),
+    "coupled": ("limit_source",),
     "print_unprinted": ("max_mm3", "limit_source"),
     "print_overhang": ("max_mm2", "limit_source"),
     "print_islands": ("max", "limit_source"),
@@ -605,6 +612,10 @@ def _machine_item(kind, raw, item, label) -> list[str]:
             problems.append(f"{label}: `of` is one analysed body's name")
         item["of"] = limits.get("of")
         item["limit_source"] = _limit_source(limits.get("limit_source"))
+    elif kind == "coupled":
+        if "duration_s" not in sim or not isinstance(sim.get("limits"), list) or not sim["limits"]:
+            problems.append(f"{label}: needs `duration_s`, and `limits` [{{of, max | min}}]")
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind in MAKE_KINDS:
         field = MAKE_KINDS[kind][1]
         hi = (_num(limits[field]) if field in limits
@@ -821,6 +832,10 @@ def _describe_machine(item: dict, span: str) -> str:
         return (f"hottest point of {item.get('of') or sim.get('body') or 'any body'} under its "
                 f"heat{', the flow solved' if kind == 'flow_max' else ''}: at most "
                 f"{item['hi']:g} C [limit: {item.get('limit_source', '?')}]")
+    if kind == "coupled":
+        return (f"over {sim['duration_s']:g} s together: " + ", ".join(
+            f"{r.get('of')} {'<=' if 'max' in r else '>='} {r.get('max', r.get('min'))}"
+            for r in sim["limits"] if isinstance(r, dict)) + f" [limit: {item.get('limit_source', '?')}]")
     if kind == "joint_torque":
         return (f"{sim.get('joint')} holds at most {item['hi']:g}{at} "
                 f"[limit: {item.get('limit_source', '?')}]")
@@ -1087,6 +1102,8 @@ def _machine_result(item, state, measure) -> Result:
             return _thermal_result(item, sim, measure, out)
         if kind == "flow_max":
             return _flow_result(item, sim, measure, out)
+        if kind == "coupled":
+            return _coupled_result(item, sim, measure, out)
         if kind in PRINT_KINDS:
             return _print_result(item, sim, measure, out)
         if kind in CNC_KINDS:
@@ -1238,6 +1255,27 @@ def _flow_result(item, sim, measure, out) -> Result:
     if conv.get("ran") and not conv.get("converged"):
         return out(UNMEASURED, text + "; NOT CONVERGED between two grids")
     return _estimated(out, PASS if value <= item["hi"] else FAIL, text,
+                      list(got.get("estimates") or []) + _limit_guessed(item))
+
+
+def _coupled_result(item, sim, measure, out) -> Result:
+    """Every limit of a `simulate coupled`. One it broke FAILS; one it kept while the run was cut
+    short, too coarse, or rests on a flow that had not settled is NOT MEASURED."""
+    got = measure("coupled", **sim)
+    rows = got.get("limits") or []
+    if not got.get("measured") or not rows:
+        return out(UNMEASURED, str(got.get("summary") or "the simulations were not run together"))
+    text = "; ".join(f"{r['of']} worst {r['worst']:g} at {r['at_s']:g} s against "
+                     f"{'at most' if 'max' in r else 'at least'} {r.get('max', r.get('min')):g}"
+                     if r.get("worst") is not None else f"{r['of']}: {r.get('why')}" for r in rows)
+    text += f" [{item.get('limit_source')}]"
+    if got.get("doubts"):
+        return out(UNMEASURED, f"{text}; {got['doubts'][0]}")
+    if not (got.get("step_check") or {}).get("ran"):
+        text += "; the step was not checked against half of it"
+    if any(r["ok"] is None for r in rows) and not any(r["ok"] is False for r in rows):
+        return out(UNMEASURED, text)
+    return _estimated(out, PASS if all(r["ok"] for r in rows) else FAIL, text,
                       list(got.get("estimates") or []) + _limit_guessed(item))
 
 

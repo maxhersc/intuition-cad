@@ -35,6 +35,8 @@ A server: `cooling` to size the sinks on the fan's curve; `flow` for the chassis
 
 Any of these (and a `k_w_mk` that is not one number) is solved by `heat_solver.py` on the same gmsh mesh in place of CalculiX. The two agree to 0.001 °C on a problem both can solve. Time is stepped by a second-order implicit method; `converge` halves the step with the mesh. Over time, the temperatures in the answer are those at the moment of the peak, and `transient.bodies` gives each body's own peak and history.
 
+To run any of these with motion, a controller or each other over time, see [coupled.md](coupled.md). For it `flow` also takes `pose` {joint: value} and `exchange`, and answers each body's `force_n` and what the air turns each joint with.
+
 ## `stress`: softening
 
 `thermal.softening` is `[[°C, share of E, share of yield], ...]`, or per body in `thermal.materials`. The safety factor is then the least of any place's own yield over its own stress, and `weakest_when_hot` says where. No creep, no yielding.
