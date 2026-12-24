@@ -328,7 +328,7 @@ def _moment_nmm(support, load, f, length):
 
 def beam(case, length_mm, section, e_gpa, source, load_n=None,
          load_n_per_mm=None, yield_mpa=None, self_weight=False,
-         density_g_cm3=None):
+         density_g_cm3=None, e_text=None):
     """Deflection and nominal bending stress of a uniform beam, closed form.
 
     Every number is in the answer with the formula, and so are the things the
@@ -412,7 +412,7 @@ def beam(case, length_mm, section, e_gpa, source, load_n=None,
                "self-weight is "
                + ("included" if self_weight else "ignored")]}
     load_txt = (f"{f:g} N" if load == "point" else f"{w_applied:g} N/mm")
-    e_txt = f"{e / 1000:g} GPa [{src}]"
+    e_txt = f"{e_text or f'{e / 1000:g} GPa'} [{src}]"
     out["summary"] = (
         f"{case_text} {load_txt}, E = {e_txt}, {sec['text']} "
         f"(I = {sec['i_mm4']:.1f} mm4), {length:g} mm long: deflection "
@@ -433,7 +433,7 @@ BUCKLE_ENDS = {"pinned": 1.0, "fixed_free": 2.0, "fixed_pinned": 0.7,
 
 
 def buckle(length_mm, section, e_gpa, source, end="pinned", k=None,
-           yield_mpa=None, load_n=None):
+           yield_mpa=None, load_n=None, e_text=None):
     """Euler's critical load of a slender column, and where it stops holding.
 
     Below the slenderness `pi sqrt(2 E / yield)` the column yields before it
@@ -480,7 +480,7 @@ def buckle(length_mm, section, e_gpa, source, end="pinned", k=None,
     if load is not None and valid:
         out["factor"] = euler / load
     head = (f"{end_text} column, {sec['text']}, {length:g} mm long, E = "
-            f"{e / 1000:g} GPa [{src}]: slenderness K L / r = {slender:.1f}")
+            f"{e_text or f'{e / 1000:g} GPa'} [{src}]: slenderness K L / r = {slender:.1f}")
     if valid is None:
         out["summary"] = (head + f"; Euler load pi^2 E I / (K L)^2 = {euler:.5g} N "
                           f"but with no yield stress given it cannot be said "

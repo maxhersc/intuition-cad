@@ -669,6 +669,10 @@ def _project_args(which: str, args: dict) -> dict:
         # own arguments (`print_settings.py`): the kernel never reads the project
         import print_settings
         args = print_settings.for_call(args)
+    if which in ("stress", "modal", "buckling", "beam", "buckle"):
+        # the way up a body is printed and its layer height, from the same table
+        import print_settings
+        args = print_settings.layers_for_call(args)
     if which == "cnc":
         # the person's cutters and setups, from the project's `[cnc]` table
         import cnc_settings

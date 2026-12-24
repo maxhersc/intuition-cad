@@ -124,6 +124,16 @@ def _ring(wire):
     return chain
 
 
+def section_at(flat, shape, z):
+    """The section of *shape* at height *z* as a region of `print_slice` (*flat*), or None
+    when it cannot be read."""
+    try:
+        rings = [_ring(wire) for wire in shape.slice(V(0, 0, 1), z)]
+        return None if None in rings else flat.region(rings)
+    except Exception:
+        return None
+
+
 class _Sections:
     """A body's cross-sections, each distinct one made once."""
 
@@ -168,17 +178,7 @@ class _Sections:
         # a section in the plane of a flat face is no outline: step off it
         if any(abs(z - b) < 2e-6 for b in self.breaks):
             height = z + 1e-5
-        try:
-            rings = []
-            for wire in self.shape.slice(V(0, 0, 1), height):
-                ring = _ring(wire)
-                if ring is None:
-                    rings = None
-                    break
-                rings.append(ring)
-            layer = None if rings is None else self.flat.region(rings)
-        except Exception:
-            layer = None
+        layer = section_at(self.flat, self.shape, height)
         self.made += 1
         if key[0] == "slab":
             self.kept[key] = layer
