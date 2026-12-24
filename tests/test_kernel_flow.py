@@ -170,6 +170,11 @@ turn = tunnel(x1=120, top=60, cell_mm=[2, 5, 2], converge=False, moving=[
     {"body": "wheel", "rpm": RPM, "axis": "+y"}, {"body": "paddle", "rpm": RPM, "axis": "+y"},
     {"faces": "belt:faces(at=\"max z\")", "velocity_m_s": [-SPEED, 0, 0]}],
     detail=[{"body": "wheel", "cell_mm": FINE}], probes=[[70, 5, 5.5]])
+two = tunnel(x1=120, top=60, cell_mm=[3, 5, 3], detail=[{"body": "wheel", "level": "normal"}])
+rows = {r["body"]: r for r in two["convergence"]["bodies"]}
+check("a round body's verdict says its staircase is on both grids; a block's does not",
+      rows["wheel"]["slanted_share"] > 0.5 and rows["wheel"]["verdict"] != "good"
+      and "slanted_share" not in rows["paddle"], rows)
 by = {r["what"]: r for r in turn.get("moving", [])}
 wheel = by.get("wheel", {})
 check("a wheel turns about its centre of mass unless `at` says, and is braked by the fluid",
@@ -201,4 +206,4 @@ m = tunnel(x1=120, top=60, cell_mm=[1, 0.6, 1], max_cells=250_000, max_iteration
 check("raised, it runs, stops after `max_iterations`, says it had not settled, and what it cost", m["measured"]
       and np.prod(m["grid"]["cells"]) > 200_000 and m["grid"]["steps"] == 10 and not m["settled"]
       and "NOT SETTLED" in m["summary"] and m["cost"]["cells"] > 200_000, (m["summary"], m.get("cost")))
-raise SystemExit(report(min_checks=42))
+raise SystemExit(report(min_checks=43))

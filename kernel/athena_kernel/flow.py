@@ -28,12 +28,13 @@ DEFAULT_CELLS = 30_000
 #: The most cells a call is solved with unless it says `max_cells`.
 MAX_CELLS = 200_000
 DEFAULT_SECONDS = 90.0
-#: Measured 2026-12-24 on a 16 GB Apple-silicon Mac (a box with a block in it, one fan): peak
-#: memory and the seconds one solver step takes, per cell: 4.2 kB and 1.3 us at 200,000 cells,
-#: 2.2 kB and 3.2 us at 819,000 (the machine then compressing its memory). The memory is taken
-#: at the larger. A run takes some hundreds of steps.
+#: Measured 2026-12-24 on a 16 GB Apple-silicon Mac with other work on it (a block in a stream,
+#: three threads): peak memory and the seconds one step takes, per cell: 2.9 kB and 1.3 us at
+#: 195,000 cells, 2.2 kB and 0.8 us at 1,024,000. Heat takes 4.5 kB, and is solved once at the end:
+#: 40 s at 195,000 cells, 130 s at 432,000. The memory is taken at the larger.
 BYTES_PER_CELL = 4500.0
-SECONDS_PER_CELL_STEP = (1.3e-6, 3.2e-6)
+SECONDS_PER_CELL_STEP = (0.8e-6, 1.3e-6)
+SECONDS_PER_CELL_HEAT = 3e-4
 
 
 def expected(cells):
@@ -41,7 +42,8 @@ def expected(cells):
     low, high = SECONDS_PER_CELL_STEP
     return (f"up to about {cells * BYTES_PER_CELL / 1e9:.2g} GB and {cells * low:.2g} to "
             f"{cells * high:.2g} s a step, so {200 * cells * low:.0f} to {800 * cells * high:.0f} s "
-            f"for 200 to 800 steps (measured on one 16 GB Apple-silicon Mac)")
+            f"for 200 to 800 steps, and where there is heat up to {cells * SECONDS_PER_CELL_HEAT:.0f} s "
+            f"more at the end, past `time_limit_s` (measured on one 16 GB Apple-silicon Mac)")
 SIDES = {f"{end} {a}": (n, e) for n, a in enumerate("xyz") for e, end in enumerate(("min", "max"))}
 KINDS = {"wall": vf.WALL, "open": vf.OPEN, "symmetry": vf.SLIP}
 ASSUMPTIONS = (
@@ -51,10 +53,13 @@ ASSUMPTIONS = (
     "is compared with its own)",
     "bodies conduct, and touch perfectly except where `contacts` says otherwise; no radiation",
     "a fan is an even flow through its faces, with no swirl and no hub",
-    "`force_n` is the pressure and friction on the cells' faces: the pressure's part sees the right "
-    "frontal area, but where the flow leaves a round body is not resolved",
+    "`force_n` is what the fluid's own balance loses to the body, pressure and friction, on the "
+    "cells' faces: a slanted or round body feels its staircase, so a smooth one's own lift and drag "
+    "are not resolved (a wing section with 200 cells along its chord: 28 % too little lift, 5 times "
+    "the drag)",
     "turbulence is LVEL, a wall-distance model for crowded boxes: right to about 10 to 25 % on "
-    "the channels it was checked on, not a prediction to design a margin away with",
+    "the channels it was checked on, not a prediction to design a margin away with; in open air far "
+    "from any wall it makes the fluid far too viscous",
 )
 
 
@@ -687,7 +692,7 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
                    materials, contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange),
                    detail, moving)
     if converge is None:                # precision was asked for, so how far it was reached is said
-        converge = bool(setup.regions)
+        converge = bool(setup.regions) and not exchange
     setup.max_cells = MAX_CELLS if max_cells is None else int(structural.number(max_cells, "max_cells",
                                                                                 positive=True))
     setup.max_steps = None if max_iterations is None else int(structural.number(
@@ -747,6 +752,11 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
                            f"moving {100 * got.moving:.2g} %): do not trust the numbers; give a longer "
                            f"`time_limit_s` (or `max_iterations`, if the steps are what ran out) or a "
                            f"larger `cell_mm`")
+        still = {setup.names[b]: float(np.linalg.norm(v) / max(np.linalg.norm(sum(solver.forces(b)[:2])), 1e-30))
+                 for b, v in solver.unsteady.items()}
+        if still:
+            warnings.insert(1, "by how much each body's mean force still moved: " + ", ".join(
+                f"{name} {100 * v:.2g} %" for name, v in still.items()))
     elif got.swinging:
         warnings.append("the flow never stands still (wakes swing): the figures are of its mean over "
                         "time")
@@ -963,6 +973,16 @@ def _coarser(setup, want, deadline):
     return {"ran": True, "grid": grid, "solver": solver, "got": got}
 
 
+def _slanted(shape):
+    """The share of a body's skin that faces along none of the axes: a staircase in box cells."""
+    box = model.bbox(shape)
+    points, tris = shape.tessellate(max(0.01, 0.01 * box.DiagonalLength))
+    p = np.array([(v.x, v.y, v.z) for v in points])[np.array(tris)]
+    across = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    size = np.linalg.norm(across, axis=1)
+    return float(size[np.abs(across).max(1) < 0.9999 * size].sum() / size.sum())
+
+
 def _figures(setup, grid, solver, temp):
     """{body: what `flow_detail.trust` compares} of one solved grid."""
     out = {}
@@ -971,6 +991,7 @@ def _figures(setup, grid, solver, temp):
         if mine.any():
             push, rub, _ = solver.forces(b)
             out[name] = {"force": push + rub, "across": _across(setup, grid, b),
+                         "slanted": _slanted(setup.shapes[b]), "unsteady": solver.unsteady.get(b),
                          "rise": float(temp[mine].max()) - setup.inlet if setup.warms else None}
     return out
 
@@ -1029,6 +1050,8 @@ def _converge(setup, fine, rough, solver, sharp):
     out["bodies"], out["warnings"] = _parts(setup, rough, solver, sharp)
     if out["bodies"]:
         out["not_seen"] = fd.NOT_SEEN
+        if any("slanted_share" in r for r in out["bodies"]):
+            out["staircase"] = fd.STAIRS
     words, moved = [], 0.0
     if fine.get("max_temp_c") is not None and setup.warms:
         solid = grid["solid"] >= 0
@@ -1045,7 +1068,8 @@ def _converge(setup, fine, rough, solver, sharp):
     out["moved"], out["converged"] = round(moved, 5), bool(got.settled and moved < 0.1)
     if setup.pushing and out["bodies"]:
         good = [r["body"] for r in out["bodies"] if r["verdict"] == "good"]
-        out["converged"] = bool(out["converged"] and len(good) == len(out["bodies"]))
+        if not setup.warms:             # a temperature is judged by its own change, above
+            out["converged"] = bool(out["converged"] and len(good) == len(out["bodies"]))
         words.append(f"{len(good)} of {len(out['bodies'])} bodies good to {100 * fd.GOOD:.0f} % "
                      f"(`convergence.bodies` has each)")
     out["summary"] = ("from cells 1.4 times larger to these: " + (", ".join(words) or "nothing to compare")

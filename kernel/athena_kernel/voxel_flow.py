@@ -296,6 +296,7 @@ class Solver:
         self._drive()
         self.nu_t = np.zeros(n)
         self.swung = False                      # found never to stand still
+        self.unsteady = {}                      # {body: N along each axis its mean force still moved}
         self.nu_wall = np.full(n, self.nu)
         self.shear = None
 
@@ -949,6 +950,15 @@ class Solver:
                     blocks = [_mean(blocks[i:i + 2]) for i in range(0, len(blocks), 2)]
             if deadline is not None and time.monotonic() > deadline:
                 break
+        quarter = len(blocks) // 4
+        if c.pushing and not warm and quarter and (swinging or not settled):
+            # the halves of what the answer is the mean of: what each body's force still moved by
+            late, early = (self._pushes_of(_mean(b)) for b in (
+                blocks[-quarter:], blocks[-2 * quarter:-quarter]))
+            bodies = np.unique(c.solid[c.solid >= 0])
+            self.unsteady = dict(zip(map(int, bodies), np.abs(late - early)))
+            if not settled and len(late):
+                moving = self._apart(early, late)
         if not warm and blocks and (swinging or not settled):
             # a mean of flows that each add up to nothing in every cell does too
             *self.u, self.p = (x.astype(float) for x in _mean(blocks[-max(1, len(blocks) // 2):]))
@@ -1307,6 +1317,15 @@ class Solver:
         if not len(got[0]):
             return out
         return max(out, float((np.abs(got[1] - got[0]) / np.maximum(np.abs(got[1]), 1e-9)).max()))
+
+    def _pushes_of(self, flow):
+        """`_pushes` of another flow [u, v, w, p]."""
+        was = self.u, self.p
+        *self.u, self.p = (x.astype(float) for x in flow)
+        try:
+            return self._pushes()
+        finally:
+            self.u, self.p = was
 
     def _pushes(self):
         """N on each body that is in the cells, in rows; and for one that turns, what holds it

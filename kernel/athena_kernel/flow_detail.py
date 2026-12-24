@@ -32,6 +32,15 @@ NOT_SEEN = ("two grids show the error of the cells alone. Both share the turbule
             "was put in")
 
 
+#: The share of a body's skin that may lie across the axes before two grids are not believed on
+#: their own, and what was measured where it does (docs/sim/cooling.md, `flow`).
+SLANTED = 0.05
+STAIRS = ("where a skin is slanted or round, box cells make a staircase of it on every grid. Measured on one "
+          "wing section (NACA 0012 at 4 degrees, Reynolds 6 million, 200 cells along its chord): 28 % too "
+          "little lift and 5 times the drag, though two grids agreed on the force to about 6 %. For a "
+          "smooth body's own lift and drag use a method that follows its skin")
+
+
 @dataclass
 class Region:
     """A box (mm) that is to have cells no larger than `cell` (mm along each axis)."""
@@ -106,24 +115,33 @@ def _words(share):
 
 
 def _percent(share):
-    return "0.1 % or less" if share < 1e-3 else f"{100 * share:.2g} %"
+    return "0.1 %" if share < 1e-3 else f"{100 * share:.2g} %"
 
 
 def trust(name, fine, coarse, largest):
     """What one body's figures can be trusted to, from two grids. *fine* and *coarse*: {force:
     N along each axis, rise: its hottest over the inlet or None, across: cells across it, or
-    None}; *largest*: the size of the largest force on any body, so that a body with next to
-    none is not judged by a share of nothing."""
+    None, slanted: the share of its skin that no cell's face lies along, unsteady: N along each
+    axis its mean still moved by, where wakes swing}; *largest*: the size of
+    the largest force on any body, so that a body with next to none is not judged by a share of
+    nothing."""
+    slanted = fine.get("slanted") or 0.0
+    stairs = slanted > SLANTED and largest > 0
     f, g = np.asarray(fine["force"], float), np.asarray(coarse["force"], float)
     size, moved = float(np.linalg.norm(f)), np.abs(f - g)
     out = {"body": name, "force_n_on_coarser_cells": [float(f"{v:.5g}") for v in g]}
     words, worst = [], 0.0
     if largest > 0:
         within = SAFETY * moved
+        if fine.get("unsteady") is not None:
+            still = np.asarray(fine["unsteady"], float)
+            within = within + still
+            out["force_still_moving_n"] = [float(f"{v:.3g}") for v in still]
         out["force_good_to_n"] = [float(f"{v:.3g}") for v in within]
         share = float(np.linalg.norm(within)) / max(size, 0.05 * largest)
         out["force_good_to"], worst = round(share, 4), share
-        said = f"force {_words(share)} {_percent(share)}"
+        said = f"force {_words(share)} {_percent(share)}" if not stairs or share > ROUGH else \
+            f"force rough: about {_percent(share)} from the size of the cells"
         if size < 0.05 * largest:
             said += " of a twentieth of the largest body's (its own is next to nothing)"
         else:
@@ -140,6 +158,12 @@ def trust(name, fine, coarse, largest):
         words.append(f"temperature rise {_words(share)} {_percent(share)}")
     out["good_to"] = round(worst, 4)
     out["verdict"] = "good" if worst <= GOOD else "rough" if worst <= ROUGH else "not to be used"
+    if stairs:
+        # both grids have a staircase there, so what they agree on is not yet right
+        out["slanted_share"] = round(slanted, 3)
+        out["verdict"] = "rough" if out["verdict"] == "good" else out["verdict"]
+        words.append(f"{100 * slanted:.0f} % of its skin is slanted or round, a staircase on both grids, and what "
+                     f"that costs is NOT in it (`convergence.staircase`)")
     across = fine.get("across")
     if across is not None and across < 8:
         words.append(f"only {across:.2g} cells across its thinnest way, so its shape is a rough one")

@@ -137,6 +137,40 @@ shares = s1.came_past(1, [0])[0], s1.came_past(0, [1])[1]
 check("the fluid round the second block came past the first, and little the other way (what turns in "
       "the gap)", shares[0] > 0.4 and shares[0] > 3 * shares[1], shares)
 
+section("two hot blocks in a stream, on uneven cells: heat, `exchange` and the push")
+x = fd.lines(0, 0.12, 0.005, [(0.03, 0.04, 0.0015), (0.064, 0.074, 0.0015)], [0.03, 0.04, 0.064, 0.074])
+y = fd.lines(0, 0.04, 0.004, [(0.014, 0.026, 0.0015)], [0.014, 0.026])
+z = np.linspace(0, 0.016, 5)
+a, b = np.meshgrid((x[1:] + x[:-1]) / 2, (y[1:] + y[:-1]) / 2, indexing="ij")
+wide = (b > 0.014) & (b < 0.026)
+flat = np.where(wide & (a > 0.03) & (a < 0.04), 0, np.where(wide & (a > 0.064) & (a < 0.074), 1, -1))
+solid = np.repeat(flat[:, :, None], 4, 2)
+vol = np.einsum("i,j,k->ijk", np.diff(x), np.diff(y), np.diff(z))
+heat = sum(np.where(solid == k, vol * w / vol[solid == k].sum(), 0) for k, w in ((0, 2.0), (1, 1.0)))
+RHO = 1.2
+s = vf.Solver(vf.Case(solid, tuple(np.diff(e) for e in (x, y, z)), sides(solid.shape, x1=vf.OPEN), RHO, 1.8e-5,
+                      0.026, 1006, [200.0, 200.0], heat, [wind(solid.shape, 0.04 * 0.016)]))
+r = s.run()
+made = r.heat
+check("the heat made leaves with the air", near(made["carried_w"], 3.0, 1e-3), made)
+matrix, fixed = s.exchange()
+rise = np.array([np.average(r.temp[solid == k], weights=vol[solid == k]) - 20 for k in (0, 1)])
+check("each body's heat from the matrix is the solved flow's, to 1 %",
+      np.abs(matrix @ rise + fixed - [2, 1]).max() < 0.01, (matrix @ rise + fixed).tolist())
+drag = sum(sum(s.forces(k)[:2]) for k in (0, 1))
+area = np.outer(np.diff(y), np.diff(z))
+
+
+def edge(p, w):
+    """The pressure at a side, from the two cells next to it."""
+    return p[0] + (p[0] - p[1]) * w[0] / (w[0] + w[1])
+
+
+into = ((RHO * r.u[0][0] ** 2 + edge(r.p, np.diff(x))) * area).sum()
+out = ((RHO * r.u[0][-1] ** 2 + edge(r.p[::-1], np.diff(x)[::-1])) * area).sum()
+check("the push on both is the momentum the air lost, to 3 %", near(drag[0], into - out, 0.03),
+      (float(drag[0]), float(into - out)))
+
 section("what each body's figures can be trusted to")
 a = {"force": [10.0, 0, 0], "rise": 20.0, "across": 20}
 same = fd.trust("wing", a, {**a, "force": [10.1, 0, 0]}, 10.0)
@@ -144,6 +178,11 @@ check("a change of 1 % is an error of about 3 %, and good", same["verdict"] == "
       and near(same["force_good_to"], 0.03125, 0.01), same)
 off = fd.trust("wing", a, {**a, "force": [12.0, 0, 0]}, 10.0)
 check("a change of 20 % is not to be used", off["verdict"] == "not to be used" and "NOT TO BE USED" in off["words"], off)
+swings = fd.trust("wing", {**a, "unsteady": [2.0, 0, 0]}, a, 10.0)
+check("what a swinging force's mean still moved by is in its error", near(swings["force_good_to"], 0.2, 1e-6), swings)
+round_ = fd.trust("wing", {**a, "slanted": 0.9}, {**a, "force": [10.1, 0, 0]}, 10.0)
+check("the same agreement on a slanted skin is not called good: both grids have its staircase",
+      round_["verdict"] == "rough" and "staircase on both grids" in round_["words"], round_)
 warm = fd.trust("chip", a, {**a, "rise": 21.0}, 10.0)
 check("a body's heat has its own", near(warm["rise_good_to"], 0.15625, 1e-3) and warm["verdict"] == "rough", warm)
 tiny = fd.trust("tab", {"force": [0.01, 0, 0]}, {"force": [0.02, 0, 0]}, 100.0)
@@ -164,4 +203,4 @@ got = fd.reach_upstream((np.array([100, 0, 50]), np.array([120, 50, 55])),
 check("the one before it in line, as a box from its back", list(got) == ["hull"] and got["hull"][0][0] == 90
       and got["hull"][1][0] == 120, got)
 
-raise SystemExit(report(min_checks=21))
+raise SystemExit(report(min_checks=26))
