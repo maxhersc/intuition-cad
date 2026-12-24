@@ -226,6 +226,14 @@ slower = solve(plate(8), speed=5, alpha_deg=5, polar_table=Formula(rise=0.0))
 faster = solve(plate(8), speed=40, alpha_deg=5, polar_table=Formula(rise=0.0))
 check("each strip is read at its own Reynolds number", near(slower["strips"][3]["re"], 1.225 * 5 / 1.81e-5, 0.01)
       and near(faster["CD_profile"] / slower["CD_profile"], 8 ** -0.2, 0.02))
+back = solve(swept, alpha_deg=5, polar_table=Formula(slope=0.9 * 2 * math.pi, cd0=0.008, rise=0.02, power=0.0))
+s = next(s for s in back["strips"] if s["y_mm"] > 1200)
+# simple sweep theory at 45 deg: the section square to the span has half the stream's pressure and 0.707 of the
+# chord, so twice the streamwise lift coefficient and half the Reynolds number; its lift drag counts cos cubed
+lift, drag = 0.9 * 2 * math.pi * math.radians(s["alpha_section_deg"]), 0.008 + 0.02 * s["cl_section"] ** 2 / 8 ** 0.5
+check(f"swept 45 deg a strip's section is read square to the span: cl {s['cl_section']} for {s['cl']} along the stream, "
+      f"by its own angle {lift:.4f}, drag {s['cd']} for {drag:.5f}", near(s["cl_section"], 2 * s["cl"], 5e-3)
+      and near(s["cl_section"], lift, 2e-3) and near(s["cd"], drag, 5e-3) and near(s["re"], 1.225 * 20 / 1.81e-5 / 2, 5e-3), s)
 stall = r["stall_onset"]
 check(f"a rectangular wing stalls from its root: {stall}", stall["station_mm"] < 500 and 14 < stall["alpha_deg"] < 20)
 taper = surface("foil", (0, 0, 0, 1000), (4000, 187.5, 0, 250))
@@ -280,4 +288,4 @@ r = w.solve(craft, 20, lift_n=900.0, trim="pitch", cg_mm=(300, 0, 0), polar_tabl
 took = time.perf_counter() - started
 check(f"three surfaces, {r['lattice']['panels']} panels, trimmed on polars with derivatives, stall and "
       f"lattice check: {took:.2f} s", took < 5, took)
-raise SystemExit(report(min_checks=76))
+raise SystemExit(report(min_checks=77))
