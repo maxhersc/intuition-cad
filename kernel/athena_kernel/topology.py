@@ -79,6 +79,14 @@ LIMITS = (
 )
 
 
+HEAT_LIMITS = (
+    "the easiest way for the stated heat to reach where it is taken away, by conduction only: "
+    "air on the shape's own sides is not in it; run `thermal` or `flow` on the result",
+    "strength and stiffness are not in it: run `stress` on the result if it carries load",
+    *LIMITS[2:],
+)
+
+
 class TopologyError(Exception):
     """The inputs cannot be optimized; the message is the sentence."""
 
@@ -240,10 +248,17 @@ def _loads(loads):
         who = f"loads[{n}]"
         if not isinstance(ld, dict):
             raise TopologyError(f"{who} is {{\"at\": region, \"force_n\": [fx, fy, fz]}}")
+        if "heat_w" in ld and "force_n" not in ld and not set(ld) - {"at", "faces", "heat_w"}:
+            at = _regions(ld.get("at", ld.get("faces")), f"{who}.at")
+            if not at:
+                raise TopologyError(f"{who} names no region (`at`): heat enters at a region")
+            out.append((at, _number(ld["heat_w"], f"{who}.heat_w", positive=True)))
+            continue
         extra = set(ld) - {"at", "force_n", "faces"}
         if extra:
             raise TopologyError(f"{who} has no field {sorted(extra)[0]!r}; its fields are "
-                                f"`at` (a region) and `force_n` [fx, fy, fz] in N")
+                                f"`at` (a region) and `force_n` [fx, fy, fz] in N, or "
+                                f"`heat_w`")
         at = ld.get("at", ld.get("faces"))
         f = ld.get("force_n")
         if (not isinstance(f, (list, tuple)) or len(f) != 3
@@ -254,6 +269,9 @@ def _loads(loads):
         out.append((_regions(at, f"{who}.at"), np.array(f, float)))
         if not out[-1][0]:
             raise TopologyError(f"{who} names no region (`at`): a force acts on a region")
+    if len({isinstance(f, float) for _, f in out}) > 1:
+        raise TopologyError("`loads` mixes force_n and heat_w: one run finds the stiffest shape or "
+                            "the one that carries heat best, not both")
     return out
 
 
@@ -277,6 +295,7 @@ class Problem:
             raise TopologyError("nothing is held (`fixed`): with no support every shape "
                                 "is free to move, so none is stiffest")
         self.loads = _loads(loads)
+        self.heat = isinstance(self.loads[0][1], float)
         self.volume = _number(volume, "volume", 0.02, 0.9)
         self.poisson = _number(poisson, "poisson", 0.0, 0.49)
         self.max_iterations = int(_number(max_iterations or DEFAULT_ITERATIONS,
@@ -333,7 +352,7 @@ class Problem:
         parts = [CACHE_VERSION, _key(self.space),
                  [_key(s) for s in self.keep], [_key(s) for s in self.avoid],
                  [_key(s) for s in self.fixed],
-                 [([_key(s) for s in r], f.tolist()) for r, f in self.loads],
+                 [([_key(s) for s in r], f if self.heat else f.tolist()) for r, f in self.loads],
                  round(self.volume, 6), round(self.poisson, 6), round(self.h, 9), self.n,
                  round(self.radius, 6), self.max_iterations, _solver_version()]
         return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()
@@ -348,7 +367,7 @@ def _solver_version():
     if _SOLVER[0] is None:
         import inspect
         h = hashlib.sha1(CACHE_VERSION.encode())
-        for obj in (topopt.ke_h8, topopt.Grid, topopt._interp_1d, topopt.prolongations,
+        for obj in (topopt.ke_h8, topopt.ke_heat, topopt.Grid, topopt._interp_1d, topopt.prolongations,
                     topopt._Multigrid, topopt._Stiffness, topopt.density_filter,
                     topopt.project, topopt.optimize, topopt.full_compliance, _inside, _near,
                     _node_mask, _solve):
@@ -384,7 +403,8 @@ def _solve(pb: Problem):
     for s in pb.avoid:
         avoid |= _inside(s, o, h, n, 0.5)
     fixed_nodes = _node_mask(pb.fixed, o, h, nodes)
-    grid = topopt.Grid(*n)
+    dofs = 1 if pb.heat else 3
+    grid = topopt.Grid(*n, dofs)
     force = np.zeros(grid.ndof)
     load_nodes = np.zeros(nodes, bool)
     loaded = []
@@ -416,8 +436,8 @@ def _solve(pb: Problem):
                     corner[di:di + n[0], dj:dj + n[1], dk:dk + n[2]] |= near_material
         m &= corner
         ids = grid.nid[m]
-        for k in range(3):
-            force[3 * ids + k] += f[k] / len(ids)
+        for k in range(dofs):
+            force[dofs * ids + k] += (f if pb.heat else f[k]) / len(ids)
         load_nodes |= m
         loaded.append(int(len(ids)))
         keep |= touching(m) & material
@@ -430,18 +450,20 @@ def _solve(pb: Problem):
         raise TopologyError("`fixed` touches no material of `space` or `keep`, so nothing "
                             "holds the design: put the region on it")
     keep |= fixed_material
-    fixed_dofs = (3 * fixed_ids[:, None] + np.arange(3)).ravel()
+    fixed_dofs = (dofs * fixed_ids[:, None] + np.arange(dofs)).ravel()
     design = space & ~keep & ~avoid
     solid = keep & ~avoid
     if not design.any():
         raise TopologyError("no cell of `space` is free to change once `keep` and `avoid` "
                             "are taken out")
     deadline = time.monotonic() + pb.seconds
-    full = topopt.full_compliance(n, design.ravel(), solid.ravel(), force, fixed_dofs, pb.poisson)
+    full = topopt.full_compliance(n, design.ravel(), solid.ravel(), force, fixed_dofs, pb.poisson,
+                                  pb.heat)
     extra: dict = {}
     dens, history, stopped = topopt.optimize(
         n, design.ravel(), solid.ravel(), force, fixed_dofs, pb.volume, pb.radius,
-        nu=pb.poisson, max_iterations=pb.max_iterations, deadline=deadline, out=extra)
+        nu=pb.poisson, max_iterations=pb.max_iterations, deadline=deadline, out=extra,
+        heat=pb.heat)
     dens = dens.reshape(n)
     last = history[-1] if history else {}
     out = {
@@ -496,7 +518,26 @@ def _scale(data, E):
     return c / (E * data["cell_mm"])
 
 
-def numbers(pb, data, E_gpa=None, E_source=None, process=None, kept=False):
+def _heat_numbers(pb, data, out, k, k_source):
+    """What a heat run says in place of stiffness: the grid is solved for a conductivity of 1
+    and a cell of 1, and a cell conducts as k times its size."""
+    watts = sum(w for _, w in pb.loads)
+    share = out.pop("stiffness_vs_full_space")
+    out["conductance_vs_full_space"], out["limits"], out["heat_w"] = share, list(HEAT_LIMITS), watts
+    words = (f"{share:.2f} of the full space's conductance for {100 * pb.volume:.0f} % of its "
+             f"material, " if share else "")
+    if k and data.get("compliance_grid"):
+        k = _number(k, "k_w_mk", positive=True)
+        per = 1000.0 / (k * data["cell_mm"] * watts)
+        out.update(k_w_mk=k, k_source=k_source or "guess",
+                   mean_rise_c=round(data["compliance_grid"] * per, 5),
+                   full_space_mean_rise_c=round(data["full_compliance_grid"] * per, 5))
+        words += (f"heated regions {out['mean_rise_c']:.4g} C above where the heat leaves at "
+                  f"{watts:g} W (full space {out['full_space_mean_rise_c']:.4g} C), ")
+    return words
+
+
+def numbers(pb, data, E_gpa=None, E_source=None, process=None, kept=False, k_w_mk=None, k_source=None):
     E = E_gpa * 1000.0 if E_gpa else None
     out = {
         "measured": True,
@@ -512,6 +553,12 @@ def numbers(pb, data, E_gpa=None, E_source=None, process=None, kept=False):
         "kept": bool(kept), "chosen": pb.said, "limits": list(LIMITS),
         "process": process or "any",
     }
+    if pb.heat:
+        E = None
+        best = _heat_numbers(pb, data, out, k_w_mk, k_source)
+    else:
+        best = (f"{out['stiffness_vs_full_space']:.2f} of the full space's stiffness for "
+                f"{100 * pb.volume:.0f} % of its material, " if out["stiffness_vs_full_space"] else "")
     if E:
         out["compliance_nmm"] = round(_scale(data, E), 6)
         out["full_space_compliance_nmm"] = round(data["full_compliance_grid"] / (E * data["cell_mm"]), 6)
@@ -528,8 +575,7 @@ def numbers(pb, data, E_gpa=None, E_source=None, process=None, kept=False):
         f"{data['grid'][2]} cells of {data['cell_mm']:.3g} mm, {stop}; "
         f"{100 * (data['volume_fraction'] or 0):.1f} % of the space filled (target "
         f"{100 * pb.volume:.0f} %), "
-        + (f"{out['stiffness_vs_full_space']:.2f} of the full space's stiffness for "
-           f"{100 * pb.volume:.0f} % of its material, " if out["stiffness_vs_full_space"] else "")
+        + best
         + f"{100 * (data['grey'] or 0):.1f} % of free cells neither solid nor empty"
         + (f"; compliance {out['compliance_nmm']:.4g} N*mm at E {E_gpa:g} GPa" if E else "")
         + (" (kept from an earlier run)" if kept else ""))
@@ -582,7 +628,8 @@ def _solid(data, sigma=None, upsample=None, taubin=None, max_triangles=None):
 
 def topology(space, fixed, loads, keep=None, avoid=None, volume=0.3, min_feature_mm=None,
              cell_mm=None, E_gpa=None, E_source=None, poisson=0.3, process=None,
-             max_iterations=None, time_limit_s=None, join_keep=True):
+             max_iterations=None, time_limit_s=None, join_keep=True,
+             k_w_mk=None, k_source=None):
     """The program function: the optimized solid. With `join_keep` (default) it is
     trimmed to the exact `space`, the exact `keep` shapes are fused in and the exact
     `avoid` shapes cut out, so a bolt face, a bore or the space's wall is exact."""
@@ -596,7 +643,7 @@ def topology(space, fixed, loads, keep=None, avoid=None, volume=0.3, min_feature
                          lambda: _kept_solid(key, data, pb.keep if join_keep else [],
                                              pb.avoid if join_keep else [],
                                              pb.space if join_keep else None))
-    info = numbers(pb, data, E_gpa, E_source, process, kept)
+    info = numbers(pb, data, E_gpa, E_source, process, kept, k_w_mk, k_source)
     if TRIM_SKIPPED:
         info["not_trimmed"] = list(TRIM_SKIPPED)
         info["summary"] += ("; NOT trimmed by " + ", ".join(TRIM_SKIPPED)
@@ -668,7 +715,8 @@ TRIM_SKIPPED: list = []
 
 def topology_preview(space, fixed, loads, keep=None, avoid=None, volume=0.3,
                      min_feature_mm=None, cell_mm=None, E_gpa=None, E_source=None,
-                     poisson=0.3, process=None, max_iterations=None, time_limit_s=None):
+                     poisson=0.3, process=None, max_iterations=None, time_limit_s=None,
+                     k_w_mk=None, k_source=None):
     """The `simulate("topology")` query: the numbers, never a body (read-only)."""
     try:
         if process is not None and process not in PROCESSES:
@@ -676,10 +724,10 @@ def topology_preview(space, fixed, loads, keep=None, avoid=None, volume=0.3,
         pb = Problem(space, fixed, loads, keep, avoid, volume, min_feature_mm, cell_mm,
                      poisson, max_iterations, time_limit_s)
         data, kept = result(pb)
+        out = numbers(pb, data, E_gpa, E_source, process, kept, k_w_mk, k_source)
     except TopologyError as exc:
         return {"measured": False, "status": "NOT MEASURED", "reasons": [str(exc)],
                 "summary": "NOT MEASURED: " + str(exc), "limits": list(LIMITS)}
-    out = numbers(pb, data, E_gpa, E_source, process, kept)
     out["history"] = data["history"]
     out["use"] = ("the same arguments to `topology(...)` in the program return this shape "
                   "as a solid for `add_body` (kept, so it costs nothing again)")

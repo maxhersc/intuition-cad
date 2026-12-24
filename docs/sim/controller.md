@@ -57,6 +57,8 @@ before. Units, as everywhere in `motion`, are degrees and mm. A sensor reads
 in radians and rad/s (or m and m/s on a slider), quantised to the stated
 counts.
 
+Inside `simulate("coupled")` only ([coupled.md](coupled.md)), a sensor may also be `{kind: "signal", of: "=heat.Board"}`, any formula there, as a thermistor or a flow sensor would read it; and `outputs {fan: 0}` names what else the code sets, by returning `{"fan": {"value": 1}}`, for the other simulations to read as `output.fan`. On its own, `motion` refuses both and says where they belong.
+
 ## How it works, and the decisions
 
 - **One process each.** MuJoCo runs in its own process (`dyn_engine.py`, as

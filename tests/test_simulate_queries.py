@@ -18,7 +18,7 @@ from _harness import ROOT, check, report, section
 import llm
 import one_agent
 
-NEW = ("motion", "drive", "modal", "buckling", "thrust", "drag", "thermal")
+NEW = ("motion", "drive", "modal", "buckling", "thrust", "drag", "thermal", "cooling", "flow", "coupled")
 
 section("The agent's list is the kernel's")
 tree = ast.parse((ROOT / "kernel" / "athena_kernel" / "mechanics.py").read_text())

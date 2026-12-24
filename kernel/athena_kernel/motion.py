@@ -349,6 +349,17 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     arguments for the worst instant at that joint (`dyn_loads.py`).
     `controller` {file, rate_hz, seed, sensors, actuators} runs the person's
     controller in the loop (`controller_inputs.py`)."""
+    return _motion(None, drive, payload, duration_s, dt_s, start, friction, damping,
+                   table_friction, base, masses, extra, tip, collisions, frame_acceleration,
+                   gravity, samples, time_limit_s, load_case, controller, settings_notes)
+
+
+def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
+            friction=None, damping=None, table_friction=None, base="auto", masses=None,
+            extra=None, tip=None, collisions=True, frame_acceleration=None, gravity=True,
+            samples=21, time_limit_s=TIME_LIMIT_S, load_case=None, controller=None,
+            settings_notes=None):
+    """`motion`; *together* (a `Together`) runs the engine in step with other simulations."""
     from . import dyn_loads
     from . import mechanics
     inputs = _Inputs()
@@ -371,7 +382,7 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     drives, drive_words = _drives(drive, joints, inputs)
     problems = []
     ctl, ctl_words, sensor_words = controller_inputs.read(controller, joints, drives, inputs,
-                                                          problems)
+                                                          problems, together is not None)
     drive_words.update(ctl_words)
     fr = _per_joint(friction, "friction", joints, inputs)
     dm = _per_joint(damping, "damping", joints, inputs)
@@ -439,6 +450,8 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
         run["tip"] = tip_spec
     if ctl:
         run["controller"] = ctl
+    if together:
+        run["exchange_steps"] = together.every
     inputs.notes += [str(n) for n in (settings_notes or [])]
     work = tempfile.mkdtemp(prefix="athena-dyn-")
     started = time.monotonic()
@@ -450,7 +463,7 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
             # a controller may take up to its step limit per call before it is
             # cut, beside the run's own limit
             grace = 180 + (60 if ctl else 0)
-            done = subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
+            done = together.engine([python, "-I", ENGINE, req, ans], work) if together else subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
                                   text=True, timeout=limit + grace, stdin=subprocess.DEVNULL,
                                   cwd=work,    # MuJoCo writes its log where it runs
                                   # no console window on Windows (portable.py)
@@ -488,7 +501,8 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
                       subtree={p["name"]: list(p.get("subtree") or []) for p in export["parts"]
                                if p["base"]},
                       joints={n: j["value"] for n, j in series["joints"].items()})
-    contacts = _recheck(got.get("contacts", []), export, scene)
+    # the run at half the step is only compared, so its contacts are not looked at again
+    contacts = [] if together and together.first else _recheck(got.get("contacts", []), export, scene)
     out = _answer(got, export, run, inputs, drive_words, contacts, series_path,
                   joints, time.monotonic() - started, sensor_words)
     kept_results.add("motion", status=out["status"],
@@ -648,3 +662,122 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
     out["summary"] = "\n".join([head] + lines + warnings)
     return out
 
+
+
+# ── in step with other simulations (`coupled.py`) ───────────────────────────
+
+class Together:
+    """`coupled`'s `motion`: this query's own arguments, in which a torque, a servo's target, a
+    controller's `signal` sensor and `loads` {joint: N*m or N from outside} are formulas."""
+
+    OWN = ("duration_s", "time_limit_s", "load_case")
+
+    def __init__(self, spec, world):
+        import inspect
+        from . import coupled_expr as ce
+        if not isinstance(spec, dict):
+            raise ValueError("`motion` is `simulate(\"motion\")`'s arguments")
+        known = [k for k in inspect.signature(motion).parameters if k not in self.OWN]
+        stray = sorted(set(spec) - set(known) - {"loads"})
+        if stray:
+            raise ValueError(f"`motion` here has no field {stray[0]!r}; its fields are loads, "
+                             f"{', '.join(known)}")
+        self.args = {k: v for k, v in spec.items() if k != "loads"}
+        self.formulas = {"loads": {}, "targets": {}, "torques": {}, "signals": {}}
+        self.every, self.first, self.deadline = 1, None, None
+        for joint, v in (spec.get("loads") or {}).items():
+            if joint not in world.records:
+                raise ValueError(f"`motion.loads` names {joint!r}, which is not a joint. The joints are "
+                                 f"{sorted(world.records)}")
+            self.formulas["loads"][joint] = world._f(v, f"motion.loads.{joint}")
+        put = {}
+        for joint, d in (self.args.get("drive") or {}).items():
+            if not isinstance(d, dict):
+                continue
+            if ce.is_formula(d.get("torque")):
+                self.formulas["torques"][joint] = world._f(d["torque"], f"motion.drive.{joint}.torque")
+                put["drive", joint, "torque"] = 0.0
+            if isinstance(d.get("servo"), dict) and ce.is_formula(d["servo"].get("target")):
+                self.formulas["targets"][joint] = world._f(d["servo"]["target"],
+                                                           f"motion.drive.{joint}.servo.target")
+                put["drive", joint, "servo", "target"] = (self.args.get("start") or {}).get(joint, 0.0)
+        for name, s in ((self.args.get("controller") or {}).get("sensors") or {}).items():
+            if isinstance(s, dict) and s.get("kind") == "signal":
+                self.formulas["signals"][name] = world._f(s.get("of"), f"motion.controller.sensors.{name}.of")
+                put["controller", "sensors", name, "of"] = self.formulas["signals"][name].text
+        self.args = ce.put(self.args, put)
+        left = ce.find(self.args)
+        if left:
+            raise ValueError(f"motion.{ce.said(left[0][0])}: a formula is not taken there. It is in "
+                             f"`loads`, a drive's `torque`, a servo's `target`, and a `signal` sensor's `of`")
+
+    def order(self, world):
+        return {kind: {n: world.formula(f) for n, f in fs.items()} for kind, fs in self.formulas.items()}
+
+    def run(self, step, count, tick, deadline):
+        fine = structural.number(self.args.get("dt_s") or DT_S, "motion.dt_s", positive=True)
+        if self.first:                  # the second pass checks the engine's own step too
+            fine /= 2
+        self.every = max(1, math.ceil(step / fine - 1e-9))
+        self.tick, self.deadline = tick, deadline
+        args = {**self.args, "dt_s": step / self.every, "duration_s": step * count,
+                "time_limit_s": max(1.0, min(MAX_TIME_LIMIT_S, deadline - time.monotonic()))}
+        got = _motion(self, **args)
+        self.first = self.first or got
+        if not got["measured"]:
+            from .stress_inputs import NotMeasured
+            raise NotMeasured(f"motion: {got['summary']}")
+        if got["status"] == "CUT SHORT":
+            from .stress_inputs import NotMeasured
+            raise NotMeasured("motion: " + next((w for w in got["warnings"] if "CUT SHORT" in w),
+                                                "it was cut short"))
+
+    def engine(self, command, work):
+        """Run the engine's process, answering each of its exchanges."""
+        import threading
+        with open(os.path.join(work, "stderr.txt"), "w+", encoding="utf-8", errors="replace") as err:
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
+                                    text=True, encoding="utf-8", cwd=work,
+                                    **({"creationflags": 0x08000000} if os.name == "nt" else {}))
+            late = threading.Timer(max(1.0, self.deadline - time.monotonic()) + 5, proc.kill)
+            late.daemon = True
+            late.start()
+            try:
+                for line in proc.stdout:
+                    got = json.loads(line)
+                    held = self.tick(round(got["k"] / self.every), self._names(got))
+                    proc.stdin.write(json.dumps(held) + "\n")
+                    proc.stdin.flush()
+                proc.wait()
+            except BrokenPipeError:
+                proc.wait()
+            finally:
+                late.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                proc.stdout.close()
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            err.seek(0)
+            return subprocess.CompletedProcess(command, proc.returncode, "", err.read())
+
+    @staticmethod
+    def _names(got):
+        """The engine's state as the names formulas read."""
+        names = {("output", n): v for n, v in got["outputs"].items()}
+        for joint, row in got["joints"].items():
+            names.update({("motion", joint, k): row[k] for k in ("torque", "torque_rms", "load")})
+        for row in got["actuators"]:
+            names.update({("motion", row["name"], k): v for k, v in row.items() if k != "name"})
+        for base, row in got["bases"].items():
+            names.update({("motion", base, k): v for k, v in row.items()})
+        return {"names": names, "joints": {n: r["value"] for n, r in got["joints"].items()},
+                "speeds": {n: r["speed"] for n, r in got["joints"].items()}}
+
+    def answer(self):
+        keep = ("status", "joints", "bases", "contacts", "collisions", "controller", "energy", "guessed",
+                "series_path", "summary", "warnings", "assumptions", "dt_s")
+        return {"warnings": [], **{k: self.first[k] for k in keep if k in (self.first or {})}}

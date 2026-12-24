@@ -269,9 +269,10 @@ BUILD_ONLY = {"hatchling"}
 import sys as _sys  # noqa: E402
 
 #: Modules FreeCAD's own Python provides. Only scripts that run INSIDE a
-#: `freecadcmd` import them (the benchmark's fixture builder); Intuition CAD's Python
+#: `freecadcmd` import them (the benchmark's fixture builder), or tests that run
+#: themselves again with that Python (`_tet_box.need_scipy`); Intuition CAD's Python
 #: never can, so they are no requirement of Intuition CAD's.
-FREECAD_SIDE = {"FreeCAD", "Part", "Mesh"}
+FREECAD_SIDE = {"FreeCAD", "Part", "Mesh", "numpy", "scipy"}
 
 unlisted = set()
 for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):

@@ -639,18 +639,8 @@ def run_script_guarded(script: str, expect: dict) -> dict:
                                   render=False)
 
 
-def measure(query: str, design: str | None = None, **args) -> dict:
-    """Ask the kernel one measurement of the part as it stands, and return the
-    answer (`distance`, `clearance`, `interference`, `wall_thickness`,
-    `section`; see `kernel/athena_kernel/measure.py` for each one's arguments).
-
-    Reads the design and changes nothing. Raises `PipelineError` with the
-    kernel's sentence when it refuses (an unknown body, a plane that is not
-    one).
-    """
-    fields = {"design": design} if design else {}
-    wait = MEASURE_TIMEOUT_SECONDS
-    which = str(query).strip().lower()
+def _project_args(which: str, args: dict) -> dict:
+    """*args* with what the project's own files say filled in: the kernel never reads them."""
     if which == "print":
         # the person's printer, from the project's `[print]` table, under the call's
         # own arguments (`print_settings.py`): the kernel never reads the project
@@ -679,6 +669,32 @@ def measure(query: str, design: str | None = None, **args) -> dict:
                                           for a in acts.values()):
             import motor_settings
             args = motor_settings.for_call(args)
+    if which == "coupled":
+        # each query inside it takes from the project what it would take alone
+        if isinstance(args.get("motion"), dict):
+            args = dict(args, motion=_project_args("motion", dict(args["motion"])))
+        if isinstance(args.get("runs"), dict):
+            args = dict(args, runs={
+                name: (dict(run, args=_project_args(str(run.get("query") or "").strip().lower(),
+                                                    dict(run.get("args") or {})))
+                       if isinstance(run, dict) and isinstance(run.get("args") or {}, dict) else run)
+                for name, run in args["runs"].items()})
+    return args
+
+
+def measure(query: str, design: str | None = None, **args) -> dict:
+    """Ask the kernel one measurement of the part as it stands, and return the
+    answer (`distance`, `clearance`, `interference`, `wall_thickness`,
+    `section`; see `kernel/athena_kernel/measure.py` for each one's arguments).
+
+    Reads the design and changes nothing. Raises `PipelineError` with the
+    kernel's sentence when it refuses (an unknown body, a plane that is not
+    one).
+    """
+    fields = {"design": design} if design else {}
+    wait = MEASURE_TIMEOUT_SECONDS
+    which = str(query).strip().lower()
+    args = _project_args(which, args)
     if which == "motion":
         # a run keeps its own time limit (`time_limit_s`, 30, at most 120) and a
         # controller may add up to its step limit: the wait is that, and a margin
@@ -702,6 +718,13 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             wait = max(wait, min(float(args.get("time_limit_s", 45.0)), 100.0) + 20.0)
         except (TypeError, ValueError):
             wait = max(wait, 65.0)
+    if which in ("flow", "coupled"):
+        # their own limit is up to ten minutes (default 90 s and 120 s)
+        usual = 90.0 if which == "flow" else 120.0
+        try:
+            wait = max(wait, min(float(args.get("time_limit_s", usual)), 600.0) * 1.2 + 40.0)
+        except (TypeError, ValueError):
+            wait = max(wait, usual * 1.2 + 40.0)
     if which == "print" and args.get("slicer"):
         # the slicer's pass comes after the slice, under a limit of its own
         try:

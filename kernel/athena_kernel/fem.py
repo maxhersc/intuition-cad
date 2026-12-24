@@ -114,6 +114,8 @@ class Material:
     axes: tuple | None = None
     #: the thermal expansion coefficient, 1/K (used with `Boundary.temperatures`)
     expansion: float | None = None
+    #: [(deg C, share of E_mpa)], by the node's temperature
+    softening: list | None = None
 
 
 @dataclass
@@ -229,7 +231,10 @@ def _material_lines(name, material: Material, reference_c=None):
         out.append(c[8])
     else:
         out.append("*ELASTIC")
-        out.append(f"{material.E_mpa:.9g}, {material.nu:.9g}")
+        # by temperature, straight between the rows and level outside them
+        out += [f"{material.E_mpa * share:.9g}, {material.nu:.9g}, {at:.9g}"
+                for at, share in material.softening or ()] or [
+                    f"{material.E_mpa:.9g}, {material.nu:.9g}"]
     if material.density_t_mm3 is not None:
         out.append("*DENSITY")
         out.append(f"{material.density_t_mm3:.9g}")
@@ -835,9 +840,9 @@ def tet_volume(tet, nodes):
     return sum(v for _, v in tet_weights(tet, nodes))
 
 
-def interpolate(mesh: Mesh, values, p):
-    """The field *values* (one per node) at the point *p*, by the shape functions of the
-    element holding it (its corners' straight-sided tetrahedron); None outside them all."""
+def interpolate_at(mesh: Mesh, p):
+    """[(node, its weight)] of the element holding the point *p* (its corners' straight-sided
+    tetrahedron), by its shape functions; None outside them all."""
     for tet in mesh.tets:
         a, b, c, d = (mesh.nodes[n] for n in tet[:4])
         u, v, w, q = sub(b, a), sub(c, a), sub(d, a), sub(p, a)
@@ -853,8 +858,14 @@ def interpolate(mesh: Mesh, values, p):
         s = sum(u[k] * qw[k] for k in range(3)) / det
         t = sum(u[k] * vq[k] for k in range(3)) / det
         if min(r, s, t, 1 - r - s - t) >= -1e-6:
-            return sum(n * values[i] for n, i in zip(_tet10(r, s, t)[0], tet))
+            return list(zip(tet, _tet10(r, s, t)[0]))
     return None
+
+
+def interpolate(mesh: Mesh, values, p):
+    """The field *values* (one per node) at the point *p*; None outside every element."""
+    at = interpolate_at(mesh, p)
+    return None if at is None else sum(w * values[i] for i, w in at)
 
 
 def element_faces(mesh: Mesh, tris) -> dict:

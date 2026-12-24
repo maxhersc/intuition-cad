@@ -500,8 +500,11 @@ def _contacts(d):
     return list(zip(g1.tolist(), g2.tolist(), dist.tolist()))
 
 
-def simulate(export, run, hulls=None, hull_notes=None):
-    """Run *export* under *run*. Returns the answer dict (mm, deg, N, N*m, J)."""
+def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
+    """Run *export* under *run*. Returns the answer dict (mm, deg, N, N*m, J).
+
+    *exchange*(what this run is at) -> what others hold on it until the next, called every
+    `run["exchange_steps"]` steps and at the end: `simulate("coupled")`."""
     import mujoco
     import numpy as np
 
@@ -547,6 +550,9 @@ def simulate(export, run, hulls=None, hull_notes=None):
                           "scale": scale, "unit": unit, "jid": jid,
                           "qadr": m.jnt_qposadr[jid], "vadr": m.jnt_dofadr[jid],
                           "body": m.jnt_bodyid[jid]})
+    first_dof = {}
+    for j in jinfo:
+        first_dof.setdefault(j["joint"], j["name"])
     drives = run.get("drives", {})
     eq_of, act_of = {}, {}
     for name, dspec in drives.items():
@@ -611,17 +617,29 @@ def simulate(export, run, hulls=None, hull_notes=None):
     res6 = np.zeros(6)
     SNAP = [{} for _ in jinfo]
 
+    held = {"loads": {}, "targets": {}, "torques": {}}    # what `exchange` last gave
+    waited = 0.0
+
     def apply_controls(t):
+        if held["loads"]:
+            # a load from outside the machine (the air's, say): on the moving part alone
+            d.xfrc_applied[:] = 0
+            for j in jinfo:
+                v = held["loads"].get(j["joint"])
+                if v is not None and j["name"] == first_dof[j["joint"]]:
+                    turns = j["kind"] == "hinge"
+                    d.xfrc_applied[j["body"], 3 * turns:3 + 3 * turns] += v * d.xaxis[j["jid"]]
         for name, dspec in drives.items():
             j = next(x for x in jinfo if x["joint"] == name)
             if dspec["kind"] == "path":
                 v, vd, _ = _min_jerk(dspec["points"], t)
                 d.ctrl[act_of[name]] = (v + lead[name] * vd) * j["scale"]
             elif dspec["kind"] == "torque":
-                d.ctrl[act_of[name]] = _linear(dspec["points"], t)
+                d.ctrl[act_of[name]] = (held["torques"][name] if name in held["torques"]
+                                        else _linear(dspec["points"], t))
             elif dspec["kind"] == "servo":
                 tgt = dspec["target"]
-                v = _min_jerk(tgt, t)[0] if isinstance(tgt, list) else tgt
+                v = _min_jerk(tgt, t)[0] if isinstance(tgt, list) else held["targets"].get(name, tgt)
                 d.ctrl[act_of[name]] = v * j["scale"]
 
     def record(k):
@@ -703,6 +721,11 @@ def simulate(export, run, hulls=None, hull_notes=None):
         PE[k], KE[k] = d.energy[0], d.energy[1]
         POWER[k] = float((d.qfrc_actuator + d.qfrc_applied + d.qfrc_constraint
                           + d.qfrc_passive) @ d.qvel)
+        if held["loads"]:
+            for b in {j["body"] for j in jinfo}:
+                # its turning and its centre's speed, in the world's axes
+                mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, b, res6, 0)
+                POWER[k] += float(d.xfrc_applied[b, 3:] @ res6[:3] + d.xfrc_applied[b, :3] @ res6[3:])
         if run.get("collisions", True):
             for g1, g2, dist in _contacts(d):
                 if dist * 1e3 > -DEPTH_MM:
@@ -766,7 +789,48 @@ def simulate(export, run, hulls=None, hull_notes=None):
             TAU[k, c], SAT[k, c] = got[0], got[1]
             CUR[k, c] = np.nan if got[2] is None else abs(got[2])
 
+    every = int(run.get("exchange_steps") or 0)
+
+    def trade(k):
+        """Say where the run is after *k* steps, and what it did since the last time; take
+        what the others hold on it from here."""
+        since = slice(max(k - every, 0) + (k > 0), k + 1)
+        joints_, rows = {}, []
+        for c, j in enumerate(jinfo):
+            if j["name"] != first_dof[j["joint"]]:
+                continue
+            tq = np.nan_to_num(DRIVE[since, c])
+            joints_[j["joint"]] = {"value": float(Q[k, c]), "speed": float(QD[k, c]),
+                                   "torque": float(tq.mean()),
+                                   "torque_rms": float(np.sqrt((tq ** 2).mean())),
+                                   "load": float(LOAD[since, c].mean())}
+        for c, (name, a) in enumerate(loop.actuators.items() if loop else ()):
+            ran = slice(max(k - every, 0), max(k, 1))
+            tq, amps = (TAU[ran, c], CUR[ran, c]) if k else (np.zeros(1), np.zeros(1))
+            row = {"name": name, "torque": float(tq.mean()),
+                   "torque_rms": float(np.sqrt((tq ** 2).mean()))}
+            if a.motor is not None and np.all(np.isfinite(amps)):
+                row["current"] = float(amps.mean())
+                if a.motor.resistance is not None:
+                    row["heat_w"] = float((amps ** 2).mean() * a.motor.resistance)
+            rows.append(row)
+        where = {}
+        for b in free_bases:
+            v = np.zeros(6)
+            mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, base_ids[b], v, 0)
+            where[b] = {**dict(zip("xyz", WHERE[b][k, :3].tolist())), "speed": float(np.linalg.norm(v[3:]))}
+        return exchange({"k": k, "t": float(times[k]), "joints": joints_, "actuators": rows,
+                         "bases": where, "outputs": dict(loop.outputs) if loop else {}}) or {}
+
     for k in range(1, nsteps + 1):
+        if every and (k - 1) % every == 0:
+            before = time.monotonic()
+            got = trade(k - 1)
+            waited += time.monotonic() - before
+            for key in held:
+                held[key] = got.get(key) or {}
+            if loop is not None:
+                loop.signals = got.get("signals") or {}
         if loop is not None:
             if stop is None and (k - 1) % loop.period == 0:
                 try:
@@ -792,9 +856,11 @@ def simulate(export, run, hulls=None, hull_notes=None):
             cut = ("the model went unstable (an acceleration was not finite): "
                    "the step is too coarse for it, try a smaller dt_s")
             break
-        if k % 200 == 0 and time.monotonic() - started > limit_s:
+        if k % 200 == 0 and time.monotonic() - started - waited > limit_s:
             cut = f"the run took longer than its {limit_s:g} s limit"
             break
+    if every and not cut:
+        trade(nsteps)
     n = done + 1
     if loop is not None:
         loop.close()
@@ -933,7 +999,18 @@ def run_request(request):
         for name, record in export["bodies"].items():
             pieces, how = collision_pieces(name, record, export["folder"])
             hulls[name], notes[name] = pieces, how
-    return simulate(export, run, hulls=hulls, hull_notes=notes)
+    return simulate(export, run, hulls=hulls, hull_notes=notes,
+                    exchange=_exchange if run.get("exchange_steps") else None)
+
+
+def _exchange(state):
+    """One line each way with the kernel, on this process's own pipes."""
+    sys.stdout.write(json.dumps(state) + "\n")
+    sys.stdout.flush()
+    line = sys.stdin.readline()
+    if not line:
+        raise SystemExit(1)             # the kernel has gone, or stopped the run
+    return json.loads(line)
 
 
 def main(argv):

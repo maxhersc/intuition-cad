@@ -293,6 +293,15 @@ def _parts(query: str, a: dict) -> list[str]:
                 + got("safety factor away", "safety_factor_away_from_constraints"))
     if query == "thermal":
         return got("hottest", "max_temp_c", " C") + got("coldest", "min_temp_c", " C")
+    if query == "coupled":
+        return [f"{r['of']} {'NOT MEASURED' if r['ok'] is None else 'kept' if r['ok'] else 'BROKEN'}"
+                + (f", worst {_num(r['worst'])}" if r.get("worst") is not None else "")
+                for r in a.get("limits") or []] or got("reached", "reached_s", " s")
+    if query == "flow":
+        return got("hottest", "max_temp_c", " C") + got("flow", "flow_m3_h", " m3/h")
+    if query == "cooling":
+        return (got("base", "base_c", " C") + got("h", "h_w_m2k", " W/(m2 K)")
+                + got("pressure", "pressure_pa", " Pa"))
     if query == "held":
         loose = len(a.get("loose") or [])
         if a.get("ok") is None and not loose:

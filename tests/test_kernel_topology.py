@@ -178,6 +178,47 @@ off = ask("topology", space="Arm", fixed=['Arm:faces(at="min x")'],
 check("a deliberate break: a load off the material is NOT MEASURED, never a number",
       off.get("status") == "NOT MEASURED" and "material" in off.get("summary", ""), off)
 
+section("heat for force")
+r = kernel_json('''
+import json, numpy as np
+from athena_kernel import topopt as T
+n = (16, 8, 8)      # a bar: 1 W in at one end, the other held: 16 / (8 * 8) at the hot end
+g = T.Grid(*n, 1)
+q = np.zeros(g.ndof); end = g.nid[-1]
+w = np.ones(end.shape); w[[0, -1]] /= 2; w[:, [0, -1]] /= 2
+q[end.ravel()] = (w / w.sum()).ravel()
+d = np.ones(n, bool).ravel(); s = np.zeros_like(d); cold = g.nid[0].ravel()
+bar = T.full_compliance(n, d, s, q, cold, heat=True)
+n = (32, 8, 16)
+g = T.Grid(*n, 1)
+q = np.zeros(g.ndof); hot = g.nid[14:19, :, -1].ravel(); q[hot] = 1 / len(hot)
+cold = np.concatenate([g.nid[:2, :, 0].ravel(), g.nid[-2:, :, 0].ravel()])
+d = np.ones(n, bool).ravel(); s = np.zeros_like(d)
+full = T.full_compliance(n, d, s, q, cold, heat=True)
+x, hist, why = T.optimize(n, d, s, q, cold, 0.3, 1.5, max_iterations=100, heat=True)
+# the same share of material spread evenly conducts like its cube
+even = full / (T.KMIN + 0.3 ** 3 * (1 - T.KMIN))
+x = x.reshape(n)
+print(json.dumps({"bar": bar, "volume": hist[-1]["volume"], "grey": hist[-1]["grey"], "full": full,
+                  "best": hist[-1]["compliance"], "even": even, "mirror": float(np.abs(x - x[::-1]).max())}))
+''')
+check("a bar's resistance is its length over its area", abs(r.get("bar", 0) - 16 / 64) < 1e-6, r)
+check("heat's shape has the volume asked, is symmetric, and conducts far better than an even spread",
+      abs(r.get("volume", 0) - 0.3) < 0.01 and r.get("mirror", 1) < 0.05
+      and r["full"] < r["best"] < r["even"] / 5, r)
+ok('add_body("Slab", Part.makeBox(60, 40, 8, V(0, 200, 0)))\n'
+   'add_body("Chip", Part.makeBox(10, 10, 2, V(25, 215, 8)))')
+HEAT = dict(space="Slab", keep=["Chip"], fixed=['Slab:faces(at="min x")'], volume=0.4, cell_mm=2,
+            loads=[{"at": "Chip", "heat_w": 10}])
+h = ask("topology", **HEAT, k_w_mk=200, k_source="datasheet: 6061")
+# to the held face through the whole slab: at least 25 mm of 40 x 8 at 200 W/(m K)
+check("the preview says how far the heated region is above the sink, solid and shaped",
+      h.get("measured") is True and 10 * 0.025 / (200 * 40e-3 * 8e-3) < h["full_space_mean_rise_c"]
+      < h["mean_rise_c"] and h["limits"][0].startswith("the easiest way"), h.get("summary") or h)
+mixed = ask("topology", **{**HEAT, "loads": HEAT["loads"] + [{"at": "Chip", "force_n": [0, 0, -1]}]})
+check("force and heat in one run is NOT MEASURED, and says why", mixed.get("status") == "NOT MEASURED"
+      and "mixes" in mixed.get("summary", ""), mixed)
+
 section("stress on the faceted result")
 s = ask("stress", body="Arm", fixed=['faces(at="min x")'],
         loads=[{"faces": ['faces(kind="cylinder", dia=10)'], "force_n": [0, 0, -200]}],
@@ -195,4 +236,4 @@ check("stress measures it with the reaction balancing the load, or says it ran o
                     and abs(abs((s.get("reaction_n") or [0, 0, 0])[2]) - 200) < 2),
       s.get("summary") or s)
 
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=24))

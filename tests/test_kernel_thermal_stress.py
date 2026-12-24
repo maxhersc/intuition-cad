@@ -29,6 +29,7 @@ rise of 100 C from the stress-free 20 C, a 10 x 10 mm bar 100 long unless stated
 SKIPS when no kernel is installed, and when `gmsh` or `ccx` is not in it.
 """
 import glob
+import math
 import os
 import tempfile
 
@@ -194,6 +195,24 @@ check("`converge` solves both the heat and the stress again, and the safety fact
       m["convergence"]["ran"] and m["convergence"]["peak_away_converged"]
       and m["safety_factor_away_from_constraints"] > 1, m["convergence"])
 
+section("a material that softens when hot")
+# 20 C cold end (E whole), 120 C hot end (half): held between rollers, the strain is one
+# force over an E that varies: sigma = -alpha 50 / mean(1 / E) = -120 / (2 ln 2)
+soft = dict(HOT, temperatures=[{"faces": LEFT, "temp_c": 20}, {"faces": RIGHT, "temp_c": 120}],
+            softening=[[20, 1, 1], [120, 0.5, 0.25]])
+m = stress(body="bar", fixed=[], supports=ENDS, mesh_mm=4, yield_mpa=400, thermal=soft,
+           probes=[[50, 5, 5]])
+want = 120 / (2 * math.log(2))
+check("a bar half as stiff at its hot end carries alpha dT / mean(1 / E)",
+      abs(m["probes"][0]["von_mises_mpa"] / want - 1) < 2e-4, (m["probes"], want))
+hot = m["weakest_when_hot"]
+check("its safety factor is the hot end's: a quarter of the yield",
+      hot["at_mm"][0] == 100 and hot["yield_there_mpa"] == 100
+      and abs(m["safety_factor"] - 100 / hot["von_mises_mpa"]) < 1e-3, (m["safety_factor"], hot))
+bad = stress(body="bar", fixed=[], supports=ENDS, thermal=dict(soft, softening=[[120, 1, 1], [20, 1, 1]]))
+check("rows out of order: NOT MEASURED, and why", bad["measured"] is False and "rise" in bad["summary"],
+      bad["summary"])
+
 section("the acceptance kinds take it")
 state = K.request("get_state")["state"]
 
@@ -218,4 +237,4 @@ check("the design's fingerprint is the same", fingerprint() == before)
 check("  ...and no temporary folder is left",
       set(glob.glob(os.path.join(tempfile.gettempdir(), "athena-fem-*"))) == folders)
 
-raise SystemExit(report(min_checks=36))
+raise SystemExit(report(min_checks=39))

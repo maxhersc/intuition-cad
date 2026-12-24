@@ -62,6 +62,7 @@ stress {..., thermal: {k_w_mk, k_source, temperatures, heat, convection, materia
                        expansion_per_k + expansion_source, reference_c}}
 ```
 
+- Inside `coupled`, `field: "=heat.field"` takes the place of the heat, films and temperatures: the stress at that instant of a heat run over time ([coupled.md](coupled.md)).
 - `expansion_per_k` is in 1/K, so 12 µm/(m K) is `12e-6`. A thermal strain past 5 % is solved and warned of, because it usually means a missing `e-6`.
 - `reference_c` is the temperature at which the solid is free of stress. It has no default.
 - `materials` inside `thermal` holds each body's conductivity and expansion. `stress`'s own `materials` still holds the moduli.
@@ -143,12 +144,10 @@ The reaction was read short whenever a supported face shared an edge with a load
 
 ## Not modelled
 
-- **Time:** no heating up, cooling down or cycling. No specific heat is taken.
-- **Radiation.** It matters on hot surfaces and in still air.
-- **Airflow.** h is the caller's figure, one value per entry, and the air does not warm up.
-- **Contact resistance.** Bonded bodies conduct perfectly across their joint. A thermal pad can be drawn as a body with its own conductivity.
-- **Conductivity that varies** with temperature or direction (printed layers, infill, circuit boards).
-- **Softening, creep and yielding when hot.** The modulus and yield stress are used as given.
+By the plain problem on this page. Time, radiation, contact resistance, air that warms, airflow itself, conductivity that varies and softening were added on 2026-12-24: [cooling.md](cooling.md).
+
+- **Creep and yielding when hot.**
+- **`print_frame` or `infill` in a `stress` with temperatures.** `thermal` alone takes `infill`.
 
 ## Not verified
 

@@ -756,13 +756,13 @@ try:
     # ═══════════════════════════════════════════════════════════════════════
     section("simulate: machine tests, and the machine items that gate done")
     # ═══════════════════════════════════════════════════════════════════════
-    check("`simulate` is a core tool and lists its eighteen queries (`stress` is the "
+    check("`simulate` is a core tool and lists its twenty-one queries (`stress` is the "
           "finite-element one, `print` the layer-by-layer slice, six of "
           "SIMULATION_DYNAMICS.md's, `topology` and `make` TOPOLOGY.md's, `cnc` CNC_SIM.md's)",
           "simulate" in names and next(t for t in tl if t["name"] == "simulate")[
               "input_schema"]["properties"]["query"]["enum"]
           == ["sweep", "mass", "balance", "statics", "beam", "buckle", "stress", "print",
-              "motion", "drive", "modal", "buckling", "thrust", "drag", "topology", "make", "cnc", "thermal"])
+              "motion", "drive", "modal", "buckling", "thrust", "drag", "topology", "make", "cnc", "thermal", "cooling", "flow", "coupled"])
     check("its description says nothing is looked up and a stated figure is used and listed",
           "No modulus, yield, mass or torque rating is stored anywhere"
           in next(t for t in tl if t["name"] == "simulate")["description"]

@@ -58,10 +58,10 @@ def result(it, kernel, state=None):
 # ═════════════════════════════════════════════════════════════════════════════
 section("Declaring: the same fields as the query, and nothing else")
 
-check("the six kinds, `held`, the two finite-element, the temperature, the three print, four make and three cnc "
+check("the six kinds, `held`, the two finite-element, the two temperature, the three print, four make and three cnc "
       "kinds are listed with their fields for the agent",
-      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 20
-      and "held" in A.MACHINE and {"fem_stress", "fem_displacement", "thermal_max"} <= set(A.MACHINE)
+      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 22
+      and "held" in A.MACHINE and {"fem_stress", "fem_displacement", "thermal_max", "flow_max"} <= set(A.MACHINE)
       and set(A.PRINT_KINDS) <= set(A.MACHINE) and set(A.MAKE_KINDS) <= set(A.MACHINE)
       and set(A.CNC_KINDS) <= set(A.MACHINE))
 m = item(id="swing", says="the arm swings 0-90 with no collision", kind="motion",
@@ -493,4 +493,61 @@ check("a declared held item passes its snaps to the kernel",
 _, problems = A.normalise_item({"id": "h", "says": "x", "kind": "held", "snap": "clip"})
 check("snap is a list", any("`snap` must be a list" in p for p in problems), problems)
 
-raise SystemExit(report(min_checks=85))
+section("Temperatures over time, and with the air solved")
+HEAT = dict(id="t", says="x", kind="thermal_max", body="chip", k_w_mk=100, max_temp_c=80,
+            heat=[{"body": "chip", "heat_w": 3}], transient={"duration_s": 60, "start_c": 25})
+GOT = {"measured": True, "max_temp_c": 90, "mesh": {"size_mm": 2}, "heat_balance": {"closes": True},
+       "bodies": [{"body": "chip", "max_temp_c": 90}, {"body": "sink", "max_temp_c": 40}],
+       "transient": {"duration_s": 60, "peak_c": 90, "still_rising": False, "bodies": [
+           {"body": "chip", "peak_c": 90}, {"body": "sink", "peak_c": 70}]}}
+
+
+def answers(raw, got):
+    one, _, _ = A.merge([], [raw])
+    return A.evaluate(one, {"bodies": [{"name": "chip"}]}, measure=lambda q, **a: got, held=False)[0]
+
+
+r = answers({**HEAT, "of": "sink", "max_temp_c": 60}, GOT)
+check("a body is judged by its own peak, not by the hottest moment of another", r.status == A.FAIL
+      and "70.00 C" in r.measured, (r.status, r.measured))
+rising = {**GOT, "transient": {**GOT["transient"], "still_rising": True}}
+check("still rising under the limit is NOT MEASURED; over it already, FAILS",
+      answers({**HEAT, "max_temp_c": 95}, rising).status == A.UNMEASURED
+      and answers(HEAT, rising).status == A.FAIL)
+FLOW = dict(id="f", says="x", kind="flow_max", inlet_c=25, max_temp_c=80, of="cpu")
+AIR = {"measured": True, "max_temp_c": 99, "summary": "s", "warnings": [], "bodies": [
+    {"body": "cpu", "max_temp_c": 70}, {"body": "gpu", "max_temp_c": 99}]}
+check("`flow_max` judges the body it names, or the hottest", answers(FLOW, AIR).status == A.PASS
+      and answers({**FLOW, "of": None}, AIR).status == A.FAIL)
+bad = {**AIR, "warnings": ["the flow had not settled: do not trust the numbers"]}
+check("a flow that had not settled, or not converged, is NOT MEASURED",
+      answers(FLOW, bad).status == A.UNMEASURED and answers(FLOW, {
+          **AIR, "convergence": {"ran": True, "converged": False}}).status == A.UNMEASURED)
+check("a body it did not solve is NOT MEASURED", answers({**FLOW, "of": "ram"}, AIR).status == A.UNMEASURED)
+check("`flow_max` needs the inlet's temperature", "inlet_c" in answers(
+    {k: v for k, v in FLOW.items() if k != "inlet_c"}, AIR).measured)
+
+TOGETHER = dict(id="c", says="x", kind="coupled", duration_s=60, limits=[{"of": "heat.Pack", "max": 60}])
+RAN = {"measured": True, "summary": "s", "doubts": [], "step_check": {"ran": True, "close": True},
+       "limits": [{"of": "heat.Pack", "max": 60, "ok": True, "worst": 55.0, "at_s": 40.0}]}
+check("`coupled` passes on its limits kept, and says the worst and when", (r := answers(TOGETHER, RAN)).status
+      == A.PASS and "55 at 40 s" in r.measured, r.measured)
+check("  ...fails on one broken", answers(TOGETHER, {**RAN, "limits": [
+    {**RAN["limits"][0], "ok": False, "worst": 70.0}]}).status == A.FAIL)
+check("  ...a doubt about the run, or a limit not reached, is NOT MEASURED", answers(
+    TOGETHER, {**RAN, "doubts": ["THE STEP IS TOO COARSE"]}).status == A.UNMEASURED and answers(
+    TOGETHER, {**RAN, "limits": [{**RAN["limits"][0], "ok": None, "why": "cut short"}]}).status == A.UNMEASURED)
+check("  ...and needs `limits`", "limits" in answers({k: v for k, v in TOGETHER.items() if k != "limits"},
+                                                     RAN).measured)
+
+CUT = "CUT SHORT at 5 of 60 s: its time limit passed. Nothing after it is known"
+ROW = {"of": "heat.Pack", "max": 60, "worst": 95.0, "at_s": 4.0}
+r = answers(TOGETHER, {**RAN, "limits": [{**ROW, "ok": False}], "doubts": [CUT]})
+check("a limit broken before the run was cut short FAILS, and says it was cut short",
+      r.status == A.FAIL and "95" in r.measured and "CUT SHORT" in r.measured, r)
+r = answers(TOGETHER, {**RAN, "limits": [{**ROW, "worst": 50.0, "ok": None, "why": "x"}], "doubts": [CUT]})
+check("...one kept as far as it ran is NOT MEASURED", r.status == A.UNMEASURED, r)
+r = answers(TOGETHER, {**RAN, "limits": [{**ROW, "ok": False}], "doubts": [CUT, "THE STEP IS TOO COARSE"]})
+check("...and so is a broken one whose numbers are in doubt", r.status == A.UNMEASURED, r)
+
+raise SystemExit(report(min_checks=92))

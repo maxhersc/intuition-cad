@@ -18,6 +18,10 @@ written twice.
 THE HEAT BALANCE IS A CHECK, not a restatement: the heat through a face held at a
 temperature is read from the solver's nodal flows, the convection is integrated from the
 solved temperatures, and the stated heat is the caller's; what does not add up is said.
+
+PAST THE PLAIN STEADY PROBLEM (contact resistance, radiation, air that warms, conductivity
+by direction, temperature or infill, time) the same mesh and faces go to this kernel's own
+solver: `thermal_more.py`, `heat_solver.py` (docs/sim/cooling.md).
 """
 import shutil
 import tempfile
@@ -27,6 +31,8 @@ from dataclasses import dataclass, field, replace
 from . import fem, kept_results
 from . import thermal_inputs as ti
 from .model import KernelError
+from .thermal_more import More
+from .thermal_more_inputs import BODY_MORE
 from .stress import (
     Setup, _face_words, _pt, _r, common_inputs, mesh_size, probe_nodes)
 from .stress_inputs import (
@@ -50,18 +56,25 @@ class Solved:
     balance: dict
     seconds: float
     notes: list = field(default_factory=list)
+    solver: str = "ccx"
+    more: dict = field(default_factory=dict)        # what only `thermal_more.py` answers
 
 
 class Case:
     """The stated thermal problem on a model, ready to be solved on any mesh of it."""
 
-    def __init__(self, mdl, temperatures, heat, convection, figures, source=None):
+    def __init__(self, mdl, temperatures, heat, convection, figures, source=None, more=None):
         fixed = ti.parse_temperatures(temperatures)
         heat = ti.parse_heat(heat)
         films = ti.parse_convection(convection, source)
-        if not fixed and not films:
+        self.more = more or More(mdl)
+        if not fixed and not films and not self.more.sinks and not self.more.transient:
             raise NotMeasured(ti.NO_STEADY_STATE)
         self.mdl, self.figures = mdl, figures
+        #: whether the plain steady problem CalculiX is given is all of it
+        self.plain = not self.more.any and all(
+            table is None and len(set(axes)) == 1 for axes, table in (f["k_law"] for f in figures))
+        self.probes, self.step_scale = None, 1.0
         self.fixed = [(sel, mdl.faces(sel, "a temperature's `faces`"), t) for sel, t in fixed]
         self.films = [(sel, mdl.faces(sel, "a convection's `faces`"), h, ambient)
                       for sel, h, ambient in films]
@@ -80,18 +93,46 @@ class Case:
         out = {}
         for name, row in zip(self.mdl.names, self.figures):
             for short, key in (("k", "k_w_mk"), ("expansion", "expansion_per_k")):
-                if short in row:
+                if short == "k":
+                    alone = all(r["k_figures"].values() is row["k_figures"].values()
+                                or list(r["k_figures"].values()) == list(row["k_figures"].values())
+                                for r in self.figures)
+                    for label, figure in row["k_figures"].items():
+                        tail = label.rsplit("k_w_mk", 1)[1]
+                        out[("k_w_mk" if alone else f"materials[{name}].k_w_mk") + tail] = figure
+                elif short in row:
                     shared = all(r[short] is row[short] or r[short] == row[short]
                                  for r in self.figures)
                     out[key if shared else f"materials[{name}].{key}"] = row[short]
         for n, (_, _, h, _) in enumerate(self.films):
             out[f"convection[{n}].h_w_m2k"] = h
+        out.update(self.more.figures())
         return out
 
     def inputs(self):
         return {name: {"value": f[0], "source": f[2]} for name, f in self.named_figures().items()}
 
     def solve(self, setup, work, deadline):
+        return (self._solve_ccx if self.plain else self._solve_own)(setup, work, deadline)
+
+    def _solve_own(self, setup, work, deadline):
+        from . import thermal_more as tmore
+        extra = {}
+        if self.more.transient:
+            built, temps, (got, out), rows, seconds, extra["transient"], extra["histories"] = \
+                tmore.solve_transient(self, setup, deadline,
+                                      self.more.transient.step * self.step_scale, self.probes)
+            unit = "j"
+            built.notes += self.more.transient.warnings()
+        else:
+            built, temps, (got, out), rows, seconds = tmore.solve_steady(self, setup, deadline)
+            unit = "w"
+        extra.update(words=built.words, estimates=built.estimates)
+        setup.mesh = built.mesh             # cut along the joints that resist, if any do
+        return Solved(temps.tolist(), rows, _closes(got, out, unit), seconds, built.notes,
+                      "own", extra)
+
+    def _solve_ccx(self, setup, work, deadline):
         mesh, notes = setup.mesh, []
         heat = fem.Heat()
         owner: dict = {}
@@ -179,8 +220,10 @@ class Case:
 
     def _sinks(self, setup, heat, film_rows):
         """NotMeasured for a piece of the mesh whose temperature nothing decides."""
-        known = set(heat.fixed) | {i for tris in film_rows for t in tris
-                                   for i in setup.mesh.tris[t]}
+        self._sinks_from(setup, set(heat.fixed) | {i for tris in film_rows for t in tris
+                                                   for i in setup.mesh.tris[t]})
+
+    def _sinks_from(self, setup, known):
         if not known:
             raise NotMeasured(ti.NO_STEADY_STATE)
         for members, sunk in setup.pieces_with(known):
@@ -247,12 +290,7 @@ class Case:
         flow = ([w / fem.W_TO_DECK for w in through] + [w for w, _ in flux_rows]
                 + [-r["heat_out_w"] for r in films])
         into, out = sum(w for w in flow if w > 0), -sum(w for w in flow if w < 0)
-        off = into - out
-        big = max(into, out)
-        return ({"temperatures": fixed, "heat": heats, "convection": films},
-                {"in_w": _r(into, 6), "out_w": _r(out, 6), "in_minus_out_w": _r(off, 6),
-                 "off_fraction": _r(abs(off) / big, 6) if big > BALANCE_FLOOR_W else 0.0,
-                 "closes": abs(off) <= max(BALANCE_FRACTION * big, BALANCE_FLOOR_W)})
+        return {"temperatures": fixed, "heat": heats, "convection": films}, _closes(into, out)
 
     @staticmethod
     def _face_nodes(mesh, e, f):
@@ -265,12 +303,25 @@ class Case:
                 middle[frozenset((c, a))])
 
 
+def _closes(into, out, unit="w"):
+    """The heat balance as figures: W, or J over a time."""
+    off, big = into - out, max(into, out)
+    return {f"in_{unit}": _r(into, 6), f"out_{unit}": _r(out, 6), f"in_minus_out_{unit}": _r(off, 6),
+            "off_fraction": _r(abs(off) / big, 6) if big > BALANCE_FLOOR_W else 0.0,
+            "closes": bool(abs(off) <= max(BALANCE_FRACTION * big, BALANCE_FLOOR_W))}
+
+
+def _in_out(b):
+    if "in_j" in b:
+        return f"{b['in_j']:.4g} J in, {b['out_j']:.4g} J out or stored"
+    return f"{b['in_w']:.4g} W in, {b['out_w']:.4g} W out"
+
+
 def balance_warning(solved):
     b = solved.balance
     if b["closes"]:
         return None
-    return (f"the heat in does not equal the heat out ({b['in_w']:.4g} W in, {b['out_w']:.4g} W "
-            f"out): the mesh or the setup is not what was meant, do not trust the numbers")
+    return (f"the heat in does not equal the heat out ({_in_out(b)}): the mesh or the setup is not what was meant, do not trust the numbers")
 
 
 def _spot(mdl, mesh, surface, temps, node):
@@ -311,16 +362,23 @@ def temperatures_answer(mdl, setup, solved):
 
 def thermal(body, k_w_mk=None, k_source=None, temperatures=None, heat=None, convection=None,
             source=None, bodies=None, materials=None, mesh_mm=None, converge=False, probes=None,
-            time_limit_s=DEFAULT_SECONDS):
+            time_limit_s=DEFAULT_SECONDS, radiation=None, contacts=None, streams=None,
+            transient=None, infill=None, density_g_cm3=None, density_source=None, cp_j_kgk=None,
+            cp_source=None):
     """Steady temperatures of a body, or of `bodies` bonded to it where they touch.
     `temperatures` [{faces, temp_c}], `heat` [{faces, heat_w | flux_w_m2} or {body,
     heat_w}], `convection` [{faces, h_w_m2k, h_source, ambient_c}], conductivity
-    `k_w_mk` in W/(m K) (one body's own in `materials`). See docs/sim/thermal.md."""
+    `k_w_mk` in W/(m K) (one body's own in `materials`). See docs/sim/thermal.md; and for
+    `radiation`, `contacts`, `streams`, `transient`, `infill` and a `k_w_mk` by direction or
+    temperature, docs/sim/cooling.md."""
     started = time.monotonic()
     said = {"assumptions": list(ti.ASSUMPTIONS)}
+    more = {"radiation": radiation, "contacts": contacts, "streams": streams,
+            "transient": transient, "infill": infill, "density": (density_g_cm3, density_source),
+            "cp": (cp_j_kgk, cp_source)}
     try:
         out = _thermal(started, body, k_w_mk, k_source, temperatures, heat, convection, source,
-                       bodies, materials, mesh_mm, converge, probes, time_limit_s)
+                       bodies, materials, mesh_mm, converge, probes, time_limit_s, more)
     except NotMeasured as exc:
         return not_measured(exc.args[0] if exc.args else "the setup cannot be solved", **said)
     except fem.Unavailable as exc:
@@ -352,38 +410,62 @@ def _solve(mdl, h, case, deadline):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _said(case):
+    """The plain problem's assumptions less those what was stated has lifted."""
+    lifted = {0: case.more.transient, 2: case.more.radiation,
+              3: any(f["k_law"][1] or len(set(f["k_law"][0])) > 1 for f in case.figures)
+              or any(case.more.infill)}
+    out = [a for n, a in enumerate(ti.ASSUMPTIONS) if not lifted.get(n)]
+    if case.films:
+        out.append(ti.FILM_ASSUMPTION)
+    if case.mdl.several:
+        resist = [f"{a} and {b}" for a, b, _, _ in case.more.contacts]
+        out.append(ti.BONDED_ASSUMPTION if not resist else
+                   f"every joint but {', '.join(resist)} is BONDED, with no contact resistance")
+    return out + case.more.assumptions()
+
+
 def _thermal(started, body, k_w_mk, k_source, temperatures, heat, convection, source, bodies,
-             materials, mesh_mm, converge, probes, time_limit_s):
+             materials, mesh_mm, converge, probes, time_limit_s, more):
     mdl, _, _, deadline = common_inputs(body, bodies, None, None, time_limit_s, started)
     figures = ti.body_figures(mdl.names, {"k": (k_w_mk, k_source or source)}, materials,
-                              ti.BODY_KEYS)
-    case = Case(mdl, temperatures, heat, convection, figures, source)
+                              ti.BODY_KEYS + BODY_MORE)
+    case = Case(mdl, temperatures, heat, convection, figures, source,
+                More(mdl, materials=materials, source=source, **more))
+    if case.more.transient and probes:
+        case.probes = [p for _, p, _, _ in probe_nodes(fem.Mesh([(0.0, 0.0, 0.0)], [], []), probes)]
     h, size_was = mesh_size(mdl, mesh_mm)
     setup, solved = _solve(mdl, h, case, deadline)
     mesh = setup.mesh
     out = {"measured": True, "status": "MEASURED", "body": mdl.names[0],
            **temperatures_answer(mdl, setup, solved),
            "mesh": {"size_mm": _r(h, 4), "size_was": size_was, "nodes": len(mesh.nodes),
-                    "elements": len(mesh.tets), "order": 2, "mesher": "gmsh", "solver": "ccx",
-                    "mesh_seconds": _r(mesh.seconds, 2), "solve_seconds": _r(solved.seconds, 2)},
+                    "elements": len(mesh.tets), "order": 2, "mesher": "gmsh",
+                    "solver": solved.solver, "mesh_seconds": _r(mesh.seconds, 2), "solve_seconds": _r(solved.seconds, 2)},
            "inputs": case.inputs(), "warnings": list(solved.notes),
-           "assumptions": list(ti.ASSUMPTIONS)}
+           "assumptions": _said(case) + solved.more.get("words", [])}
+    march = solved.more.get("transient")
+    if march:
+        out["transient"] = march
+        if march["still_rising"]:
+            out["warnings"].insert(0, f"still rising at {march['duration_s']:g} s: the peak is only "
+                                      f"the hottest so far, give a longer `duration_s`")
     off = balance_warning(solved)
     if off:
         out["warnings"].insert(0, off)
-    if case.films:
-        out["assumptions"].append(ti.FILM_ASSUMPTION)
     if mdl.several:
-        out["assumptions"].append(ti.BONDED_ASSUMPTION)
         for a, b, v in mdl.overlaps:
             out["warnings"].append(f"{a} and {b} overlap by {v:.4g} mm3: the overlap is meshed "
                                    f"once, as {a}'s material")
     names, said = estimate_words(case.named_figures())
+    names += solved.more.get("estimates", [])
     out["estimates"] = names
     if said:
         out["assumptions"].append(said)
     if probes:
         out["probes"] = [_probe(mesh, solved.temps, *row) for row in probe_nodes(mesh, probes)]
+        for row, history in zip(out["probes"], solved.more.get("histories") or ()):
+            row["history"] = history
     if converge:
         out["convergence"] = _converge(mdl, h, case, setup, solved, deadline)
         out["warnings"].append(out["convergence"]["summary"])
@@ -396,8 +478,8 @@ def _thermal(started, body, k_w_mk, k_source, temperatures, heat, convection, so
     out["summary"] = (
         f"hottest {hot['temp_c']:.2f} C at {hot['at_mm']}"
         + (f" in {hot['face']['body']}" if hot["face"] and "body" in hot["face"] else "")
-        + f", coldest {cold['temp_c']:.2f} C at {cold['at_mm']}; {b['in_w']:.4g} W in, "
-        f"{b['out_w']:.4g} W out" + ("" if b["closes"] else " (DOES NOT BALANCE)")
+        + (f" after {march['peak_at_s']:g} of {march['duration_s']:g} s" if march else "")
+        + f", coldest {cold['temp_c']:.2f} C at {cold['at_mm']}; {_in_out(b)}" + ("" if b["closes"] else " (DOES NOT BALANCE)")
         + f"; {len(mesh.tets)} tetrahedra of {h:g} mm"
         + (f"; resting on the caller's own estimate of {', '.join(names)}" if names else ""))
     return out
@@ -412,11 +494,15 @@ def _converge(mdl, h, case, setup, solved, deadline):
         return {"ran": False, "summary": f"mesh not converged: the half-size mesh ({h2:g} mm) "
                                          f"would be too large to solve in time, so it was not run"}
     try:
+        case.step_scale = 0.5
         finer, again = _solve(mdl, h2, case, deadline)
     except (fem.Unavailable, NotMeasured) as exc:
         return {"ran": False, "summary": f"mesh not converged: the half-size mesh could not be "
                                          f"solved ({exc})"}
-    stated = [t for _, _, t in case.fixed] + [ambient for _, _, _, ambient in case.films]
+    finally:
+        case.step_scale = 1.0
+    stated = [t for _, _, t in case.fixed] + [ambient for _, _, _, ambient in case.films] \
+        + [r[3] for r in case.more.radiation] + [s["inlet"] for s in case.more.streams]
     ends = [*stated, max(solved.temps), min(solved.temps)]
     spread = max(ends) - min(ends)
     row = {"ran": True, "mesh_mm": [_r(h, 4), _r(h2, 4)],
@@ -429,12 +515,23 @@ def _converge(mdl, h, case, setup, solved, deadline):
         row[f"{name}_c"], row[f"{name}_change"] = [_r(a, 3), _r(b, 3)], _r(change, 6)
         row["converged"] = row["converged"] and abs(change) < CONVERGED_FRACTION
         words.append(f"{'hottest' if pick is max else 'coldest'} {b - a:+.3g} C")
-    row["summary"] = (f"convergence ({h:g} to {h2:g} mm): {', '.join(words)}, of a "
+    also = " and half the time step" if case.more.transient else ""
+    row["summary"] = (f"convergence ({h:g} to {h2:g} mm{also}): {', '.join(words)}, of a "
                       f"{spread:.4g} C spread")
     return row
 
 
 # ── temperatures as a load of `stress` ──────────────────────────────────────
+
+def _between(x, rows):
+    """The table's value at *x*: straight between rows, level outside them."""
+    if x <= rows[0][0]:
+        return rows[0][1]
+    for (a, u), (b, v) in zip(rows, rows[1:]):
+        if x <= b:
+            return u + (v - u) * (x - a) / (b - a)
+    return rows[-1][1]
+
 
 class StressCase:
     """`stress`'s `thermal` argument: the heat problem, each body's expansion and the
@@ -449,31 +546,72 @@ class StressCase:
                         "expansion": (thermal.get("expansion_per_k"),
                                       thermal.get("expansion_source") or source)},
             thermal.get("materials"), ti.BODY_STRESS_KEYS)
+        self.softening, self.soft_figures = ti.softening(mdl.names, thermal, thermal.get("materials"),
+                                                         source)
+        self.field = thermal.get("field")
+        if self.field is not None:
+            # another solve's temperatures (`coupled`'s heat at one instant), read onto this mesh
+            if not isinstance(self.field, dict) or set(self.field) != {"nodes", "tets", "temps"}:
+                raise NotMeasured("`thermal.field` is \"=heat.field\" in a run of `coupled`: the "
+                                  "temperatures of its heat at that instant")
+            if any(thermal.get(k) for k in ("temperatures", "heat", "convection", "radiation", "streams")):
+                raise NotMeasured("`thermal.field` is the temperatures themselves: leave out "
+                                  "`temperatures`, `heat`, `convection`, `radiation` and `streams`")
+            self.case = None
+            return
         self.case = Case(mdl, thermal.get("temperatures"), thermal.get("heat"),
-                         thermal.get("convection"), self.figures, source)
+                         thermal.get("convection"), self.figures, source,
+                         More(mdl, radiation=thermal.get("radiation"),
+                              streams=thermal.get("streams"), source=source))
 
     def apply(self, setup, materials, work, deadline):
         """Solve the heat on *setup*'s mesh, load its boundary with the temperatures and
         return (the solved heat, {region: material with its expansion})."""
-        solved = self.case.solve(setup, work, deadline)
+        solved = self._read(setup) if self.case is None else self.case.solve(setup, work, deadline)
         setup.boundary.temperatures = solved.temps
         setup.boundary.reference_c = self.reference_c
         return solved, {
             r: replace(materials[r] if isinstance(materials, dict) else materials,
-                       expansion=self.figures[b]["expansion"][0])
+                       expansion=self.figures[b]["expansion"][0],
+                       softening=[row[:2] for row in self.softening[b]] if b in self.softening else None)
             for r, b in setup.model.region_body.items()}
+
+    def _read(self, setup):
+        from .heat_march import onto
+        f = self.field
+        temps, outside = onto(f["nodes"], f["tets"], f["temps"], setup.mesh.nodes)
+        far = outside / len(temps)
+        if far > 0.2:
+            raise NotMeasured(f"{100 * far:.0f} % of the stressed body lies outside the bodies whose "
+                              f"temperatures were followed: name the same bodies in `heat`")
+        notes = [f"{outside} of {len(temps)} nodes lie just outside the mesh the temperatures were solved "
+                 f"on and take its nearest node's"] if far > 0.02 else []
+        return Solved(temps.tolist(), {}, {"closes": True}, 0.0, notes, "coupled")
+
+    def yield_shares(self, setup):
+        """Each node's share of the stated yield stress at its own temperature (None when
+        nothing softens); where bodies meet, the weaker one's."""
+        if not self.softening:
+            return None
+        temps, out = setup.heat.temps, [None] * len(setup.mesh.nodes)
+        for e, tet in enumerate(setup.mesh.tets):
+            table = self.softening.get(setup.model.region_body[setup.mesh.regions[e]])
+            for n in tet:
+                share = 1.0 if table is None else _between(temps[n], [(r[0], r[2]) for r in table])
+                out[n] = share if out[n] is None else min(out[n], share)
+        return [1.0 if v is None else v for v in out]
 
     def words(self, out, mdl, setup, solved):
         """Say in `stress`'s answer what the temperatures were and what they rest on."""
         got = temperatures_answer(mdl, setup, solved)
         out["thermal"] = {"reference_c": self.reference_c, **got}
-        out["inputs"].update(self.case.inputs())
+        figures = {} if self.case is None else self.case.named_figures()
+        out["inputs"].update({} if self.case is None else self.case.inputs())
         out["inputs"]["reference_c"] = {"value": self.reference_c, "source": "stated"}
-        out["assumptions"] += [a for a in ti.ASSUMPTIONS] + list(ti.STRESS_ASSUMPTIONS)
-        if self.case.films:
-            out["assumptions"].append(ti.FILM_ASSUMPTION)
-        if mdl.several:
-            out["assumptions"].append(ti.BONDED_ASSUMPTION)
+        out["assumptions"] += (["the temperatures are another solve's at one instant (`coupled`), read "
+                                "onto this mesh"] if self.case is None else _said(self.case)) + list(ti.STRESS_ASSUMPTIONS) + [
+            ti.SOFT_ASSUMPTION if self.softening else ti.HARD_ASSUMPTION]
+        out["inputs"].update({k: {"value": v[0], "source": v[2]} for k, v in self.soft_figures.items()})
         out["warnings"] += solved.notes
         off = balance_warning(solved)
         if off:
@@ -486,7 +624,7 @@ class StressCase:
                 f"the thermal strain reaches {100 * strain:.3g} %, past what this "
                 f"small-displacement analysis describes: is `expansion_per_k` in 1/K (12 "
                 f"um/(m K) is 12e-6)?"))
-        names, said = estimate_words(self.case.named_figures())
+        names, said = estimate_words({**figures, **self.soft_figures})
         if names:
             out["estimates"] += names
             out["assumptions"].append(said)
