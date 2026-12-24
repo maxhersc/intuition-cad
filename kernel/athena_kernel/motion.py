@@ -384,7 +384,7 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     drives, drive_words = _drives(drive, joints, inputs)
     problems = []
     ctl, ctl_words, sensor_words = controller_inputs.read(controller, joints, drives, inputs,
-                                                          problems, together is not None)
+                                                          problems, together is not None, scene.part)
     drive_words.update(ctl_words)
     fr = _per_joint(friction, "friction", joints, inputs)
     dm = _per_joint(damping, "damping", joints, inputs)
@@ -477,7 +477,7 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
         try:
             # a controller may take up to its step limit per call before it is
             # cut, beside the run's own limit
-            grace = 180 + (max(60, 2 * ctl["step_limit_s"]) if ctl else 0)
+            grace = 180 + (max(60, 2 * ctl["step_limit_s"]) + ctl.get("start_limit_s", 0) if ctl else 0)
             done = together.engine([python, "-I", ENGINE, req, ans], work) if together else subprocess.run([python, "-I", ENGINE, req, ans], capture_output=True,
                                   text=True, timeout=limit + grace, stdin=subprocess.DEVNULL,
                                   cwd=work,    # MuJoCo writes its log where it runs
@@ -753,7 +753,7 @@ class Together:
                                                            f"motion.drive.{joint}.servo.target")
                 put["drive", joint, "servo", "target"] = (self.args.get("start") or {}).get(joint, 0.0)
         for name, s in ((self.args.get("controller") or {}).get("sensors") or {}).items():
-            if isinstance(s, dict) and s.get("kind") == "signal":
+            if isinstance(s, dict) and s.get("kind") in ("signal", "temperature"):
                 self.formulas["signals"][name] = world._f(s.get("of"), f"motion.controller.sensors.{name}.of")
                 put["controller", "sensors", name, "of"] = self.formulas["signals"][name].text
         for key, s in (self.args.get("springs") or {}).items():
