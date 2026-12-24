@@ -724,6 +724,14 @@ def _project_args(which: str, args: dict) -> dict:
     return args
 
 
+def _programs_start(controller) -> float:
+    """Seconds more to wait for a controller that is whole programs: they may take long to start."""
+    if not isinstance(controller, dict) or not controller.get("programs"):
+        return 0.0
+    start = controller.get("start_limit_s")
+    return (start if isinstance(start, (int, float)) else 60.0) + (0.0 if controller.get("step_limit_s") else 20.0)
+
+
 def measure(query: str, design: str | None = None, **args) -> dict:
     """Ask the kernel one measurement of the part as it stands, and return the
     answer (`distance`, `clearance`, `interference`, `wall_thickness`,
@@ -738,7 +746,7 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     which = str(query).strip().lower()
     if getattr(_call_hooks, "read_only", False) and runs_code(which, args):
         raise PipelineError(
-            f"this `{which}` runs the project's own Python (a controller or a code link), which can "
+            f"this `{which}` runs the project's own code (a controller, a robot's programs or a code link), which can "
             f"change files, and this tool only reads. Ask it of `run_code` instead, with the same "
             f"fields: {{\"query\": \"{which}\", \"args\": {{...}}}}")
     args = _project_args(which, args)
@@ -757,9 +765,11 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             # a controller may add up to its step limit before it is cut
             ctl = args.get("controller")
             step = ctl.get("step_limit_s") if isinstance(ctl, dict) else None
-            margin = 80.0 + (2 * step if isinstance(step, (int, float)) else 0)
+            margin = 80.0 + (2 * step if isinstance(step, (int, float)) else 0) + _programs_start(ctl)
         elif which in ("flow", "coupled", "topology", "airfoil", "wing", "propeller"):
             margin = 0.2 * limit + 40.0
+            if which == "coupled" and isinstance(args.get("motion"), dict):
+                margin += _programs_start(args["motion"].get("controller"))
             if which == "flow":         # heat is solved after the limit, by the cell
                 try:
                     margin += 3e-4 * float(args.get("max_cells") or 200_000)

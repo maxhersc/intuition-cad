@@ -442,7 +442,22 @@ SIMULATE_DETAIL = {
         "every clipped or ignored command with its first time; the step count and "
         "step()'s time on this computer (not a microcontroller's); what was ideal. "
         "A controller that raises or hangs ends the run there, with the line or "
-        "the limit; the sensors, commands and log() traces are in the series file."),
+        "the limit; the sensors, commands and log() traces are in the series file.\n"
+        "Or controller {programs {name: \"python -m robot\" | {run, folder, env, connections, on_exit} | "
+        "{file, function, rate_hz}}, clock held | wall, replace {module: file}, python, seed, step_limit_s "
+        "(10), start_limit_s (60), sensors, actuators, outputs}: the project's own programs, any number, in "
+        "any language, with their own loops, sleeps and threads, on the simulation's clock. In Python `import "
+        "intuition_sim as sim`: sim.read(sensor), sim.write(actuator, torque=...), sim.log(name, value). In "
+        "another language: connect to the TCP address in INTUITION_SIM (host:port) and send lines, reading "
+        "one reply to each (`ok ...`, `no <why>`, or `end`): `hello <INTUITION_SIM_KEY> "
+        "<INTUITION_SIM_PROGRAM> <process id>`, `read <sensor>`, `write <actuator> "
+        "torque|duty|volts|target_deg <value>`, `sleep <seconds>`, `wait <t>`, `time`, `log <name> <value>`. "
+        "What could not be held to the clock is in `not_held`; computing takes no simulated time. Sensors "
+        "also: accelerometer {body, at}, gyro {body}, distance {body, at, along, max_mm}, switch {joint, "
+        "above | below} | {part, against}, force {part, against} | {joint}, current {actuator}; each takes "
+        "rate_hz, delay_s, bias, noise_rms, resolution, range (a switch the first two). A project's own "
+        "virtual environment runs its code when it has one (python \"engine\": the engine's). They run with "
+        "no fence, through `run_code`."),
     "drive": (
         "drive: whether each joint's motor holds and lifts its load, static (no "
         "time). motors {joint: {type: servo | dc, stall_torque_nm | "
@@ -538,7 +553,7 @@ SIMULATE_DETAIL = {
         "joints {joint: formula | {target, speed (its top, deg/s), start}}; "
         "or motion {`motion`'s args} (MuJoCo in step; formulas in a drive's torque, a servo's "
         "target, loads {joint: N*m from outside}; a controller also takes sensors {name: {kind: "
-        "signal, of: formula}} and outputs {fan: 0} it sets with {\"fan\": {\"value\": 1}}); "
+        "signal | temperature, of: formula}} and outputs {fan: 0} it sets with {\"fan\": {\"value\": 1}}); "
         "states {name: {start, rate (per s), min, max}} (a battery's charge); "
         "signals {name: formula}; "
         "a sprung joint of motion's `springs` reads as motion.<joint>.spring (its push toward "
@@ -779,7 +794,7 @@ RUN_CODE_HELP = (
     "delete files, use the network and start programs, as any program you start yourself can. So "
     "read a file you did not write before you run it.\n"
     "Two uses. (1) {query, args}: a `simulate` query, with the same args, that runs code of the "
-    "project: `motion` with a controller, `coupled` with `code` or a controller. `simulate` only "
+    "project: `motion` with a controller (one file, or a robot's own programs), `coupled` with `code` or a controller. `simulate` only "
     "reads, so it sends these here.\n"
     "(2) {file, args}: a file that calls any `simulate` or `measure` query and passes results "
     "between them: your own coupling, search, correction or model with memory. In its scope: "
@@ -2000,6 +2015,9 @@ def unit_key(design: str, unit) -> tuple:
     key = (design, json.dumps(unit, sort_keys=True, default=str))
     if unit is not None and unit.get("kind") == "coupled":
         key += tuple(_code_in(unit))
+        motion = unit.get("motion")
+        if isinstance(motion, dict) and motion.get("controller"):
+            key += (controller_settings.code_signature(motion["controller"]),)
     if unit is not None and unit.get("kind") in acceptance.PRINT_KINDS:
         key += (print_settings.signature(),)
     if unit is not None and unit.get("kind") in acceptance.CNC_KINDS:
