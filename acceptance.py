@@ -1269,11 +1269,16 @@ def _coupled_result(item, sim, measure, out) -> Result:
                      f"{'at most' if 'max' in r else 'at least'} {r.get('max', r.get('min')):g}"
                      if r.get("worst") is not None else f"{r['of']}: {r.get('why')}" for r in rows)
     text += f" [{item.get('limit_source')}]"
+    broken = any(r["ok"] is False for r in rows)
+    # a limit broken before the run was cut short stays broken, whatever came after
+    doubts = [d for d in got.get("doubts") or [] if not (broken and d.startswith("CUT SHORT"))]
+    if doubts:
+        return out(UNMEASURED, f"{text}; {doubts[0]}")
     if got.get("doubts"):
-        return out(UNMEASURED, f"{text}; {got['doubts'][0]}")
+        text += f"; {got['doubts'][0]}"
     if not (got.get("step_check") or {}).get("ran"):
         text += "; the step was not checked against half of it"
-    if any(r["ok"] is None for r in rows) and not any(r["ok"] is False for r in rows):
+    if any(r["ok"] is None for r in rows) and not broken:
         return out(UNMEASURED, text)
     return _estimated(out, PASS if all(r["ok"] for r in rows) else FAIL, text,
                       list(got.get("estimates") or []) + _limit_guessed(item))

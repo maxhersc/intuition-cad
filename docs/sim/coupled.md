@@ -45,7 +45,7 @@ Every formula is read at the instant t, what it sets is held for the step, and e
 
 - **The step is checked.** The whole is run again at half the step (and half the dynamics engine's own `dt_s`), and `step_check` says how far each signal's peak, trough and end moved, as a share of its range (or of a tenth of its size, if it hardly varies). Over 5 % is TOO COARSE.
 - **A grid is checked.** A run with a `grid` is solved once at each node it needs and read straight between them. Afterwards it is solved at the visited input farthest from a node, and `between_nodes` says how far off the straight line was.
-- **`doubts`** lists what makes an answer not to be judged on: cut short, too coarse, heat that does not balance, a flow that had not settled, a grid more than 20 % off. The acceptance kind reads NOT MEASURED on any of them.
+- **`doubts`** lists what makes an answer not to be judged on: cut short, too coarse, heat that does not balance, a flow that had not settled, a grid more than 20 % off. The acceptance kind reads NOT MEASURED on any of them, except that a limit already broken when a run was cut short FAILS.
 
 A slow query with no `grid` is solved at every new value of its inputs, which can take the whole time limit (120 s by default, at most 600).
 

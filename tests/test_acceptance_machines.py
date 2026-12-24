@@ -540,4 +540,14 @@ check("  ...a doubt about the run, or a limit not reached, is NOT MEASURED", ans
 check("  ...and needs `limits`", "limits" in answers({k: v for k, v in TOGETHER.items() if k != "limits"},
                                                      RAN).measured)
 
-raise SystemExit(report(min_checks=89))
+CUT = "CUT SHORT at 5 of 60 s: its time limit passed. Nothing after it is known"
+ROW = {"of": "heat.Pack", "max": 60, "worst": 95.0, "at_s": 4.0}
+r = answers(TOGETHER, {**RAN, "limits": [{**ROW, "ok": False}], "doubts": [CUT]})
+check("a limit broken before the run was cut short FAILS, and says it was cut short",
+      r.status == A.FAIL and "95" in r.measured and "CUT SHORT" in r.measured, r)
+r = answers(TOGETHER, {**RAN, "limits": [{**ROW, "worst": 50.0, "ok": None, "why": "x"}], "doubts": [CUT]})
+check("...one kept as far as it ran is NOT MEASURED", r.status == A.UNMEASURED, r)
+r = answers(TOGETHER, {**RAN, "limits": [{**ROW, "ok": False}], "doubts": [CUT, "THE STEP IS TOO COARSE"]})
+check("...and so is a broken one whose numbers are in doubt", r.status == A.UNMEASURED, r)
+
+raise SystemExit(report(min_checks=92))

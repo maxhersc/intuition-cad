@@ -321,7 +321,7 @@ def balance_warning(solved):
     b = solved.balance
     if b["closes"]:
         return None
-    return (f"the heat in does not equal the heat out ({_in_out(b)}: the mesh or the setup is not what was meant, do not trust the numbers")
+    return (f"the heat in does not equal the heat out ({_in_out(b)}): the mesh or the setup is not what was meant, do not trust the numbers")
 
 
 def _spot(mdl, mesh, surface, temps, node):
