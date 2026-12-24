@@ -384,6 +384,9 @@ class Loop:
             self.error = got
             self.close()
             where = f" at line {got['line']} ({got.get('code')})" if got.get("line") else ""
+            if where and got.get("file") and os.path.realpath(got["file"]) != os.path.realpath(
+                    self.spec["path"]):
+                where = f" at {got['where']} ({got.get('code')})"       # a module it imports
             raise Stop(f"the controller raised {got['error']}{where} in "
                        f"{got.get('stage', what)}", got)
         return got

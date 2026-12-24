@@ -434,7 +434,8 @@ write("controllers/helped.py", "RATE_HZ = 100\nfrom robot import deep\n\ndef ste
                                "    deep.ratio(1, 0 if t >= 0.1 else 1)\n")
 helped = run({"file": "controllers/helped.py", "sensors": SENSORS, "actuators": ACTS})
 check("the one-file form imports from the project's src/ and names the helper's line too",
-      helped["controller"]["stopped"].get("where") == os.path.join("src", "robot", "deep.py") + ":2",
+      helped["controller"]["stopped"].get("where") == os.path.join("src", "robot", "deep.py") + ":2"
+      and os.path.join("src", "robot", "deep.py") + ":2" in helped["controller"]["stopped"]["why"],
       str(helped["controller"]["stopped"]))
 write("src/robot/deep.py", "def ratio(a, b):\n    return 7 + 0\n")
 stamp = os.stat(TMP / "src/robot/deep.py")
@@ -550,7 +551,8 @@ while True:
     check("a process that a program left running is stopped with the run", child and not lives(child), str(child))
     write("killed.py", f"""import sys
 sys.path[:0] = [{str(os.path.dirname(os.path.abspath(__file__)))!r}]
-import _harness, _robot_fixture as F, os
+import _harness, _robot_fixture as F, shutil
+shutil.rmtree(F.TMP)
 F.TMP = F.Path({str(TMP)!r})
 F.run({{"programs": {{"main": {{"run": ["sh", "-c", "echo $$ > shell.txt; sleep 600"]}}}}}}, 1.0)
 """)
