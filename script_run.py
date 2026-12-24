@@ -1,8 +1,10 @@
-"""`simulate("script")`: a Python file of the project that calls any simulation or measurement
+"""The `analysis_script` tool: a Python file of the project that calls any simulation or measurement
 and passes results between them, for what no query does: the agent's own couplings, searches,
 corrections and models with memory (docs/sim/script.md).
 
-The script runs in a process of its own (`script_host.py`). Each question it asks comes back
+It is a tool of its own, not marked read-only, because the file is a program with no fence round
+it. The script runs in a process of its own (`script_host.py`), the head of a process group, so
+that its end is the end of everything it started. Each question it asks comes back
 here and is asked as a direct call would be (`llm.measure`, so it takes from the project what a
 call takes), on the design, or on a copy rebuilt with other values of `P` in the study's kernel
 (`study.py`). Nothing is written to the design and no model is called.
@@ -15,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import signal
 import subprocess
 import sys
 import tempfile
@@ -154,6 +157,16 @@ def _one(design, msg):
         return {"raise": f"{query}: {exc}"}
 
 
+def _end_group(proc):
+    """Stop whatever the script started and left running. Before *proc* is reaped, so that its
+    number is still its own."""
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:                         # nothing is left of it
+            pass
+
+
 def run(design, path: str, args, limit: float, seed: int) -> dict:
     """The script at *path*, to its end or its time limit."""
     began = time.monotonic()
@@ -172,7 +185,8 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as printed:
         proc = subprocess.Popen([python(), "-I", HOST, path], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=printed, text=True, encoding="utf-8",
-                                **({"creationflags": 0x08000000} if os.name == "nt" else {}))
+                                **({"creationflags": 0x08000000} if os.name == "nt" else
+                                   {"start_new_session": True}))
         lines = queue.Queue()
 
         def read():
@@ -199,6 +213,7 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
                 except queue.Empty:
                     continue
                 if line is None:
+                    _end_group(proc)
                     status, error = "ERROR", {"error": f"the script's process ended (code {proc.wait()})"}
                     break
                 msg = json.loads(line)
@@ -234,8 +249,10 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
             status = "STOPPED"
         finally:
             llm.set_call_hooks(before_poll, progress)
-            proc.kill()
-            proc.wait()
+            if proc.returncode is None:
+                _end_group(proc)
+                proc.kill()
+                proc.wait()
             for pipe in (proc.stdin, proc.stdout):
                 try:
                     pipe.close()
@@ -243,7 +260,7 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
                     pass
         printed.seek(0)
         said = printed.read()[-2000:]
-    out = {"measured": True, "status": status, "result": result, "log": log,
+    out = {"measured": status == "DONE", "status": status, "result": result, "log": log,
            "queries": counts, "calls": calls[-CALLS_LISTED:], **carried.answer(),
            "seconds": round(time.monotonic() - began, 2), "assumptions": list(ASSUMPTIONS)}
     if error:
@@ -273,11 +290,11 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
 
 
 def answer(run_, given: dict) -> dict:
-    """The answer as data for `simulate("script")`'s arguments. Raises ValueError for a call
+    """The answer as data for `analysis_script`'s arguments. Raises ValueError for a call
     that cannot be run as written."""
     stray = sorted(set(given) - {"file", "args", "time_limit_s", "seed"})
     if stray:
-        raise ValueError(f"`script` has no argument {stray[0]!r}; it takes file, args, time_limit_s, seed")
+        raise ValueError(f"`analysis_script` has no argument {stray[0]!r}; it takes file, args, time_limit_s, seed")
     path = controller_settings.project_file(given.get("file"), "file")
     limit = given.get("time_limit_s")
     limit = TIME_LIMIT if limit is None else float(limit)
@@ -294,7 +311,7 @@ def answer(run_, given: dict) -> dict:
 
 
 def handle(run_, given: dict, *, text) -> tuple[str, bool]:
-    """For one agent run (`one_agent._Run.simulate`); *text* writes an answer for the model."""
+    """For one agent run (`one_agent._Run.analysis_script`); *text* writes an answer for the model."""
     try:
         out = answer(run_, given)
     except (TypeError, ValueError) as exc:

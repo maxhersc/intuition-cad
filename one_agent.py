@@ -340,7 +340,7 @@ def _object(**props) -> dict:
 SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle", "stress",
                     "print", "motion", "drive", "modal", "buckling", "thrust", "drag",
                     "topology", "make", "cnc", "thermal", "cooling", "flow",
-                    "coupled", "script")
+                    "coupled", "airfoil", "wing", "propeller")
 
 #: The full arguments of the queries added with SIMULATION_DYNAMICS.md, answered
 #: by `simulate` with `args: {"help": true}`: the tool description holds one line
@@ -580,22 +580,57 @@ SIMULATE_DETAIL = {
         "islands, bed contact, volume. slicer: true adds time, filament, support. "
         "Acceptance kinds print_unprinted, print_overhang, print_islands: a cut slice "
         "can fail one, never pass it"),
-    "script": (
-        "script: a Python file of the project that calls any query and passes results between them: "
-        "your own coupling, search, correction or model with memory. Args: file "
-        "(\"scripts/x.py\"), args (anything, the script's `args`), time_limit_s (default 300; no "
-        "most), seed. In its scope: query(name, **args) -> the whole answer as data, with "
-        "`measured` false and why when it is NOT MEASURED (the script goes on); variant({P name: "
-        "value}).query(...) -> the same on a copy of the design rebuilt with those numbers, the "
-        "design untouched; log(name, value), kept even if the script stops; set `result`. It runs "
-        "top to bottom in a process of its own, not fenced, as controllers are (numpy if this "
-        "Python has it; the file's folder is importable). The answer: status DONE | STOPPED | "
-        "ERROR (with the line), result, log, calls, and the estimates, warnings, doubts and "
-        "not_measured of the queries it called. What the script computes itself is not checked. "
-        "Example:\n  low, high = 1.0, 8.0\n  for i in range(12):\n      t = (low + high) / 2\n      "
-        "a = variant({'t': t}).query('beam', case='cantilever_tip', section={'body': 'Bar', "
-        "'axis': 'x', 'load_along': 'z'}, load_n=10, E_gpa=200, source='brief: steel')\n      low, "
-        "high = (t, high) if a['deflection_mm'] > 1 else (low, t)\n  result = high"),
+    "airfoil": (
+        "airfoil: lift, drag and moment of one section, angle by angle to its stall both ways "
+        "(a panel method with its boundary layers; read-only). section (\"naca2412\", {points: [[x, y], "
+        "...]} from the trailing edge over the top and back, {file: \"x.dat\"} of the project) or body + at "
+        "(the section of a wing or blade body at that station, mm along the span, or a blade's RADIUS; "
+        "pose, flow, up as `wing`); "
+        "reynolds, or chord_mm (a body gives its own) and speed_m_s; alpha_deg (the figures there, and with speed "
+        "the loads a mm of span), mach, fluid (air | water | figures, as `cooling`), at_c, ncrit (9: how "
+        "quiet the stream is), trip (share of chord where the layer is made turbulent, or [upper, "
+        "lower]); pressure_pa or depth_m in a liquid: does it boil. Answers polar rows, cl_max and "
+        "alpha_stall_deg (UPPER BOUNDS: measured sections stall sooner), lift slope, zero lift, best "
+        "lift over drag, least drag. A new section takes seconds to a minute, then is kept"),
+    "wing": (
+        "wing: what lifting surfaces do in a stream: wings, tails, foils, fins, rudders, spoilers, sails (a vortex "
+        "lattice with each section's own drag and stall; read-only). bodies (default every one made by "
+        "`wing(...)`; another solid is sliced; {body, span: \"+Z\"} for an upright one), or surfaces "
+        "[{stations [{y_mm, x_le_mm, z_mm, chord_mm, twist_deg, section}], symmetric, controls}] with "
+        "no body; speed_m_s; one of alpha_deg (number, or a list for `points`), cl, lift_n. flow "
+        "(\"+X\", the way the stream goes at 0 deg), up (\"+Z\"), beta_deg, rates {roll, pitch, yaw: deg/s}, "
+        "ground_mm; pose {hinge joint: deg}: a control body turned there is turned in the flow; "
+        "controls {name: deg} the same with no joint; trim (a control turned until the pitching "
+        "moment is nought) and cg_mm; fluid, at_c, pressure_pa or depth_m (does a liquid boil), "
+        "ncrit, trip as `airfoil`; friction (false: seconds, but no profile drag and no stall), "
+        "chordwise (8), spanwise (20), reference {area_mm2, chord_mm, span_mm} for the coefficients, detail (every strip). Answers lift, drag, CL, CD, "
+        "moments, derivatives, static margin, trim, each surface's force, the angle where a "
+        "section first stalls and where along the span (an UPPER BOUND), the turning moment on each control's hinge, "
+        "`joints` (what the fluid turns each joint with, as `flow`), and `loads`, one row a body, "
+        "ready as `stress`'s loads. `holds` false with `not_held`: stalled, not "
+        "converged or read outside its sections. Bodies that are not lifting surfaces are not in it "
+        "(`flow`, `drag`). Acceptance kind wing: limits [{of: \"lift_n\", min | max}], any number of the answer by "
+        "its dotted path"),
+    "propeller": (
+        "propeller: a rotor from its blade's own shape: propellers, fans, marine screws, wind and "
+        "water turbines (blade element momentum theory with each section's own lift and drag; "
+        "read-only). body (default the one made by `blade(...)`; another solid is sliced, with "
+        "axis, centre, count), or blade {stations [{r_mm, chord_mm, pitch_deg}], section, hub_mm, tip_mm, count}: "
+        "hub_mm and tip_mm are RADII; rpm and speed_m_s (the stream along the shaft, 0 for "
+        "hover), numbers or lists (`points`); mode (propeller | turbine). In place of rpm, drive "
+        "{kv_rpm_per_v, resistance_ohm, voltage_v, no_load_current_a, source} | a motor as `drive` "
+        "takes it | {curve: [[rpm, N*m], ...]} and ratio: the speed where the motor (or a "
+        "turbine's load) and the rotor agree, with current. In place of a body, design "
+        "{thrust_n | power_w, tip_mm, hub_mm, count, section, cl}: the blade of least induced loss, as "
+        "stations for blade(...). fluid, at_c, pressure_pa or depth_m (does a liquid boil), ncrit, "
+        "trip as `airfoil`; detail (every ring). Answers thrust, torque, power, efficiency or figure "
+        "of merit, tip speed, `joints`, and `loads` ready for `stress` (the fluid's only, not the "
+        "spin's own pull). `holds` false with `not_held`: more than 5 % of the thrust stalled or "
+        "read outside its sections, or not converged; a STALLED rotor reads far too high. No duct, "
+        "no stream across the shaft, no neighbour's wake; a maker's measured table is `thrust`. "
+        "Acceptance kind propeller: limits [{of: \"efficiency\", min | max}], any number of the "
+        "answer. pose {joint: deg | mm}: solved there. A new blade takes a "
+        "minute or more for its sections, then seconds"),
     "buckling": (
         "buckling: linear buckling load factors (*BUCKLE): body, fixed, loads (as "
         "stress), supports, bodies, materials, print_frame, modes (4), E_gpa, "
@@ -669,7 +704,9 @@ SIMULATE_HELP = (
     "safety factor, the reaction against the load, mesh size and count. A peak at a "
     "fixed or loaded face's edge depends on the mesh and is NOT a yield "
     "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact. "
-    "A force at a POINT, a moment or a missing value is NOT MEASURED, with why\n"
+    "Also {faces, point_loads: [{at_mm, force_n, moment_nmm}]}, as `wing` and `propeller` answer: "
+    "spread smoothly over those faces with each force and moment kept, and holding nothing "
+    "stiff. A bare moment or a missing value is NOT MEASURED, with why\n"
     "No modulus, yield, mass or torque rating is stored anywhere: give yours. "
     "Any number may be {\"range\": [low, high]}: the "
     "query runs at the ends (every combination, at most 4 ranges) and answers "
@@ -677,11 +714,16 @@ SIMULATE_HELP = (
     "that holds at every end or depends on the value.\n"
     "Also: motion (drives or controllers/*.py in the loop, "
     "springs, payload, lift-off, contacts, loads), drive (do motors hold and lift it; tip force), modal (natural "
-    "frequencies), buckling (load factors), thermal (heat), cooling (heat sinks), flow (fluids), coupled (any of these together, each driving the others), thrust (stated table), drag "
-    "(area), topology (best shape; topology() builds it), make (draft, "
-    "undercut), cnc (milling), print (layer slice at your printer's settings), script (your "
-    "own Python file calling any of these, on design copies too). stress also takes bodies (bonded), supports, print_frame (layers "
-    "weaker across), infill, thermal. For these, args {\"help\": true} gives the full arguments.")
+    "frequencies), buckling (load factors), thermal (heat), cooling (heat sinks), flow (fluids), "
+    "airfoil (a section's lift and drag), wing (lifting surfaces, tails, foils, rudders: lift, "
+    "drag, stall, hinge moments), propeller (propellers, fans, turbines: thrust, torque, matched "
+    "to a motor, or designed), coupled (any of these together, each driving the others), thrust "
+    "(stated table), drag (area), topology (best shape; topology() builds it), make (draft, "
+    "undercut), cnc (milling), print (layer slice at your printer's settings). stress also takes "
+    "bodies (bonded), supports, print_frame (layers weaker across), infill, thermal, point_loads "
+    "(forces at points, spread over a face). For these, args {\"help\": true} gives the full "
+    "arguments. `motion`'s controller and `coupled`'s code run the project's own Python files, "
+    "with no fence: they can do whatever a program you start can.")
 
 
 #: Every query this description states in a line of its own answers that line to
@@ -721,6 +763,28 @@ SIMULATE_DETAIL["statics"] += (
     "`motion` takes it) also settles the joints that move its ends apart, and gives "
     "springs_between: length, force and the force on each end")
 del _line, _query
+
+#: A tool of its own and not a `simulate` query, since it is not read-only: it runs a program.
+ANALYSIS_SCRIPT = "analysis_script"
+ANALYSIS_SCRIPT_HELP = (
+    "RUNS A PYTHON FILE OF THE PROJECT ON THIS COMPUTER, WITH NO FENCE: it can read, write and "
+    "delete files, use the network and start programs, as any program you start yourself can. So "
+    "read a file you did not write before you run it.\n"
+    "What it is for: a file that calls any `simulate` or `measure` query and passes results "
+    "between them: your own coupling, search, correction or model with memory. In its scope: "
+    "query(name, **args) -> the whole answer as data, with `measured` false and why when it is "
+    "NOT MEASURED (the script goes on); variant({P name: value}).query(...) -> the same on a copy "
+    "of the design rebuilt with those numbers, the design itself untouched; log(name, value), "
+    "kept even if the script stops; `args` and `seed` as given; set `result`. It runs top to "
+    "bottom in a process of its own (numpy if this Python has it; the file's folder is "
+    "importable), stopped with everything it started after time_limit_s (default 300; no most).\n"
+    "The answer: status DONE | STOPPED | ERROR (with the line), result, log, calls, and the "
+    "estimates, warnings, doubts and not_measured of the queries it called; `measured` is true "
+    "only when it is DONE. What the script computes itself is not checked. Example:\n"
+    "  low, high = 1.0, 8.0\n  for i in range(12):\n      t = (low + high) / 2\n      "
+    "a = variant({'t': t}).query('beam', case='cantilever_tip', section={'body': 'Bar', "
+    "'axis': 'x', 'load_along': 'z'}, load_n=10, E_gpa=200, source='brief: steel')\n      low, "
+    "high = (t, high) if a['deflection_mm'] > 1 else (low, t)\n  result = high")
 
 STUDY_HELP = (
     "Try values of the design's numbers and compare the test results. `vary` "
@@ -793,6 +857,14 @@ def core_tools() -> list[dict]:
              "args": {"type": "object",
                       "description": "the query's arguments, as listed"}},
              "required": ["query"]}},
+        {"name": ANALYSIS_SCRIPT,
+         "description": ANALYSIS_SCRIPT_HELP,
+         "input_schema": {"type": "object", "properties": {
+             "file": {"type": "string", "description": "a .py file of the project, e.g. scripts/x.py"},
+             "args": {"description": "anything; the script's `args`"},
+             "time_limit_s": {"type": "number"},
+             "seed": {"type": "integer"}},
+             "required": ["file"]}},
         {"name": "study",
          "description": STUDY_HELP,
          "input_schema": {"type": "object", "properties": {
@@ -1121,6 +1193,8 @@ def measure_answer(args) -> tuple[str, bool]:
 def simulate_answer(args) -> tuple[str, bool]:
     """`simulate`'s answer, likewise."""
     query = str(args.get("query") or "").strip()
+    if query == "script":
+        return f"A script is run by a tool of its own, `{ANALYSIS_SCRIPT}` (file, args, time_limit_s, seed).", True
     if query not in SIMULATE_QUERIES:
         return f"`query` is one of {', '.join(SIMULATE_QUERIES)}.", True
     given = args.get("args") or {}
@@ -1221,9 +1295,6 @@ class _Run:
     def simulate(self, args):
         query = str(args.get("query") or "").strip()
         given = args.get("args")
-        if query == "script" and isinstance(given, dict) and given.get("help") is not True:
-            return script_run.handle(self, given, text=lambda out: Sized(
-                simulate_text(out), lambda n: simulate_text(out, n)))
         if query in SIMULATE_QUERIES and isinstance(given, dict) and ranges.has(given):
             return self._simulate_ranged(query, given)
         return simulate_answer(args)
@@ -1250,6 +1321,11 @@ class _Run:
             warnings += [w for w in (answer.get("warnings") or []) if w not in warnings]
         return Sized(ranges.report(query, rows, warnings, given),
                      lambda n: ranges.report(query, rows, warnings, given, n)), False
+
+    def analysis_script(self, args):
+        """The project's own Python file, asking queries of the design (`script_run.py`)."""
+        return script_run.handle(self, args, text=lambda out: Sized(
+            simulate_text(out), lambda n: simulate_text(out, n)))
 
     def study(self, args):
         """Values of `P` against test results, on copies (`study.py`)."""
@@ -1775,7 +1851,7 @@ class _Run:
     def dispatch(self, call):
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "measure": self.measure, "simulate": self.simulate,
-                   "study": self.study,
+                   "study": self.study, ANALYSIS_SCRIPT: self.analysis_script,
                    "look": self.look,
                    "script": self.script, "program": self.program,
                    PROGRAM_EDIT: self.program_edit,

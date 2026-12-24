@@ -1,5 +1,5 @@
-"""The agent's analysis script, run in a process of its own (`simulate("script")`,
-docs/sim/script.md).
+"""The agent's analysis script, run in a process of its own (the `analysis_script`
+tool, docs/sim/script.md).
 
 THIS FILE IS THE CHILD. `script_run.py` starts it:
 
@@ -23,7 +23,10 @@ prints goes to stderr, whose end the answer shows."""
 import json
 import os
 import random
+import signal
 import sys
+import threading
+import time
 import traceback
 
 
@@ -76,6 +79,15 @@ def main(argv):
     def log(name, value):
         say({"log": [str(name), value]})
 
+    if os.name != "nt":
+        # it is the head of a group of its own, so the end of the server does not reach it
+        def watch(parent=os.getppid()):
+            while os.getppid() == parent:
+                time.sleep(1.0)
+            os.killpg(os.getpgid(0), signal.SIGKILL)
+
+        if os.getpgid(0) == os.getpid():
+            threading.Thread(target=watch, daemon=True).start()
     opening = json.loads(inp.readline())
     random.seed(opening["seed"])
     try:

@@ -299,6 +299,14 @@ def _parts(query: str, a: dict) -> list[str]:
                 for r in a.get("limits") or []] or got("reached", "reached_s", " s")
     if query == "flow":
         return got("hottest", "max_temp_c", " C") + got("flow", "flow_m3_h", " m3/h")
+    if query in ("airfoil", "wing", "propeller"):
+        out = (got("highest lift at most", "cl_max") + got("lift", "cl") + got("drag", "cd")
+               if query == "airfoil" else
+               got("lift", "lift_n", " N") + got("drag", "drag_n", " N") + got("lift over drag", "lift_to_drag")
+               if query == "wing" else
+               got("thrust", "thrust_n", " N") + got("torque", "torque_nm", " N*m") + got("power", "power_w", " W")
+               + got("efficiency", "efficiency") + got("rpm", "rpm"))
+        return out + (["DOES NOT HOLD"] if a.get("holds") is False else [])
     if query == "cooling":
         return (got("base", "base_c", " C") + got("h", "h_w_m2k", " W/(m2 K)")
                 + got("pressure", "pressure_pa", " Pa"))

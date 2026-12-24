@@ -717,10 +717,12 @@ def _series(world, paths):
     return t, {p: np.array([f["memo"][p] for f in world.frames]) for p in paths}
 
 
-def _compare(a, b):
-    """{name: how far the half step's peak, trough and end are from the full step's, as a share of
-    the signal's own range (or a tenth of its size, when it hardly varies: a hundredth of a volt
-    on five is no reason for a smaller step)}."""
+def _compare(a, b, t, half):
+    """{name: how far the half step's signal is from the full step's, as a share of the signal's own
+    range (or a tenth of its size, when it hardly varies: a hundredth of a volt on five is no
+    reason for a smaller step)}: the most of its peak, its trough, its end, and the mean distance
+    between the two over the time. The last sees a signal that is right but late, which has the same
+    peak; it is the mean so that a switch one step later is not taken for a wrong answer."""
     out = {}
     for path, x in a.items():
         y = b[path]
@@ -728,7 +730,8 @@ def _compare(a, b):
         if size <= 1e-12:
             out[path] = 0.0
             continue
-        out[path] = float(max(abs(x.max() - y.max()), abs(x.min() - y.min()), abs(x[-1] - y[-1])) / size)
+        apart = float(np.abs(x - np.interp(t, half, y)).mean())
+        out[path] = float(max(abs(x.max() - y.max()), abs(x.min() - y.min()), abs(x[-1] - y[-1]), apart) / size)
     return out
 
 
@@ -846,7 +849,8 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
             world.march(first[1] / 2, paths)
             if world.cut:
                 raise _TimeUp
-            moved = _compare(series, _series(world, paths)[1])
+            finer, again = _series(world, paths)
+            moved = _compare(series, again, t, finer)
             worst = max(moved, key=moved.get) if moved else None
             trust = {"ran": True, "step_s": [_s(first[1]), _s(first[1] / 2)],
                      "moved": {ce.said(p): _s(v) for p, v in moved.items()},

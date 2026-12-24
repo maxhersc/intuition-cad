@@ -12,13 +12,17 @@ text; they were wired in afterwards. Pinned here, with no kernel:
 * `args: {"help": true}` answers the query's full arguments and calls nothing.
 """
 import ast
+import re
 
 from _harness import ROOT, check, report, section
 
+import acceptance
+import athena_mcp
 import llm
 import one_agent
 
-NEW = ("motion", "drive", "modal", "buckling", "thrust", "drag", "thermal", "cooling", "flow", "coupled")
+NEW = ("motion", "drive", "modal", "buckling", "thrust", "drag", "thermal", "cooling", "flow", "coupled",
+       "airfoil", "wing", "propeller")
 
 section("The agent's list is the kernel's")
 tree = ast.parse((ROOT / "kernel" / "athena_kernel" / "mechanics.py").read_text())
@@ -29,10 +33,25 @@ for node in ast.walk(tree):
         kernel = {k.value for k in node.value.keys}
 check("mechanics.QUERIES was found and holds the new queries",
       set(NEW) <= kernel, sorted(kernel))
-check("every query the agent may name is one the kernel answers, but `script`, which "
-      "`script_run.py` runs on this side",
-      set(one_agent.SIMULATE_QUERIES) - {"script"} <= kernel,
+check("every query the agent may name is one the kernel answers",
+      set(one_agent.SIMULATE_QUERIES) <= kernel,
       set(one_agent.SIMULATE_QUERIES) - kernel)
+lifting = {f.name: {a.arg for a in f.args.args + f.args.kwonlyargs}
+           for f in ast.parse((ROOT / "kernel" / "athena_kernel" / "lifting.py").read_text()).body
+           if isinstance(f, ast.FunctionDef) and f.name in acceptance.LIFTING_ARGS}
+for name, takes in acceptance.LIFTING_ARGS.items():
+    check(f"an acceptance item takes every argument of `{name}` but `detail`, and no other",
+          set(takes) - {"limits"} == lifting[name] - {"detail"}, set(takes) ^ lifting[name])
+    told = one_agent.SIMULATE_DETAIL[name]
+    left = {a for a in lifting[name] if not re.search(rf"\b{a}\b", told)}
+    check(f"...and `{name}`'s help names them all", left <= {"n", "source", "time_limit_s"}, left)
+check("a script is a tool of its own, not marked read-only, that says it runs with no fence",
+      "script" not in one_agent.SIMULATE_QUERIES
+      and athena_mcp.ANNOTATIONS[one_agent.ANALYSIS_SCRIPT] == {"readOnlyHint": False}
+      and "NO FENCE" in one_agent.ANALYSIS_SCRIPT_HELP and "delete files" in one_agent.ANALYSIS_SCRIPT_HELP)
+check("`simulate` says which of its queries run the project's own Python, unfenced",
+      "`motion`'s controller and `coupled`'s code run the project's own Python files, with no fence"
+      in one_agent.SIMULATE_HELP)
 check("the new queries are offered to the agent",
       all(q in one_agent.SIMULATE_QUERIES for q in NEW))
 

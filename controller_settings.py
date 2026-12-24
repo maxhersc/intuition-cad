@@ -33,12 +33,32 @@ def available(folder) -> list[str]:
     return sorted(f"{FOLDER}/{p.name}" for p in root.glob("*.py") if p.is_file())
 
 
-def project_file(raw, label: str, folder=None) -> str:
-    """The absolute path of the project's own Python file *raw* (relative to the project
+#: More text than this is no file of a section's points.
+SECTION_CHARS = 2_000_000
+
+
+def for_sections(value, folder=None):
+    """*value* with each {"file": path} in it, a wing's or a blade's section, as {"dat": the file's
+    text, "name": its name}: the kernel reads no project file. Raises ValueError."""
+    if isinstance(value, list):
+        return [for_sections(v, folder) for v in value]
+    if not isinstance(value, dict):
+        return value
+    if isinstance(value.get("file"), str):
+        path = Path(project_file(value["file"], "a section's file", folder, "sections/x.dat"))
+        if path.stat().st_size > SECTION_CHARS:
+            raise ValueError(f"a section's file {value['file']!r} is too large to be a list of points")
+        rest = {k: v for k, v in value.items() if k != "file"}
+        return {"name": path.stem, **rest, "dat": path.read_text(encoding="utf-8", errors="replace")}
+    return {k: for_sections(v, folder) for k, v in value.items()}
+
+
+def project_file(raw, label: str, folder=None, like="links/delay.py") -> str:
+    """The absolute path of the project's own file *raw* (relative to the project
     folder, or absolute). Raises ValueError naming what is wrong."""
     folder = folder if folder is not None else project_folder()
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"{label} is a .py file of the project, e.g. \"links/delay.py\"")
+        raise ValueError(f"{label} is a {Path(like).suffix} file of the project, e.g. \"{like}\"")
     path = Path(raw.strip()).expanduser()
     if not path.is_absolute():
         path = Path(folder or Path.cwd()) / path

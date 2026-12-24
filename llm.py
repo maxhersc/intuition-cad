@@ -669,6 +669,19 @@ def _project_args(which: str, args: dict) -> dict:
                                           for a in acts.values()):
             import motor_settings
             args = motor_settings.for_call(args)
+    if which in ("airfoil", "wing", "propeller"):
+        # a section named by its file of the project, as the text in it
+        import controller_settings
+        try:
+            args = controller_settings.for_sections(args)
+        except ValueError as exc:
+            raise PipelineError(str(exc)) from None
+        if which == "propeller" and isinstance(args.get("drive"), str):
+            # a motor named by its component, as `drive`'s are
+            import motor_settings
+            named = args["drive"].removeprefix(motor_settings.PREFIX)
+            got = motor_settings.for_call({"motors": {"drive": named}})
+            args = dict(args, drive=got["motors"]["drive"])
     if which == "coupled":
         # each query inside it takes from the project what it would take alone
         if isinstance(args.get("code"), dict):
@@ -705,7 +718,8 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     # so the wait follows it: the limit and a margin, never less than the rest.
     usual = {"motion": 30.0, "stress": 45.0, "print": 45.0, "drive": 45.0, "cnc": 45.0,
              "thermal": 45.0, "modal": 45.0, "buckling": 45.0, "make": 45.0,
-             "topology": 240.0, "flow": 90.0, "coupled": 120.0}
+             "topology": 240.0, "flow": 90.0, "coupled": 120.0,
+             "airfoil": 600.0, "wing": 600.0, "propeller": 600.0}
     if which in usual:
         try:
             limit = float(args.get("time_limit_s") or usual[which])
@@ -716,7 +730,7 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             ctl = args.get("controller")
             step = ctl.get("step_limit_s") if isinstance(ctl, dict) else None
             margin = 80.0 + (2 * step if isinstance(step, (int, float)) else 0)
-        elif which in ("flow", "coupled", "topology"):
+        elif which in ("flow", "coupled", "topology", "airfoil", "wing", "propeller"):
             margin = 0.2 * limit + 40.0
         else:
             margin = 20.0

@@ -752,6 +752,7 @@ MCP_DESCRIPTIONS = {
 MCP_PREFIX = {
     "measure": "On one design, or an assembly (`design`). ",
     "simulate": "On one design, or an assembly (`design`): when you choose to test it. ",
+    "analysis_script": "On one design, or an assembly (`design`). ",
     "study": "On one design, or an assembly (`design`); a long one answers after minutes. ",
     "accept": ("A design's own requirements, kept in this server: for requirements every agent "
                "and server shares, write `[[requirement]]` tables in `project.toml` (see "
@@ -781,7 +782,7 @@ _SIMULATE_ONE_LINE = {
     "buckle": "- buckle: Euler's critical load of a column and whether it holds",
     "stress": ("- stress: a linear-static finite-element solve of ONE body (gmsh and ccx): "
                "peak von Mises and where, displacement, safety factor, the reaction. A peak at "
-               "a fixed or loaded face's edge is NOT a yield prediction; a point load, a "
+               "a fixed or loaded face's edge is NOT a yield prediction; a bare "
                "moment, a missing value or no solver is NOT MEASURED"),
 }
 
@@ -1076,6 +1077,8 @@ ANNOTATIONS = {
     "state": {"readOnlyHint": True},
     "measure": {"readOnlyHint": True},
     "simulate": {"readOnlyHint": True},
+    # runs a Python file of the project with no fence: it can do anything a program can
+    "analysis_script": {"readOnlyHint": False},
     "study": {"readOnlyHint": True},
     "render": {"readOnlyHint": True},
     "show": {"readOnlyHint": True},     # writes under build/show/, as `render` its picture
@@ -1156,6 +1159,7 @@ TOOL_TIER = {
     "show": "core",             # the pictures and videos a person is given
     "measure": "core",          # gaps, overlaps, walls, sections: the commonest questions
     "simulate": "core",         # every machine and strength question (2-5 calls a run, REPORT.md)
+    "analysis_script": "core",  # the agent's own coupling or search over those questions
     "check": "core",            # the acceptance list and the project's requirements, measured
     "accept": "core",           # states what the part must be
     "done": "core",             # ends the run and reports what fails
@@ -1748,7 +1752,7 @@ class AthenaServer(StdioServer):
     #: The calls that only read the design: they run beside each other (and,
     #: when the home kernel is busy, on copies of the design), never beside a
     #: call that changes it. `check` without a scope builds nothing.
-    SHARED = ("measure", "simulate", "state", "render", "check")
+    SHARED = ("measure", "simulate", "analysis_script", "state", "render", "check")
 
     def _shared_call(self, name: str, arguments) -> bool:
         return (name in self.SHARED and self._speedy() and kernel_reads.parallel_reads_on()
@@ -1963,7 +1967,7 @@ class AthenaServer(StdioServer):
                 "written under build/)")
 
     # tools that read a design and say so when its file has moved on
-    _NOTES_STALE = ("state", "measure", "simulate", "check")
+    _NOTES_STALE = ("state", "measure", "simulate", "analysis_script", "check")
 
     def _call_on(self, slot: _Slot, name: str, arguments: dict, arm):
         if name == "render":

@@ -1,4 +1,4 @@
-"""`simulate("script")` through the REAL MCP server and kernel (docs/sim/script.md).
+"""The `analysis_script` tool through the REAL MCP server and kernel (docs/sim/script.md).
 
 A steel bar, 100 x 10 x t mm, with `t` in `P`. Under 10 N at its tip it bends by
 `P L^3 / (3 E I)`, `I = 10 t^3 / 12`: at E = 200 GPa the thinnest bar that bends
@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from _harness import ROOT, check, report, section
@@ -71,6 +72,23 @@ print("said aloud")
     "breaks.py": "log('one', 1)\nx = 1\ny = x / 0\n",
     "forever.py": "import time\nlog('started', True)\nquery('mass')\nwhile True:\n    time.sleep(0.1)\n",
     "nope.py": "variant({'nope': 1}).query('mass')\n",
+    # a program it starts, which holds none of its pipes and says it is alive until it is stopped
+    "starts.py": '''
+import os, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c",
+                          "import time\\nwhile True: time.sleep(0.2)"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open("child.pid", "w").write(str(child.pid))
+log("child", child.pid)
+while args["wait"]:
+    time.sleep(0.1)
+result = child.poll()
+''',
+    "gaps.py": '''
+def gap(g):
+    return variant({"gap": g}).query("clearance", a="One.Bar", b="Two.Bar")["gap_mm"]
+result = [query("clearance", a="One.Bar", b="Two.Bar")["gap_mm"], gap(3), gap(7.5)]
+''',
 }
 for name, text in FILES.items():
     (PROJECT / "scripts" / name).write_text(text, encoding="utf-8")
@@ -107,9 +125,8 @@ class Client:
         text = "".join(b.get("text", "") for b in result.get("content", []))
         return bool(result.get("isError")), text
 
-    def script(self, name, **more):
-        return self.call("simulate", design="parts/bar.py", query="script",
-                         args={"file": f"scripts/{name}", **more})
+    def script(self, name, design="parts/bar.py", **more):
+        return self.call("analysis_script", design=design, file=f"scripts/{name}", **more)
 
     def close(self):
         try:
@@ -162,16 +179,50 @@ try:
     bad, text = client.script("breaks.py")
     check("the error has its line, and what was logged is kept",
           "ERROR at line 3: y = x / 0" in text and "one" in text, text[:800])
+    check("...and it is not `measured`", '"measured":false' in text.split("Numbers:")[-1], text[:800])
     bad, text = client.script("forever.py", time_limit_s=8)
     check("stopped at its limit, the log and the finished call kept",
           "STOPPED" in text and "started" in text and "mass" in text and "time_limit_s" in text, text[:800])
     bad, text = client.script("nope.py")
     check("an unknown P name says what `P` states", "`P` states no number 'nope'" in text and "t = 4" in text,
           text[:500])
-    bad, text = client.call("simulate", design="parts/bar.py", query="script",
-                            args={"file": "scripts/missing.py"})
+    bad, text = client.script("missing.py")
     check("a missing file is refused", bad and "not a file" in text, text)
+    bad, text = client.call("simulate", design="parts/bar.py", query="script", args={"file": "scripts/own.py"})
+    check("`simulate` runs no script, and names the tool that does", bad and "analysis_script" in text, text)
+
+    section("nothing it started outlives it")
+
+    def alive():
+        time.sleep(0.5)
+        pid = int((PROJECT / "scripts" / "child.pid").read_text())
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        os.kill(pid, 9)                         # this test's own, left by a failure
+        return True
+
+    if os.name != "nt":
+        bad, text = client.script("starts.py", args={"wait": True}, time_limit_s=4)
+        check("a program it started is stopped with it at the time limit",
+              "STOPPED" in text and "child" in text and not alive(), text[:500])
+        bad, text = client.script("starts.py", args={"wait": False})
+        check("...and when it ends by itself", "DONE" in text and not alive(), text[:500])
+
+    section("a variant of an assembly")
+    (PROJECT / "assemblies").mkdir()
+    (PROJECT / "assemblies" / "pair.py").write_text(
+        'P = {"gap": 5}\n'
+        'use("parts/bar.py", at=(0, 0, 0), name="One", grounded=True)\n'
+        'use("parts/bar.py", at=(0, 10 + P["gap"], 0), name="Two")\n', encoding="utf-8")
+    bad, text = client.call("build", design="assemblies/pair.py")
+    check("the assembly builds", not bad, text[:600])
+    bad, text = client.script("gaps.py", design="assemblies/pair.py", time_limit_s=600)
+    got = result_of(text) or []
+    check("the gap follows `P` on the copies, and the design keeps its own",
+          len(got) == 3 and all(abs(a - b) < 1e-6 for a, b in zip(got, (5, 3, 7.5))), text[:900])
 finally:
     client.close()
 
-raise SystemExit(report(min_checks=12))
+raise SystemExit(report(min_checks=16))

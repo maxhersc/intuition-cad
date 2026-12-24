@@ -41,9 +41,9 @@ WING_ERRORS = (
     "million). Lift slope 1 to 4 % high, best lift over drag 5 to 15 % high, least drag 10 to 23 % low, and the "
     "highest lift 12 to 32 % HIGH, worst on the thickest roots: the stall angle and highest lift are upper bounds")
 ROTOR_ERRORS = (
-    "MEASURED AGAINST this chain: a 10 x 7 propeller (UIUC data) thrust 1 to 5 % and power 1 to 2 % low; a thin 10 x "
-    "4.7 one 6 and 7 % low near hover, 34 and 24 % low at an advance ratio of 0.45, and up to 54 % low with less exact "
-    "geometry; the NREL Phase VI turbine's torque within 1 % before stall. Every section's highest lift is an upper bound")
+    "MEASURED AGAINST this chain: a 10 x 7 propeller (UIUC data) thrust 7 % high to 11 % low, power 5 % high to 9 % "
+    "low (how its sections are drawn matters as much), and efficiency within 3 %; a thin 10 x 4.7 one 6 and 7 % low near hover, 34 "
+    "and 24 % low at an advance ratio of 0.45, and up to 54 % low with less exact geometry; the NREL Phase VI turbine's torque within 1 % before stall. Every section's highest lift is an upper bound")
 SECTION_ERRORS = (
     "MEASURED AGAINST this method (docs/sim/aero-section.md): highest lift 6 to 29 % high in 18 of 19 cases and "
     "48 % in one, so it and the stall angle are upper bounds; the least drag of a smooth section 10 to 19 % low "
@@ -132,7 +132,8 @@ def _finish(out, f, said, notes, errors, seconds):
     names, words = estimate_words(f.figures)
     out["fluid"] = {"name": f.name, "at_c": f.at_c, "density_kg_m3": round(f.density, 5),
                     "viscosity_pa_s": float(f"{f.viscosity:.5g}"), "from": f.words}
-    out["estimates"] = [*out.get("estimates", []), *said, *([words] if words else [])]
+    out["assumptions"] += [*said, *([words] if words else [])]
+    out["estimates"] = [*out.get("estimates", []), *names]
     out["measured_errors"] = errors
     out["holds"] = not out["not_held"]
     if out["not_held"]:
@@ -741,7 +742,7 @@ def _designed(spec, rpms, speeds, body, blade, drive, mode, medium, ncrit, trip,
         raise NotMeasured(f"`design` is {{{', '.join(DESIGN_KEYS)}}}: thrust_n or power_w, and tip_mm and hub_mm RADII")
     missing = [k for k in ("tip_mm", "hub_mm", "count", "section") if spec.get(k) is None]
     if missing or len(rpms) != 1 or len(speeds) != 1:
-        raise NotMeasured("a design needs one `rpm` and one `speed_m_s`" +(f", and `design.{'`, `design.'.join(missing)}`" if missing else ""))
+        raise NotMeasured("a design needs one `rpm` and one `speed_m_s`" + (f", and `design.{'`, `design.'.join(missing)}`" if missing else ""))
     shape = _section(spec["section"], "`design.section`")
     table = _Polars([(0.0, shape.coords)], 0.0, ncrit, trip, deadline)
     got = prop_solver.design(rpms[0], speeds[0], _number(spec["tip_mm"], "design.tip_mm", positive=True),

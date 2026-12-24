@@ -184,15 +184,11 @@ KINDS: dict[str, str] = {
                   "max_stress_mpa with limit_source and/or min_safety_factor (needs "
                   "yield_mpa), and region (away, the default: one body depth from every "
                   "fixed or loaded face; or peak). A peak at a constraint edge reads NOT "
-                  "MEASURED; so does a missing value, a point load or no solver.",
+                  "MEASURED; so does a missing value or no solver.",
     "fem_displacement": "the largest displacement of one body under stated loads, from "
                         "the same finite-element solve. Fields: as `fem_stress`, then "
                         "max_displacement_mm with limit_source. NOT MEASURED as for "
                         "`fem_stress`.",
-    "thermal_max": "the hottest point: `simulate thermal`'s args; max_temp_c "
-                   "with limit_source, of (one body).",
-    "flow_max": "same, from `flow`.",
-    "coupled": "its `limits`.",
     "held": "the parts hold together, measured: each body slid 1.5 mm along "
             "each axis inside its part, and each joint's moving side against "
             "the rest, must meet something; and with the fasteners out it "
@@ -204,7 +200,7 @@ KINDS: dict[str, str] = {
     **{k: "see GROUPED" for k in (
         "print_unprinted", "print_overhang", "print_islands", "cnc_unreached",
         "cnc_leftover", "cnc_past_flute", "make_undercut", "make_draft", "make_unreachable",
-        "make_sharp_inside")},
+        "make_sharp_inside", "thermal_max", "flow_max", "coupled", "airfoil","wing", "propeller")},
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
@@ -212,13 +208,16 @@ KINDS: dict[str, str] = {
 #: Kinds declared together share one line of the `accept` description, which has a
 #: length a client will show: (their names, what they measure and take).
 GROUPED = (
-    ("print_unprinted (max_mm3), print_overhang (max_mm2), print_islands (max, 0)",
-     "`simulate print`'s args and limit_source."),
+    ("thermal_max, flow_max (max_temp_c, of: a body)",
+     "hottest point; `thermal`, `flow`."),
+    ("print_unprinted (max_mm3), print_overhang (max_mm2), print_islands (max, 0)", "`print`."),
     ("cnc_unreached, cnc_leftover, cnc_past_flute (max_mm3)",
-     "`simulate cnc`'s args and limit_source: undercut, left by the mill, past flutes."),
-    ("make_undercut, make_draft, make_unreachable (max_mm2), make_sharp_inside (max, 0)",
-     "`simulate make`'s args and limit_source."),
+     "`cnc`: undercut, left by the mill, past flutes."),
+    ("make_undercut, make_draft, make_unreachable (max_mm2), make_sharp_inside (max, 0)", "`make`."),
+    ("coupled, airfoil, wing, propeller", "`limits` [{of: a number in the answer, min | max}]."),
 )
+#: What every line of `GROUPED` has in common, said once above them.
+GROUPED_HEAD = "- With the args of the `simulate` query named, and limit_source:"
 
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
@@ -226,7 +225,7 @@ DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "thermal_max", "flow_max", "coupled", "print_unprinted", "print_overhang", "print_islands",
         "make_undercut", "make_draft",
         "make_unreachable", "make_sharp_inside", "cnc_unreached", "cnc_leftover",
-        "cnc_past_flute")
+        "cnc_past_flute", "airfoil", "wing", "propeller")
 
 #: The kinds the machine tests answer, and for each the arguments an item may
 #: carry (the query's own) and the limits it is checked against. An argument or
@@ -252,6 +251,20 @@ COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "sta
 FLOW_ARGS = ("bodies", "heat", "fans", "openings", "sides", "domain", "fluid", "inlet_c", "k_w_mk",
              "k_source", "materials", "contacts", "resistances", "buoyancy", "turbulence", "cell_mm",
              "converge", "source", "time_limit_s", "pose", "max_cells", "max_iterations")
+
+#: What a lifting surface's or a rotor's item carries to its query (docs/sim/aerodynamics.md),
+#: with the `limits` it is judged on. `test_simulate_queries` keeps these the queries' own.
+_STREAM = ("speed_m_s", "fluid", "at_c", "pressure_pa", "depth_m", "pose", "ncrit", "trip", "source",
+           "time_limit_s", "limits")
+LIFTING_ARGS = {
+    "airfoil": ("section", "body", "at", "reynolds", "chord_mm", "alpha_deg", "mach", "flow", "up",
+                "span", *_STREAM),
+    "wing": ("bodies", "surfaces", "alpha_deg", "cl", "lift_n", "beta_deg", "rates", "flow", "up",
+             "controls", "trim", "cg_mm", "ground_mm", "friction", "reference", "chordwise", "spanwise",
+             *_STREAM),
+    "propeller": ("body", "blade", "rpm", "mode", "drive", "ratio", "design", "axis", "centre", "count",
+                  "hub_mm", "n", *_STREAM),
+}
 
 #: What a print item carries to `simulate print`, the query's own arguments (a setting
 #: left out comes from `[print]` in the project's `project.toml`).
@@ -305,6 +318,7 @@ MACHINE_ARGS = {
     "thermal_max": THERMAL_ARGS,
     "flow_max": FLOW_ARGS,
     "coupled": COUPLED_ARGS,
+    **LIFTING_ARGS,
     "print_unprinted": PRINT_ARGS,
     "print_overhang": PRINT_ARGS,
     "print_islands": PRINT_ARGS,
@@ -323,6 +337,7 @@ MACHINE_LIMITS = {
     "thermal_max": ("max_temp_c", "of", "limit_source"),
     "flow_max": ("max_temp_c", "of", "limit_source"),
     "coupled": ("limit_source",),
+    **{k: ("limit_source",) for k in LIFTING_ARGS},
     "print_unprinted": ("max_mm3", "limit_source"),
     "print_overhang": ("max_mm2", "limit_source"),
     "print_islands": ("max", "limit_source"),
@@ -332,14 +347,14 @@ MACHINE_LIMITS = {
 MACHINE = tuple(MACHINE_ARGS)
 
 
-_LINES = tuple(k for names, _ in GROUPED for k in re.findall(r"[a-z]+_[a-z_]+", names)
+_LINES = tuple(k for names, _ in GROUPED for k in re.findall(r"[a-z_]+", names)
                if k in KINDS)
 
 
 def kinds_text() -> str:
     """The kinds as the `accept` description lists them."""
     lines = [f"- {k}: {v}" for k, v in KINDS.items() if k != "stated" and k not in _LINES]
-    lines += [f"- {names}: {what}" for names, what in GROUPED]
+    lines += [GROUPED_HEAD, *(f"- {names}: {what}" for names, what in GROUPED)]
     return "\n".join(lines + [f"- stated: {KINDS['stated']}"])
 
 
@@ -538,7 +553,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         if key in sim and not isinstance(sim[key], list):
             problems.append(f"{label}: `{key}` must be a list")
     for key in ("pose", "masses", "at", "payload", "force", "section", "thermal", "materials"):
-        if key in sim and not isinstance(sim[key], dict):
+        if key in sim and not isinstance(sim[key], dict) and not (kind == "airfoil" and key != "pose"):
             problems.append(f"{label}: `{key}` must be an object")
     for key in ("body", "joint", "case", "mode", "material", "end"):
         if key in sim and (not isinstance(sim[key], str) or not sim[key].strip()):
@@ -616,6 +631,13 @@ def _machine_item(kind, raw, item, label) -> list[str]:
     elif kind == "coupled":
         if "duration_s" not in sim or not isinstance(sim.get("limits"), list) or not sim["limits"]:
             problems.append(f"{label}: needs `duration_s`, and `limits` [{{of, max | min}}]")
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
+    elif kind in LIFTING_ARGS:
+        rows = sim.get("limits")
+        if not isinstance(rows, list) or not rows or not all(
+                isinstance(r, dict) and isinstance(r.get("of"), str) and not set(r) - {"of", "min", "max"}
+                and (_num(r.get("min")) is not None or _num(r.get("max")) is not None) for r in rows):
+            problems.append(f"{label}: needs `limits` [{{of: a number in the answer, min and/or max}}]")
         item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind in MAKE_KINDS:
         field = MAKE_KINDS[kind][1]
@@ -837,6 +859,11 @@ def _describe_machine(item: dict, span: str) -> str:
         return (f"over {sim['duration_s']:g} s together: " + ", ".join(
             f"{r.get('of')} {'<=' if 'max' in r else '>='} {r.get('max', r.get('min'))}"
             for r in sim["limits"] if isinstance(r, dict)) + f" [limit: {item.get('limit_source', '?')}]")
+    if kind in LIFTING_ARGS:
+        return (f"{kind}: " + ", ".join(
+            f"{r['of']} {'>=' if k == 'min' else '<='} {r[k]:g}" for r in sim["limits"]
+            for k in ("min", "max") if _num(r.get(k)) is not None)
+            + f" [limit: {item.get('limit_source', '?')}]")
     if kind == "joint_torque":
         return (f"{sim.get('joint')} holds at most {item['hi']:g}{at} "
                 f"[limit: {item.get('limit_source', '?')}]")
@@ -1105,6 +1132,8 @@ def _machine_result(item, state, measure) -> Result:
             return _flow_result(item, sim, measure, out)
         if kind == "coupled":
             return _coupled_result(item, sim, measure, out)
+        if kind in LIFTING_ARGS:
+            return _lifting_result(item, sim, measure, out)
         if kind in PRINT_KINDS:
             return _print_result(item, sim, measure, out)
         if kind in CNC_KINDS:
@@ -1294,6 +1323,49 @@ def _coupled_result(item, sim, measure, out) -> Result:
         text += "; the step was not checked against half of it"
     if not broken and (doubts or any(r["ok"] is None for r in rows)):
         return out(UNMEASURED, text)
+    return _estimated(out, FAIL if broken else PASS, text,
+                      list(got.get("estimates") or []) + _limit_guessed(item))
+
+
+def _lifting_result(item, sim, measure, out) -> Result:
+    """Every limit of an `airfoil`, `wing` or `propeller`. An answer that does not hold (stalled,
+    not converged, read outside its solved sections, boiling) is NOT MEASURED. So is a limit an
+    upper bound (a stall angle) meets only because it is one: under the bound is not over it."""
+    sim = dict(sim)
+    rows = sim.pop("limits")
+    got = measure(item["kind"], **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "it was not solved"))
+    said, broken, unsure = [], False, []
+    for r in rows:
+        of = r["of"].strip()
+        try:
+            value = _num(ranges.dig(got, of))
+        except KeyError:
+            value = None
+        if value is None:
+            said.append(of)
+            unsure.append(f"`{of}` is not a number in the answer, which has {', '.join(sorted(got))}")
+            continue
+        row = got
+        if of.startswith("points."):
+            row = ranges.dig(got, ".".join(of.split(".")[:2]))
+        unsure += [w for w in row.get("not_held") or [] if w not in unsure]
+        bound = any(of == b or of.startswith(b + ".") for b in got.get("upper_bounds") or [])
+        for which in ("min", "max"):
+            limit = _num(r.get(which))
+            if limit is None:
+                continue
+            kept = value >= limit if which == "min" else value <= limit
+            said.append(f"{of} {value:.5g} against at {'least' if which == 'min' else 'most'} {limit:g}")
+            if bound and kept == (which == "min"):
+                unsure.append(f"{of} is an upper bound, so it cannot show this limit is "
+                              f"{'met' if kept else 'broken'}")
+            else:
+                broken = broken or not kept
+    text = "; ".join(said) + f" [{item.get('limit_source')}]"
+    if unsure:
+        return out(UNMEASURED, text + "; " + "; ".join(unsure))
     return _estimated(out, FAIL if broken else PASS, text,
                       list(got.get("estimates") or []) + _limit_guessed(item))
 
