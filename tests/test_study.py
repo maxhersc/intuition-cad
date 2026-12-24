@@ -20,6 +20,7 @@ from _harness import check, report, section
 
 import acceptance as A
 import athena_mcp
+import kernel_client
 import llm
 import one_agent
 import study as S
@@ -271,6 +272,52 @@ try:
     check("a bad time limit answers in words", bad and "seconds" in text, text)
 finally:
     S.built = was
+
+section("The copies a variant is built on")
+
+
+class Member:
+    """A kernel that answers, gives up on `slow`, or dies and is started again on `dies`."""
+
+    def __init__(self):
+        self.proc, self.restarts, self.stopped = None, 0, 0
+
+    def running(self):
+        return True
+
+    def request(self, kind, **_):
+        if kind == "slow":
+            raise kernel_client.KernelTimeout("no answer")
+        self.restarts += kind == "dies"
+        return {"status": "success"}
+
+    def stop(self):
+        self.stopped += 1
+
+
+members = {}
+S.use_pool(SimpleNamespace(home=lambda design: members.setdefault(design, Member())))
+try:
+    with S.on_copy("a", 2) as first:
+        first.holding = "a"
+        with S.on_copy("b", 2) as second:
+            second.holding = "b"
+    with S.on_copy("a", 2) as again:
+        check("two at once are two kernels, and each is found again by what it holds",
+              len(members) == 2 and again is first, members)
+    with S.on_copy("b", 2) as again:
+        again.request("dies")
+        check("a kernel that died holds nothing that can be trusted", again is second and again.holding is None)
+        again.holding = "b"
+    try:
+        with S.on_copy("a", 2) as again:
+            again.request("slow")
+    except kernel_client.KernelTimeout:
+        pass
+    check("one given up at work is ended, and only that one",
+          first.member.stopped == 1 and first.holding is None and second.member.stopped == 0)
+finally:
+    S.use_pool(None)
 
 tool = next(t for t in one_agent.tools() if t["name"] == "study")
 check("the agent has the tool, with what it does and does not do",

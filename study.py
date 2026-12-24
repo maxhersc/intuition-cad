@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import math
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -136,15 +137,46 @@ def tests_of(raw, items: list[dict], held: bool) -> list[Test]:
 # ─── one variant ────────────────────────────────────────────────────────────
 
 _pool: kernel_pool.KernelPool | None = None
-#: One study at a time: variants share one kernel process and its one design.
+#: One `study` at a time. What builds on a copy borrows one of `_copies` (`on_copy`).
 _lock = threading.Lock()
 DESIGN = "athena-study"
+#: Kernels that hold variants at once unless the caller says: each is a process of its own,
+#: about 170 MB before it opens anything large.
+COPIES = max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
+class Copy:
+    """One kernel that holds one variant, and which one (*holding*, the caller's own key: None when
+    it holds nothing of anybody's)."""
+
+    def __init__(self, number: int):
+        self.design = DESIGN if number == 0 else f"{DESIGN}-{number}"
+        self.member, self.holding, self.busy, self.lost, self.owner = None, None, False, False, None
+
+    def request(self, kind, **fields):
+        restarts = self.member.restarts
+        try:
+            return self.member.request(kind, **fields)
+        except BaseException:
+            self.lost = True        # it was given up: the kernel may be at it still
+            raise
+        finally:
+            if self.member.restarts != restarts:
+                self.holding = None         # it crashed: what it holds now is not known
+
+    def __getattr__(self, name):
+        return getattr(self.__dict__["member"], name)
+
+
+_copies: list[Copy] = []
+_free = threading.Condition()
 
 
 def pool() -> kernel_pool.KernelPool:
     global _pool
     if _pool is None:
-        _pool = kernel_pool.KernelPool(size=1)
+        # a kernel for each copy; how many copies there are is `on_copy`'s to say
+        _pool = kernel_pool.KernelPool(size=10_000)
     return _pool
 
 
@@ -152,33 +184,99 @@ def use_pool(replacement: kernel_pool.KernelPool | None) -> None:
     """Replace (or, with None, drop) the pool. For tests."""
     global _pool
     _pool = replacement
+    _copies.clear()
 
 
 def shutdown() -> None:
     global _pool
     held, _pool = _pool, None
+    _copies.clear()
     if held is not None:
         held.shutdown()
 
 
-#: What the study kernel holds built, for a caller (`script_run.py`) that asks a copy several
-#: questions and lets go of the lock between them: None when it holds nothing of theirs.
-holding = None
+def _borrow(key, most: int, owner) -> Copy:
+    """An idle copy: the one that holds *key*, else one whose kernel runs and that holds nothing, else
+    the longest unused; a new one when none is idle. While *owner* has *most* of them it waits."""
+    while True:
+        with _free:
+            if sum(c.busy and c.owner == owner for c in _copies) < max(1, most):
+                idle = [c for c in _copies if not c.busy]
+                found = next((c for c in idle if key is not None and c.holding == key), None) or min(
+                    idle, key=lambda c: (c.member is None or not c.member.running(), c.holding is not None),
+                    default=None)
+                if found is None:
+                    found = Copy(len(_copies))
+                    _copies.append(found)
+                found.busy, found.owner = True, owner
+                # last in line, so that of the idle ones the longest unused is built over
+                _copies.remove(found)
+                _copies.append(found)
+                return found
+            _free.wait(0.25)
+        llm.raise_if_cancelled()
+
+
+def _stop(copy: Copy) -> None:
+    """End its kernel. The next to borrow it starts another."""
+    copy.holding, copy.lost = None, False
+    if copy.member is not None:
+        proc = copy.member.proc
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        copy.member.stop()
 
 
 @contextlib.contextmanager
-def on_copy():
-    """This thread's requests go to the study kernel's one design inside the block."""
-    member = pool().home(DESIGN)
-    with llm.scoped_design(), kernel_client.using(member), llm.no_render():
-        llm.use_design(DESIGN)
-        yield
+def on_copy(key=None, most: int = 1, owner="study"):
+    """This thread's requests go to a kernel that is not the design's inside the block, and no other
+    thread's do. Gives the `Copy`; `copy.holding == key` says it still has that variant built. The
+    threads of one *owner* have up to *most* kernels between them. One that was left at work by a
+    request that was given up (a timeout, a cancel) is ended, so the next variant does not wait for
+    it."""
+    copy = _borrow(key, most, owner)
+    try:
+        copy.member = pool().home(copy.design)
+        with llm.scoped_design(), kernel_client.using(copy), llm.no_render():
+            llm.use_design(copy.design)
+            yield copy
+    finally:
+        try:
+            if copy.lost:
+                _stop(copy)
+        finally:
+            with _free:
+                copy.busy = False
+                _free.notify_all()
+
+
+def let_go(mine) -> None:
+    """The copies whose `holding` *mine* accepts are done with: one kernel is kept for the next
+    caller, with its document closed, and the rest are ended."""
+    with _free:
+        done = [c for c in _copies if not c.busy and (c.holding is None or mine(c.holding))]
+        for copy in done:
+            copy.busy = True
+        keep = len(done) == len(_copies)
+    for n, copy in enumerate(done):
+        try:
+            if keep and n == 0:
+                if copy.holding is not None:
+                    with llm.scoped_design(), kernel_client.using(copy):
+                        llm.use_design(copy.design)
+                        close_copy(copy)
+                if copy.lost:
+                    _stop(copy)
+            else:
+                _stop(copy)
+        finally:
+            with _free:
+                copy.busy = False
+                _free.notify_all()
 
 
 def rebuild(entries: list, plan: dict | None, material: str, values: dict):
     """(error, state) of the recipe replayed with *values*, inside `on_copy`."""
-    global holding
-    holding = None
     llm.send_request_to_fusion("new_document", label="study")
     error, _, state = recipe_runs._replay_entries(
         [dict(e) for e in entries], plan, {}, values=dict(values), render_last=False)
@@ -189,10 +287,11 @@ def rebuild(entries: list, plan: dict | None, material: str, values: dict):
     return error, state
 
 
-def close_copy() -> None:
-    """Close the copy, inside `on_copy`. The next `rebuild` starts a new one anyway."""
-    global holding
-    holding = None
+def close_copy(copy: Copy) -> None:
+    """Close what *copy* holds, inside `on_copy`. The next `rebuild` starts a new one anyway."""
+    copy.holding = None
+    if copy.lost:
+        return                      # its kernel is about to be ended
     try:
         llm.send_request_to_fusion("close_document", timeout=30)
     except llm.PipelineCancelled:
@@ -205,11 +304,12 @@ def close_copy() -> None:
 def built(entries: list, plan: dict | None, material: str, values: dict):
     """The recipe replayed with *values* in a kernel that is not the design's.
     Yields `(error, state)`; measurements made inside the block read that copy."""
-    with on_copy():
+    with on_copy() as copy:
+        copy.holding = None
         try:
             yield rebuild(entries, plan, material, values)
         finally:
-            close_copy()
+            close_copy(copy)
 
 
 def _clip(text) -> str:
