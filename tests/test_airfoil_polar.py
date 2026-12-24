@@ -196,5 +196,9 @@ for code, reynolds, want, off in (("4412", 0.219e6, 1.32, 0.09), ("4415", 3.34e6
     got = ap.polar(naca4(code), reynolds, alphas=np.arange(6.0, 22.0)).cl_max
     check(f"NACA {code} at Re {reynolds:.3g}: {got or 0:.2f} against {want} ({100 * ((got or 0) / want - 1):+.0f} %)",
           got and 0 < got / want - 1 < off, off)
+# Report 586's 0.91 for the 0012 is itself low: the low-turbulence tunnel has 1.16 at Re 1e6 (Loftin and
+# Smith, NACA TN 1945, 1949, figure 22, read off the chart)
+got = ap.polar(naca4("0012"), 1e6, alphas=np.arange(6.0, 22.0)).cl_max or 0
+check(f"NACA 0012 at Re 1e6 against NACA TN 1945: {got:.2f} against 1.16 ({100 * (got / 1.16 - 1):+.0f} %)", 0 < got / 1.16 - 1 < 0.2, got)
 
-raise SystemExit(report(min_checks=58))
+raise SystemExit(report(min_checks=59))

@@ -274,8 +274,8 @@ def _warnings(p):
                                    if p.reynolds < 2.9e6 else ""))
     if p.cl_max is not None:
         say.append(f"the greatest lift ({p.cl_max:.2f} at {p.alpha_stall:.1f} deg) is too high: measured ones "
-                   f"were mostly 6 to 23 % lower, a thin symmetric section's near a Reynolds number of a "
-                   f"million by a third; past it the flow is unsteady and three-dimensional, so those rows "
+                   f"were 5 to 23 % lower (docs/sim/aero-section.md), and a rough nose takes off a sixth to a "
+                   f"third more; past it the flow is unsteady and three-dimensional, so those rows "
                    f"are a trend only")
     elif any(r["converged"] for r in p.rows):
         top = max((r for r in p.rows if r["converged"]), key=lambda r: r["cl"])

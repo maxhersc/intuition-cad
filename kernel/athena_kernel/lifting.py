@@ -45,8 +45,8 @@ ROTOR_ERRORS = (
     "low (how its sections are drawn matters as much), and efficiency within 3 %; a thin 10 x 4.7 one 6 and 7 % low near hover, 34 "
     "and 24 % low at an advance ratio of 0.45, and up to 54 % low with less exact geometry; the NREL Phase VI turbine's torque within 1 % before stall. Every section's highest lift is an upper bound")
 SECTION_ERRORS = (
-    "MEASURED AGAINST this method (docs/sim/aero-section.md): highest lift 6 to 29 % high in 18 of 19 cases and "
-    "48 % in one, so it and the stall angle are upper bounds; the least drag of a smooth section 10 to 19 % low "
+    "MEASURED AGAINST this method (docs/sim/aero-section.md): highest lift 5 to 26 % high on four smooth "
+    "sections at Reynolds numbers of 0.7 to 9 million (NACA Technical Note 1945), so it and the stall angle are upper bounds; the least drag of a smooth section 10 to 19 % low "
     "at Reynolds numbers of 3 to 9 million; lift up to 11 % high before stall")
 
 

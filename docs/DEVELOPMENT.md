@@ -337,9 +337,7 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_EDIT_STREAM` | `1` | One row per edit event in `self_correction_logs/edits.jsonl`. Local only; `python edit_stream.py` summarises it, `--delete` removes it. |
 | `AI_CAD_CONDITION` | `B` | The benchmark condition a run is recorded as (`FRONTIER.md` §4.3); `benchmark_launch.py` sets `B-mcp`. |
 | `AI_CAD_GIT` | (bundled, else system) | The git `git_repo.py` runs: this path, else `vendor/git/bin/git`, else the system's. Only the one agent's `git` tool reads it, and the server leaves that tool out. |
-| `AI_CAD_DYN_PYTHON` | (the server's own) | The Python that runs the project's own code (`analysis_script`, a `coupled` code link, controllers) and the dynamics engine. |
-| `AI_CAD_POLAR_WORKERS` | half the processors, at most 6 | Section polars solved at the same time, each in a process of its own (`airfoil_polar.py`); 1 solves them one by one. |
-| `AI_CAD_FUSION_MCP_URL` | `http://127.0.0.1:27182/mcp` | Autodesk's local Fusion MCP, for the baseline runner `baseline_run.py` (condition A) only. |
+| `AI_CAD_DYN_PYTHON` | (the server's own) | The Python that runs the project's own code (`analysis_script`, a `coupled` code link, controllers) and the dynamics engine. || `AI_CAD_FUSION_MCP_URL` | `http://127.0.0.1:27182/mcp` | Autodesk's local Fusion MCP, for the baseline runner `baseline_run.py` (condition A) only. |
 
 Other limits, in the code:
 
