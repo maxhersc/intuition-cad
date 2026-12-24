@@ -1,4 +1,4 @@
-"""The agent's analysis script, run in a process of its own (the `analysis_script`
+"""The agent's analysis script, run in a process of its own (the `run_code`
 tool, docs/sim/script.md).
 
 THIS FILE IS THE CHILD. `script_run.py` starts it:

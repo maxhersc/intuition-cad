@@ -1,4 +1,4 @@
-"""The `analysis_script` tool: a Python file of the project that calls any simulation or measurement
+"""The `run_code` tool's `file`: a Python file of the project that calls any simulation or measurement
 and passes results between them, for what no query does: the agent's own couplings, searches,
 corrections and models with memory (docs/sim/script.md).
 
@@ -290,11 +290,11 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
 
 
 def answer(run_, given: dict) -> dict:
-    """The answer as data for `analysis_script`'s arguments. Raises ValueError for a call
+    """The answer as data for `run_code`'s arguments. Raises ValueError for a call
     that cannot be run as written."""
     stray = sorted(set(given) - {"file", "args", "time_limit_s", "seed"})
     if stray:
-        raise ValueError(f"`analysis_script` has no argument {stray[0]!r}; it takes file, args, time_limit_s, seed")
+        raise ValueError(f"`run_code` has no argument {stray[0]!r}; it takes file, args, time_limit_s, seed")
     path = controller_settings.project_file(given.get("file"), "file")
     limit = given.get("time_limit_s")
     limit = TIME_LIMIT if limit is None else float(limit)
@@ -311,7 +311,7 @@ def answer(run_, given: dict) -> dict:
 
 
 def handle(run_, given: dict, *, text) -> tuple[str, bool]:
-    """For one agent run (`one_agent._Run.analysis_script`); *text* writes an answer for the model."""
+    """For one agent run (`one_agent._Run.run_code`); *text* writes an answer for the model."""
     try:
         out = answer(run_, given)
     except (TypeError, ValueError) as exc:

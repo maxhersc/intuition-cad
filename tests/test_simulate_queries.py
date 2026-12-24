@@ -47,11 +47,23 @@ for name, takes in acceptance.LIFTING_ARGS.items():
     check(f"...and `{name}`'s help names them all", left <= {"n", "source", "time_limit_s"}, left)
 check("a script is a tool of its own, not marked read-only, that says it runs with no fence",
       "script" not in one_agent.SIMULATE_QUERIES
-      and athena_mcp.ANNOTATIONS[one_agent.ANALYSIS_SCRIPT] == {"readOnlyHint": False}
-      and "NO FENCE" in one_agent.ANALYSIS_SCRIPT_HELP and "delete files" in one_agent.ANALYSIS_SCRIPT_HELP)
-check("`simulate` says which of its queries run the project's own Python, unfenced",
-      "`motion`'s controller and `coupled`'s code run the project's own Python files, with no fence"
-      in one_agent.SIMULATE_HELP)
+      and athena_mcp.ANNOTATIONS[one_agent.RUN_CODE] == {"readOnlyHint": False}
+      and "NO FENCE" in one_agent.RUN_CODE_HELP and "delete files" in one_agent.RUN_CODE_HELP)
+check("`simulate` says which of its queries run the project's own Python, and the tool they go through",
+      "so they go through `run_code` with the same query and args" in one_agent.SIMULATE_HELP)
+CODE = [("motion", {"controller": {"file": "x.py"}}), ("coupled", {"code": {"a": {"file": "x.py"}}}),
+        ("coupled", {"motion": {"controller": {"file": "x.py"}}})]
+PLAIN = [("motion", {}), ("coupled", {"motion": {"duration_s": 1}}), ("stress", {"controller": {}})]
+check("a controller and a code link are known for code, and nothing else is",
+      all(llm.runs_code(q, a) for q, a in CODE) and not any(llm.runs_code(q, a) for q, a in PLAIN))
+said = []
+for q, a in CODE:
+    with llm.read_only_call():
+        try:
+            llm.measure(q, **a)
+        except llm.PipelineError as exc:
+            said.append("`run_code`" in str(exc) and "only reads" in str(exc))
+check("...so a tool marked read-only never runs one, and names `run_code`", said == [True] * 3, said)
 check("the new queries are offered to the agent",
       all(q in one_agent.SIMULATE_QUERIES for q in NEW))
 

@@ -729,8 +729,8 @@ SIMULATE_HELP = (
     "undercut), cnc (milling), print (layer slice at your printer's settings). stress also takes "
     "bodies (bonded), supports, print_frame (layers weaker across), infill, thermal, point_loads "
     "(forces at points, spread over a face). For these, args {\"help\": true} gives the full "
-    "arguments. `motion`'s controller and `coupled`'s code run the project's own Python files, "
-    "with no fence: they can do whatever a program you start can.")
+    "arguments. A `motion` with a controller and a `coupled` with code run the project's own "
+    "Python files, so they go through `run_code` with the same query and args.")
 
 
 #: Every query this description states in a line of its own answers that line to
@@ -773,12 +773,15 @@ SIMULATE_DETAIL["statics"] += (
 del _line, _query
 
 #: A tool of its own and not a `simulate` query, since it is not read-only: it runs a program.
-ANALYSIS_SCRIPT = "analysis_script"
-ANALYSIS_SCRIPT_HELP = (
+RUN_CODE = "run_code"
+RUN_CODE_HELP = (
     "RUNS A PYTHON FILE OF THE PROJECT ON THIS COMPUTER, WITH NO FENCE: it can read, write and "
     "delete files, use the network and start programs, as any program you start yourself can. So "
     "read a file you did not write before you run it.\n"
-    "What it is for: a file that calls any `simulate` or `measure` query and passes results "
+    "Two uses. (1) {query, args}: a `simulate` query, with the same args, that runs code of the "
+    "project: `motion` with a controller, `coupled` with `code` or a controller. `simulate` only "
+    "reads, so it sends these here.\n"
+    "(2) {file, args}: a file that calls any `simulate` or `measure` query and passes results "
     "between them: your own coupling, search, correction or model with memory. In its scope: "
     "query(name, **args) -> the whole answer as data, with `measured` false and why when it is "
     "NOT MEASURED (the script goes on); variant({P name: value}).query(...) -> the same on a copy "
@@ -865,14 +868,14 @@ def core_tools() -> list[dict]:
              "args": {"type": "object",
                       "description": "the query's arguments, as listed"}},
              "required": ["query"]}},
-        {"name": ANALYSIS_SCRIPT,
-         "description": ANALYSIS_SCRIPT_HELP,
+        {"name": RUN_CODE,
+         "description": RUN_CODE_HELP,
          "input_schema": {"type": "object", "properties": {
              "file": {"type": "string", "description": "a .py file of the project, e.g. scripts/x.py"},
-             "args": {"description": "anything; the script's `args`"},
+             "query": {"type": "string", "description": "motion or coupled, in place of `file`"},
+             "args": {"description": "the query's arguments; for a script anything, its `args`"},
              "time_limit_s": {"type": "number"},
-             "seed": {"type": "integer"}},
-             "required": ["file"]}},
+             "seed": {"type": "integer"}}}},
         {"name": "study",
          "description": STUDY_HELP,
          "input_schema": {"type": "object", "properties": {
@@ -1203,7 +1206,7 @@ def simulate_answer(args) -> tuple[str, bool]:
     """`simulate`'s answer, likewise."""
     query = str(args.get("query") or "").strip()
     if query == "script":
-        return f"A script is run by a tool of its own, `{ANALYSIS_SCRIPT}` (file, args, time_limit_s, seed).", True
+        return f"A script is run by a tool of its own, `{RUN_CODE}` (file, args, time_limit_s, seed).", True
     if query not in SIMULATE_QUERIES:
         return f"`query` is one of {', '.join(SIMULATE_QUERIES)}.", True
     given = args.get("args") or {}
@@ -1331,8 +1334,13 @@ class _Run:
         return Sized(ranges.report(query, rows, warnings, given),
                      lambda n: ranges.report(query, rows, warnings, given, n)), False
 
-    def analysis_script(self, args):
-        """The project's own Python file, asking queries of the design (`script_run.py`)."""
+    def run_code(self, args):
+        """What runs the project's own Python: a file asking queries of the design
+        (`script_run.py`), or one `simulate` query with a controller or code links."""
+        if args.get("query"):
+            if args.get("file"):
+                return "Give `file` (a script) or `query` (one simulation), not both.", True
+            return self.simulate({"query": args["query"], "args": args.get("args")})
         return script_run.handle(self, args, text=lambda out: Sized(
             simulate_text(out), lambda n: simulate_text(out, n)))
 
@@ -1860,7 +1868,7 @@ class _Run:
     def dispatch(self, call):
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "measure": self.measure, "simulate": self.simulate,
-                   "study": self.study, ANALYSIS_SCRIPT: self.analysis_script,
+                   "study": self.study, RUN_CODE: self.run_code,
                    "look": self.look,
                    "script": self.script, "program": self.program,
                    PROGRAM_EDIT: self.program_edit,

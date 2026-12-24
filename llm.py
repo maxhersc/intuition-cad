@@ -26,6 +26,7 @@ RESPONSE_TIMEOUT_SECONDS = 90       # max wait for the CAD kernel to respond
 #: stuck run still dies fast.
 MACRO_PIECE_SECONDS = 8
 
+import contextlib
 import ast
 import builtins
 import collections
@@ -379,6 +380,28 @@ def set_call_hooks(poll=None, progress=None) -> None:
     _call_hooks.poll, _call_hooks.progress = poll, progress
 
 
+@contextlib.contextmanager
+def read_only_call(on: bool = True):
+    """Within the block this thread's call is of a tool marked read-only, so a query that would
+    run the project's own Python (`runs_code`) is refused, naming the tool that may."""
+    before = getattr(_call_hooks, "read_only", False)
+    _call_hooks.read_only = on
+    try:
+        yield
+    finally:
+        _call_hooks.read_only = before
+
+
+def runs_code(which: str, args: dict) -> bool:
+    """Does this query run a Python file of the project (a controller, a `coupled` code link)?"""
+    if which == "motion":
+        return bool(args.get("controller"))
+    if which == "coupled":
+        motion = args.get("motion")
+        return bool(args.get("code")) or (isinstance(motion, dict) and bool(motion.get("controller")))
+    return False
+
+
 def note_progress(message: str, done: float | None = None,
                   total: float | None = None) -> None:
     """Say how a long call is getting on; nothing happens unless this thread's
@@ -713,6 +736,11 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     fields = {"design": design} if design else {}
     wait = MEASURE_TIMEOUT_SECONDS
     which = str(query).strip().lower()
+    if getattr(_call_hooks, "read_only", False) and runs_code(which, args):
+        raise PipelineError(
+            f"this `{which}` runs the project's own Python (a controller or a code link), which can "
+            f"change files, and this tool only reads. Ask it of `run_code` instead, with the same "
+            f"fields: {{\"query\": \"{which}\", \"args\": {{...}}}}")
     args = _project_args(which, args)
     # A query keeps its own time limit (`time_limit_s`, the caller's to raise),
     # so the wait follows it: the limit and a margin, never less than the rest.

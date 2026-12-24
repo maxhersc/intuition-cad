@@ -284,6 +284,21 @@ check("...in the state, in `mass` and its centre, and in the inertia `motion` is
 check("...and an import says so", abs(r["read"]["volume_mm3"] / true - 1) < 2.5e-3 and "wraps right round" in " ".join(r["read"].get("notes", [])), r["read"])
 check("a box keeps the kernel's exact figures", r["box"]["off"] is None and abs(r["box"]["volume"] - 6) < 1e-12, r["box"])
 
+r = ask('''
+from athena_kernel import solid_props as sp
+ring = Part.Wire([Part.Edge(Part.Circle(V(10, 0, 0), V(0, 1, 0), 1))])
+coil = Part.Wire(Part.makeHelix(5, 30, 10)).makePipeShell([ring], True, True).Solids[0]
+ground = coil.common(Part.makeBox(60, 60, 20, V(-30, -30, 5))).Solids[0]
+asked = []; real = sp._of_triangles
+sp._of_triangles = lambda s: asked.append(1) or real(s)
+try:
+    got = [sp.of(s)["volume"] / s.Volume for s in (coil, ground)]
+finally:
+    sp._of_triangles = real
+say({"wraps": [any(map(sp._wraps, s.Faces)) for s in (coil, ground)], "got": got, "triangles": len(asked)})''')
+check("a coil spring, whole or ground flat, wraps too, and is read right without a million triangles",
+      r.get("wraps") == [True, True] and r["got"] == [1, 1] and r["triangles"] == 0, r)
+
 section("slicing a solid finds the stations it was built from")
 # the record and the slices put the nose a little apart on a cambered section (the slices take the
 # point farthest from the tail), so the outlines are compared where they lie, not number by number

@@ -86,7 +86,7 @@ def variants(code: str, vary) -> tuple[list[str], list[tuple[dict, bool]]]:
     count = math.prod(map(len, lists))
     if count > MAX_ROWS:
         raise StudyError(f"`vary` makes {count:,} combinations, more than the {MAX_ROWS:,} a table holds: "
-                         "give fewer values, or search with `analysis_script`")
+                         "give fewer values, or search with `run_code`")
     now = {n: stated[n] for n in names}
     rest = [dict(zip(names, combo)) for combo in itertools.product(*lists)]
     return names, [(now, True)] + [(v, False) for v in rest if v != now]

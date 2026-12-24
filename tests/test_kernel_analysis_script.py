@@ -1,4 +1,4 @@
-"""The `analysis_script` tool through the REAL MCP server and kernel (docs/sim/script.md).
+"""The `run_code` tool through the REAL MCP server and kernel (docs/sim/script.md).
 
 A steel bar, 100 x 10 x t mm, with `t` in `P`. Under 10 N at its tip it bends by
 `P L^3 / (3 E I)`, `I = 10 t^3 / 12`: at E = 200 GPa the thinnest bar that bends
@@ -126,7 +126,7 @@ class Client:
         return bool(result.get("isError")), text
 
     def script(self, name, design="parts/bar.py", **more):
-        return self.call("analysis_script", design=design, file=f"scripts/{name}", **more)
+        return self.call("run_code", design=design, file=f"scripts/{name}", **more)
 
     def close(self):
         try:
@@ -189,7 +189,17 @@ try:
     bad, text = client.script("missing.py")
     check("a missing file is refused", bad and "not a file" in text, text)
     bad, text = client.call("simulate", design="parts/bar.py", query="script", args={"file": "scripts/own.py"})
-    check("`simulate` runs no script, and names the tool that does", bad and "analysis_script" in text, text)
+    check("`simulate` runs no script, and names the tool that does", bad and "run_code" in text, text)
+
+    ctl = {"duration_s": 0.1, "controller": {"file": "controllers/none.py", "actuators": {}}}
+    bad, text = client.call("simulate", design="parts/bar.py", query="motion", args=ctl)
+    check("`simulate` runs no controller either", bad and "`run_code`" in text and "only reads" in text, text)
+    bad, text = client.call("run_code", design="parts/bar.py", query="motion", args=ctl)
+    check("...and `run_code` goes on to look for its file", bad and "only reads" not in text
+          and "controllers/none.py" in text, text)
+    bad, text = client.call("study", design="parts/bar.py", vary={"t": [3]},
+                            tests=[{"id": "m", "query": "motion", "args": ctl}])
+    check("...nor does `study`, marked read-only too", "`run_code`" in text, text[:600])
 
     section("nothing it started outlives it")
 

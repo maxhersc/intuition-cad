@@ -1,6 +1,8 @@
 # Analysis scripts: the project's own Python over any query
 
-The tool `analysis_script({file, args, design, time_limit_s, seed})`: the agent writes a Python file in the project that calls any simulation or measurement and passes results between them, for what no query does: its own couplings, searches, corrections, models with memory.
+The tool `run_code({file, args, design, time_limit_s, seed})`: the agent writes a Python file in the project that calls any simulation or measurement and passes results between them, for what no query does: its own couplings, searches, corrections, models with memory.
+
+The same tool runs one `simulate` query that uses the project's own Python: `run_code({query: "motion", args: {controller: ...}})`, or `coupled` with `code` or a controller. `simulate`, `study` and every other tool marked read-only refuse those and name `run_code` (`llm.read_only_call`), because such a file can change anything on the computer. `check`, `accept` and `build` are not marked read-only and still measure items that have them.
 
 ```python
 # scripts/thinnest.py

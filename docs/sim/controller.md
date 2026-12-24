@@ -1,4 +1,6 @@
-# The controller in the loop: `simulate("motion", controller=...)`
+# The controller in the loop: `motion` with a `controller`
+
+An agent asks it of the tool `run_code` ({query: "motion", args}), not of `simulate`, which only reads ([script.md](script.md)).
 
 `CONTROLLER_SIM.md` steps 1 to 3, level 1 (the person's own Python, run
 against the simulated mechanism). Built 2026-12-09. Steps 4 to 6 of the note
