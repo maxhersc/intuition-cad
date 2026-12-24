@@ -93,6 +93,16 @@ class Placing:
             return tuple(axis)
         return tuple(self.moves[b].Rotation.multVec(V(*axis)))
 
+    def unturned(self, b, axis):
+        """A direction in the world at the pose, on body *b* as built."""
+        if self.moves[b] is None:
+            return tuple(axis)
+        return tuple(self.moves[b].Rotation.inverted().multVec(V(*axis)))
+
+    def layer_axes(self, b, frame):
+        """A print frame's two axes, where the pose has body *b*."""
+        return tuple(self.turned(b, a) for a in frame["axes"])
+
     def carried(self, b, p):
         """A point of body *b* as built, where the pose has it."""
         return tuple(p) if self.moves[b] is None else tuple(self.moves[b].multVec(V(*p)))

@@ -11,8 +11,8 @@ The finite-element ratio (infill over solid, the same mesh) must be within 12 %:
 Also pinned: a stated infill modulus is used with its source and is no estimate; the
 estimate is named so; the wall and the core are reported apart, the core with its own
 strength and safety factor; the walls carry the bending (wall peak over core peak);
-and NOT MEASURED, never a number, for no wall thickness, several bodies, or infill
-with print_frame. Deliberate break, run here: 100 % infill is the solid beam.
+and NOT MEASURED, never a number, for no wall thickness or several bodies. Infill with
+print_frame was refused until 2026-12-23; it is solved now (`test_kernel_layers.py`). Deliberate break, run here: 100 % infill is the solid beam.
 """
 import os
 
@@ -98,8 +98,8 @@ check("several bodies", two.get("status") == "NOT MEASURED" and "one body" in tw
 both = ask(infill={"percent": 20, "wall_mm": 2},
            print_frame={"build_axis": "z", "E_across_gpa": 1.5, "E_across_source": "guess"},
            **BASE)
-check("infill with print_frame", both.get("status") == "NOT MEASURED"
-      and "print_frame" in both.get("summary", ""), both)
+check("infill with print_frame is solved, the core's strength across its layers NOT MEASURED",
+      both.get("measured") and "NOT MEASURED" in both["print"]["core"]["strength_across"], both)
 odd = ask(infill={"percent": 20, "wall_mm": 2, "colour": "red"}, **BASE)
 check("a field it does not have is named", odd.get("status") == "NOT MEASURED"
       and "colour" in odd.get("summary", ""), odd)

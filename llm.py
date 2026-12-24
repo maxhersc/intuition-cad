@@ -646,6 +646,10 @@ def _project_args(which: str, args: dict) -> dict:
         # own arguments (`print_settings.py`): the kernel never reads the project
         import print_settings
         args = print_settings.for_call(args)
+    if which in ("stress", "modal", "buckling", "beam", "buckle"):
+        # the way up a body is printed and its layer height, from the same table
+        import print_settings
+        args = print_settings.layers_for_call(args)
     if which == "cnc":
         # the person's cutters and setups, from the project's `[cnc]` table
         import cnc_settings
@@ -711,7 +715,7 @@ def measure(query: str, design: str | None = None, **args) -> dict:
         except (TypeError, ValueError):
             limit = HELD_SECONDS          # the kernel refuses it in words
         wait = max(wait, limit + HELD_MARGIN_SECONDS)
-    if which in ("stress", "print", "drive", "cnc", "thermal"):
+    if which in ("stress", "print", "drive", "cnc", "thermal", "modal", "buckling"):
         # these keep their own time limit (`time_limit_s`, at most 100 s, default
         # 45): the wait is that, and a margin, never less than the rest
         try:
