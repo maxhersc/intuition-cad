@@ -268,11 +268,13 @@ def lights_for(meshes, camera, quality=STILL, box=None, under=None):
 
 
 def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edges=0.5,
-         vertex_colours=None, lights=None):
+         lights=None, values=None, paint=None):
     """One picture. *meshes* are `render._arrays` tuples, *looks* one `Look`
     each; *floor* the height of the table (the part's lowest point by default,
-    False for none); *vertex_colours* {index of a mesh: sRGB colours 0 to 1 per
-    vertex} for a result drawn on the part."""
+    False for none). *values* {index of a mesh: a number per
+    vertex} with *paint* (numbers -> sRGB 0 to 1) draws a field that is to be READ:
+    the number is blended across each triangle and then coloured, no light or shadow
+    touches it, and the pixel is its colour on the scale exactly. NaN: no value there."""
     s = quality.supersample
     size = camera.width, camera.height
     camera = camera.finer(s)
@@ -292,19 +294,22 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
     tag = len(scene.triangles) - (buffer[seen] & ((1 << bits) - 1))
     tris = scene.triangles
     which = np.repeat(np.arange(len(meshes)), [len(m[2]) for m in meshes])
-    lights = lights or Lights(scene, camera, quality)
+    field = None
+    if values:
+        field = np.full(len(scene.points), np.nan)
+        starts = np.cumsum([0] + [len(m[0]) for m in meshes if len(m[0])])
+        drawn = [i for i, m in enumerate(meshes) if len(m[0])]
+        for i, v in values.items():
+            if i in drawn:
+                field[starts[drawn.index(i)]:starts[drawn.index(i) + 1]] = v
+    if lights is None and (table or field is None or not np.isfinite(field).all()):
+        lights = Lights(scene, camera, quality)
 
     look = [FINISHES.get(v.finish, FINISHES["plastic"]) for v in looks]
     rough = np.array([v[0] for v in look], dtype=np.float32)
     head_on = np.array([v[1] for v in look], dtype=np.float32)
     metal = np.array([v[2] for v in look], dtype=bool)
     base = _linear(np.array([v.colour for v in looks], dtype=np.float32) / 255.0)
-    painted = None
-    if vertex_colours:
-        painted = np.repeat(base, [len(m[0]) for m in meshes], axis=0)
-        starts = np.cumsum([0] + [len(m[0]) for m in meshes])
-        for i, c in vertex_colours.items():
-            painted[starts[i]:starts[i + 1]] = _linear(c)
 
     canvas = np.empty((height * width, 3), dtype=np.float32)
 
@@ -354,7 +359,7 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
     (x0, x1, x2), (y0, y1, y2) = corner[:, :, 0].T, corner[:, :, 1].T
     area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
     inv = np.divide(1.0, area, out=np.zeros_like(area), where=np.abs(area) >= 1e-9)
-    key = lights.key.astype(np.float32)
+    key = None if lights is None else lights.key.astype(np.float32)
 
     # a triangle is shaded once for a finished pixel, however many of the
     # canvas's own pixels it covers there: the edges stay as fine
@@ -366,6 +371,20 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
         shown, shown_tag = seen[first], tag[first]
     else:
         shown, shown_tag = seen, tag
+
+    def number(piece):
+        """The field's own value at each pixel, and its colour."""
+        at, t = shown[piece], shown_tag[piece]
+        y, x = np.divmod(at, width)
+        gx, gy = x + 0.5, y + 0.5
+        a = ((x1[t] - gx) * (y2[t] - gy) - (x2[t] - gx) * (y1[t] - gy)) * inv[t]
+        b = ((x2[t] - gx) * (y0[t] - gy) - (x0[t] - gx) * (y2[t] - gy)) * inv[t]
+        w = np.stack([a, b, 1 - a - b], axis=1) * corner[t, :, 2]
+        w = np.clip(w / w.sum(axis=1, keepdims=True), 0, 1)
+        worth = np.einsum("ij,ij->i", w, field[tris[t]])
+        out, has = np.zeros((len(t), 3), dtype=np.float32), np.isfinite(worth)
+        out[has] = _linear(paint(worth[has]))
+        return out, has
 
     def shade(piece):
         at, t = shown[piece], shown_tag[piece]
@@ -384,7 +403,7 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
         facing = np.abs(facing)
         sky, keyed, rim = lights.at(point, normal)
         body = which[t]
-        colour = np.einsum("ij,ijk->ik", w, painted[ids]) if painted is not None else base[body]
+        colour = base[body]
         r, f0, is_metal = rough[body], head_on[body], metal[body]
         # light that has bounced off the floor and the part itself
         bounce = 0.13 + 0.20 * np.clip(-normal[:, 2], 0, 1)
@@ -400,8 +419,6 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
         shine *= (1.2 / np.maximum(r, 0.12)) * np.clip(keyed * 1.6, 0, 1) * 0.28
         fresnel = f0 + (1 - f0) * (1 - facing) ** 5 * (1 - r) ** 1.5
         dim = 0.35 + 0.65 * np.clip(sky * 1.5, 0, 1)            # a corner mirrors a corner
-        if painted is not None:         # a result is read off its scale: lit nearly flat
-            light = 0.60 + 0.34 * np.minimum(light, 1.2)
         out = colour * light * np.where(is_metal, 0.34, 1.0)[:, None]
         mirror = fresnel * room * dim
         tinted = np.where(is_metal[:, None], colour * 1.12, 1.0)
@@ -409,7 +426,19 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
         out += tinted * shine[:, None] * np.where(is_metal, 1.0, 0.16 + 0.25 * (1 - r))[:, None]
         return out
 
-    if len(seen):
+    exact = np.zeros(height * width, dtype=bool)
+    if field is not None:
+        exact[buffer == 0] = True
+    if len(seen) and field is not None:
+        got = _in_threads(number, len(shown))
+        got, has = (np.concatenate([g[i] for g in got]) for i in (0, 1))
+        whole, whole_tag, rest = shown, shown_tag, np.flatnonzero(~has)
+        if len(rest):
+            shown, shown_tag = whole[rest], whole_tag[rest]
+            got[rest] = np.concatenate(_in_threads(shade, len(rest)))
+        canvas[seen] = got if group is None else got[group.ravel()]
+        exact[seen] = has if group is None else has[group.ravel()]
+    elif len(seen):
         got = np.concatenate(_in_threads(shade, len(shown)))
         canvas[seen] = got if group is None else got[group.ravel()]
 
@@ -419,10 +448,12 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
         drawn = render._line_pixels(scene, camera.project, (height, width), buffer, bits, unit,
                                     deep[0], bias)
         line = np.nonzero(drawn & (buffer != 0))[0]
-        canvas[line] *= 1 - edges
+        dark = exact[line] & (canvas[line] @ np.array([0.2126, 0.7152, 0.0722]) < 0.09)
+        canvas[line[~dark]] *= 1 - edges
+        canvas[line[dark]] += (1 - canvas[line[dark]]) * 0.35 * edges     # a light line where the field is dark
 
     # a filmic shoulder only above the mid tones, so a colour stays its colour
-    over = canvas > 0.72
+    over = (canvas > 0.72) & ~exact[:, None]
     canvas[over] = 0.72 + 0.28 * (1 - np.exp(-(canvas[over] - 0.72) / 0.28))
     picture = canvas.reshape(height, width, 3)
     if s > 1:                                       # averaged as light, not as numbers

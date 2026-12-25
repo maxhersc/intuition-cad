@@ -35,7 +35,7 @@ import shutil
 import tempfile
 import time
 
-from . import fem, structural
+from . import fem, field_keep, structural
 from .model import KernelError
 from . import layer_checks, layers
 from .stress import (
@@ -310,6 +310,7 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
         + f"; mode 1 moves most at {rows[0]['moves_most_at_mm']} along {rows[0]['mostly_along']}"
         + f"; {len(setup.mesh.tets)} tetrahedra of {h:g} mm")
     _estimate_summary(out)
+    field_keep.modes("modal", mdl, setup, [(hz, shape) for hz, shape, _ in elastic[:n]], out)
     mdl.joints.words(out, mdl, setup)
     if frame is not None:
         layer_checks.modal_answer(out, mdl, frame)
@@ -462,6 +463,7 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
         out["summary"] = ("no positive buckling factor in the lowest "
                           f"{len(rows)} modes: factors {[r['factor'] for r in rows]}")
     _estimate_summary(out)
+    field_keep.modes("buckling", mdl, setup, list(zip(result.values, result.shapes))[:n], out)
     mdl.joints.words(out, mdl, setup)
     if frame is not None:
         constrained = list(dict.fromkeys(

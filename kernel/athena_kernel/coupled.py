@@ -31,7 +31,7 @@ import time
 import numpy as np
 
 from . import coupled_expr as ce
-from . import fem, limits as machine, links, mechanics, structural
+from . import fem, field_keep, limits as machine, links, mechanics, structural
 from .coupled_heat import STATS, Heat, guard
 from .model import KernelError
 from .stress_inputs import NotMeasured, estimate_words, not_measured, stated
@@ -831,6 +831,8 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
                 continue
             rows[run.name].append((k, why))
             row["summary"] = str(answer.get("summary"))[:1500]
+            if answer.get("drawable"):
+                row["drawable"] = answer["drawable"]
             if answer.get("measured") is not False and run.report:
                 row["report"] = {}
                 for f in run.report:
@@ -993,4 +995,5 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
                      + ", not the default")
     out["summary"] = ("CUT SHORT. " if stopped else "") + "; ".join(words)
     json.dumps(out)
+    field_keep.coupled(world, first, t, series, ce.said, out, asked_at)
     return out

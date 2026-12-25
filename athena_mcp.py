@@ -3150,6 +3150,13 @@ class AthenaServer(StdioServer):
         folder = project_files.build_dir(root) / "show" if root is not None \
             else slot.tmp / "show"
         folder.mkdir(parents=True, exist_ok=True)
+        if options.get("file"):
+            path = Path(str(options.pop("file"))).expanduser()
+            path = path if path.is_absolute() or root is None else root / path
+            try:
+                options["logged"] = visuals.logged(path)
+            except (OSError, UnicodeDecodeError) as exc:
+                return [text_block(f"nothing shown: {path} cannot be read ({exc})")], True
         note = self._staleness(slot.file) if slot.file is not None and slot.file.built else ""
         with tempfile.TemporaryDirectory(prefix="athena-show-") as scratch:
             reply = llm.send_request_to_fusion("visual", what=kind, folder=scratch,
@@ -3160,9 +3167,12 @@ class AthenaServer(StdioServer):
                 return [text_block(f"nothing shown: {re.sub(r'^[A-Za-z]+Error: ', '', why)}")], True
             frames = [Path(p) for p in got["frames"]]
             tag = "".join(f"-{w}" for w in (
-                "cut" if options.get("section") else "", "posed" if options.get("pose") else "",
+                visuals.cut_tag(options.get("section")), visuals.at_tag(options.get("at")), "posed" if options.get("pose") else "",
                 "apart" if options.get("explode") else "", "still" if options.get("still") else "",
                 options["view"] if isinstance(options.get("view"), str) else "") if w)
+            named = options.get("result")
+            tag = "".join(f"-{w}" for w in (got.get("tag"), named[-6:] if isinstance(named, str) else
+                                            "compared" if named else "") if w) + tag
             stem = folder / f"{slot.label}-{kind}{tag}"
             if got["still"]:
                 path = stem.with_suffix(".png")
@@ -3170,11 +3180,11 @@ class AthenaServer(StdioServer):
                 seen = frames[0]
             else:
                 path = visuals.write_video(frames, got["order"], got["fps"], stem)
-                # the middle of it: opened, bent or mid-swing
-                seen = frames[got["order"][len(got["order"]) // 2]]
-            from PIL import Image
-            small = Image.open(seen).convert("RGB")
-            small.thumbnail((1000, 1000))
+                every = got["order"]
+                picks = got.get("moments") or sorted({every[round(k * (len(every) - 1) / 4)] for k in range(4)})
+                seen = [frames[i] for i in picks]
+            small = visuals.sheet(seen if isinstance(seen, list) else [seen],
+                                  1000 if kind not in ("field", "graph", "stress", "heat") else 1400)
             data = io.BytesIO()
             small.save(data, "JPEG", quality=88)
         shown = path.relative_to(root).as_posix() if root is not None else path
@@ -3183,6 +3193,10 @@ class AthenaServer(StdioServer):
         lines = [f"{what}: {shown} ({got['size'][0]} x {got['size'][1]}, "
                  f"{path.stat().st_size / 1e6:.1f} MB). It is for the person: give them the file.",
                  *got["says"]]
+        if not got["still"]:
+            lines.append(f"You are shown {len(seen)} of its frames, in order; `at` or `still` shows others."
+                         if kind in ("field", "heat", "replay") else
+                         f"You are shown {len(seen)} of its frames, in order.")
         if path.suffix == ".gif":
             lines.append("A GIF, because PyAV (`av`), which writes MP4, is not installed here.")
         if note:

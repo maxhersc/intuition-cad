@@ -24,7 +24,7 @@ import FreeCAD as App
 import numpy as np
 import Part
 
-from . import cfd_case, cfd_engine, cfd_fetch, cfd_flat, cfd_mesh, fem, limits, mechanics, model, opcache, structural
+from . import cfd_case, cfd_engine, cfd_fetch, cfd_flat, cfd_mesh, fem, field_keep, limits, mechanics, model, opcache, structural
 from . import flow_detail as fd
 from . import voxel_flow as vf
 from .stress_inputs import NotMeasured, estimate_words, not_measured
@@ -892,6 +892,7 @@ def _wait(started, job, seconds):
         return {**not_measured(f"run {job}: {why}"), "job": row, "warnings": facts["warnings"],
                 "assumptions": list(ASSUMPTIONS)}
     out = answer(plan, result, row)
+    field_keep.fitted(job)
     out["seconds"] = round(time.monotonic() - started, 2)
     return out
 

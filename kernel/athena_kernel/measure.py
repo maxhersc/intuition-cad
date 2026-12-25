@@ -47,7 +47,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import diskcache, kinds, model
+from . import diskcache, field_store, kinds, model
 
 try:
     import numpy as _np
@@ -1411,4 +1411,5 @@ def run(query, args=None):
         raise model.KernelError(
             f"{function.__name__} needs {', '.join(missing)}. Its arguments "
             f"are: {', '.join(accepted)}.")
-    return function(**args)
+    with field_store.answering() as named:
+        return named(function(**args))

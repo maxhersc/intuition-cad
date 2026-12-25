@@ -58,7 +58,7 @@ from collections import Counter
 import FreeCAD as App
 import Part
 
-from . import (fem, fem_joints, fem_pose, infill as _infill, kept_results, layer_checks, layers,
+from . import (fem, fem_joints, fem_pose, field_keep, infill as _infill, layer_checks, layers,
                load_spread, model, pick, stress_contact, structural)
 from .layers import parse_print_frame
 from .model import KernelError
@@ -956,10 +956,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
         layer_checks.no_frame(out)
     layer_checks.not_modelled(out, mdl.objs[0], frame, print_table)
     out["seconds"] = _r(time.monotonic() - started, 2)
-    kept_results.keep("stress", mdl.names, nodes=setup.mesh.nodes, tris=setup.mesh.tris,
-                      surfaces=setup.mesh.surfaces, u=fields.u,
-                      values=[fem.von_mises(s) for s in fields.s],
-                      yield_mpa=yld[0] if yld else None, summary=out.get("summary"))
+    field_keep.stress(mdl, setup, fields, out)
     return out
 
 

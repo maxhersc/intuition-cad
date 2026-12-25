@@ -126,8 +126,9 @@ else:
     check("the peak and how much larger the bend is drawn are said",
           "von Mises" in says and "times larger" in says, says)
     picture = got["visual"]["frames"][0]
-    check("red where it is held, blue where it is free", share(picture, red) > 0.001
-          and share(picture, lambda p: p[2] > 90 and p[2] > p[0] * 1.6) > 0.01)
+    check("yellow where it is held, violet where it is free", share(
+        picture, lambda p: p[0] > 170 and p[1] > 200 and p[2] < 90) > 0.0005
+          and share(picture, lambda p: p[1] < 60 < p[2]) > 0.01)
     video = show("stress", seconds=1)["visual"]
     check("as a video it bends and comes back", len(video["frames"]) >= 8 and video["order"][-1] == 0)
     build(BAR.replace("100, 10, 10", "100, 10, 12"))

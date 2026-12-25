@@ -66,7 +66,7 @@ import time
 
 import FreeCAD as App
 
-from . import assembly, controller_inputs, dyn_export, kept_results, model, springs as sprung, structural
+from . import assembly, controller_inputs, dyn_export, field_keep, model, springs as sprung, structural
 from .model import KernelError
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py")
@@ -512,16 +512,12 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     with open(series_path, "w", encoding="utf-8") as fh:
         series = got.pop("series")
         json.dump(series, fh)
-    kept_results.keep("motion", bodies, t_s=series["t_s"], bases=series.get("bases") or {},
-                      subtree={p["name"]: list(p.get("subtree") or []) for p in export["parts"]
-                               if p["base"]},
-                      joints={n: j["value"] for n, j in series["joints"].items()})
     # the run at half the step is only compared, so its contacts are not looked at again
     contacts = [] if together and together.first else _recheck(got.get("contacts", []), export, scene)
     out = _answer(got, export, run, inputs, drive_words, contacts, series_path,
                   joints, time.monotonic() - started, sensor_words)
-    kept_results.add("motion", status=out["status"],
-                     slides=bool(series.get("bases")) and not run["table_friction"])
+    field_keep.motion(bodies, export, series, out, joints,
+                      slides=bool(series.get("bases")) and not run["table_friction"])
     if cases:
         out["load_cases"] = [dyn_loads.load_case(out, **c) for c in cases]
         out["summary"] += "".join("\nload case: " + c["summary"] for c in out["load_cases"])
