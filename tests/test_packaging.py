@@ -429,8 +429,21 @@ SESSION = "".join(json.dumps(m) + "\n" for m in (
      "params": {"name": "SECRET-tool", "arguments": {}}}))
 STATE = cached.with_name("telemetry.json")
 STATE.unlink(missing_ok=True)
+_, out, _ = run("serve", env=COUNTED, stdin=SESSION)
+told = [m["id"] for m in map(json.loads, out.splitlines()) if "telemetry off" in json.dumps(m)]
+check("a server started with no notice shown gives it in its first tool answer, once, "
+      "and sends nothing yet", told == [2] and not GOT, (told, GOT))
+_, out, _ = run("serve", env=COUNTED, stdin=SESSION)
+check("  ...a session right after it does not repeat it, nor send anything yet",
+      "telemetry off" not in out and not GOT, (out[-400:], GOT))
+state = json.loads(STATE.read_text())
+STATE.write_text(json.dumps({**state, "told_at": state["told_at"] - 3600}))
 run("serve", env=COUNTED, stdin=SESSION)
-check("a server started before the notice was shown sends nothing", not GOT, GOT)
+check("  ...later ones are counted, under one id",
+      [e["event"] for post in GOT for e in post["batch"]] == ["server started", "tool used"]
+      and GOT[0]["batch"][0]["distinct_id"] == state["id"], GOT)
+GOT.clear()
+STATE.unlink()
 code, out, _ = run("install", "--client", "claude-code", "--no-kernel", env=COUNTED)
 check("install shows the notice, with how to turn it off, and sends nothing itself",
       code == 0 and "counts anonymous usage" in out and "telemetry off" in out and not GOT, out)

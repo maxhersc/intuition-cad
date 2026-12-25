@@ -202,6 +202,12 @@ class StdioServer:
         """A call was cancelled (*started*: it had begun). For a subclass to
         note what the abandoned call may have left behind."""
 
+    def deliver(self, name: str, result: dict, send) -> None:
+        """Write one concurrent call's answer. For a subclass that adds to it
+        and has to know that it was written (`send` raises when it was not);
+        a cancelled call's answer never gets here."""
+        send(result)
+
     def close(self) -> None:
         pass
 
@@ -287,7 +293,8 @@ class StdioServer:
                     _local.ctx = None
                 if ctx.cancelled.is_set():
                     return                      # the client gave up: drop it
-                write({"jsonrpc": "2.0", "id": msg_id, "result": result})
+                self.deliver(name, result, lambda answer: write(
+                    {"jsonrpc": "2.0", "id": msg_id, "result": answer}))
             finally:
                 if ctx.cancelled.is_set():
                     try:

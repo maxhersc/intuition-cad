@@ -1528,6 +1528,14 @@ class AthenaServer(StdioServer):
             if params.get("name") != "page_call":      # the person's clicks, not the agent's calls
                 self.usage.count(str(params.get("name")), bad, time.monotonic() - began)
 
+    def deliver(self, name: str, result: dict, send) -> None:
+        """The first answer on a machine that has not been told of the usage
+        counts says so (`telemetry.py`); not the page's, which no agent reads."""
+        if name == "page_call":
+            send(result)
+        else:
+            self.usage.deliver(result, send)
+
     # The one session most callers have, as the attributes the server used to
     # have; the tests and `_open` read them. Per thread: calls run at once.
     cur = property(lambda self: getattr(self._here, "slot", None) or self._slot(MAIN),

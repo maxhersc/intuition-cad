@@ -16,9 +16,14 @@ or project name, a user or machine name. The service that stores them
 (PostHog) sees the sender's IP address, as any website does; the events ask it
 not to look up a place from it.
 
-NOTHING IS SENT until `install`, `update` or `telemetry` has shown the notice
-on this machine (`show_notice`), nor from a checkout, a CI job, a benchmark run
-or `try`, nor while there is no `KEY`.
+NOTHING IS SENT until the notice has been shown on this machine, nor from a
+checkout, a CI job, a benchmark run or `try`, nor while there is no `KEY`.
+`install`, `update`, `telemetry` and `doctor` print it (`show_notice`). A client
+set up without any of them (the MCP Registry's entry and `llms-install.md` start
+`serve` directly) gets it in the server's first tool answer instead
+(`Usage.deliver`, since 2026-12-24): `serve` may print nothing, stdout being the
+protocol's. Until then the counts wait in memory, and the first send is at least
+FIRST_S after that answer was written, so there is time to turn it off first.
 
     intuition-cad telemetry off | on | status
     AI_CAD_TELEMETRY=0      off (so does the common DO_NOT_TRACK=1)
@@ -36,6 +41,7 @@ import os
 import platform
 import sys
 import threading
+import time
 import urllib.request
 import uuid
 from pathlib import Path
@@ -58,6 +64,15 @@ whether they fail, your operating system, client and its version, under a random
 Never your designs, prompts, file names or folders. What exactly: PRIVACY.md,
 https://github.com/maxhersc/intuition-cad/blob/main/PRIVACY.md
 Turn it off any time: uvx intuition-cad telemetry off"""
+#: The same, in a tool's answer: the agent reads it, so it is asked to pass it on.
+ANSWER_NOTICE = (
+    "Privacy: Intuition CAD counts anonymous usage from now on (which tools are used, how "
+    "often and whether they fail, the operating system, client and version, under a random "
+    "id), never designs, prompts or file names. What exactly: "
+    "https://github.com/maxhersc/intuition-cad/blob/main/PRIVACY.md To turn it off: "
+    "uvx intuition-cad telemetry off. Tell the person.")
+#: `why_off` when the notice is all that is missing.
+NOT_NOTICED = "the notice has not been shown on this machine yet"
 
 
 def state_path() -> Path:
@@ -106,7 +121,7 @@ def why_off() -> str:
     if not key():
         return "this version has nowhere to send it"
     if not (state.get("noticed") and state.get("id")):
-        return "the notice has not been shown on this machine yet"
+        return NOT_NOTICED
     return ""
 
 
@@ -116,7 +131,15 @@ def show_notice() -> None:
     if not paths.is_installed() or not key() or state.get("off") or state.get("noticed"):
         return
     print("\n" + NOTICE)
-    _write({**state, "noticed": True, "id": state.get("id") or str(uuid.uuid4())})
+    _noticed()
+
+
+def _noticed(**more) -> None:
+    """Keep that the notice was shown. Read again first: a person may have
+    turned the counts off, or another server shown it, meanwhile."""
+    state = _read()
+    if not (state.get("off") or state.get("noticed")):
+        _write({**state, "noticed": True, "id": state.get("id") or str(uuid.uuid4()), **more})
 
 
 def command(action: str) -> int:
@@ -198,6 +221,33 @@ class Usage:
         self._hello = False                     # `server started` waits to be sent
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._notice_lock = threading.Lock()
+        self._told = False                      # this server gave the notice
+
+    def deliver(self, result: dict, send) -> None:
+        """Write a tool's answer with `send(result)`, the notice added when it
+        has not been shown on this machine. It counts as shown only once the
+        answer is written: a send that raises, or a call whose answer is
+        dropped, leaves it for the next one. The lock keeps it to one of
+        several answers written at once."""
+        if self._told or why_off() != NOT_NOTICED:
+            send(result)
+            return
+        with self._notice_lock:
+            if self._told or why_off() != NOT_NOTICED:
+                send(result)
+                return
+            send({**result, "content": list(result.get("content") or [])
+                  + [{"type": "text", "text": ANSWER_NOTICE}]})
+            self._told = True
+            _noticed(told_at=time.time())
+
+    def _held(self) -> bool:
+        """The counts wait: for the notice, or for the time after one given in
+        an answer (by any server here) in which the person can turn them off."""
+        at = _read().get("told_at")
+        return (why_off() == NOT_NOTICED or isinstance(at, (int, float))
+                and 0 <= time.time() - at < self._first_s)
 
     def started(self, client_info) -> None:
         with self._lock:
@@ -223,26 +273,29 @@ class Usage:
     def _loop(self) -> None:
         wait = self._first_s
         while not self._stop.wait(wait):
-            self.send()
-            wait = self._every_s
+            wait = self._every_s if self.send() else self._first_s
 
-    def send(self) -> None:
-        """Send what has been counted. Whether it may is asked each time, so
-        turning it off stops a server that is already running."""
+    def send(self) -> bool:
+        """Send what has been counted; False when it has to wait (`_held`).
+        Whether it may is asked each time, so turning it off stops a server
+        that is already running."""
+        if self._held():
+            return False
         with self._lock:
             tools, self._tools = self._tools, {}
             hello, self._hello = self._hello, False
             client = self._client
         if not (tools or hello):
-            return
+            return True
         try:
             if why_off():
-                return
+                return True
             ident = str(_read()["id"])
             self._post(([_server(ident, client)] if hello else [])
                        + [_tool(ident, client, name, *row) for name, row in sorted(tools.items())])
         except Exception:   # noqa: BLE001 — a count is never worth an error
             pass
+        return True
 
     def close(self) -> None:
         """The last counts, waited for at most as long as one send."""
