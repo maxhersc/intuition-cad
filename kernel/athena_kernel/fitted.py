@@ -1081,7 +1081,8 @@ def answer(plan, result, job):
     if coarse is None:
         warnings.append("solved on one mesh: with `converge` a coarser one is solved too, and each body's error said")
     else:
-        out["convergence"] = _converge(plan, fine, coarse)
+        out["convergence"] = _converge(plan, fine, coarse, {
+            row["body"]: row["drag_from_the_sides_n"] for row in out["bodies"] if row.get("drag_from_the_sides_n")})
         warnings.append(out["convergence"]["summary"])
     left = [names[k] for k, b in fine["bodies"].items() if (b.get("left_share") or 0) > LEFT and not facts["laminar"]]
     if left:
@@ -1139,8 +1140,9 @@ def _moved(row, mesh):
     return out
 
 
-def _converge(plan, fine, coarse):
-    """Each body's own error, from the two meshes (`flow_detail.trust`)."""
+def _converge(plan, fine, coarse, bent=None):
+    """Each body's own error, from the two meshes (`flow_detail.trust`). *bent*: {body: N of its
+    drag that the domain's sides make}, which both meshes share and so do not show."""
     facts, names = plan["facts"], plan["facts"]["names"]
     if coarse.get("failed"):
         return {"ran": False, "converged": False,
@@ -1194,9 +1196,16 @@ def _converge(plan, fine, coarse):
             drag = float(np.dot(mine["force"], way))
             within = fd.SAFETY * abs(drag - float(np.dot(theirs[key]["force"], way))) + float(
                 np.dot(mine["unsteady"], np.abs(way)))
-            row["drag_good_to_n"] = _g(within, 3)
+            sides = (bent or {}).get(names[key], 0.0)
+            row["drag_good_to_n"] = _g(within + sides, 3)
+            if abs(drag) > 1e-3 * largest:
+                share = (within + sides) / abs(drag)
+                row["drag_verdict"] = "good" if share <= fd.GOOD else "rough" if share <= fd.ROUGH else "not to be used"
             if drag and within > max(1.5 * row["force_good_to"], fd.GOOD) * abs(drag) and abs(drag) > 1e-3 * largest:
                 row["words"] += f"; its drag alone, {drag:.4g} N, is good to {within:.2g} N ({100 * within / abs(drag):.0f} %)"
+            if drag and sides > 0.03 * abs(drag):
+                row["words"] += (f"; about {sides:.2g} N of its {drag:.4g} N of drag ({100 * sides / abs(drag):.0f} %) is "
+                                 f"the domain's sides being near, and only a larger domain takes that away")
         if facts["halved"].get(key):
             row["words"] += (f"; it is cut by a symmetry side, so what pushes it across that ("
                              f"{', '.join(facts['halved'][key])}) is the other half's to cancel and is not judged")

@@ -3,6 +3,7 @@ engine on the machine, what it refuses, and, where OpenFOAM is found, small case
 published or closed-form answer, moving walls, a fan on its curve, the box engine beside it,
 the end of its minutes and a stop. Without OpenFOAM only the first part runs. SKIPS when no
 kernel is installed."""
+import math
 import os
 import shutil
 import tempfile
@@ -21,6 +22,7 @@ import numpy as np
 from _harness import check, report, section
 
 from _kernel_harness import K, fresh, ok  # noqa: E402
+import program_recipe  # noqa: E402
 
 SRC = "brief: the validation case's own number"
 NU, RHO = 1.5e-5, 1.2
@@ -180,6 +182,20 @@ if duct["measured"]:
     check("and through a plane between", near(plane["forward_m3_h"] - plane["back_m3_h"], f["flow_m3_h"], 0.03), plane)
     check("a probe says what it is in", "body" in duct["probes"][0]["in"] and duct["probes"][1]["in"] == "the fluid"
           and duct["probes"][1]["velocity_m_s"][0] > 0, duct["probes"])
+
+section("a section that lifts, between sides that are near")
+fresh()
+ok(program_recipe.script('add_body("foil", airfoil("naca0012", 1000, at=(0, 0, 0), plane="xz").extrude(App.Vector(0, 100, 0)))'))
+C, Z = math.cos(math.radians(8)), math.sin(math.radians(8))
+near_by = ask(domain={"box": [[-10000, 0, -10000], [15000, 100, 10000]]}, inlet_c=25, fluid=AIR, cores=4,
+              fans=[{"side": "min x", "flow_m3_h": 60 * C * 20 * 0.1 * 3600},
+                    {"name": "rising", "side": "min z", "flow_m3_h": 60 * Z * 25 * 0.1 * 3600}],
+              openings=[{"side": "max x"}, {"side": "max z"}], sides={"min y": "symmetry", "max y": "symmetry"},
+              detail=[{"body": "foil", "cell_mm": 20}])
+row, said = (near_by["bodies"][0], near_by["convergence"]["bodies"][0]) if near_by["measured"] else ({}, {})
+check("the drag they make is counted in its error and its own verdict, for two meshes agree on it", row
+      and row["drag_from_the_sides_n"] > 0.05 * row["drag_n"] and said["drag_good_to_n"] >= row["drag_from_the_sides_n"]
+      and said["drag_verdict"] != "good" and "larger domain" in said["words"], (row, said, near_by["summary"][:400]))
 
 section("layers along a skin: the ones asked for, or said plainly when they do not hold")
 fresh()

@@ -59,7 +59,7 @@ def coefficients(answer, body, speed, area_m2, density=1.225):
     return {"drag": row["force_n"][0] / q, "side": row["force_n"][1] / q, "lift": row["force_n"][2] / q,
             "drag_good_to": trust.get("force_good_to_n", [None])[0] and trust["force_good_to_n"][0] / q,
             "lift_good_to": trust.get("force_good_to_n", [None] * 3)[2] and trust["force_good_to_n"][2] / q,
-            "verdict": trust.get("verdict"), "words": trust.get("words")}
+            "verdict": trust.get("verdict"), "drag_verdict": trust.get("drag_verdict"), "words": trust.get("words")}
 
 
 def in_wind(answer, body, speed, area_m2, deg, density=1.225):

@@ -42,7 +42,7 @@ An unanswered call and the same call later are one run: it is named by its exact
 - Each body's `force_n`, `friction_n`, `swing_n` (a wake that never stands still is averaged and its swing said), `drag_n` along the stream and `across_stream_n`; where it is pressed most and least; `flow_left_share`, the share of its skin the flow has left.
 - `wall`: how far the first cells are from the skin in wall units, and whether that suits the turbulence model.
 - `joints`, `moving` (torque, power to drive), `fans` on their curves, `probes`, `planes`.
-- `convergence.bodies`: each body's verdict from two meshes, with `drag_good_to_n` apart, because a wing's drag is a few hundredths of the whole force and its error hides in it.
+- `convergence.bodies`: each body's verdict from two meshes, with `drag_good_to_n` and `drag_verdict` apart (they count what the domain's sides add), because a wing's drag is a few hundredths of the whole force and its error hides in it.
 - `separated`: bodies the flow leaves. Their drag is never called better than rough, however well two meshes agree.
 - The skin's pressure and friction, face by face, for other analyses: `fitted.skin(job, body)`.
 
