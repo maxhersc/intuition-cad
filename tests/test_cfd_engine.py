@@ -129,6 +129,8 @@ if os.name != "nt":
               (CONDA / "lib" / "sys-mpich" / "libPstream.so").samefile(CONDA / "lib" / "mpich-3.3" / "libPstream.so")
               and mpi(4) == [str(CONDA / "bin" / "mpiexec"), "-n", "4"]
               and env["LD_LIBRARY_PATH"].split(":")[1].endswith("sys-mpich"), env.get("LD_LIBRARY_PATH"))
+        check("and it keeps to this computer's own loopback, not its network cards", env["UCX_NET_DEVICES"] == os.environ.get(
+            "UCX_NET_DEVICES", "lo"))
 
 section("the mesh's files")
 BALL = np.array([[(1, 0, 0), (0, 1, 0), (0, 0, 1)], [(0, 1, 0), (-1, 0, 0), (0, 0, 1)], [(-1, 0, 0), (0, -1, 0), (0, 0, 1)],

@@ -303,6 +303,10 @@ def ready(program):
         env["PATH"] = f"{root / 'bin'}:{env['PATH']}"
         env["LD_LIBRARY_PATH"] = ":".join([str(root / "lib"), str(root / SIDE_BY_SIDE),
                                            str(root / "lib" / "dummy")])
+        # its MPI tries every network card there is, and on some computers one refuses and the run
+        # with it (2 of 14 Linux runners, 2026-12-25). Nothing here leaves this computer.
+        env.update(UCX_TLS=os.environ.get("UCX_TLS", "self,sm,tcp"),
+                   UCX_NET_DEVICES=os.environ.get("UCX_NET_DEVICES", "lo"))
         beside = (root / SIDE_BY_SIDE / "libPstream.so").is_file()      # else one core, and it is said
         yield env, (lambda n: [str(root / "bin" / "mpiexec"), "-n", str(n)]) if beside else None
         return
