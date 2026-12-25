@@ -150,7 +150,8 @@ def selectors(value, name):
 
 def parse_loads(loads):
     """[(selectors, kind, value)] with kind `force` (a vector in N), `pressure` (MPa) or `points`
-    (forces and moments at points, spread by `load_spread`); NotMeasured for what the solver cannot take."""
+    (forces and moments at points, spread by `load_spread`) or `air` (another answer's load over the
+    surface, `air_load`: no selectors); NotMeasured for what the solver cannot take."""
     if loads in (None, []):
         return []
     if isinstance(loads, dict):
@@ -163,6 +164,16 @@ def parse_loads(loads):
         if not isinstance(load, dict):
             raise NotMeasured(f"{label} must be an object with `faces` and `force_n` or "
                               f"`pressure_mpa`")
+        if "from" in load:
+            if str(load["from"]).strip().lower() in ("wing", "propeller"):
+                from . import bending
+                out.append(([], "air", bending.parse(load, label)))
+                continue
+            if set(load) - {"from", "job"}:
+                raise NotMeasured(f"{label} is {{\"from\": \"flow\", \"job\"?}}: the last `flow`'s load over the bodies "
+                                  f"as it lay, or a finished fitted run's; `faces` and sizes are its own")
+            out.append(([], "air", dict(load)))
+            continue
         for key in load:
             if key in ("at", "point", "node", "position"):
                 raise NotMeasured(

@@ -505,7 +505,7 @@ SIMULATE_DETAIL = {
         "materials {body: {k_w_mk, k_source}}, temperatures [{faces, temp_c}] (deg C), heat "
         "[{faces, heat_w (total) | flux_w_m2} or {body, heat_w} (made evenly inside it)], "
         "convection [{faces, h_w_m2k, h_source, ambient_c}] (faces() is every face; where "
-        "entries overlap the first counts), probes [{point}], mesh_mm, converge. Hottest and "
+        "entries overlap the first counts) or {from: flow}: the last flow's cooling by place; probes [{point}], mesh_mm, converge. Hottest and "
         "coldest point with the face, each body's, the heat in and out per entry. A face not "
         "named is insulated. h is your figure: `cooling` or `flow` finds it. With nothing "
         "that takes heat away there is no steady state: NOT MEASURED. "
@@ -519,7 +519,7 @@ SIMULATE_DETAIL = {
         "materials): temperatures over time, the peak and when limit_c is passed. "
         "Thermal stress is `stress` with thermal {these but body, bodies, mesh and "
         "probes, plus expansion_per_k (1/K) + expansion_source, reference_c (the stress-free "
-        "temperature), softening [[deg C, share of E, share of yield], ...]; no contacts or "
+        "temperature), softening [[deg C, share of E, share of yield], ...]; no "
         "transient}, alone or with loads. Acceptance kind thermal_max"),
     "cooling": (
         "cooling: how well a heat sink, cold plate or bare wall is cooled, from published "
@@ -554,7 +554,9 @@ SIMULATE_DETAIL = {
         "need 4 cells or more a gap: solve one pitch between symmetry sides. Rough where "
         "turbulent (10 to 25 % on channels). pose {joint: deg | mm}: solved there. Each body's "
         "force_n (pressure + friction) and `joints`: what the fluid turns each joint with. "
-        "exchange (true, with fans): W/K each body gives the air and the bodies downstream. "
+        "discs [{ask {propeller's arguments}} | {at, direction, tip_mm, hub_mm (radii), thrust_n, "
+        "torque_nm, hand, source}]: a rotor's push and swirl on the air (box cells). temperatures "
+        "[{body, temp_c}]: held there. exchange (true, with fans or temperatures): W/K each body gives the air and the bodies downstream. "
         "detail [{body | box | faces (\"wing:faces(...)\"), cell_mm | level (coarse | normal | fine), "
         "wake (true | mm), why}]: small cells there, cell_mm elsewhere; turns converge on, and "
         "`convergence.bodies` gives each body's force and heat its own error and verdict. moving "
@@ -614,7 +616,9 @@ SIMULATE_DETAIL = {
         "passed. Example, a flap that opens when a board is hot: joints "
         "{Flap: {target: \"=60*hyst(heat.Board, 60, 50)\", speed: 90}}, heat {bodies: [Board], air: "
         "[{run: air}], ...}, runs {air: {query: flow, args: {pose: {Flap: \"=joint.Flap\"}, ...}, grid: "
-        "{\"pose.Flap\": [0, 20, 40, 60]}}}. Air is steady at each instant: a moving part does not "
+        "{\"pose.Flap\": [0, 20, 40, 60]}}}. Air that heat alone drives: give the flow "
+        "temperatures [{body, temp_c: \"=heat.X.mean\"}] and a grid over temperatures[0].temp_c, from a "
+        "few degrees off the room. Air is steady at each instant: a moving part does not "
         "drag it, so give its speed as wind (a fan's flow_m3_h: \"=...\"): at 0 the air does nothing "
         "to it. `doubts` names what makes an answer unreliable, and each limit's row lists those "
         "that bear on it. Acceptance kind coupled"),
@@ -682,7 +686,7 @@ SIMULATE_DETAIL = {
         "minute or more for its sections, then seconds"),
     "buckling": (
         "buckling: linear buckling load factors (*BUCKLE): body, fixed, loads (as "
-        "stress), supports, bodies, materials, print_frame, modes (4), E_gpa, "
+        "stress; {from: flow | wing | propeller} too, without follow), supports, bodies, materials, print_frame, modes (4), E_gpa, "
         "poisson (sourced). The lowest factor and critical load, each mode's "
         "shape; an UPPER BOUND (perfect shape, elastic only)."),
     "thrust": (
@@ -751,7 +755,8 @@ SIMULATE_HELP = (
     "prediction: judge `peak_away_from_constraints`. Isotropic, linear, no contact but what `contact` states. "
     "Also {faces, point_loads: [{at_mm, force_n, moment_nmm}]}, as `wing` and `propeller` answer: "
     "spread smoothly over those faces with each force and moment kept, and holding nothing "
-    "stiff. A bare moment or a missing value is NOT MEASURED, with why\n"
+    "stiff. Also {from: flow} or {from: wing | propeller, ask {its args}, follow}. "
+    "A bare moment or a missing value is NOT MEASURED, with why\n"
     "No modulus, yield, mass or torque rating is stored anywhere: give yours. "
     "Any number may be {\"range\": [low, high]}: the "
     "query runs at the ends (every combination, at most 4 ranges) and answers "
@@ -792,6 +797,10 @@ SIMULATE_DETAIL["print"] += (
     "slicer's own default and is listed as that, as are its speeds and machine. No "
     "slicer, a slicer that fails or times out, no layer_mm, grams with no density and "
     "support with `supports` not stated are NOT MEASURED")
+SIMULATE_DETAIL["stress"] = SIMULATE_DETAIL["stress"].rstrip(". ") + (
+    ". loads also take {from: flow, job?}: the last flow's pressure, face by face (job: a finished fitted "
+    "run's); or {from: wing | propeller, ask {that query's arguments}, follow (true | {passes, within}: solved "
+    "again on the bent shape, and says if it diverges)}. ")
 SIMULATE_DETAIL["stress"] += (
     ". mesh_mm defaults from the body's size and is stated; converge says how far each "
     "answer moved; away_mm (how far from the constraints `peak_away_from_constraints` is "

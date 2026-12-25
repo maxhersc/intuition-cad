@@ -25,6 +25,10 @@ ASSUMPTIONS = (
 FILM_ASSUMPTION = (
     "airflow is NOT simulated: each film coefficient h is the caller's figure, one value over its "
     "faces, and the air stays at the stated ambient temperature however much heat it takes")
+AIR_ASSUMPTION = (
+    "the cooling is the last `flow`'s, place by place: at the temperatures it had, the heat it carried off there, and for "
+    "every degree the whole body is warmer, what that flow then takes more; a spot warmer than its body's change is given a "
+    "little too much cooling behind it")
 BONDED_ASSUMPTION = (
     "the bodies are BONDED where they touch, with no contact resistance: a real dry joint, screw "
     "or pad between them runs hotter on the hot side than this")
@@ -34,6 +38,10 @@ STRESS_ASSUMPTIONS = (
     "change the heat flow",
     "the expansion coefficient is used as given at every temperature; no creep and no yielding",
 )
+JOINT_ASSUMPTION = (
+    "a joint with a resistance has a temperature on each side, and is still BONDED for the stress: "
+    "its two faces move as one, however the joint would slide or open, and its resistance does not "
+    "change with the pressure on it")
 HARD_ASSUMPTION = (
     "the modulus and yield stress are used as given at every temperature: most materials soften "
     "when hot, and `softening` [[deg C, share of E, share of yield], ...] says how much")
@@ -53,7 +61,7 @@ BODY_STRESS_KEYS = ("k_w_mk", "k_source", "expansion_per_k", "expansion_source",
                     "softening", "softening_source")
 #: What `stress`'s `thermal` argument may hold.
 STRESS_KEYS = ("k_w_mk", "k_source", "temperatures", "heat", "convection", "materials", "source",
-               "expansion_per_k", "expansion_source", "reference_c", "radiation", "streams",
+               "expansion_per_k", "expansion_source", "reference_c", "radiation", "streams", "contacts",
                "softening", "softening_source", "field")
 
 
@@ -127,6 +135,21 @@ def parse_heat(value):
             out.append(("flux", _faces(row, label),
                         _number(row["flux_w_m2"], f"{label}.flux_w_m2")))
     return out
+
+
+def split_air(value):
+    """(the entries that are a flow's own cooling, the others)."""
+    rows = [value] if isinstance(value, dict) else value
+    if not isinstance(rows, list):
+        return [], value
+    airs = [r for r in rows if isinstance(r, dict) and "from" in r]
+    for r in airs:
+        if set(r) - {"from", "job"}:
+            raise NotMeasured("a `convection` entry with `from` is {\"from\": \"flow\"}: the last `flow`'s cooling, by "
+                              "place, on every body that was in it")
+    if len(airs) > 1:
+        raise NotMeasured("`convection` takes one {\"from\": \"flow\"}: there is one last flow")
+    return airs, [r for r in rows if r not in airs]
 
 
 def parse_convection(value, source=None):

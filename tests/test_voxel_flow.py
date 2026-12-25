@@ -71,6 +71,28 @@ check("the heat put in leaves with the air", abs(r.heat["carried_w"] - 1) < 1e-6
       and abs(r.heat["out_c"] - 20 - 1 / (RHO * CP * 4e-6)) < 1e-3, r.heat)
 check("no flow is lost", r.mass_error < 1e-6 and r.settled and not r.swinging, r.mass_error)
 
+section("what the fluid does to a body, face by face")
+skin, (more, held) = s.skin(0), s.films()[0]
+push, rub, turn = s.forces(0)
+check("the faces' forces and moment add up to the body's", np.allclose(skin["forces"].sum(0), push + rub, atol=1e-12)
+      and np.allclose(skin["moment"], turn, atol=1e-14), (skin["forces"].sum(0).tolist(), (push + rub).tolist()))
+g, k = s._conductances()
+watts, wall = s._given(0, g, k)
+check("at the solved wall temperatures the films carry the solved watts, all of the heat put in",
+      np.allclose(more * wall - held, watts, atol=1e-12) and abs(watts.sum() - 1) < 1e-6, watts.sum())
+s, r = slit(1.0, 0.002, 0.03, 90, 24, walls=1, turbulent=False)
+more, held = s.films()[0]
+stream = RHO * CP * 1.0 * 0.002 * 0.002
+# Stephan's fit for plates at one temperature, speed and heat both developing (as reviews quote it)
+x, pr = 0.03 / (0.004 * 0.004 / NU * RHO * CP * NU / K), RHO * CP * NU / K
+fit = 7.55 + 0.024 * x ** -1.14 / (1 + 0.0358 * pr ** 0.17 * x ** -0.64)
+want = stream * (1 - math.exp(-fit * K / 0.004 * 2 * 0.03 * 0.002 / stream))
+check(f"a body one degree warmer throughout warms the stream as Nusselt {fit:.2f} does, to 1.5 %",
+      abs(more.sum() / want - 1) < 0.015, (more.sum(), want))
+at = np.argsort(s.skin(0)["centres"][:, 0])
+check("  ...most at its front, where the air is cold", more[at[:20]].mean() > 5 * more[at[-20:]].mean() > 0,
+      (more[at[:20]].mean(), more[at[-20:]].mean()))
+
 section("a turbulent slit: Dean's friction, Gnielinski's Nusselt")
 for number, friction in ((1e4, 0.12), (4e4, 0.05)):
     speed = number * NU / 0.04
@@ -101,6 +123,34 @@ for number, n, want, off in ((1e4, 24, 2.243, 0.025), (1e5, 32, 4.519, 0.045)):
     check(f"Rayleigh {number:.0e}: Nusselt {want} to {100 * off:.1f} %", r.settled
           and abs(nu / want - 1) < off, nu)
 
+section("a plate held warm in still air: Churchill and Chu 1975, laminar")
+# half of it, by symmetry; the room is open to the side, below and above
+L, H, NU_AIR, K_AIR, CP_AIR, RHO_AIR = 0.1, 0.0025, 1.6e-5, 0.026, 1006.0, 1.15
+across = [H / 1.5] * 14
+while sum(across) < 0.09:
+    across.append(min(across[-1] * 1.15, 0.008))
+n = (len(across), 2, 112)
+up = (np.arange(112) + 0.5) * H
+solid = np.full(n, -1)
+solid[0][:, (up > 0.06) & (up < 0.16)] = 0
+for warmer in (10.0, 40.0):
+    film = 1 / (293 + warmer / 2)
+    s = v.Solver(v.Case(solid, (np.array(across), H, H), sides(n, x0=v.SLIP, x1=v.OPEN, y0=v.SLIP, y1=v.SLIP, z0=v.OPEN,
+                                                               z1=v.OPEN),
+                        RHO_AIR, NU_AIR * RHO_AIR, K_AIR, CP_AIR, [200.0], np.zeros(n), expansion=film, turbulent=False,
+                        kept={0: 20 + warmer}))
+    r = s.run()
+    flat = (s._conductances()[0][0][0] * (s.temp[0] - s.temp[1]))[solid[0] == 0].sum()
+    got = flat / (L * 2 * H) / warmer * L / K_AIR
+    prandtl = NU_AIR * RHO_AIR * CP_AIR / K_AIR
+    rayleigh = 9.80665 * film * warmer * L ** 3 / NU_AIR ** 2 * prandtl
+    want = 0.68 + 0.670 * rayleigh ** 0.25 / (1 + (0.492 / prandtl) ** (9 / 16)) ** (4 / 9)
+    check(f"{warmer:g} K warmer, Rayleigh {rayleigh:.3g}: Nusselt to 6 %", r.settled and abs(got / want - 1) < 0.06, (got, want))
+    check("  ...what holds it there is what the air carries off", abs(r.heat["made_w"] / r.heat["carried_w"] - 1) < 1e-3, r.heat)
+g, fixed = s.exchange()
+check("...and `exchange` gives that heat at the temperature it was solved at",
+      abs((g[0, 0] * 40 + fixed[0]) / s.wall_heat(0)[0] - 1) < 1e-3, (g, fixed))
+
 section("a fan on its curve, inside and at the side")
 curve = lambda rise: float(np.clip((5 - rise) / 5, 0, 1)) * 8e-6    # noqa: E731
 n = (30, 8, 2)
@@ -125,6 +175,40 @@ extra = (in_p - side_p * in_q / side_q) / head
 check("halfway along costs the head of drawing the air in, and no more than a new entrance", 1 < extra < 1.7,
       extra)
 
+section("a disc that pushes: momentum theory, and the turn it gives")
+R, CT, V0, TORQUE = 0.1, 0.5, 10.0, 0.02
+n = (40, 22, 22)
+wide = [np.full(40, 0.02), *[np.concatenate([[0.12, 0.08, 0.04], np.full(16, 0.02), [0.04, 0.08, 0.12]])] * 2]
+low = np.array([0.3, wide[1].sum() / 2, wide[1].sum() / 2])             # the disc's middle
+push = CT * 0.5 * RHO * V0 ** 2 * math.pi * R ** 2
+rings = [((k + 0.5) * R / 20, a) for k in range(20) for a in 2 * np.pi * (np.arange(64) + 0.5) / 64]
+way = np.array([[0.0, math.cos(a), math.sin(a)] for _, a in rings])
+r_ = np.array([r for r, _ in rings])
+share = r_ / r_.sum()
+ahead = np.cross([-1.0, 0, 0], way)                      # it turns about -x, the way it pushes itself
+spots = low + r_[:, None] * way
+force = push * share[:, None] * [1.0, 0, 0] + (TORQUE * share / (share @ r_))[:, None] * ahead
+opened = sides(n, x1=v.OPEN, y0=v.SLIP, y1=v.SLIP, z0=v.SLIP, z1=v.SLIP)
+s = v.Solver(v.Case(np.full(n, -1), tuple(wide), opened, RHO, NU * RHO, K, CP, [], np.zeros(n),
+                    [inlet(n, V0 * wide[1].sum() ** 2)], turbulent=False, pushes=[(spots, force)]))
+put, turn, lost = s.pushed_by(0)
+check("the cells get the whole push, and its whole turn about the axis",
+      abs(put[0] / push - 1) < 1e-9 and abs(put[1:]).max() < 1e-9 * push and abs(-turn[0] / TORQUE - 1) < 1e-6
+      and lost < 1e-9, (put, turn, lost))
+r = s.run()
+u = s.speed_at(np.array([low + [0.35, 0, 0], *[low + [0.35, 0.05 * math.cos(a), 0.05 * math.sin(a)]
+                                              for a in 2 * np.pi * np.arange(16) / 16]]))
+through = float(s.speed_at(spots)[:, 0] @ share)
+want = V0 * (1 + math.sqrt(1 + CT)) / 2
+check("half of what it speeds the stream up by is there at the disc", r.settled and abs(through / want - 1) < 0.02,
+      (through, want))
+check("...and all of it behind, by momentum theory", abs(u[:, 0].mean() / (V0 * math.sqrt(1 + CT)) - 1) < 0.01, u[:, 0].mean())
+# each ring's fluid keeps its turning as the wake draws in: r1^2 u1 = r2^2 u2
+a = 2 * np.pi * np.arange(16) / 16
+swirl = -(u[1:, 2] * np.cos(a) - u[1:, 1] * np.sin(a)).mean()
+even = TORQUE / (2 / 3 * math.pi * R ** 3) / (RHO * want) * math.sqrt(V0 * math.sqrt(1 + CT) / want)
+check("...turning the way the blades do, with the torque they had", abs(swirl / even - 1) < 0.06, (swirl, even))
+
 section("a box that loses nothing")
 n = (20, 12, 8)
 solid, heat = np.full(n, -1), np.zeros(n)
@@ -137,6 +221,12 @@ q, area, wall = s.wall_heat(0)
 check("5 W made is 5 W to the air and 5 W out", abs(r.heat["carried_w"] - 5) < 0.01 and abs(q - 5) < 0.05,
       (r.heat, q))
 check("the wetted area is the block's four sides and top", abs(area - (4 * 20 * 20 + 400) * 1e-6) < 1e-9)
+metal = s.films()[0][0]
+s.case.k = [0.2]
+s.temp = s.heat_steady()
+foam = s.films()[0][0]
+check("what the air takes a degree, face by face, is the air's alone: foam and metal alike",
+      np.abs(foam / metal - 1).max() < 1e-3, np.abs(foam / metal - 1).max())
 joined = v.Case(solid.copy(), (0.005,) * 3, sides(n, x1=v.OPEN), RHO, NU * RHO, K, CP, [200.0, 200.0], heat,
                 [inlet(n, 2e-3)])
 joined.solid[8:12, 4:8, 2:4] = 1
@@ -155,4 +245,4 @@ for broken, words in ((dict(sides=sides(n)), "no other opening"),
     except v.Broken as exc:
         said = str(exc)
     check(f"  a box with {words}: said", words in said, said)
-raise SystemExit(report(min_checks=21))
+raise SystemExit(report(min_checks=35))

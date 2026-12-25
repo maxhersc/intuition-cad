@@ -135,9 +135,9 @@ The step check compared only peaks, troughs and ends until 2026-12-24, and in th
 ## Not modelled
 
 - Air is STEADY at each instant. A part that moves does not drag or pump it, and the air takes no time to change.
-- Air that heat alone drives (natural convection) cannot be a `heat.air`: `exchange` needs fans. Use a `convection` with a formula for h.
+- Air that heat alone drives is a `heat.air` when its `flow` is given `temperatures` with a `grid` over them ([links.md](links.md)); without them `exchange` is NOT MEASURED.
 - Heat is solved on the bodies as built: a part that moves does not make or break contact.
-- Bending does not change the air or the motion.
+- Bending does not change the air or the motion here (`stress` follows it for a wing or a blade: [links.md](links.md)).
 - `heat.field` is one instant's temperatures: no creep, and no stress left from before.
 - MuJoCo's steps are a thousandth of a second or so, so minutes of motion cost minutes of computing. For long heating, `joints` with `drive` in `runs` for the motors' heat is far cheaper.
 

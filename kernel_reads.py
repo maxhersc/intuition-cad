@@ -72,9 +72,10 @@ READS = ROUTED | frozenset({"visual", "save_document", "export", "export_bodies"
 #: asker's request: the home's own memory decides how far each call gets,
 #: exactly as it did. `stress`, `thermal`, `motion` and `coupled` (which runs them) tell the
 #: kernel which of the kept results (`field_keep.py`) is this design's last, for `show`, so it must be
-#: the design's own. `flow`, `modal` and `buckling` may run on a copy: `show` finds theirs on disk.
+#: the design's own. `modal` may run on a copy: `show` finds its result on disk.
+#: `flow` keeps its answer for `stress`, `buckling` and `thermal` to take as {from: flow} (`kept_results.py`).
 STATEFUL_QUERIES = frozenset({"wall_thickness", "stress", "thermal", "motion",
-                              "coupled"})
+                              "coupled", "flow", "buckling"})
 
 CACHE_ENTRIES = 256
 #: How often a balanced read looks again for a free kernel (home or a copy)

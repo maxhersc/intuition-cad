@@ -115,6 +115,9 @@ class Boundary:
     ties: list = field(default_factory=list)
     #: the bodies in contact (`fem_contact.Contacts`), static only
     contacts: object = None
+    #: node -> the node it moves with: the copies of a joint's nodes, where the heat solve cut the
+    #: mesh so that each side has a temperature of its own (`thermal.StressCase`)
+    glued: dict = field(default_factory=dict)
     #: the equations they became in the last deck written (`fem_joints.equations`)
     equations: list = field(default_factory=list)
 
@@ -311,6 +314,23 @@ def _joint_deck(fem_joints, mesh, boundary):
         raise Unavailable(str(exc)) from None
 
 
+def weight_at(nodes, mesh: Mesh, boundary: Boundary, material) -> dict:
+    """{node: (fx, fy, fz)}: what gravity puts on each of *nodes* by the shape functions."""
+    out = {n: [0.0, 0.0, 0.0] for n in nodes}
+    if boundary.gravity is None or not out:
+        return out
+    for e, tet in enumerate(mesh.tets):
+        if out.keys().isdisjoint(tet):
+            continue
+        mat = material[mesh.regions[e]] if isinstance(material, dict) else material
+        for shapes, v in tet_weights(tet, mesh.nodes):
+            for w, n in zip(shapes, tet):
+                if n in out:
+                    for k in range(3):
+                        out[n][k] += w * v * mat.density_t_mm3 * boundary.gravity[k]
+    return out
+
+
 def moved_loads(mesh: Mesh, boundary: Boundary, material) -> dict:
     """{(node, dof): force} to ADD to the force ccx prints at a joint's own node. A load on
     the dof an equation eliminates is passed on to the equation's other nodes, and ccx's RF
@@ -321,18 +341,9 @@ def moved_loads(mesh: Mesh, boundary: Boundary, material) -> dict:
         return {}
     for n, d in dofs:
         dofs[(n, d)] += boundary.forces.get(n, (0.0, 0.0, 0.0))[d - 1]
-    if boundary.gravity is not None:
-        want = {n for n, _ in dofs}
-        for e, tet in enumerate(mesh.tets):
-            if want.isdisjoint(tet):
-                continue
-            mat = material[mesh.regions[e]] if isinstance(material, dict) else material
-            for shapes, v in tet_weights(tet, mesh.nodes):
-                for w, n in zip(shapes, tet):
-                    if n in want:
-                        for d in (1, 2, 3):
-                            if (n, d) in dofs:
-                                dofs[(n, d)] += w * v * mat.density_t_mm3 * boundary.gravity[d - 1]
+    weight = weight_at({n for n, _ in dofs}, mesh, boundary, material)
+    for n, d in dofs:
+        dofs[(n, d)] += weight[n][d - 1]
     out: dict = {}
     for eq in boundary.equations:
         f = dofs[eq[0][0]]
@@ -426,6 +437,11 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         from . import fem_joints
         lines, own = _joint_deck(fem_joints, mesh, boundary)
         out += lines
+    if boundary.glued:
+        out.append("*EQUATION")
+        for copy, node in sorted(boundary.glued.items()):
+            for dof in {1, 2, 3} - ({1, 2, 3} if copy in boundary.fixed else set(held.get(copy, ()))):
+                out += ["2", f"{copy + 1}, {dof}, 1., {node + 1}, {dof}, -1."]
     if boundary.contacts is not None:
         from . import fem_contact
         out += fem_contact.model_lines(mesh, boundary.contacts)

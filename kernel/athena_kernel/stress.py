@@ -49,6 +49,7 @@ again at half the size.
 Units: millimetres, newtons, megapascals (the modulus arrives in GPa).
 """
 import dataclasses
+import functools
 import math
 import shutil
 import tempfile
@@ -58,8 +59,8 @@ from collections import Counter
 import FreeCAD as App
 import Part
 
-from . import (fem, fem_joints, fem_pose, field_keep, infill as _infill, layer_checks, layers,
-               load_spread, model, pick, stress_contact, structural)
+from . import (air_load, fem, fem_joints, fem_pose, field_keep, infill as _infill, layer_checks, layers,
+                load_spread, model, pick, solid_props, stress_contact, structural)
 from .layers import parse_print_frame
 from .model import KernelError
 
@@ -123,9 +124,14 @@ class _Model:
     def several(self):
         return len(self.names) > 1
 
+    @functools.cached_property
+    def volumes(self):
+        """Each body's volume (mm3), right where OCC's own is not (`solid_props`)."""
+        return [solid_props.volume(s) for s in self.shapes]
+
     @property
     def volume(self):
-        return sum(s.Volume for s in self.shapes)
+        return sum(self.volumes)
 
     def bbox(self):
         box = model.bbox(self.shapes[0])
@@ -373,7 +379,22 @@ class Setup:
         #: the loads' sizes added up, however they point (N)
         self.gross = 0.0
         areas = []
+        #: what a fluid's load came to on each body, and what is to be said of it
+        self.air, self.air_notes, self.followers = [], [], []
         for sel, refs, kind, value in loads:
+            if kind == "air" and "kind" in value:
+                from . import bending
+                self.followers.append(bending.Follower(self, value, air_load.Skin(mdl, mesh)))
+                continue
+            if kind == "air":
+                more, push, gross, area, rows, notes = air_load.put(self, value)
+                fem.add_forces(forces, more)
+                total = [t + float(p) for t, p in zip(total, push)]
+                self.gross += gross
+                areas.append(area)
+                self.air += rows
+                self.air_notes += notes
+                continue
             tris = sorted({t for r in refs for t in hits[("load", r)]})
             if not tris:
                 raise NotMeasured("a loaded face holds no mesh triangle: the mesh is too coarse "
@@ -400,12 +421,15 @@ class Setup:
                 self.gross += math.sqrt(sum(c * c for c in traction)) * a
         weight = [0.0, 0.0, 0.0]
         if gravity:
-            weight[2] = -sum(shape.Volume * densities[b] * 1e-9 * 9806.65
-                             for b, shape in enumerate(mdl.shapes))
+            weight[2] = -sum(v * densities[b] * 1e-9 * 9806.65
+                             for b, v in enumerate(mdl.volumes))
         self.fixed_nodes, self.held_nodes = fixed_nodes, held_nodes
         self.boundary = fem.Boundary(fixed=fixed_nodes, forces=forces, held=held_nodes,
                                      gravity=(0.0, 0.0, -9806.65) if gravity else None)
         self.applied = [total[k] + weight[k] for k in range(3)]
+        if self.followers:
+            self._still = dict(forces), list(self.applied), self.gross, list(self.air), list(self.air_notes)
+            self.lay()
         self.areas = areas
         self.pieces = self.pieces_with(set(fixed_nodes) | set(held_nodes))
         #: how many ways the pieces can still move past their joints and supports
@@ -426,6 +450,24 @@ class Setup:
                            "rigid body (bodies are bonded only where they touch)"
                            if mdl.several else "it would move as a rigid body")
                         + self._joint_hint(names))
+
+    def lay(self, u=None):
+        """The loads that follow the body, on the shape *u* (mm a node) bends it to, over the rest."""
+        forces, applied, self.gross, self.air, self.air_notes = (
+            dict(self._still[0]), list(self._still[1]), self._still[2], list(self._still[3]), list(self._still[4]))
+        self.air_not_held = []
+        for f in self.followers:
+            pushes, rows, got = f.forces(u)
+            for name, push in pushes.items():
+                for tri, p in zip(f.skin[name]["tris"], push):
+                    if p.any():
+                        fem.add_forces(forces, {int(n): tuple(p / 3) for n in tri[3:]})
+                applied = [a + float(p) for a, p in zip(applied, push.sum(0))]
+                self.gross += float(((push ** 2).sum(1) ** 0.5).sum())
+            self.air += rows
+            self.air_notes += f.notes(got)
+            self.air_not_held += [f"{f.kind}: {w}" for w in got.get("not_held") or []]
+        self.boundary.forces, self.applied = forces, applied
 
     def _joint_hint(self, names):
         """The joint that would connect these bodies, when a record does."""
@@ -638,13 +680,20 @@ def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities
         if mdl.contacts:
             fields = mdl.contacts.solve(setup, materials, solver, work, deadline)
         else:
-            fields = fem.solve(setup.mesh, setup.boundary, solver, work,
-                               max(2.0, deadline - time.monotonic()))
+            def solve():
+                _late(deadline)
+                return fem.solve(setup.mesh, setup.boundary, solver, work, max(2.0, deadline - time.monotonic()))
+            fields, setup.bending = solve(), None
+            if any(f.spec["follow"] for f in setup.followers):
+                from . import bending
+                fields, setup.bending = bending.follow(setup, solve, fields)
         # ccx's RF at a node is the reaction AND any load put on that node, so where a
         # supported face meets a loaded one the shared edge's load is taken off
         # (measured: a 1000 N pull on a face meeting two rollers read 915.86 N back)
-        forces = setup.boundary.forces
-        shared = [forces[n] for n in setup.fixed_nodes | set(setup.held_nodes) if n in forces]
+        # (and so is the weight that falls on supported nodes: 0.681 N came back for a bar of 0.785)
+        forces, held = setup.boundary.forces, setup.fixed_nodes | set(setup.held_nodes)
+        shared = [forces[n] for n in held if n in forces]
+        shared += fem.weight_at(held, setup.mesh, setup.boundary, solver).values()
         fields.reaction = tuple(r - sum(f[k] for f in shared)
                                 for k, r in enumerate(fields.reaction))
         if mdl.contacts:
@@ -894,7 +943,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
                           "support is a fixed face here), or give `supports`")
     load_specs = []
     for sel, kind, value in parse_loads(loads):
-        ids = mdl.faces(sel, "a load's `faces`")
+        ids = mdl.faces(sel, "a load's `faces`") if sel else []
         load_specs.append((sel, ids, kind, value))
     if not load_specs and not gravity and heat is None and not mdl.contacts.presses(mdl):
         raise NotMeasured("nothing loads the body: give `loads`, `gravity: true` or `thermal`")
@@ -931,6 +980,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     _more_estimates(out, mdl, mats, own, frame)
     if any(kind == "points" for _, _, kind, _ in load_specs):
         out["assumptions"].append(load_spread.WORDS)
+    _air_words(out, setup)
     if heat is not None:
         heat.words(out, mdl, setup, setup.heat)
     _as_built(out, mdl, setup)
@@ -958,6 +1008,30 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     out["seconds"] = _r(time.monotonic() - started, 2)
     field_keep.stress(mdl, setup, fields, out)
     return out
+
+
+def _air_words(out, setup):
+    """What a fluid's load came to on each body, and what its own answer says of itself."""
+    if setup.air:
+        out["fluid_load"] = setup.air
+        if any(r["from"] == "flow" for r in setup.air):
+            out["assumptions"].append(air_load.WORDS)
+        out["warnings"] = [*setup.air_notes, *out["warnings"]]
+    if setup.followers:
+        from . import bending
+        out["assumptions"] += [bending.WORDS[k] for k in {f.kind: 1 for f in setup.followers}]
+        doubts = list(setup.air_not_held)
+        if getattr(setup, "bending", None) and not setup.bending["agrees"]:
+            doubts.append("the air's load and the bending do not agree: " + ("they diverge" if setup.bending["diverges"]
+                                                                              else "the passes ran out"))
+        out["holds"], out["not_held"] = not doubts, doubts
+    said = getattr(setup, "bending", None)
+    if said:
+        out["bending"] = said
+        out["assumptions"].append(bending.FOLLOW)
+        if not said["agrees"]:
+            out["warnings"].insert(0, said["words"])
+        out["summary"] = ("DIVERGES: " if said["diverges"] else "") + out["summary"] + "; " + said["words"]
 
 
 def _placed_frame(mdl, frame):

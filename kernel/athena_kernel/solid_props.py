@@ -16,8 +16,9 @@ import numpy as np
 
 EXACT = ("Plane", "Cylinder", "Cone", "Sphere", "Toroid")
 APART = 5e-3                   # a share of the volume: more than the triangles' own error
-FINE = 1e-4                    # their distance from the surface, as a share of the solid's diagonal: a wing
-#                                12 % thick reads 0.1 to 0.2 % light (a tenth of it: 0.04 %, in 6 s, not 1)
+FINE = 2e-4                    # their distance from the surface, as a share of the solid's diagonal: a wing
+#                                12 % thick reads 0.16 % light, as it does at half of this. One periodic spline
+#                                round a sharp tail: 0.4 % light in 6 s, and at half of this not done in 150 s
 
 
 DOUBT = 2e-2                   # OCC's figure under one face off by this share of the volume sends the solid to

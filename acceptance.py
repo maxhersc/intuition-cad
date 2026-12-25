@@ -251,7 +251,7 @@ COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "sta
 FLOW_ARGS = ("bodies", "heat", "fans", "openings", "sides", "domain", "fluid", "inlet_c", "k_w_mk",
              "k_source", "materials", "contacts", "resistances", "buoyancy", "turbulence", "cell_mm",
              "converge", "source", "time_limit_s", "pose", "max_cells", "max_iterations", "detail",
-             "moving", "engine", "minutes", "cores")
+             "moving", "engine", "minutes", "cores", "discs", "temperatures")
 
 #: What a lifting surface's or a rotor's item carries to its query (docs/sim/aerodynamics.md),
 #: with the `limits` it is judged on. `test_simulate_queries` keeps these the queries' own.
@@ -1179,6 +1179,8 @@ def _fem_result(item, sim, limits, measure, out) -> Result:
     got = measure("stress", **sim)
     if not got.get("measured"):
         return out(UNMEASURED, str(got.get("summary") or "the finite-element solve was not made"))
+    if got.get("holds") is False:
+        return out(UNMEASURED, "the air's load does not hold: " + "; ".join(got.get("not_held") or []))
     estimates = [n for n in got.get("estimates") or [] if n != "poisson"] + _limit_guessed(item)
     inputs = got.get("inputs") or {}
     figures = "; ".join(f"{k} {v['value']:g} [{v['source']}]" for k, v in inputs.items()

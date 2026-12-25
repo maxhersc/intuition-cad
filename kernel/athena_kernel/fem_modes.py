@@ -39,6 +39,7 @@ from . import fem, field_keep, structural
 from .model import KernelError
 from . import layer_checks, layers
 from .stress import (
+    _air_words,
     _again, _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, body_materials,
     common_inputs, in_body_axes, mesh_size, parse_print_frame,
     printed_names)
@@ -249,7 +250,7 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
     for k, (hz, shape, residual) in enumerate(elastic[:n]):
         rows.append({"mode": k + 1, "frequency_hz": _r(hz, 3), "rigid_residual": _r(residual, 4),
                      **_shape_words(mdl, setup, shape)})
-    mass_g = sum(s.Volume * densities[b] for b, s in enumerate(mdl.shapes)) / 1000.0
+    mass_g = sum(v * densities[b] for b, v in enumerate(mdl.volumes)) / 1000.0
     out = {
         "measured": True, "status": "MEASURED", "body": mdl.names[0],
         "first_frequency_hz": rows[0]["frequency_hz"], "modes": rows,
@@ -391,8 +392,10 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
     if not fixed_refs and not held:
         raise NotMeasured("nothing holds the body: name the faces that are fixed in `fixed`, "
                           "or give `supports`")
-    load_specs = [(sel, mdl.faces(sel, "a load's `faces`"), kind, value)
+    load_specs = [(sel, mdl.faces(sel, "a load's `faces`") if sel else [], kind, value)
                   for sel, kind, value in parse_loads(loads)]
+    if any(kind == "air" and value.get("follow") for _, _, kind, value in load_specs):
+        raise NotMeasured("buckling takes the air's load on the shape as made: leave `follow` out (`stress` follows the bending)")
     if not load_specs:
         raise NotMeasured("buckling needs `loads`: the factor is a multiple of them")
     mats, _ = body_materials(mdl, materials, mat)
@@ -434,6 +437,7 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
         if frame is None:
             out["assumptions"].append("`yield_mpa` is judged only with `print_frame`; run "
                                       "`stress` at the critical load to see the stress then")
+    _air_words(out, setup)
     _guess_words(mat, out, None, frame, yld)
     if converge:
         h2 = h / 2.0

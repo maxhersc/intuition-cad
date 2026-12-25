@@ -286,6 +286,22 @@ check("a box keeps the kernel's exact figures", r["box"]["off"] is None and abs(
 
 r = ask('''
 from athena_kernel import solid_props as sp
+import time
+half = [50 * (1 - math.cos(math.pi * i / 20)) for i in range(21)]
+def thick(x):
+    x = x / 100
+    return 60 * (0.2969 * x ** 0.5 - 0.1260 * x - 0.3516 * x ** 2 + 0.2843 * x ** 3 - 0.1036 * x ** 4)
+points = [V(x, 0, thick(x)) for x in reversed(half)] + [V(x, 0, -thick(x)) for x in half[1:-1]]
+s = Part.BSplineCurve(); s.interpolate(points, PeriodicFlag=True)
+wing = Part.Face(Part.Wire(s.toShape())).extrude(V(0, 200, 0))
+area = Part.Face(Part.Wire(Part.makePolygon(s.toShape().discretize(4000) + [s.toShape().discretize(4000)[0]]))).Area
+began = time.time()
+say({"share": sp.of(wing)["volume"] / (200 * area), "took": time.time() - began})''')
+check("one closed spline round a sharp tail, whose fine triangles take minutes, is read in seconds, to 1 %",
+      abs(r.get("share", 0) - 1) < 0.01 and r["took"] < 30, r)
+
+r = ask('''
+from athena_kernel import solid_props as sp
 ring = Part.Wire([Part.Edge(Part.Circle(V(10, 0, 0), V(0, 1, 0), 1))])
 coil = Part.Wire(Part.makeHelix(5, 30, 10)).makePipeShell([ring], True, True).Solids[0]
 ground = coil.common(Part.makeBox(60, 60, 20, V(-30, -30, 5))).Solids[0]

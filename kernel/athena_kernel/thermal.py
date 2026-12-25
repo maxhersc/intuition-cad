@@ -66,13 +66,14 @@ class Case:
     def __init__(self, mdl, temperatures, heat, convection, figures, source=None, more=None):
         fixed = ti.parse_temperatures(temperatures)
         heat = ti.parse_heat(heat)
+        self.airs, convection = ti.split_air(convection)
         films = ti.parse_convection(convection, source)
         self.more = more or More(mdl)
-        if not fixed and not films and not self.more.sinks and not self.more.transient:
+        if not fixed and not films and not self.airs and not self.more.sinks and not self.more.transient:
             raise NotMeasured(ti.NO_STEADY_STATE)
         self.mdl, self.figures = mdl, figures
         #: whether the plain steady problem CalculiX is given is all of it
-        self.plain = not self.more.any and all(
+        self.plain = not self.more.any and not self.airs and all(
             table is None and len(set(axes)) == 1 for axes, table in (f["k_law"] for f in figures))
         self.probes, self.step_scale = None, 1.0
         self.fixed = [(sel, mdl.faces(sel, "a temperature's `faces`"), t) for sel, t in fixed]
@@ -129,6 +130,7 @@ class Case:
             unit = "w"
         extra.update(words=built.words, estimates=built.estimates)
         setup.mesh = built.mesh             # cut along the joints that resist, if any do
+        setup.came = built.came
         return Solved(temps.tolist(), rows, _closes(got, out, unit), seconds, built.notes,
                       "own", extra)
 
@@ -418,6 +420,8 @@ def _said(case):
     out = [a for n, a in enumerate(ti.ASSUMPTIONS) if not lifted.get(n)]
     if case.films:
         out.append(ti.FILM_ASSUMPTION)
+    if case.airs:
+        out.append(ti.AIR_ASSUMPTION)
     if case.mdl.several:
         resist = [f"{a} and {b}" for a, b, _, _ in case.more.contacts]
         out.append(ti.BONDED_ASSUMPTION if not resist else
@@ -560,13 +564,20 @@ class StressCase:
             return
         self.case = Case(mdl, thermal.get("temperatures"), thermal.get("heat"),
                          thermal.get("convection"), self.figures, source,
-                         More(mdl, radiation=thermal.get("radiation"),
+                         More(mdl, radiation=thermal.get("radiation"), contacts=thermal.get("contacts"),
                               streams=thermal.get("streams"), source=source))
 
     def apply(self, setup, materials, work, deadline):
         """Solve the heat on *setup*'s mesh, load its boundary with the temperatures and
         return (the solved heat, {region: material with its expansion})."""
+        whole = len(setup.mesh.nodes)
         solved = self._read(setup) if self.case is None else self.case.solve(setup, work, deadline)
+        if len(setup.mesh.nodes) > whole:
+            # a joint that resists has a temperature on each side: its nodes are double, and the
+            # two copies move as one (the bodies stay bonded), held wherever the first is
+            glued = setup.boundary.glued = {i: setup.came[i] for i in range(whole, len(setup.mesh.nodes))}
+            setup.fixed_nodes |= {i for i, n in glued.items() if n in setup.fixed_nodes}
+            setup.held_nodes.update({i: setup.held_nodes[n] for i, n in glued.items() if n in setup.held_nodes})
         setup.boundary.temperatures = solved.temps
         setup.boundary.reference_c = self.reference_c
         return solved, {
@@ -610,6 +621,8 @@ class StressCase:
         out["assumptions"] += (["the temperatures are another solve's at one instant (`coupled`), read "
                                 "onto this mesh"] if self.case is None else _said(self.case)) + list(ti.STRESS_ASSUMPTIONS) + [
             ti.SOFT_ASSUMPTION if self.softening else ti.HARD_ASSUMPTION]
+        if self.case is not None and self.case.more.contacts:
+            out["assumptions"].append(ti.JOINT_ASSUMPTION)
         out["inputs"].update({k: {"value": v[0], "source": v[2]} for k, v in self.soft_figures.items()})
         out["warnings"] += solved.notes
         off = balance_warning(solved)
