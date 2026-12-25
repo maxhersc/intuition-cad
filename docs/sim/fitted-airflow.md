@@ -78,6 +78,14 @@ At 10 degrees NASA's own program with the same turbulence model gives 1.0778 and
 
 The box engine on the two blocks gives a drag of 1.971 in front: the published figure lies between the two.
 
+On Linux (4-core x86-64 runners, `.github/workflows/airflow.yml`, 2026-12-25) every case above came within 1.2 % of the Mac's figure, and more were run:
+
+| Case | Cells | Minutes | Got | Published | Error |
+|---|---|---|---|---|---|
+| wing, aspect ratio 6, 4 mm cells | 718,407 | 10 | lift 0.302 | 0.316, Helmbold | -4.4 % |
+| Ahmed's car body, 25 degree back | 137,155 | 3.1 | drag 0.296, verdict "rough" | 0.298 (secondary) | -0.7 % |
+| the same, 35 degree back | 136,761 | 1.9 | drag 0.290, verdict "not to be used" | 0.26 to 0.28, not confirmed at its source | +4 to +12 % |
+
 ## Not verified, and known faults
 
 - No run has been compared with a bench test of anybody's own part.
@@ -86,5 +94,5 @@ The box engine on the two blocks gives a drag of 1.971 in front: the published f
 - An assembly of many small parts is poorly served. The arm example (16 bodies, 126,344 cells) ran 15 minutes and had still not settled, one small horn was lost between the cells, and the large bodies' forces came out "not to be used": screws and horns get 3 to 7 cells across, and the wakes swing. Fewer `bodies`, or `detail` on the one that matters, is what helps.
 - The time said before a run is for a body that settles; one with swinging wakes takes several times that, or never settles.
 - A turbulent turning wheel on the ground has not been compared with anything.
-- Linux: the download and the environment are written from the package's own files and have not been run. Windows has none.
+- Windows has none. On Linux the pinned package is conda-forge's v2412, whose build transposes a tensor wrongly in its own memory (github.com/conda-forge/openfoam-feedstock/issues/8): the two blocks' lift came out 0.795. `cache {grad(U);}` in `cfd_case.write_relaxation` keeps it from doing so. Do not remove it.
 - Transition is not modelled: the skin is turbulent from its front, or laminar all over.
