@@ -723,14 +723,15 @@ def picture(options, folder, changed=lambda source: False, carrier=None):
     view = View(options, sources)
     jobs = []                                   # (source, instant, title, mode)
     notes, own = _notes(sources)
+    old = [s.id for s in sources if changed(s)]
     for s in sources:
-        name = ", ".join([s.id, *own[s.id]]) if len(sources) > 1 else ""
+        was = ["not the design as it is now"] if len(old) < len(sources) and s.id in old else []
+        name = ", ".join([s.id, *own[s.id], *was]) if len(sources) > 1 else ""
         for t, title in _instants(options.get("at"), s, view.field) or [(None, "")]:
             jobs.append((s, t, "   ".join(x for x in (name, title) if x), view.mode))
     if len(jobs) > MOST_PANELS:
         raise FieldError(f"that is {len(jobs)} pictures: at most {MOST_PANELS} in one sheet")
     size = options["size"]
-    old = [s.id for s in sources if changed(s)]
     if view.flat:
         windows = [_window(view, s) for s in sources]
         window = np.min([w[0] for w in windows], axis=0), np.max([w[1] for w in windows], axis=0)
@@ -748,7 +749,7 @@ def picture(options, folder, changed=lambda source: False, carrier=None):
                             + [m[0] for _, extra in carried for m, _ in extra], options, size)
         panels = [draw(s, camera, scale, bool(options.get("mesh")), extra) for s, (_, extra) in zip(sets, carried)]
     warn = list(dict.fromkeys(w for s in sources for w in s.words()))
-    if old:
+    if len(old) == len(sources):                # some of several: each says so over its own panel
         warn.append("NOT THE DESIGN AS IT IS NOW")
     foot = [x for x in ("; ".join([*notes, *filter(None, [
         size_words(view)])]), (("scale as asked; " if scale.stated else "") + cut_off).strip("; ")) if x]

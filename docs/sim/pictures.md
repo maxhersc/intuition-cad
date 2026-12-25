@@ -40,7 +40,7 @@ The person gets a PNG or an MP4 (a GIF without PyAV) under `build/show/`. The ag
 - A pixel's colour is the number there on the scale beside it: no light, shadow or smoothing. Values between nodes are interpolated and then coloured. Air is drawn cell by cell, each its own number.
 - Magnitudes are in viridis, which only grows lighter; what has a sign is in blue to red about 0. Lines in a graph differ in dash and carry their names.
 - One scale over everything in a request: panels, frames, compared designs. Where a few points would take most of the scale it stops at the 99.7th percentile. What is past an end is pink (over) or black (under), and the words say how far it goes.
-- `NOT SETTLED`, a cut-short run, a doubt, a heat balance that does not close, and `NOT THE DESIGN AS IT IS NOW` are stamped on the picture. Estimates, the mesh and the pose are in its foot.
+- `NOT SETTLED`, a cut-short run, a doubt, a heat balance that does not close, and `NOT THE DESIGN AS IT IS NOW` are stamped on the picture (in a comparison, over the panel it is true of). Estimates, the mesh and the pose are in its foot.
 - An instant between two kept ones is drawn straight between them, and says between which. States of a stress or a flow are each held still: nothing is made up between them.
 
 ## What is kept
