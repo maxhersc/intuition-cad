@@ -1,0 +1,15 @@
+FoamFile{version 2.0; format ascii; class volVectorField; object U;}
+dimensions [0 1 -1 0 0 0 0];
+internalField uniform (0.15 0 0);
+boundaryField
+{
+"procBoundary.*" {type processor; value $internalField;}
+x0 {type fixedValue; value uniform (0.15 0 0);}
+x1 {type inletOutlet; inletValue uniform (0.15 0 0); value uniform (0.15 0 0);}
+y0 {type empty;}
+y1 {type empty;}
+z0 {type translatingWallVelocity; U (0.15 0 0); value uniform (0 0 0);}
+z1 {type symmetry;}
+b0 {type noSlip;}
+b1 {type noSlip;}
+}

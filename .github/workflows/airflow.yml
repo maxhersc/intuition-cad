@@ -18,3 +18,9 @@ jobs:
       - run: python3 tests/diag2.py
         env:
           AI_CAD_OPENFOAM: /home/runner/.local/share/Athena/airflow/conda
+      - run: |      # OpenFOAM's own packages, on this throw-away runner only
+          curl -fsSL https://dl.openfoam.com/add-debian-repo.sh | sudo bash > /dev/null
+          sudo apt-get install -y -q openfoam2412-default > /dev/null
+          AI_CAD_OPENFOAM=/usr/lib/openfoam/openfoam2412 python3 tests/diag2.py
+          sudo apt-get install -y -q openfoam2612-default > /dev/null
+          AI_CAD_OPENFOAM=/usr/lib/openfoam/openfoam2612 python3 tests/diag2.py
