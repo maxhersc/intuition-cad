@@ -132,6 +132,31 @@ if os.name != "nt":
         check("and it keeps to this computer's own loopback, not its network cards", env["UCX_NET_DEVICES"] == os.environ.get(
             "UCX_NET_DEVICES", "lo"))
 
+named = os.environ.pop("AI_CAD_AIRFLOW_HOME", None)
+try:
+    usual = fetch.home().relative_to(Path.home())
+finally:
+    if named is not None:
+        os.environ["AI_CAD_AIRFLOW_HOME"] = named
+check("the usual folder adds no space to the path, which OpenFOAM cannot run from", " " not in str(usual), usual)
+os.environ["AI_CAD_AIRFLOW_HOME"] = str(TMP / "with a space")
+try:
+    with fetch.ready(got):
+        said = ""
+except fetch.FetchError as exc:
+    said = str(exc)
+finally:
+    if named is None:
+        del os.environ["AI_CAD_AIRFLOW_HOME"]
+    else:
+        os.environ["AI_CAD_AIRFLOW_HOME"] = named
+check("a folder with one is said, with what names another", "space" in said and "AI_CAD_AIRFLOW_HOME" in said, said)
+with tempfile.TemporaryDirectory() as folder:
+    keeps = kernel_module("cfd_case")
+    keeps.write_relaxation(Path(folder), keeps.RELAX[0])
+    check("the gradient is kept: a build that transposes one in place gets it wrong", "cache {grad(U);}" in (
+        Path(folder) / "system" / "fvSolution").read_text())
+
 section("the mesh's files")
 BALL = np.array([[(1, 0, 0), (0, 1, 0), (0, 0, 1)], [(0, 1, 0), (-1, 0, 0), (0, 0, 1)], [(-1, 0, 0), (0, -1, 0), (0, 0, 1)],
                  [(0, -1, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 0), (1, 0, 0), (0, 0, -1)], [(-1, 0, 0), (0, 1, 0), (0, 0, -1)],

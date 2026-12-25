@@ -169,6 +169,10 @@ wallDist {{method meshWave;}}
 
 
 def write_relaxation(case, relax):
+    """`cache` is there for the answer, not for speed: some builds (conda-forge's v2412, the only
+    one it has) transpose a gradient nobody else holds in its own memory, get every second one
+    wrong and settle on it: +23 % in a duct's drag, 0.79 for a lift of 0.57
+    (github.com/conda-forge/openfoam-feedstock/issues/8). One that is kept is copied first."""
     _put(case / "system" / "fvSolution", "dictionary", f"""solvers
 {{
 p {{solver GAMG; smoother GaussSeidel; tolerance 1e-9; relTol 0.05;}}
@@ -177,6 +181,7 @@ Phi {{$p;}}
 }}
 SIMPLE {{nNonOrthogonalCorrectors 0; consistent yes; pRefCell 0; pRefValue 0;}}
 potentialFlow {{nNonOrthogonalCorrectors 5;}}
+cache {{grad(U);}}
 relaxationFactors {{equations {{U {relax[0]}; k {relax[1]}; omega {relax[1]};}} fields {{p 1;}}}}
 """)
 

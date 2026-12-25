@@ -79,12 +79,13 @@ def machine():
 
 def home() -> Path:
     """The folder the program and its runs live in: `AI_CAD_AIRFLOW_HOME`, else `airflow` in
-    Intuition CAD's support folder."""
+    Intuition CAD's support folder; on a Mac beside it, for `Application Support` has a space
+    and OpenFOAM takes none in a path."""
     named = os.environ.get("AI_CAD_AIRFLOW_HOME", "").strip()
     if named:
         return Path(named)
     if sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support" / "Athena"
+        base = Path.home() / "Library" / "Athena"
     elif os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Athena"
     else:
@@ -282,9 +283,17 @@ def _side_by_side(root):
             break
 
 
+def _no_space(path):
+    if re.search(r"\s", str(path)):
+        raise FetchError(f"OpenFOAM cannot run from a path with a space in it, and {path} has one. "
+                         "AI_CAD_AIRFLOW_HOME names another folder for it and its runs")
+
+
 @contextlib.contextmanager
 def ready(program):
     """(the environment its programs run in, the words that start *n* of one side by side)."""
+    _no_space(home() if program.kind == "image" else program.path)
+    _no_space(home())
     if program.kind == "image":
         with _image(program.path) as root:
             env = _shell_env(Path(root) / "etc" / "bashrc")
@@ -358,6 +367,7 @@ def fetch(say=print, opener=None, source=None):
     if source is None:
         raise FetchError(missing())
     folder = home()
+    _no_space(folder)
     folder.mkdir(parents=True, exist_ok=True)
     room = shutil.disk_usage(folder).free / 1e6
     if room < source.download_mb + source.disk_mb:
