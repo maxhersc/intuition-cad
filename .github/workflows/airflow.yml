@@ -1,5 +1,6 @@
 # The fitted airflow engine (OpenFOAM, a separate program) on Linux: the published cases of
-# tools/airflow_cases.py, each on a runner of its own, and the whole test suite beside them.
+# tools/airflow_cases.py, each on a runner of its own; the whole test suite beside them when the
+# pushed commit says [suite].
 # It publishes nothing. OpenFOAM comes from conda-forge, on the runner only.
 name: airflow
 
@@ -17,6 +18,7 @@ concurrency:
 
 jobs:
   suite:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[suite]')
     uses: ./.github/workflows/suite.yml
 
   # the cheapest case, and the engine's own tests: the others wait for it

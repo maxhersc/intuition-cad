@@ -112,6 +112,24 @@ if sys.platform == "darwin":
     fetch.remove(say=lambda *_: None)
     check("--remove deletes it", fetch.find() is None)
 
+if os.name != "nt":
+    CONDA = TMP / "conda-env"
+    for name in ("lib/mpich-3.3/libPstream.so", "lib/dummy/libPstream.so", "bin/simpleFoam", "bin/mpiexec"):
+        (CONDA / name).parent.mkdir(parents=True, exist_ok=True)
+        (CONDA / name).touch()
+    start = CONDA / "etc" / "conda" / "activate.d" / "openfoam_activate.sh"
+    start.parent.mkdir(parents=True)
+    start.write_text('export WM_PROJECT_DIR="${CONDA_PREFIX}"\n')
+    alone = fetch.Program("conda", str(CONDA), "v2412")
+    with fetch.ready(alone) as (_, mpi):
+        check("a conda build whose programs would find only the stand-in for MPI gets one core", mpi is None)
+    fetch._side_by_side(CONDA)
+    with fetch.ready(alone) as (env, mpi):
+        check("the library is put where its programs look for it, before the stand-in",
+              (CONDA / "lib" / "sys-mpich" / "libPstream.so").samefile(CONDA / "lib" / "mpich-3.3" / "libPstream.so")
+              and mpi(4) == [str(CONDA / "bin" / "mpiexec"), "-n", "4"]
+              and env["LD_LIBRARY_PATH"].split(":")[1].endswith("sys-mpich"), env.get("LD_LIBRARY_PATH"))
+
 section("the mesh's files")
 BALL = np.array([[(1, 0, 0), (0, 1, 0), (0, 0, 1)], [(0, 1, 0), (-1, 0, 0), (0, 0, 1)], [(-1, 0, 0), (0, -1, 0), (0, 0, 1)],
                  [(0, -1, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 0), (1, 0, 0), (0, 0, -1)], [(-1, 0, 0), (0, 1, 0), (0, 0, -1)],

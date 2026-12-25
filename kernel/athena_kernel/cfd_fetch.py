@@ -267,6 +267,21 @@ def _image(image):
                                stdin=subprocess.DEVNULL)
 
 
+#: Where a conda OpenFOAM's own programs look for the library their processes talk through. That
+#: place is written in them and comes before LD_LIBRARY_PATH; next they look in `lib/dummy`,
+#: whose stand-in cannot run side by side.
+SIDE_BY_SIDE = Path("lib") / "sys-mpich"
+
+
+def _side_by_side(root):
+    """Give the environment at *root* its `lib/sys-mpich`. The 2412 build has that library in
+    `lib/mpich-3.3` instead, so its programs found the stand-in (measured on Linux, 2026-12-25)."""
+    if not (root / SIDE_BY_SIDE).exists():
+        for lib in sorted((root / "lib").glob("mpich*/libPstream.so")):
+            (root / SIDE_BY_SIDE).symlink_to(lib.parent.name)
+            break
+
+
 @contextlib.contextmanager
 def ready(program):
     """(the environment its programs run in, the words that start *n* of one side by side)."""
@@ -286,9 +301,10 @@ def ready(program):
         env = _shell_env(root / "etc" / "conda" / "activate.d" / "openfoam_activate.sh",
                          {"CONDA_PREFIX": str(root)})
         env["PATH"] = f"{root / 'bin'}:{env['PATH']}"
-        env["LD_LIBRARY_PATH"] = ":".join([str(root / "lib"), str(root / "lib" / "sys-mpich"),
+        env["LD_LIBRARY_PATH"] = ":".join([str(root / "lib"), str(root / SIDE_BY_SIDE),
                                            str(root / "lib" / "dummy")])
-        yield env, lambda n: [str(root / "bin" / "mpiexec"), "-n", str(n)]
+        beside = (root / SIDE_BY_SIDE / "libPstream.so").is_file()      # else one core, and it is said
+        yield env, (lambda n: [str(root / "bin" / "mpiexec"), "-n", str(n)]) if beside else None
         return
     env = _shell_env(Path(program.path) / "etc" / "bashrc")
     env.update(OMPI_ALLOW_RUN_AS_ROOT="1", OMPI_ALLOW_RUN_AS_ROOT_CONFIRM="1")  # a container's only user
@@ -388,6 +404,7 @@ def _fetch_conda(source, folder, say):
     if not meta or json.loads(meta[-1].read_text()).get("sha256") != source.sha256:
         shutil.rmtree(into, ignore_errors=True)
         raise FetchError(f"the package that came is not {source.file} as conda-forge listed it. It was deleted")
+    _side_by_side(into)
     program = _as_program(into)
     _starts(program)
     say(f"{NAME} is at {into}")

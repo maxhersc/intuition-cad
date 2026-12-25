@@ -250,7 +250,7 @@ def main():
         kept = json.loads(out.read_text()) if out.is_file() else {}
         kept[name] = row
         out.write_text(json.dumps(kept, indent=1))
-        print(json.dumps({k: row.get(k) for k in ("status", "got", "published", "error", "minutes")}, indent=1))
+        print(json.dumps({k: row.get(k) for k in ("status", "summary", "got", "published", "error", "minutes")}, indent=1))
         worst = max(worst, 0 if row["status"] == "MEASURED" else 1)
     print(f"written to {out}")
     return worst
