@@ -3167,7 +3167,7 @@ class AthenaServer(StdioServer):
                 return [text_block(f"nothing shown: {re.sub(r'^[A-Za-z]+Error: ', '', why)}")], True
             frames = [Path(p) for p in got["frames"]]
             tag = "".join(f"-{w}" for w in (
-                "cut" if options.get("section") else "", "posed" if options.get("pose") else "",
+                visuals.cut_tag(options.get("section")), visuals.at_tag(options.get("at")), "posed" if options.get("pose") else "",
                 "apart" if options.get("explode") else "", "still" if options.get("still") else "",
                 options["view"] if isinstance(options.get("view"), str) else "") if w)
             named = options.get("result")

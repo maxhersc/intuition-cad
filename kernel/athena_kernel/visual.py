@@ -297,8 +297,8 @@ def _which(kinds, opts, what):
         return asked
     got, changed = field_keep.last(*kinds)
     if got is None:
-        which = " or ".join(f"`{QUERY.get(k, k)}`" for k in kinds) or "a query that solves for a field"
-        raise _err(f"no {what} to show: run `simulate` {which} on this "
+        which = "`simulate` " + (" or ".join(f"`{QUERY.get(k, k)}`" for k in kinds) or "with a query that solves a field")
+        raise _err(f"no {what} to show: run {which} on this "
                    f"design first. {field_draw.kept_words()}")
     if changed:
         raise _err(f"the design has changed since its last `simulate` `{QUERY.get(got.split('-')[0], got.split('-')[0])}`, "

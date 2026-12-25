@@ -70,8 +70,9 @@ READS = ROUTED | frozenset({"visual", "save_document", "export", "export_bodies"
 #: goes further (`measure.py`, `kept`). They are always asked of the design's
 #: own kernel, never of a copy, never kept here, and never joined to another
 #: asker's request: the home's own memory decides how far each call gets,
-#: exactly as it did. `stress`, `thermal`, `motion` and `coupled` (which runs them) leave their result in the
-#: kernel for `show` to draw (`kept_results.py`), so it must be the design's own.
+#: exactly as it did. `stress`, `thermal`, `motion` and `coupled` (which runs them) tell the
+#: kernel which of the kept results (`field_keep.py`) is this design's last, for `show`, so it must be
+#: the design's own. `flow`, `modal` and `buckling` may run on a copy: `show` finds theirs on disk.
 STATEFUL_QUERIES = frozenset({"wall_thickness", "stress", "thermal", "motion",
                               "coupled"})
 

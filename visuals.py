@@ -113,6 +113,23 @@ def request(arguments: dict | None) -> tuple[str, dict, str]:
     return kind, args, ""
 
 
+def cut_tag(section) -> str:
+    """`cut-y30`: a file's name says which cut it is, so the next one does not take its place."""
+    if not section:
+        return ""
+    if isinstance(section, str):
+        section = {"axis": section}
+    at = section.get("at", section.get("at_mm"))
+    where = f"{at:g}" if isinstance(at, (int, float)) else ""
+    return "-".join(w for w in ("cut", f"{section.get('axis', '')}{where}") if w)
+
+
+def at_tag(at) -> str:
+    """`t20`, for the instants asked for."""
+    rows = at if isinstance(at, list) else [] if at is None else [at]
+    return "t" + "-".join(f"{v:g}" if isinstance(v, (int, float)) else str(v) for v in rows[:4]) if rows else ""
+
+
 def logged(path: Path) -> list:
     """[[name, value], ...] of a script's log file (`script_run.Log`)."""
     rows = []

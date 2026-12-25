@@ -80,8 +80,10 @@ class View:
         at = raw.get("at", raw.get("at_mm"))
         low, high = self.box()
         if at is None:
+            # the middle, as a round number that is the middle to a thousandth of the size
             at = float(low[axis] + high[axis]) / 2
-            self.middle = True
+            fine = 10.0 ** np.floor(np.log10(max(float(high[axis] - low[axis]), 1e-9) / 1000))
+            at = float(np.round(at / fine) * fine) + 0.0
         return {"axis": axis, "at": float(at), "keep": raw.get("keep")}
 
     def _enlarge(self, asked):
@@ -513,10 +515,11 @@ def _draw_paths(pen, got, axis, size, h):
     for start in order:
         if used[int(start[1] / gap), int(start[0] / gap)]:
             continue
-        mine, both = {(int(start[1] / gap), int(start[0] / gap))}, []
+        here = int(start[1] / gap), int(start[0] / gap)
+        mine, both = {here}, []
         for sign in (-1, 1):
             x, y = start
-            path = [(x, y)]
+            path, last = [(x, y)], here
             for _ in range(int(3 * (w + tall) / 2)):
                 a = way(x, y)
                 m = a and way(x + sign * a[0], y + sign * a[1])
@@ -526,10 +529,10 @@ def _draw_paths(pen, got, axis, size, h):
                 if not (0 <= x < w and 0 <= y < tall):
                     break
                 cell = int(y / gap), int(x / gap)
-                if used[cell]:
+                if used[cell] or (cell != last and cell in mine):       # another's, or round to its own
                     break
-                if cell not in mine:
-                    mine.add(cell)
+                mine.add(cell)
+                last = cell
                 path.append((x, y))
             both.append(path)
         path = both[0][::-1] + both[1][1:]
