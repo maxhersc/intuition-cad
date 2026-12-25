@@ -1,0 +1,27 @@
+FoamFile{version 2.0; format ascii; class dictionary; object controlDict;}
+application simpleFoam;
+startFrom latestTime;
+startTime 0;
+stopAt writeNow;
+endTime 100000;
+deltaT 1;
+writeControl timeStep;
+writeInterval 100000;
+purgeWrite 1;
+writeFormat binary;
+writePrecision 10;
+timeFormat general;
+runTimeModifiable true;
+functions
+{
+shear {type wallShearStress; libs (fieldFunctionObjects); writeControl onEnd; log false;}
+fastest {type fieldMinMax; libs (fieldFunctionObjects); fields (U p); mode magnitude; location true; writeControl timeStep; writeInterval 10; log false;}
+force_b0 {type forces; libs (forces); patches (b0); rho rhoInf; rhoInf 1.2; CofR (0 0 0); writeControl timeStep; writeInterval 1; log false;}
+skin_b0 {type surfaces; libs (sampling); writeControl onEnd; surfaceFormat vtk; formatOptions {vtk {legacy true; format ascii; precision 8;}} fields (p wallShearStress); surfaces {skin {type patch; patches (b0); interpolate false; triangulate false;}}}
+force_b1 {type forces; libs (forces); patches (b1); rho rhoInf; rhoInf 1.2; CofR (0 0 0); writeControl timeStep; writeInterval 1; log false;}
+skin_b1 {type surfaces; libs (sampling); writeControl onEnd; surfaceFormat vtk; formatOptions {vtk {legacy true; format ascii; precision 8;}} fields (p wallShearStress); surfaces {skin {type patch; patches (b1); interpolate false; triangulate false;}}}
+through_x0 {type surfaceFieldValue; libs (fieldFunctionObjects); regionType patch; name x0; operation sum; fields (phi); writeFields false; writeControl timeStep; writeInterval 1; log false;}
+pressure_x0 {type surfaceFieldValue; libs (fieldFunctionObjects); regionType patch; name x0; operation areaAverage; fields (p); writeFields false; writeControl timeStep; writeInterval 1; log false;}
+through_x1 {type surfaceFieldValue; libs (fieldFunctionObjects); regionType patch; name x1; operation sum; fields (phi); writeFields false; writeControl timeStep; writeInterval 1; log false;}
+points {type probes; libs (sampling); fields (p U); fixedLocations false; writeControl onEnd; probeLocations ((-0.05 0.005 0.002) (-0.05 0.005 0.05) (0.005 0.005 0.001) (0.005 0.005 0.0025) (0.005 0.005 0.004) (0.0125 0.005 0.01) (0.02 0.005 0.0025) (0.06 0.005 0.0025) (0.06 0.005 0.01) (0.005 0.005 0.025));}
+}

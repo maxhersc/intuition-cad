@@ -1,0 +1,15 @@
+FoamFile{version 2.0; format ascii; class volScalarField; object p;}
+dimensions [0 2 -2 0 0 0 0];
+internalField uniform 0;
+boundaryField
+{
+"procBoundary.*" {type processor; value $internalField;}
+x0 {type zeroGradient;}
+x1 {type fixedValue; value uniform 0;}
+y0 {type empty;}
+y1 {type empty;}
+z0 {type zeroGradient;}
+z1 {type symmetry;}
+b0 {type zeroGradient;}
+b1 {type zeroGradient;}
+}
