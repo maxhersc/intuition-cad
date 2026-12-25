@@ -1,0 +1,65 @@
+# The fitted airflow engine (OpenFOAM, a separate program) on Linux: the published cases of
+# tools/airflow_cases.py, each on a runner of its own, and the whole test suite beside them.
+# It publishes nothing. OpenFOAM comes from conda-forge, on the runner only.
+name: airflow
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/airflow-linux*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: airflow-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    uses: ./.github/workflows/suite.yml
+
+  # the cheapest case, and the engine's own tests: the others wait for it
+  first:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: The kernel and OpenFOAM
+        run: |
+          bash tools/cloud_setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 kernel/athena_kernel/cfd_fetch.py --get
+      - run: python3 tools/airflow_cases.py sphere_100 --cores 4 --out sphere_100.json
+      - run: python3 tests/run_tests.py cfd_engine kernel_flow_fitted
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: airflow-sphere_100
+          path: sphere_100.json
+
+  case:
+    needs: first
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [naca0012_4, naca0012_4_fine, naca0012_4_finest, naca0012_10, naca0012_10_fine,
+               naca0012_10_finest, naca0012_10_far, ahmed_25_small, wing_small, wing_middle, wing,
+               ahmed_25, ahmed_35]
+    steps:
+      - uses: actions/checkout@v4
+      - name: The kernel and OpenFOAM
+        run: |
+          bash tools/cloud_setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 kernel/athena_kernel/cfd_fetch.py --get
+      - run: python3 tools/airflow_cases.py ${{ matrix.name }} --cores 4 --out ${{ matrix.name }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: airflow-${{ matrix.name }}
+          path: ${{ matrix.name }}.json
