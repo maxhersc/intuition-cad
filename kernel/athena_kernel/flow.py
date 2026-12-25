@@ -16,7 +16,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import flow_detail as fd
-from . import fluids, limits, mechanics, model, pick, structural
+from . import fluids, limits, mechanics, model, pick, solid_props, structural
 from . import voxel_flow as vf
 from .cooling import Curve
 from .model import KernelError
@@ -751,7 +751,7 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
                 warnings.append(f"{name} is lost between the cells: give a smaller `cell_mm`")
             rows.append(row)
             continue
-        off = volume / shape.Volume - 1
+        off = volume / solid_props.volume(shape) - 1
         t = np.where(mine, got.temp, -np.inf)
         at = np.unravel_index(int(t.argmax()), n)
         q, area, wall = solver.wall_heat(b)

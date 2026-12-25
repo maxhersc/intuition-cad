@@ -34,6 +34,10 @@ STRESS_ASSUMPTIONS = (
     "change the heat flow",
     "the expansion coefficient is used as given at every temperature; no creep and no yielding",
 )
+JOINT_ASSUMPTION = (
+    "a joint with a resistance has a temperature on each side, and is still BONDED for the stress: "
+    "its two faces move as one, however the joint would slide or open, and its resistance does not "
+    "change with the pressure on it")
 HARD_ASSUMPTION = (
     "the modulus and yield stress are used as given at every temperature: most materials soften "
     "when hot, and `softening` [[deg C, share of E, share of yield], ...] says how much")
@@ -53,7 +57,7 @@ BODY_STRESS_KEYS = ("k_w_mk", "k_source", "expansion_per_k", "expansion_source",
                     "softening", "softening_source")
 #: What `stress`'s `thermal` argument may hold.
 STRESS_KEYS = ("k_w_mk", "k_source", "temperatures", "heat", "convection", "materials", "source",
-               "expansion_per_k", "expansion_source", "reference_c", "radiation", "streams",
+               "expansion_per_k", "expansion_source", "reference_c", "radiation", "streams", "contacts",
                "softening", "softening_source", "field")
 
 

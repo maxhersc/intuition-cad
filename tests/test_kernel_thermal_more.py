@@ -68,11 +68,43 @@ check("the answer no longer says that joint is perfect", not any(
 m = thermal(**{**PAIR, "bodies": ["b", "far"]}, contacts=[{"bodies": ["a", "far"], "r_m2k_w": 1e-4}])
 check("bodies that share no face have no joint: NOT MEASURED, named",
       m["measured"] is False and "share no face" in m["summary"], m["summary"])
-m = ask("stress", body="a", bodies=["b"], fixed=LEFT, E_gpa=200, poisson=0.3, source=SRC, thermal={
-    **{k: PAIR[k] for k in ("k_w_mk", "temperatures", "heat")}, "expansion_per_k": 1e-5,
-    "reference_c": 20, "contacts": []})
-check("`stress` takes no contacts: a jump of temperature has no place in its bonded mesh",
-      m["measured"] is False and "'contacts'" in m["summary"], m["summary"])
+# in `stress`: ends held along the bar only, so the stress is the mean rise's: bars at a mean of
+# 30 and 34 + the joint's 4 C drop hotter than 20 at the cold end
+ROLL = [{"faces": f, "directions": d} for f, d in (
+    ([LEFT, "b:" + LEFT], "x"), (['faces(at="min y")', 'b:faces(at="min y")'], "y"),
+    (['faces(at="min z")', 'b:faces(at="min z")'], "z"))]
+ROLL[0]["faces"] = LEFT
+ENDS = ROLL + [{"faces": "b:" + RIGHT, "directions": "x"}]
+
+
+def joined(contacts, **more):
+    return ask("stress", **{**dict(
+        body="a", bodies=["b"], supports=ENDS, fixed=[], E_gpa=200, poisson=0.3, source=SRC, mesh_mm=4,
+        probes=[[25, 5, 5], [75, 5, 5]], thermal={
+            **{k: PAIR[k] for k in ("k_w_mk", "temperatures", "heat")}, "expansion_per_k": 1e-5,
+            "reference_c": 20, "contacts": contacts}), **more})
+
+
+JOINT = [{"bodies": ["a", "b"], "r_m2k_w": 2e-4}]
+bonded, m = joined([]), joined(JOINT)
+s = [[p["s_xx_mpa"] for p in x["probes"]] for x in (bonded, m)]
+check("held at its ends the pair carries E alpha times its mean rise: 20 C with no resistance, 22 with",
+      all(near(v, -40, 0.02) for v in s[0]) and all(near(v, -44, 0.02) for v in s[1]), s)
+check("  ...the drop is in its answer, and each side has its own temperature", near(
+    m["thermal"]["heat_balance"]["contacts"][0]["mean_drop_c"], 4, 1e-3)
+    and any("temperature on each side" in a for a in m["assumptions"]), m["thermal"]["heat_balance"])
+free = joined(JOINT, supports=ROLL)
+grown = free["max_displacement_mm"]
+flat = max(abs(p["von_mises_mpa"]) for p in free["probes"])
+check("let go, it grows by the two bars' own rises, 0.022 mm along it, with no stress away from the joint",
+      near(max(p["displacement_mm"][0] for p in free["probes"]), 1e-5 * (10 * 50 + 29 * 25), 2e-4)
+      and flat < 0.1 and grown > 0.022, (free["probes"], grown))
+heavy = joined(JOINT, supports=[], fixed=[LEFT, "b:" + RIGHT], gravity=True, density_g_cm3=8)
+check("its weight comes back whole through supports that meet the joint's edge",
+      near(heavy["reaction_minus_applied_n"], 0, 1e-3), heavy["summary"])
+on_rollers = joined(JOINT, gravity=True, density_g_cm3=8)
+check("  ...and through rollers under both sides of it", near(
+    on_rollers["reaction_minus_applied_n"], 0, 1e-3), on_rollers["summary"])
 
 section("radiation")
 m = thermal(body="far", k_w_mk=400, mesh_mm=2.5, heat=[{"body": "far", "heat_w": 0.1}],
@@ -156,4 +188,4 @@ m = thermal(convection=film, transient={"duration_s": 5, "start_c": 50}, body="f
 check("no heat capacity: NOT MEASURED, naming it", m["measured"] is False and "cp_j_kgk" in m["summary"],
       m["summary"])
 
-raise SystemExit(report(min_checks=21))
+raise SystemExit(report(min_checks=25))

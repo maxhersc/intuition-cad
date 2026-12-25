@@ -249,7 +249,7 @@ def _modal(started, body, fixed, modes, E_gpa, E_source, poisson, poisson_source
     for k, (hz, shape, residual) in enumerate(elastic[:n]):
         rows.append({"mode": k + 1, "frequency_hz": _r(hz, 3), "rigid_residual": _r(residual, 4),
                      **_shape_words(mdl, setup, shape)})
-    mass_g = sum(s.Volume * densities[b] for b, s in enumerate(mdl.shapes)) / 1000.0
+    mass_g = sum(v * densities[b] for b, v in enumerate(mdl.volumes)) / 1000.0
     out = {
         "measured": True, "status": "MEASURED", "body": mdl.names[0],
         "first_frequency_hz": rows[0]["frequency_hz"], "modes": rows,

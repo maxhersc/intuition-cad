@@ -49,6 +49,7 @@ again at half the size.
 Units: millimetres, newtons, megapascals (the modulus arrives in GPa).
 """
 import dataclasses
+import functools
 import math
 import shutil
 import tempfile
@@ -59,7 +60,7 @@ import FreeCAD as App
 import Part
 
 from . import (fem, fem_joints, fem_pose, infill as _infill, kept_results, layer_checks, layers,
-               load_spread, model, pick, stress_contact, structural)
+               load_spread, model, pick, solid_props, stress_contact, structural)
 from .layers import parse_print_frame
 from .model import KernelError
 
@@ -123,9 +124,14 @@ class _Model:
     def several(self):
         return len(self.names) > 1
 
+    @functools.cached_property
+    def volumes(self):
+        """Each body's volume (mm3), right where OCC's own is not (`solid_props`)."""
+        return [solid_props.volume(s) for s in self.shapes]
+
     @property
     def volume(self):
-        return sum(s.Volume for s in self.shapes)
+        return sum(self.volumes)
 
     def bbox(self):
         box = model.bbox(self.shapes[0])
@@ -400,8 +406,8 @@ class Setup:
                 self.gross += math.sqrt(sum(c * c for c in traction)) * a
         weight = [0.0, 0.0, 0.0]
         if gravity:
-            weight[2] = -sum(shape.Volume * densities[b] * 1e-9 * 9806.65
-                             for b, shape in enumerate(mdl.shapes))
+            weight[2] = -sum(v * densities[b] * 1e-9 * 9806.65
+                             for b, v in enumerate(mdl.volumes))
         self.fixed_nodes, self.held_nodes = fixed_nodes, held_nodes
         self.boundary = fem.Boundary(fixed=fixed_nodes, forces=forces, held=held_nodes,
                                      gravity=(0.0, 0.0, -9806.65) if gravity else None)
@@ -643,8 +649,10 @@ def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities
         # ccx's RF at a node is the reaction AND any load put on that node, so where a
         # supported face meets a loaded one the shared edge's load is taken off
         # (measured: a 1000 N pull on a face meeting two rollers read 915.86 N back)
-        forces = setup.boundary.forces
-        shared = [forces[n] for n in setup.fixed_nodes | set(setup.held_nodes) if n in forces]
+        # (and so is the weight that falls on supported nodes: 0.681 N came back for a bar of 0.785)
+        forces, held = setup.boundary.forces, setup.fixed_nodes | set(setup.held_nodes)
+        shared = [forces[n] for n in held if n in forces]
+        shared += fem.weight_at(held, setup.mesh, setup.boundary, solver).values()
         fields.reaction = tuple(r - sum(f[k] for f in shared)
                                 for k, r in enumerate(fields.reaction))
         if mdl.contacts:
