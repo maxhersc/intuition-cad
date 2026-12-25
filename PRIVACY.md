@@ -6,12 +6,12 @@ never sent to us.
 ## Anonymous usage counts
 
 An installed copy counts how it is used, so we know how many people use it and
-what breaks. It is on by default, and no count is sent before you are told:
+what breaks. It is on by default, and no count is sent before this notice has been given:
 
 - `install` says so when it runs.
 - If your client was set up another way (the MCP Registry, or an entry you added
   yourself), Intuition CAD's first answer in your client says so, once, and asks
-  the agent to tell you. No count leaves your machine for at least 30 seconds
+  the agent to tell you (what it passes on is up to the agent). No count leaves your machine for at least 30 seconds
   after that; then the counts of that session, from its start, are sent.
 
 | Event | When | What is in it |
