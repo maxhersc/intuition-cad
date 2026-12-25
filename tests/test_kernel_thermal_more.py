@@ -96,8 +96,10 @@ check("  ...the drop is in its answer, and each side has its own temperature", n
 free = joined(JOINT, supports=ROLL)
 grown = free["max_displacement_mm"]
 flat = max(abs(p["von_mises_mpa"]) for p in free["probes"])
+far = max(free["probes"], key=lambda p: p["node_mm"][0])
+along = far["node_mm"][0] - 50        # the node that was read, which differs from mesh to mesh; b is 24 C up at the joint, 0.4 C/mm on
 check("let go, it grows by the two bars' own rises, 0.022 mm along it, with no stress away from the joint",
-      near(max(p["displacement_mm"][0] for p in free["probes"]), 1e-5 * (10 * 50 + 29 * 25), 2e-4)
+      abs(far["displacement_mm"][0] - 1e-5 * (10 * 50 + 24 * along + 0.2 * along ** 2)) < 1e-4
       and flat < 0.1 and grown > 0.022, (free["probes"], grown))
 heavy = joined(JOINT, supports=[], fixed=[LEFT, "b:" + RIGHT], gravity=True, density_g_cm3=8)
 check("its weight comes back whole through supports that meet the joint's edge",

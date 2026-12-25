@@ -334,7 +334,7 @@ flow = fg.BoxFlow([line, line, line[:5]], turning, np.full(x.shape, -1))
 r = np.hypot(path[:, 0], path[:, 1])
 check("in air that turns, a path is a circle, and its speed the radius", np.abs(r - 5).max() < 0.05
       and np.abs(speed - 5).max() < 0.05, (r.min(), r.max()))
-check("  ...and it goes the way the air does", np.cross(path[len(path) // 2, :2], path[len(path) // 2 + 1, :2]) > 0)
+check("  ...and it goes the way the air does", np.cross(path[len(path) // 2], path[len(path) // 2 + 1])[2] > 0)
 near = fg.CellFlow(np.stack([x, y, z], -1).reshape(-1, 3), turning.reshape(-1, 3), np.full(x.size, 1.2),
                    np.array([-10, -10, -10.0]), np.array([10, 10, line[4]]))
 v, ok = near(np.array([[4.0, 1.0, -8.5], [40.0, 0, 0]]))
