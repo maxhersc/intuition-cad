@@ -36,10 +36,10 @@ ok('import math\n'
    'half = [(50 * (1 - math.cos(math.pi * i / 20))) for i in range(21)]\n'
    'def t(x):\n'
    '    x = x / 100\n'
-   '    return 60 * (0.2969 * x ** 0.5 - 0.1260 * x - 0.3516 * x ** 2 + 0.2843 * x ** 3 - 0.1036 * x ** 4)\n'
-   'pts = [App.Vector(x, 0, t(x)) for x in reversed(half)] + [App.Vector(x, 0, -t(x)) for x in half[1:-1]]\n'
-   's = Part.BSplineCurve(); s.interpolate(pts, PeriodicFlag=True)\n'
-   'add_body("wing", Part.Face(Part.Wire(s.toShape())).extrude(App.Vector(0, 200, 0)))')
+   '    return 60 * (0.2969 * x ** 0.5 - 0.1260 * x - 0.3516 * x ** 2 + 0.2843 * x ** 3 - 0.1015 * x ** 4)\n'
+   'pts = [App.Vector(x, 0, t(x)) for x in reversed(half)] + [App.Vector(x, 0, -t(x)) for x in half[1:]]\n'
+   's = Part.BSplineCurve(); s.interpolate(pts)\n'
+   'add_body("wing", Part.Face(Part.Wire([s.toShape(), Part.makeLine(pts[-1], pts[0])])).extrude(App.Vector(0, 200, 0)))')
 m = ask("stress", body="wing", fixed='faces(at="min y")', gravity=True, density_g_cm3=2.7, mesh_mm=6, **STEEL)
 check("the load is the weight the mesh itself carries, to 1 %",
       m["measured"] and near(-m["applied_n"][2], m["reaction_n"][2], 0.01), m["summary"])
