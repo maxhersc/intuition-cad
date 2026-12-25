@@ -200,7 +200,7 @@ KINDS: dict[str, str] = {
     **{k: "see GROUPED" for k in (
         "print_unprinted", "print_overhang", "print_islands", "cnc_unreached",
         "cnc_leftover", "cnc_past_flute", "make_undercut", "make_draft", "make_unreachable",
-        "make_sharp_inside", "thermal_max", "flow_max", "coupled", "airfoil","wing", "propeller")},
+        "make_sharp_inside", "thermal_max", "flow_max", "flow_force", "coupled", "airfoil","wing", "propeller")},
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
@@ -208,8 +208,8 @@ KINDS: dict[str, str] = {
 #: Kinds declared together share one line of the `accept` description, which has a
 #: length a client will show: (their names, what they measure and take).
 GROUPED = (
-    ("thermal_max, flow_max (max_temp_c, of: a body)",
-     "hottest point; `thermal`, `flow`."),
+    ("thermal_max, flow_max (max_temp_c, of: a body), flow_force (of, along, min_n, max_n)",
+     "hottest point, push; `thermal`, `flow`."),
     ("print_unprinted (max_mm3), print_overhang (max_mm2), print_islands (max, 0)", "`print`."),
     ("cnc_unreached, cnc_leftover, cnc_past_flute (max_mm3)",
      "`cnc`: undercut, left by the mill, past flutes."),
@@ -222,7 +222,7 @@ GROUPED_HEAD = "- With the args of the `simulate` query named, and limit_source:
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
-        "thermal_max", "flow_max", "coupled", "print_unprinted", "print_overhang", "print_islands",
+        "thermal_max", "flow_max", "flow_force", "coupled", "print_unprinted", "print_overhang", "print_islands",
         "make_undercut", "make_draft",
         "make_unreachable", "make_sharp_inside", "cnc_unreached", "cnc_leftover",
         "cnc_past_flute", "airfoil", "wing", "propeller")
@@ -251,7 +251,7 @@ COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "sta
 FLOW_ARGS = ("bodies", "heat", "fans", "openings", "sides", "domain", "fluid", "inlet_c", "k_w_mk",
              "k_source", "materials", "contacts", "resistances", "buoyancy", "turbulence", "cell_mm",
              "converge", "source", "time_limit_s", "pose", "max_cells", "max_iterations", "detail",
-             "moving")
+             "moving", "engine", "minutes", "cores")
 
 #: What a lifting surface's or a rotor's item carries to its query (docs/sim/aerodynamics.md),
 #: with the `limits` it is judged on. `test_simulate_queries` keeps these the queries' own.
@@ -318,6 +318,7 @@ MACHINE_ARGS = {
     "fem_displacement": FEM_ARGS,
     "thermal_max": THERMAL_ARGS,
     "flow_max": FLOW_ARGS,
+    "flow_force": FLOW_ARGS,
     "coupled": COUPLED_ARGS,
     **LIFTING_ARGS,
     "print_unprinted": PRINT_ARGS,
@@ -337,6 +338,7 @@ MACHINE_LIMITS = {
     "fem_displacement": ("max_displacement_mm", "limit_source"),
     "thermal_max": ("max_temp_c", "of", "limit_source"),
     "flow_max": ("max_temp_c", "of", "limit_source"),
+    "flow_force": ("min_n", "max_n", "of", "along", "limit_source"),
     "coupled": ("limit_source",),
     **{k: ("limit_source",) for k in LIFTING_ARGS},
     "print_unprinted": ("max_mm3", "limit_source"),
@@ -562,7 +564,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
     item["sim"] = sim
     limits = {k: raw[k] for k in MACHINE_LIMITS[kind] if raw.get(k) is not None}
     for key, value in limits.items():
-        if key not in ("limit_source", "region", "of") and _num(value) is None:
+        if key not in ("limit_source", "region", "of", "along") and _num(value) is None:
             problems.append(f"{label}: `{key}` must be a number")
     lo = hi = None
     if kind in ("motion", "held"):
@@ -612,6 +614,17 @@ def _machine_item(kind, raw, item, label) -> list[str]:
             problems.append(f"{label}: `region` is `away` (the default) or `peak`")
         item["region"] = region if kind == "fem_stress" else None
         hi = _num(limits.get("max_stress_mpa", limits.get("max_displacement_mm")))
+    elif kind == "flow_force":
+        for key, found in (("inlet_c", sim), ("of", limits)):
+            if key not in found:
+                problems.append(f"{label}: needs `{key}`" + (" (deg C the fluid comes in at)" if key == "inlet_c"
+                                                             else " (the body the fluid pushes)"))
+        item["of"], item["along"] = limits.get("of"), str(limits.get("along") or "drag").strip().lower()
+        if item["along"] not in ("drag", "across", "x", "y", "z"):
+            problems.append(f"{label}: `along` is drag (along the stream), across, x, y or z")
+        lo, hi = _num(limits.get("min_n")), _num(limits.get("max_n"))
+        _need_bound(lo, hi, problems, label)
+        item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind in ("thermal_max", "flow_max"):
         if kind == "flow_max" and "inlet_c" not in sim:
             problems.append(f"{label}: needs `inlet_c` (deg C the fluid comes in at)")
@@ -852,6 +865,10 @@ def _describe_machine(item: dict, span: str) -> str:
                 for k, v in limits.items()]
         return (f"{what} of {sim.get('body')} under its loads: " + ", ".join(bits)
                 + (f" [limit: {item['limit_source']}]" if item.get("limit_source") else ""))
+    if kind == "flow_force":
+        return (f"the fluid's push on {item.get('of')} ({item.get('along')}): " + ", ".join(
+            f"{'at most' if k == 'max_n' else 'at least'} {v:g} N" for k, v in limits.items() if k in ("min_n", "max_n"))
+            + f" [limit: {item.get('limit_source', '?')}]")
     if kind in ("thermal_max", "flow_max"):
         return (f"hottest point of {item.get('of') or sim.get('body') or 'any body'} under its "
                 f"heat{', the flow solved' if kind == 'flow_max' else ''}: at most "
@@ -1131,6 +1148,8 @@ def _machine_result(item, state, measure) -> Result:
             return _thermal_result(item, sim, measure, out)
         if kind == "flow_max":
             return _flow_result(item, sim, measure, out)
+        if kind == "flow_force":
+            return _force_result(item, sim, measure, out)
         if kind == "coupled":
             return _coupled_result(item, sim, measure, out)
         if kind in LIFTING_ARGS:
@@ -1287,6 +1306,42 @@ def _flow_result(item, sim, measure, out) -> Result:
         return out(UNMEASURED, text + "; NOT CONVERGED between two grids")
     return _estimated(out, PASS if value <= item["hi"] else FAIL, text,
                       list(got.get("estimates") or []) + _limit_guessed(item))
+
+
+def _force_result(item, sim, measure, out) -> Result:
+    """What `simulate flow` pushes one body with, against its limits. The figure's own error (two
+    meshes, and what it still moves by) is taken against it: within that of a limit is NOT
+    MEASURED, and so is a body whose verdict is "not to be used" or that the flow has left."""
+    got = measure("flow", **sim)
+    if not got.get("measured"):
+        return out(UNMEASURED, str(got.get("summary") or "the flow was not solved"))
+    of, along, lo, hi = item["of"], item["along"], item["lo"], item["hi"]
+    row = next((r for r in got.get("bodies") or [] if r.get("body") == of and r.get("force_n")), None)
+    if row is None:
+        return out(UNMEASURED, f"no force on {of}: the bodies solved are "
+                               f"{', '.join(r['body'] for r in got.get('bodies') or [] if r.get('force_n')) or 'none'}")
+    said = next((r for r in (got.get("convergence") or {}).get("bodies") or [] if r.get("body") == of), {})
+    error = said.get("force_good_to_n")
+    if along in ("drag", "across"):
+        if row.get("drag_n") is None:
+            return out(UNMEASURED, f"`along: {along}` needs a stream across a whole side and `engine: \"fitted\"`: "
+                                   f"with the box engine name x, y or z")
+        value = row["drag_n"] if along == "drag" else sum(v * v for v in row["across_stream_n"]) ** 0.5
+        within = said.get("drag_good_to_n") if along == "drag" else error and sum(v * v for v in error) ** 0.5
+    else:
+        value, within = row["force_n"]["xyz".index(along)], error and error["xyz".index(along)]
+    bounds = [f"{word} {v:g}" for word, v in (("at least", lo), ("at most", hi)) if v is not None]
+    text = (f"{value:.4g} N on {of} ({along}) against {' and '.join(bounds)} N [{item.get('limit_source')}]"
+            + (f", good to {within:.2g} N" if within is not None else ", not checked on a second mesh"))
+    doubt = next((w for w in got.get("warnings") or [] if "do not trust the" in w), None)
+    if doubt:
+        return out(UNMEASURED, f"{text}; {doubt}")
+    if said.get("verdict") == "not to be used" or of in (got.get("separated") or {}).get("bodies", ()):
+        return out(UNMEASURED, f"{text}; {said.get('words') or 'the flow leaves its skin'}")
+    kept = _within(value, lo, hi, 0.0)
+    if any(b is not None and abs(value - b) <= (within or 0.0) for b in (lo, hi)):
+        return out(UNMEASURED, f"{text}: the limit is inside that error")
+    return _estimated(out, PASS if kept else FAIL, text, list(got.get("estimates") or []) + _limit_guessed(item))
 
 
 def _coupled_result(item, sim, measure, out) -> Result:

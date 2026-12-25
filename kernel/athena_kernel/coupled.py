@@ -203,6 +203,11 @@ class Run:
             args["time_limit_s"] = min(float(args.get("time_limit_s") or left), left)
         try:
             got = measure.run(self.query, args)
+            while got.get("status") == "RUNNING":       # `flow(engine="fitted")` goes on past its own wait
+                left = deadline - time.monotonic()
+                if left < 1:
+                    raise _TimeUp
+                got = measure.run(self.query, {"job": got["job"]["id"], "time_limit_s": left})
         except (KernelError, ValueError) as exc:
             raise NotMeasured(f"runs.{self.name}{self.where(values)}: {exc}") from None
         self.answers[key] = got

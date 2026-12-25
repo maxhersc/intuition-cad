@@ -757,6 +757,10 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
     ker = sub.add_parser("kernel", help="download FreeCAD, Intuition CAD's CAD kernel")
     ker.add_argument("--replace", action="store_true",
                      help="download it again even if it is installed")
+    air = sub.add_parser("airflow", help="the fitted airflow engine (OpenFOAM, a separate program): what is found; "
+                                         "--get downloads it, --remove deletes it")
+    air.add_argument("--get", action="store_true")
+    air.add_argument("--remove", action="store_true")
     upd = sub.add_parser("update", help="bring every client set up here to the latest release (and set one up if none is)")
     upd.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
     au = sub.add_parser("auto-update", help="whether a newer release installs itself: off, on or status")
@@ -815,6 +819,11 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
         return code
     if args.command == "kernel":
         return kernel(args.replace)
+    if args.command == "airflow":
+        import subprocess
+        fetcher = Path(__file__).resolve().parent / "kernel" / "athena_kernel" / "cfd_fetch.py"
+        return subprocess.call([sys.executable, str(fetcher), *(["--get"] if args.get else []),
+                                *(["--remove"] if args.remove else [])])
     if args.command == "uninstall":
         return uninstall(args.kernel, args.scope, args.project)
     if args.command == "update":

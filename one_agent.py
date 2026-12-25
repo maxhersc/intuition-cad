@@ -561,7 +561,15 @@ SIMULATE_DETAIL = {
         "[{side | body | faces, velocity_m_s | rpm + axis + at}]: a road, belt or wheel; one not "
         "round about its axis is only roughly right. Box cells make a staircase of a slanted or round "
         "skin: a wing section's lift came out 28 % low and its drag 5 times too high at 200 cells a "
-        "chord. Acceptance kind flow_max"),
+        "chord. engine (box, the default | fitted): fitted is the same setup on cells that follow the "
+        "skin, with layers along it, for a wing's or a smooth part's own lift and drag. It runs OpenFOAM, "
+        "a separate program the person downloads (the answer says how when it is missing), takes "
+        "minutes, carries no heat, and is only used when named. minutes (default 10, when the run "
+        "ends), cores; time_limit_s is how long this call waits: RUNNING has job.id, and flow with only "
+        "{job} looks or waits, {job, stop: true} ends it. detail also takes layers (how many | {count, "
+        "first_mm, y_plus}); turbulence also {intensity, viscosity_ratio}. A shape that is the same all "
+        "along between two symmetry sides is solved as one slice, in about a minute. Acceptance kinds "
+        "flow_max, flow_force"),
     "coupled": (
         "coupled: several simulations over one clock, each driving the others (read-only). YOU "
         "pick which, and join them with formulas: a text starting with = where a number would "

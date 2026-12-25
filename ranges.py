@@ -304,6 +304,8 @@ def _parts(query: str, a: dict) -> list[str]:
         return [f"{r['of']} {'NOT MEASURED' if r['ok'] is None else 'kept' if r['ok'] else 'BROKEN'}"
                 + (f", worst {_num(r['worst'])}" if r.get("worst") is not None else "")
                 for r in a.get("limits") or []] or got("reached", "reached_s", " s")
+    if query == "flow" and a.get("status") == "RUNNING":
+        return [f"still running: ask flow with job {(a.get('job') or {}).get('id')}"]
     if query == "flow":
         forces = [] if (a.get("heat_balance") or {}).get("made_w") else [
             f"{r['body']} {r['force_n']} N" for r in a.get("bodies") or [] if r.get("force_n")]

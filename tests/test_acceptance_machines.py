@@ -60,9 +60,9 @@ section("Declaring: the same fields as the query, and nothing else")
 
 check("the six kinds, `held`, the two finite-element, the two temperature, the three print, four make, three cnc "
       "and three lifting kinds are listed with their fields for the agent",
-      all(k in A.KINDS and k in A.DEEP and k in A.kinds_text() for k in A.MACHINE) and len(A.MACHINE) == 25
-      and set(A.LIFTING_ARGS) <= set(A.MACHINE)
-      and "held" in A.MACHINE and {"fem_stress", "fem_displacement", "thermal_max", "flow_max"} <= set(A.MACHINE)
+      all(k in A.KINDS and k in A.DEEP and k in A.kinds_text() for k in A.MACHINE) and len(A.MACHINE) == 26
+      and set(A.LIFTING_ARGS) <= set(A.MACHINE) and "held" in A.MACHINE
+      and {"fem_stress", "fem_displacement", "thermal_max", "flow_max", "flow_force"} <= set(A.MACHINE)
       and set(A.PRINT_KINDS) <= set(A.MACHINE) and set(A.MAKE_KINDS) <= set(A.MACHINE)
       and set(A.CNC_KINDS) <= set(A.MACHINE))
 m = item(id="swing", says="the arm swings 0-90 with no collision", kind="motion",
@@ -527,6 +527,22 @@ check("a flow that had not settled, or not converged, is NOT MEASURED",
 check("a body it did not solve is NOT MEASURED", answers({**FLOW, "of": "ram"}, AIR).status == A.UNMEASURED)
 check("`flow_max` needs the inlet's temperature", "inlet_c" in answers(
     {k: v for k, v in FLOW.items() if k != "inlet_c"}, AIR).measured)
+
+PUSH = dict(id="f", says="x", kind="flow_force", inlet_c=20, of="wing", limit_source="brief")
+WIND = {"measured": True, "summary": "s", "warnings": [], "bodies": [
+    {"body": "wing", "force_n": [-11.1, 0, 220.0], "drag_n": 4.24, "across_stream_n": [0, 0, 220.2]}],
+    "convergence": {"bodies": [{"body": "wing", "verdict": "good", "force_good_to_n": [1.0, 0, 2.0],
+                                "drag_good_to_n": 0.4, "words": "w"}]}}
+check("`flow_force` judges a body's drag, its push across the stream or along an axis", all(
+    answers({**PUSH, **more}, WIND).status == want for more, want in (
+        ({"max_n": 5}, A.PASS), ({"max_n": 3}, A.FAIL), ({"along": "across", "min_n": 200}, A.PASS),
+        ({"along": "z", "min_n": 230}, A.FAIL))))
+check("  ...a limit inside the figure's own error is NOT MEASURED", answers({**PUSH, "max_n": 4.5}, WIND).status
+      == A.UNMEASURED)
+check("  ...and so is a body the flow has left, one not solved, a run still going, and one not settled", all(
+    answers({**PUSH, "max_n": 5, **more}, {**WIND, **got}).status == A.UNMEASURED for more, got in (
+        ({}, {"separated": {"bodies": ["wing"]}}), ({"of": "tail"}, {}), ({}, {"measured": False}),
+        ({}, {"warnings": ["had not settled: do not trust the numbers"]}))))
 
 LIFT = dict(id="l", says="x", kind="wing", speed_m_s=15, alpha_deg=4, limits=[
     {"of": "lift_n", "min": 10}, {"of": "drag_n", "max": 1}])

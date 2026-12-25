@@ -774,7 +774,9 @@ def measure(query: str, design: str | None = None, **args) -> dict:
             margin = 0.2 * limit + 40.0
             if which == "coupled" and isinstance(args.get("motion"), dict):
                 margin += _programs_start(args["motion"].get("controller"))
-            if which == "flow":         # heat is solved after the limit, by the cell
+            if which == "flow" and (args.get("engine") == "fitted" or args.get("job")):
+                margin += 60.0          # no heat; only the setup and the answer come on top
+            elif which == "flow":       # heat is solved after the limit, by the cell
                 try:
                     margin += 3e-4 * float(args.get("max_cells") or 200_000)
                 except (TypeError, ValueError):
