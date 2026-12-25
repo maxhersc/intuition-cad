@@ -36,7 +36,7 @@
  "test_dyn_springs": 10,
  "test_kernel_analysis_script": 23,
  "test_kernel_coupled_open": 4,
- "test_kernel_flow_fitted": 290,
+ "test_kernel_flow_fitted": 540,
  "test_kernel_flow_limits": 5,
  "test_kernel_lifting": 264,
  "test_kernel_lifting_shape": 117,

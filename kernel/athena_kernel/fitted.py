@@ -934,14 +934,16 @@ def _wall_words(name, y):
         return text + ": where wall functions are made for", None
     if mid > 300:
         return text, ("the first cells are {} wall units off the skin, too far for the wall functions (30 to 300): the "
-                      "friction is rough, give more `layers`")
+                      "friction is rough; `layers` that hold, or smaller cells, bring them nearer")
     if 5 <= mid < 30:
         return text, ("the first cells are {} wall units off the skin, between a resolved layer (under 5) and a wall "
                       "function (30 to 300), where both are weakest: `detail`'s `layers: {{y_plus}}` moves it")
     return text, None
 
 
-FEW = "only {} % of the layers asked for along the skin could be grown"
+FEW = ("only {} % of the thickness of the layers asked for along the skin could be grown. The mesher thins them near sharp "
+       "edges, and takes a stack away that ends much thinner than the cells beyond it: without `count` it grows until it "
+       "meets them")
 
 
 def answer(plan, result, job):
@@ -961,9 +963,10 @@ def answer(plan, result, job):
         coarse = {"name": "coarser", "failed": f"its figures cannot be true: {_nonsense(plan, coarse)}"}
     warnings = list(facts["warnings"])
     if not fine["settled"]:
-        when = "`max_iterations` were done" if fine.get("ended") == "steps" else "the time ran out"
+        when, then = (("`max_iterations` were done", "raise `max_iterations`") if fine.get("ended") == "steps" else
+                      ("the time ran out", "the same call with more `minutes` goes on from here"))
         warnings.insert(0, f"the flow had not settled when {when} ({fine['steps']} steps): do not trust the "
-                           f"numbers; the same call with more `minutes` goes on from here")
+                           f"numbers; {then}")
     rows, doubts = [], {}
     for b, name in enumerate(facts["bodies"]):
         key, row = f"b{b}", {"body": name}
@@ -1010,6 +1013,8 @@ def answer(plan, result, job):
                 doubts.setdefault(doubt, []).append((name, got["y_plus"][1]))
         asked = [facts["layers"][s] for s in facts["layers"] if s.split("m")[0] == key]
         made = [fine["layers"][s] for s in fine["layers"] if s.split("m")[0] == key]
+        if asked and asked[0][0] and not made and not plan["meshes"][-1].get("flat"):
+            made = [{"layers": 0.0, "share": 0.0}]          # the mesher prints no table when not one could be grown
         if made and asked and asked[0][0]:
             row["layers"] = {"asked": asked[0][0], "first_mm": _g(asked[0][1], 4),
                              "made": round(float(np.mean([m["layers"] for m in made])), 2),

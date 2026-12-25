@@ -38,7 +38,7 @@ def look(**args):
 
 def ask(**args):
     """The answer, waited for."""
-    m = look(**{"source": SRC, "engine": "fitted", "time_limit_s": 60, "cores": 2, "minutes": 5, **args})
+    m = look(**{"source": SRC, "engine": "fitted", "time_limit_s": 60, "cores": 2, "minutes": 20, **args})
     while m.get("status") == "RUNNING":
         m = look(job=m["job"]["id"], time_limit_s=60)
     return m
@@ -107,7 +107,7 @@ elif USUAL is not None:
 K.start()
 fresh()
 ok(TWO)
-m = look(source=SRC, engine="fitted", minutes=5, cores=2, time_limit_s=1, **tunnel())
+m = look(source=SRC, engine="fitted", minutes=20, cores=2, time_limit_s=1, **tunnel())      # a busy machine is slow
 if m["measured"] is False and "--get" in m["summary"]:
     print("SKIPPED: the rest needs OpenFOAM, which is not on this machine")
     shutil.rmtree(HOME, ignore_errors=True)
@@ -181,6 +181,24 @@ if duct["measured"]:
     check("a probe says what it is in", "body" in duct["probes"][0]["in"] and duct["probes"][1]["in"] == "the fluid"
           and duct["probes"][1]["velocity_m_s"][0] > 0, duct["probes"])
 
+section("layers along a skin: the ones asked for, or said plainly when they do not hold")
+fresh()
+ok('add_body("block", Part.makeBox(100, 100, 40, App.Vector(0, 0, 60)))')
+AIRY = dict(domain={"box": [[-200, 0, 0], [500, 100, 200]]}, inlet_c=25, fluid=AIR, converge=False, max_iterations=150,
+            sides={"min y": "symmetry", "max z": "symmetry"}, openings=[{"side": "max x"}],
+            fans=[{"side": "min x", "flow_m3_h": 20 * 0.1 * 0.2 * 3600}])
+held, lost = (ask(**AIRY, detail=[{"body": "block", "cell_mm": 8, "layers": how}])
+              for how in ({"y_plus": 40}, {"y_plus": 4, "count": 2}))
+h, l = (m["bodies"][0] if m["measured"] else {} for m in (held, lost))
+check("`y_plus` alone grows layers until they meet the cells, and half of them or more hold on a small block with sharp "
+      "edges, where the mesher thins them", h and h["layers"]["asked"] > 4
+      and h["layers"]["made"] >= 0.5 * h["layers"]["asked"],
+      (h.get("layers"), h.get("wall_units"), held["summary"][:300]))
+check("two thin layers against large cells are taken away by the mesher, and the answer says so", l and h
+      and l["layers"]["thickness_share"] < 0.6 and l["wall_units"][1] > 1.5 * h["wall_units"][1]
+      and any("could be grown" in w and "`count`" in w for w in lost["warnings"]),
+      (l.get("layers"), l.get("wall_units"), lost.get("warnings")))
+
 section("its minutes, and a stop")
 fresh()
 ok('add_body("ball", Part.makeSphere(5, App.Vector(0, 0, 0)))')
@@ -202,4 +220,4 @@ check("stopped, it says so and leaves no files", m["measured"] is False and "sto
       (m["summary"], left))
 
 shutil.rmtree(HOME, ignore_errors=True)
-raise SystemExit(report(min_checks=22))
+raise SystemExit(report(min_checks=26))
