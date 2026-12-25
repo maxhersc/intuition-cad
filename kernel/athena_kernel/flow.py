@@ -16,7 +16,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import flow_detail as fd
-from . import air_load, fluids, limits, mechanics, model, pick, solid_props, structural
+from . import air_disc, air_load, fluids, limits, mechanics, model, pick, solid_props, structural
 from . import voxel_flow as vf
 from .cooling import Curve
 from .model import KernelError
@@ -67,7 +67,7 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
          inlet_c=None, k_w_mk=None, k_source=None, materials=None, contacts=None, resistances=None,
          buoyancy=None, turbulence=None, cell_mm=None, probes=None, planes=None, converge=None,
          source=None, time_limit_s=DEFAULT_SECONDS, pose=None, exchange=False, max_cells=None,
-         max_iterations=None, detail=None, moving=None, engine=None, minutes=None, cores=None, job=None,
+         max_iterations=None, detail=None, moving=None, discs=None, engine=None, minutes=None, cores=None, job=None,
          stop=False):
     """See the module's own words and docs/sim/cooling.md. *engine* "fitted" solves the same setup
     on cells that follow the bodies' skins, with a separate program (`fitted.py`)."""
@@ -84,7 +84,7 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
             else:
                 setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk, k_source, materials,
                                contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange), detail, moving,
-                               fitted=True)
+                               discs, fitted=True)
                 out = fitted.flow(started, setup, fitted.Asked(
                     cell_mm=cell_mm, probes=probes, planes=planes, converge=converge is not False, max_cells=max_cells,
                     max_iterations=max_iterations, minutes=minutes, cores=cores, stop=bool(stop), seconds=seconds))
@@ -100,7 +100,7 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
         out = _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk,
                     k_source, materials, contacts, resistances, buoyancy, turbulence, cell_mm,
                     probes, planes, converge, source, time_limit_s, pose, exchange, max_cells,
-                    max_iterations, detail, moving)
+                    max_iterations, detail, moving, discs)
     except NotMeasured as exc:
         return {**not_measured(exc.args[0]), **said}
     except vf.Broken as exc:
@@ -179,7 +179,7 @@ class _Setup:
 
     def __init__(self, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
                  materials, contacts, resistances, buoyancy, turbulence, source, pose=None,
-                 exchanging=False, detail=None, moving=None, fitted=False):
+                 exchanging=False, detail=None, moving=None, discs=None, fitted=False):
         self.fitted = fitted                    # solved by `fitted.py`, not on box cells
         if inlet_c is None:
             raise NotMeasured("`inlet_c` is needed: the temperature the fluid comes in at (deg C)")
@@ -196,6 +196,13 @@ class _Setup:
         self.names = [bodies] if isinstance(bodies, str) else list(bodies)
         if inside in self.names:
             self.names.remove(inside)
+        if discs and fitted:
+            raise NotMeasured("`discs` are for the box engine: the fitted one was given none")
+        self.discs = air_disc.read(discs, source, pose, self.fluid)
+        for disc in self.discs:                 # it is there as its push, not as a body that stands still
+            self.figures.update(disc.figures)
+            if disc.body in self.names:
+                self.names.remove(disc.body)
         self.pose, self.exchanging = posed_at(pose), exchanging
         self.shapes = [model.shape_of(model.get_body(n)) for n in self.names]
         if pose:
@@ -295,12 +302,12 @@ class _Setup:
             self._detail(n, row)
         makes = any(w for _, _, w in self.heat) or self.held
         if buoyancy is None:
-            buoyancy = not self.fans and (bool(makes) or not self.moving)
+            buoyancy = not self.fans and not self.discs and (bool(makes) or not self.moving)
         self.expansion = self.fluid.expansion if buoyancy else 0.0
         if buoyancy and not self.expansion:
             raise NotMeasured("buoyancy needs the fluid's `expansion_per_k`")
-        if buoyancy and not self.fans and not makes and not self.moving:
-            raise NotMeasured("nothing moves the fluid: give `fans`, `heat` for it to rise from, or a "
+        if buoyancy and not (self.fans or self.discs or makes or self.moving):
+            raise NotMeasured("nothing moves the fluid: give `fans`, `discs`, `heat` for it to rise from, or a "
                               "`moving` wall")
         #: the forces are what is asked, so they are what must have settled
         self.pushing = bool(self.regions or self.moving or not (makes or exchanging))
@@ -624,12 +631,17 @@ class _Setup:
                 for a in range(3):
                     deep = max(wide[a][within(box)[a]].sum() / 1000, 1e-9)
                     loss[(*at, a)] += each / deep
+        pushes = []
+        for i, disc in enumerate(self.discs):
+            at, force, _ = disc.points(float(d.min()))
+            pushes.append(((at - self.lo) / 1000, force))
+            disc.pushed = i
         size = tuple(w / 1000 if self.regions else float(w[0]) / 1000 for w in wide)
         case = vf.Case(solid, size, sides, self.fluid.density, self.fluid.viscosity,
                        self.fluid.k, self.fluid.cp, self.k, heat, fans, self.inlet, self.expansion,
                        turbulent=self.turbulent, loss=loss, joints=self.joints, fixed=self.held,
                        exchanging=self.exchanging, pushing=self.pushing,
-                       moving=self._walls(solid, edges, mid, sides))
+                       moving=self._walls(solid, edges, mid, sides), pushes=pushes)
         return case, {"n": n, "d": d, "mid": mid, "edges": edges, "wide": wide, "volumes": volumes,
                       "solid": solid}
 
@@ -722,11 +734,11 @@ def _run(setup, want, deadline, coarser=1.0, start=None):
 
 def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
           materials, contacts, resistances, buoyancy, turbulence, cell_mm, probes, planes, converge,
-          source, limit, pose, exchange, max_cells, max_iterations, detail, moving):
+          source, limit, pose, exchange, max_cells, max_iterations, detail, moving, discs):
     seconds = structural.number(limit, "time_limit_s", positive=True)
     setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
                    materials, contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange),
-                   detail, moving)
+                   detail, moving, discs)
     if converge is None:                # precision was asked for, so how far it was reached is said
         converge = bool(setup.regions) and not exchange
     setup.max_cells = MAX_CELLS if max_cells is None else int(structural.number(max_cells, "max_cells",
@@ -838,6 +850,10 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
                          for r in setup.regions]
     if setup.moving:
         out["moving"] = _moved(setup, solver)
+    if setup.discs:
+        out["discs"], more = air_disc.rows(setup.discs, solver, setup.lo, float(d.min()))
+        warnings += more
+        out["assumptions"].append(air_disc.WORDS)
     if cells > MAX_CELLS:
         out["cost"] = {"cells": cells, "default_most": MAX_CELLS, "expected": expected(cells),
                        "solve_seconds": round(got.seconds, 2)}
@@ -880,6 +896,8 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
         + (f", leaving at {out['outlet_c']:.1f} C" if out["outlet_c"] is not None and setup.warms else "")
         + "".join(f"; {r['name']} {r['flow_m3_h']:.4g} m3/h at {r['pressure_rise_pa']:.3g} Pa"
                   for r in fan_rows)
+        + "".join(f"; {r['name']} pushes {r['thrust_n']:.4g} N, {r['through_m_s']:.3g} m/s through it"
+                  for r in out.get("discs", []))
         + "".join(f"; {r['words']}" for r in out.get("convergence", {}).get("bodies", []))
         + f"; {n[0]} x {n[1]} x {n[2]} cells of {', '.join(f'{v:.3g}' for v in d)} mm"
         + (" and up" if setup.regions else "")

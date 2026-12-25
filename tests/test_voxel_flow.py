@@ -147,6 +147,40 @@ extra = (in_p - side_p * in_q / side_q) / head
 check("halfway along costs the head of drawing the air in, and no more than a new entrance", 1 < extra < 1.7,
       extra)
 
+section("a disc that pushes: momentum theory, and the turn it gives")
+R, CT, V0, TORQUE = 0.1, 0.5, 10.0, 0.02
+n = (40, 22, 22)
+wide = [np.full(40, 0.02), *[np.concatenate([[0.12, 0.08, 0.04], np.full(16, 0.02), [0.04, 0.08, 0.12]])] * 2]
+low = np.array([0.3, wide[1].sum() / 2, wide[1].sum() / 2])             # the disc's middle
+push = CT * 0.5 * RHO * V0 ** 2 * math.pi * R ** 2
+rings = [((k + 0.5) * R / 20, a) for k in range(20) for a in 2 * np.pi * (np.arange(64) + 0.5) / 64]
+way = np.array([[0.0, math.cos(a), math.sin(a)] for _, a in rings])
+r_ = np.array([r for r, _ in rings])
+share = r_ / r_.sum()
+ahead = np.cross([-1.0, 0, 0], way)                      # it turns about -x, the way it pushes itself
+spots = low + r_[:, None] * way
+force = push * share[:, None] * [1.0, 0, 0] + (TORQUE * share / (share @ r_))[:, None] * ahead
+opened = sides(n, x1=v.OPEN, y0=v.SLIP, y1=v.SLIP, z0=v.SLIP, z1=v.SLIP)
+s = v.Solver(v.Case(np.full(n, -1), tuple(wide), opened, RHO, NU * RHO, K, CP, [], np.zeros(n),
+                    [inlet(n, V0 * wide[1].sum() ** 2)], turbulent=False, pushes=[(spots, force)]))
+put, turn, lost = s.pushed_by(0)
+check("the cells get the whole push, and its whole turn about the axis",
+      abs(put[0] / push - 1) < 1e-9 and abs(put[1:]).max() < 1e-9 * push and abs(-turn[0] / TORQUE - 1) < 1e-6
+      and lost < 1e-9, (put, turn, lost))
+r = s.run()
+u = s.speed_at(np.array([low + [0.35, 0, 0], *[low + [0.35, 0.05 * math.cos(a), 0.05 * math.sin(a)]
+                                              for a in 2 * np.pi * np.arange(16) / 16]]))
+through = float(s.speed_at(spots)[:, 0] @ share)
+want = V0 * (1 + math.sqrt(1 + CT)) / 2
+check("half of what it speeds the stream up by is there at the disc", r.settled and abs(through / want - 1) < 0.02,
+      (through, want))
+check("...and all of it behind, by momentum theory", abs(u[:, 0].mean() / (V0 * math.sqrt(1 + CT)) - 1) < 0.01, u[:, 0].mean())
+# each ring's fluid keeps its turning as the wake draws in: r1^2 u1 = r2^2 u2
+a = 2 * np.pi * np.arange(16) / 16
+swirl = -(u[1:, 2] * np.cos(a) - u[1:, 1] * np.sin(a)).mean()
+even = TORQUE / (2 / 3 * math.pi * R ** 3) / (RHO * want) * math.sqrt(V0 * math.sqrt(1 + CT) / want)
+check("...turning the way the blades do, with the torque they had", abs(swirl / even - 1) < 0.06, (swirl, even))
+
 section("a box that loses nothing")
 n = (20, 12, 8)
 solid, heat = np.full(n, -1), np.zeros(n)
@@ -177,4 +211,4 @@ for broken, words in ((dict(sides=sides(n)), "no other opening"),
     except v.Broken as exc:
         said = str(exc)
     check(f"  a box with {words}: said", words in said, said)
-raise SystemExit(report(min_checks=25))
+raise SystemExit(report(min_checks=29))

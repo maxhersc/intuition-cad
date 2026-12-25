@@ -129,6 +129,7 @@ class Case:
     exchanging: bool = False        # `exchange` will be asked: the mean has settled when it has
     pushing: bool = False           # the bodies' forces are asked: likewise
     moving: list = field(default_factory=list)  # [Moving]
+    pushes: list = field(default_factory=list)  # [(spots, m from the lowest corner; N on the fluid at each)]
 
 
 @dataclass
@@ -286,6 +287,7 @@ class Solver:
         self.wall = kind == WALL
         self._neighbours()
         self._moving_walls()
+        self._pushers()
         self.p = np.zeros(n)
         self.temp = np.full(n, float(case.room))
         if case.turbulent:
@@ -381,6 +383,70 @@ class Solver:
                 sign = np.where(wall[:-1], 1.0, -1.0) * np.sign(v[1:-1])    # + where it enters the fluid
                 v[1:-1] *= 1 - sign * net / whole
                 u[1:-1] = np.where(wall[:-1] != wall[1:], v[1:-1], u[1:-1])
+
+    def _round(self, spots):
+        """The eight cell centres round each spot: (their indices (8, 3, spots), how much of a
+        straight line's value at the spot each has (8, spots)). Past the outermost centres, theirs."""
+        at, near = [], []
+        for a in range(3):
+            i = np.clip(np.searchsorted(self.mid[a], spots[:, a]) - 1, 0, max(self.n[a] - 2, 0))
+            j = np.minimum(i + 1, self.n[a] - 1)
+            gap = np.where(j > i, self.mid[a][j] - self.mid[a][i], 1.0)
+            t = np.clip((spots[:, a] - self.mid[a][i]) / gap, 0, 1)
+            at.append((i, j))
+            near.append((1 - t, t))
+        corners = [(p, q, r) for p in (0, 1) for q in (0, 1) for r in (0, 1)]
+        return (np.array([[at[a][c[a]] for a in range(3)] for c in corners]),
+                np.array([near[0][p] * near[1][q] * near[2][r] for p, q, r in corners]))
+
+    def _pushers(self):
+        """`thrust[a]`: what `Case.pushes` speed the fluid up by at each face across axis *a*, m/s2.
+        Each spot's force goes to the cells round it as `_round` shares them, which keeps its moment
+        too, and each cell's to its two faces."""
+        self.thrust, self.pushed, self.fastest_push = None, [], 0.0
+        if not self.case.pushes:
+            return
+        self.thrust = [np.zeros(u.shape) for u in self.u]
+        for spots, force in self.case.pushes:
+            inside = ((spots >= 0) & (spots <= [e[-1] for e in self.edges])).all(1)
+            where, share = self._round(spots)
+            share = share * self.fluid[where[:, 0], where[:, 1], where[:, 2]] * inside
+            whole = share.sum(0)
+            share = share / np.where(whole > 1e-12, whole, 1)
+            put, turn = np.zeros(3), np.zeros(3)
+            for a in range(3):
+                cells = np.zeros(self.n)
+                np.add.at(cells, tuple(where[:, b].ravel() for b in range(3)), (share * force[:, a]).ravel())
+                c, live = np.moveaxis(cells, a, 0), np.moveaxis(self.active[a], a, 0)
+                low, high = live[:-1].astype(float), live[1:].astype(float)
+                sides = np.maximum(low + high, 1)
+                on = np.zeros(live.shape)
+                on[:-1] += c * low / sides
+                on[1:] += c * high / sides
+                on = np.moveaxis(on, 0, a)
+                self.thrust[a] += on / (self.case.density * self.area[a] * _col(self.gap[a], a))
+                put[a] = on.sum()
+                at = [_col(self.edges[x] if x == a else self.mid[x], x) for x in range(3)]
+                b, d = (a + 1) % 3, (a + 2) % 3
+                turn[b] += (at[d] * on).sum()
+                turn[d] -= (at[b] * on).sum()
+            size = float(np.linalg.norm(force, axis=1).sum())
+            self.pushed.append((put, turn, float(np.linalg.norm(put - force.sum(0))) / max(size, 1e-300)))
+            # what a push over that much of the plane would drive from rest, for the first steps
+            across = np.ptp(spots, axis=0)
+            wide = max(np.sort(across)[1] * np.sort(across)[2] * 0.7, self.d.min() ** 2)
+            self.fastest_push = max(self.fastest_push, float(np.sqrt(2 * size / wide / self.case.density)))
+
+    def pushed_by(self, i):
+        """What the *i*-th of `Case.pushes` put on the fluid: (N, N m about the point its spots are
+        evenly round, the share of it that found no fluid)."""
+        put, turn, lost = self.pushed[i]
+        return put, turn - np.cross(self.case.pushes[i][0].mean(0), put), lost
+
+    def speed_at(self, spots):
+        """The velocity (m/s) at each of *spots*, between the cells' centres."""
+        where, share = self._round(spots)
+        return np.stack([(m[where[:, 0], where[:, 1], where[:, 2]] * share).sum(0) for m in self._centred()], 1)
 
     def _faces_of(self, where, t, meets):
         """The wall's faces across axis *t* that `Moving.where` names."""
@@ -674,6 +740,8 @@ class Solver:
                 rest += both(grip * mv(self.pull[t][a]))
             rest -= self._correction(old, q, axis, t) / wide
         rest -= np.diff(mv(self.p), axis=0) / g0
+        if self.thrust is not None:
+            rest += mv(self.thrust[a])[1:-1]
         if self.case.expansion and self.case.gravity[a]:
             warm = mv(self.temp) - self.case.room
             rest -= self.case.gravity[a] * self.case.expansion * (
@@ -832,14 +900,22 @@ class Solver:
                 fan.flow += relax * (fan.curve(fan.rise) - fan.flow)
         self._drive()
 
+    def _again(self):
+        """Back to rest, with the same step for every cell from here on."""
+        self.u = [np.zeros(u.shape) for u in self.u]
+        self._moving_walls()
+        self.p, self.nu_t, self.at_open = np.zeros(self.n), np.zeros(self.n), None
+        self._own_pace(False)
+        self._drive()
+
     def speed_scale(self):
         return max(max(float(np.abs(u).max()) for u in self.u), 1e-9)
 
     def _hurry(self):
         """Cells crossed a second, at the most: the speed there over the cell's least width."""
         if self.even or self.paced:             # where each has its own step, that sees to it
-            return max(self.speed_scale(), self.fastest_wall) / self.d.min()
-        out = max(1e-9, self.fastest_wall) / self.d.min()
+            return max(self.speed_scale(), self.fastest_wall, self.fastest_push) / self.d.min()
+        out = max(1e-9, self.fastest_wall, self.fastest_push) / self.d.min()
         for a in range(3):
             u, least = np.abs(np.moveaxis(self.u[a], a, 0)), np.moveaxis(self.least, a, 0)
             out = max(out, float((u[1:] / least).max()), float((u[:-1] / least).max()))
@@ -890,6 +966,10 @@ class Solver:
             if curved and steps % 5 == 0:
                 self._read_fans(0.25)
             if not np.isfinite(self.p).all() or self.speed_scale() > 1e4:
+                if self.paced:          # where two open sides meet, cells each at their own pace can
+                    self._again()       # feed each other: from rest, then, with one step for all
+                    blocks, marks, total, pushed, passed = [], [], None, None, 0.0
+                    continue
                 raise Broken("the flow ran away: give a smaller `cell_mm`")
             passed += dt * sum(float(np.einsum("i,j,k,ijk->", *s, np.abs(u) * f, optimize=True))
                                for s, u, f in zip(spread, self.u, self.pace)) / long
