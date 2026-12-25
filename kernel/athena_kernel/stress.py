@@ -649,7 +649,7 @@ def _solve_case(mdl, h, fixed_refs, held_specs, load_specs, materials, densities
                                 for k, r in enumerate(fields.reaction))
         if mdl.contacts:
             why = stress_contact.fem_contact.unbalanced(setup.applied, fields.reaction,
-                                                        [p[1] for p in fields.contact if p])
+                                                        mdl.contacts.pressed(setup, fields))
             if why:
                 raise NotMeasured(why)
         return setup, fields

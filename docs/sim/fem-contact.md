@@ -39,7 +39,7 @@ Measured on a Mac on 2026-12-23 with the ccx 2.23 of FreeCAD 1.1.4, on the first
 
 It said it had converged. More increments, tighter controls, one thread, stronger or no weak springs, a softer contact and the two sides swapped did not put it right. Whether 2.23 does the same on Linux and Windows was not looked at.
 
-So below 2.24 `contact` is NOT MEASURED, saying so. `AI_CAD_CCX` names another ccx. **With the kernel Intuition CAD installs today, `contact` therefore gives no answer.** Whatever the version, an answer whose supports do not carry the load to 2 % is NOT MEASURED too.
+So below 2.24 `contact` is NOT MEASURED, saying so. `AI_CAD_CCX` names another ccx. **With the kernel Intuition CAD installs today, `contact` therefore gives no answer.** Whatever the version, an answer whose supports do not carry the load to 2 % is NOT MEASURED too. On a curved face the force pressed together is added up over the face, not taken from the printed resultant, which is close to zero round a whole shaft.
 
 ## When there is no answer
 

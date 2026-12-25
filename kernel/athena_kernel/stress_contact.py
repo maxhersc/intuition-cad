@@ -262,6 +262,20 @@ class Contacts:
 
     # ── what the answer says ────────────────────────────────────────────────
 
+    @staticmethod
+    def pressed(setup, fields):
+        """[N] pressed together at each contact, for the balance to be judged against. ccx prints a
+        resultant, which round a whole shaft is nothing however hard the fit grips, so a curved side
+        is added up from the stress in the body."""
+        out = []
+        for pair, at_end in zip(setup.boundary.contacts.pairs, fields.contact):
+            normal = at_end[1] if at_end else 0.0
+            if normal and not fem_contact.is_flat(setup.mesh, pair.slave):
+                normal = max(normal, fem_contact.added_up(
+                    setup.mesh, pair.slave, fem_contact.tractions(setup.mesh, pair.slave, fields.s))[0])
+            out.append(normal)
+        return out
+
     def held(self, setup, fields):
         """NotMeasured when the weak springs carry a share of the load: the contact does not
         hold that body. Returns the largest share."""
