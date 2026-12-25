@@ -18,3 +18,11 @@ jobs:
       - run: python3 tests/diag.py
         env:
           AI_CAD_OPENFOAM: /home/runner/.local/share/Athena/airflow/conda
+          DIAG_OUT: /home/runner/diag-out
+      - run: |
+          "$HOME/.local/share/Athena/airflow/conda/bin/simpleFoam" -help | tail -3 || true
+          find / -name gmsh -path "*bin*" -not -path "/proc/*" 2>/dev/null | while read g; do echo "$g $("$g" --version 2>&1 | tail -1)"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diag
+          path: /home/runner/diag-out

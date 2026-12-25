@@ -13,7 +13,7 @@ HOME = Path(tempfile.mkdtemp(prefix="athena-fitted-test-"))
 FOUND = os.environ.get("AI_CAD_OPENFOAM")
 USUAL = os.environ.get("AI_CAD_AIRFLOW_HOME")
 os.environ["AI_CAD_AIRFLOW_HOME"] = str(HOME)
-os.environ.pop("AI_CAD_AIRFLOW_KEEP_FILES", None)
+os.environ["AI_CAD_AIRFLOW_KEEP_FILES"] = "1"
 os.environ["AI_CAD_OPENFOAM"] = str(HOME / "nothing")    # before the kernel starts: it keeps what it is given
 
 import numpy as np
@@ -71,11 +71,7 @@ K.start(); fresh(); ok(TWO)
 P = [[-50, 5, 2], [-50, 5, 50], [5, 5, 1], [5, 5, 2.5], [5, 5, 4], [12.5, 5, 10], [20, 5, 2.5], [60, 5, 2.5], [60, 5, 10], [5, 5, 25]]
 def still(**k):
     a = tunnel(**k); a.pop("moving"); return a
-V = {"base": lambda: tunnel(), "one core": lambda: tunnel(cores=1), "four cores": lambda: tunnel(cores=4),
-     "one mesh, from potential": lambda: tunnel(converge=False), "one mesh, one core": lambda: tunnel(converge=False, cores=1),
-     "still floor": lambda: still(converge=False),
-     "cells 0.14": lambda: tunnel(converge=False, detail=[{"body": b, "cell_mm": 0.14} for b in ("front", "back")]),
-     "cells 0.25": lambda: tunnel(converge=False, detail=[{"body": b, "cell_mm": 0.25} for b in ("front", "back")])}
+V = {"swap": lambda: tunnel(converge=False, cores=1, detail=[{"body": b, "cell_mm": 0.25} for b in ("front", "back")])}
 for name in V:
     m = ask(**{**V[name](), "probes": P})
     if not m["measured"]: print("VARIANT", name, m["summary"][:600], flush=True); continue
@@ -84,3 +80,8 @@ for name in V:
     for r in m["bodies"]: print("   ", r["body"], {k: r.get(k) for k in ("friction_n", "p_min_pa", "p_min_at_mm", "p_max_pa", "p_max_at_mm", "swing_n")}, flush=True)
     print("    probes", [([round(v / SPEED, 3) for v in p["velocity_m_s"]], p.get("pressure_pa")) for p in m["probes"]], flush=True)
 K.stop()
+
+out = os.environ["DIAG_OUT"]
+shutil.rmtree(out, ignore_errors=True)
+shutil.copytree(HOME, out, symlinks=True)
+shutil.rmtree(HOME, ignore_errors=True)
