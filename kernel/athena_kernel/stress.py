@@ -455,6 +455,7 @@ class Setup:
         """The loads that follow the body, on the shape *u* (mm a node) bends it to, over the rest."""
         forces, applied, self.gross, self.air, self.air_notes = (
             dict(self._still[0]), list(self._still[1]), self._still[2], list(self._still[3]), list(self._still[4]))
+        self.air_not_held = []
         for f in self.followers:
             pushes, rows, got = f.forces(u)
             for name, push in pushes.items():
@@ -465,6 +466,7 @@ class Setup:
                 self.gross += float(((push ** 2).sum(1) ** 0.5).sum())
             self.air += rows
             self.air_notes += f.notes(got)
+            self.air_not_held += [f"{f.kind}: {w}" for w in got.get("not_held") or []]
         self.boundary.forces, self.applied = forces, applied
 
     def _joint_hint(self, names):
@@ -1021,6 +1023,11 @@ def _air_words(out, setup):
     if setup.followers:
         from . import bending
         out["assumptions"] += [bending.WORDS[k] for k in {f.kind: 1 for f in setup.followers}]
+        doubts = list(setup.air_not_held)
+        if getattr(setup, "bending", None) and not setup.bending["agrees"]:
+            doubts.append("the air's load and the bending do not agree: " + ("they diverge" if setup.bending["diverges"]
+                                                                              else "the passes ran out"))
+        out["holds"], out["not_held"] = not doubts, doubts
     said = getattr(setup, "bending", None)
     if said:
         out["bending"] = said

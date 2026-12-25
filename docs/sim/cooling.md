@@ -56,6 +56,7 @@ For the lift and drag of a wing or a smooth part, which box cells never give, th
 Steady incompressible flow on box cells (`voxel_flow.py`): a staggered grid, implicit steps to a steady state, a pressure projection, van Leer limited convection, the LVEL wall-distance model where a passage's Reynolds number passes 2300, Boussinesq buoyancy, and heat solved through the fluid and the bodies together. Where wakes never stand still, the figures are of the flow's mean and the answer says so.
 
 - A side of the domain nobody names is an insulated wall.
+- `discs` puts a propeller's push and swirl on the air, `temperatures` holds bodies at a temperature, and `stress` and `thermal` take the last flow's pressure and cooling by place: [links.md](links.md).
 - Each body's volume in cells is compared with its own. One lost between cells, or more than 15 % off, is warned of.
 - Fluid in passages under four cells wide is warned of. For fins, solve one pitch between two `symmetry` sides.
 - Not settled, heat that does not balance, or flow lost: said first, and `flow_max` reads NOT MEASURED.

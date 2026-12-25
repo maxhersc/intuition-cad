@@ -93,7 +93,7 @@ The consequences, each said in the answer:
 
 ### Forces and moments at points
 
-`stress` also takes `loads: [{faces, point_loads: [{at_mm, force_n, moment_nmm}]}]` (2026-12-24, `load_spread.py`): each point's force and moment goes to the nodes of the named faces near it, weighted by area and by distance, and is corrected so that the total force and moment are exactly the ones stated. It is what `wing` and `propeller` answer as `loads`, what a joint's reaction is (a force and a moment at the joint's origin, on a bore's face), and how a spring's pull goes on its mount. How the load lies close to the point is the spreading's, not the real contact's: read the stress a patch's width away.
+`stress` also takes `loads: [{faces, point_loads: [{at_mm, force_n, moment_nmm}]}]` (2026-12-24, `load_spread.py`): each point's force and moment goes to the nodes of the named faces near it, weighted by area and by distance, and is corrected so that the total force and moment are exactly the ones stated. It is what `wing` and `propeller` answer as `loads`, what a joint's reaction is (a force and a moment at the joint's origin, on a bore's face), and how a spring's pull goes on its mount. How the load lies close to the point is the spreading's, not the real contact's: read the stress a patch's width away. The air itself, from `flow`, `wing` or `propeller`, is a load too: [links.md](links.md).
 
 ## Validation: every number measured on this Mac
 

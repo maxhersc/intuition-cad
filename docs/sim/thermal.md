@@ -144,7 +144,7 @@ The reaction was read short whenever a supported face shared an edge with a load
 
 ## Not modelled
 
-By the plain problem on this page. Time, radiation, contact resistance, air that warms, airflow itself, conductivity that varies and softening were added on 2026-12-24: [cooling.md](cooling.md).
+By the plain problem on this page. Time, radiation, contact resistance, air that warms, airflow itself, conductivity that varies and softening were added on 2026-12-24: [cooling.md](cooling.md). So was cooling that differs from place to place, from `flow`: [links.md](links.md).
 
 - **Creep and yielding when hot.**
 - **`print_frame` or `infill` in a `stress` with temperatures.** `thermal` alone takes `infill`.

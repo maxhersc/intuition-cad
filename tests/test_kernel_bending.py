@@ -57,7 +57,7 @@ near("...and its pitching moment", (row.get("moment_nmm") or [0, 0, 0])[1] * 1e-
 near("...and its rolling moment", abs((row.get("moment_nmm") or [0, 0, 0])[0]) * 1e-3, abs(w["moments_nm"]["roll"]), 1e-2)
 high = stress("Main", {"from": "wing", "ask": {"speed_m_s": 20, "alpha_deg": 30}}, 6, fixed='faces(at="min y")')
 check("a wing past its stall is said on the stress it gives",
-      any("NOT HOLD" in x for x in high.get("warnings") or []), high.get("summary"))
+      any("NOT HOLD" in x for x in high.get("warnings") or []) and high.get("holds") is False, high.get("summary"))
 
 section("a flat strip held at its middle, below and above its divergence speed")
 L, C, T, E, NU, RHO = 600.0, 60.0, 2.0, 70e3, 0.33, 1.2
@@ -113,7 +113,7 @@ def strip(share, alpha=0.002):
 low = strip(0.6)
 b = low.get("bending") or {}
 print("  ", b.get("words"))
-check("below it the bending and the air agree", b.get("agrees") is True and b.get("diverges") is False, low.get("summary"))
+check("below it the bending and the air agree", b.get("agrees") is True and b.get("diverges") is False and low.get("holds") is True, low.get("summary"))
 # the clamp stops the root's section warping, which the formula leaves out: about 2.5 % of the speed
 near("the divergence speed read there is the lifting line's", b.get("divergence_near_m_s"), VD, 0.07)
 p = b.get("passes") or [{}]
@@ -121,7 +121,7 @@ check("...more than the unbent shape's", low["max_displacement_mm"] > 1.8 * p[0]
 high = strip(1.3)
 b = high.get("bending") or {}
 print("  ", b.get("words"))
-check("above it that is a finding", b.get("diverges") is True and high.get("summary", "").startswith("DIVERGES"), high.get("summary"))
+check("above it that is a finding", b.get("diverges") is True and high.get("holds") is False and high.get("summary", "").startswith("DIVERGES"), high.get("summary"))
 near("...with the same speed", b.get("divergence_near_m_s"), VD, 0.07)
 check("...and the figures are the first pass's", math.isclose(
     high["max_displacement_mm"], b["passes"][0]["air_bends_it_mm"], rel_tol=1e-3), b["passes"])

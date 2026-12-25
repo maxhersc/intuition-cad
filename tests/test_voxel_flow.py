@@ -221,6 +221,12 @@ q, area, wall = s.wall_heat(0)
 check("5 W made is 5 W to the air and 5 W out", abs(r.heat["carried_w"] - 5) < 0.01 and abs(q - 5) < 0.05,
       (r.heat, q))
 check("the wetted area is the block's four sides and top", abs(area - (4 * 20 * 20 + 400) * 1e-6) < 1e-9)
+metal = s.films()[0][0]
+s.case.k = [0.2]
+s.temp = s.heat_steady()
+foam = s.films()[0][0]
+check("what the air takes a degree, face by face, is the air's alone: foam and metal alike",
+      np.abs(foam / metal - 1).max() < 1e-3, np.abs(foam / metal - 1).max())
 joined = v.Case(solid.copy(), (0.005,) * 3, sides(n, x1=v.OPEN), RHO, NU * RHO, K, CP, [200.0, 200.0], heat,
                 [inlet(n, 2e-3)])
 joined.solid[8:12, 4:8, 2:4] = 1
@@ -239,4 +245,4 @@ for broken, words in ((dict(sides=sides(n)), "no other opening"),
     except v.Broken as exc:
         said = str(exc)
     check(f"  a box with {words}: said", words in said, said)
-raise SystemExit(report(min_checks=34))
+raise SystemExit(report(min_checks=35))
