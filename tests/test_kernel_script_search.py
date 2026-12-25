@@ -248,7 +248,7 @@ try:
 
     section("questions side by side")
     REQUESTS.write_text("")
-    got, text = client.script("threads.py")
+    got, text = client.script("threads.py", copies=3)        # the default goes by the cores there are
     want = [[b * 20 * 200 * 7.85e-3, 376.8] for b in (10, 20, 30, 40, 50, 60)]
     check("each thread has its own variant's answer, and the design's own",
           len(got.get("result") or []) == 6 and all(abs(a - b) < 0.01 for x, y in zip(got["result"], want)
