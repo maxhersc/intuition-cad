@@ -16,7 +16,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import flow_detail as fd
-from . import fluids, limits, mechanics, model, pick, structural
+from . import field_keep, fluids, limits, mechanics, model, pick, structural
 from . import voxel_flow as vf
 from .cooling import Curve
 from .model import KernelError
@@ -883,6 +883,7 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
         + f"; {n[0]} x {n[1]} x {n[2]} cells of {', '.join(f'{v:.3g}' for v in d)} mm"
         + (" and up" if setup.regions else "")
         + (f"; resting on the caller's own estimate of {', '.join(names)}" if names else ""))
+    field_keep.flow(setup, grid, got, out)
     return out
 
 

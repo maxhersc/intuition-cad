@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from . import fem, heat_solver as hs, infill as infill_module
+from . import fem, field_keep, heat_solver as hs, infill as infill_module
 from . import thermal_more_inputs as tm
 from .stress import _r
 from .stress_inputs import NotMeasured, stated
@@ -374,6 +374,7 @@ def solve_transient(case, setup, deadline, step=None, probes=None):
     marks = [fem.interpolate_at(built.mesh, p) for p in probes or ()]
 
     def see(t, temps):
+        field_keep.instant(t, temps[:n])
         top = [float(temps[mine].max()) if len(mine) else float("nan") for mine in owner]
         times.append(t)
         tops.append(top)

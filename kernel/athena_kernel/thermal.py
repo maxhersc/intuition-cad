@@ -28,7 +28,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field, replace
 
-from . import fem, kept_results
+from . import fem, field_keep
 from . import thermal_inputs as ti
 from .model import KernelError
 from .thermal_more import More
@@ -472,8 +472,6 @@ def _thermal(started, body, k_w_mk, k_source, temperatures, heat, convection, so
     else:
         out["warnings"].append("mesh not converged unless `converge` ran: run with converge=true "
                                "to see how far the temperatures move on a finer mesh")
-    kept_results.keep("heat", mdl.names, nodes=mesh.nodes, tris=mesh.tris,
-                      surfaces=mesh.surfaces, u=None, values=solved.temps)
     hot, cold, b = out["hottest"], out["coldest"], solved.balance
     out["summary"] = (
         f"hottest {hot['temp_c']:.2f} C at {hot['at_mm']}"
@@ -482,6 +480,7 @@ def _thermal(started, body, k_w_mk, k_source, temperatures, heat, convection, so
         + f", coldest {cold['temp_c']:.2f} C at {cold['at_mm']}; {_in_out(b)}" + ("" if b["closes"] else " (DOES NOT BALANCE)")
         + f"; {len(mesh.tets)} tetrahedra of {h:g} mm"
         + (f"; resting on the caller's own estimate of {', '.join(names)}" if names else ""))
+    field_keep.heat(mdl, mesh, solved.temps, out)
     return out
 
 
