@@ -165,6 +165,10 @@ def parse_loads(loads):
             raise NotMeasured(f"{label} must be an object with `faces` and `force_n` or "
                               f"`pressure_mpa`")
         if "from" in load:
+            if str(load["from"]).strip().lower() in ("wing", "propeller"):
+                from . import bending
+                out.append(([], "air", bending.parse(load, label)))
+                continue
             if set(load) - {"from", "job"}:
                 raise NotMeasured(f"{label} is {{\"from\": \"flow\", \"job\"?}}: the last `flow`'s load over the bodies "
                                   f"as it lay, or a finished fitted run's; `faces` and sizes are its own")

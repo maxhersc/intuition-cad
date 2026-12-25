@@ -277,7 +277,7 @@ def put(setup, value, who="a load"):
         total += got.sum(0)
         gross += float(np.linalg.norm(got, axis=1).sum())
         area += float(lay.areas.sum())
-        rows.append({"body": name, "force_n": [float(f"{v:.6g}") for v in how["force_n"]],
+        rows.append({"body": name, "from": "flow", "force_n": [float(f"{v:.6g}") for v in how["force_n"]],
                      "moment_nmm": [float(f"{v:.6g}") for v in how["moment_nmm"]],
                      "force_lost_n": float(f"{how['force_off_n']:.2g}"), "moment_lost_nmm": float(f"{how['moment_off_nmm']:.2g}"),
                      "faces": len(f), "triangles": int(lay.wet.sum()), "face_mm": round(float(np.median(np.sqrt(faces["areas"]))), 4),

@@ -393,6 +393,8 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
                           "or give `supports`")
     load_specs = [(sel, mdl.faces(sel, "a load's `faces`") if sel else [], kind, value)
                   for sel, kind, value in parse_loads(loads)]
+    if any(kind == "air" and value.get("follow") for _, _, kind, value in load_specs):
+        raise NotMeasured("buckling takes the air's load on the shape as made: leave `follow` out (`stress` follows the bending)")
     if not load_specs:
         raise NotMeasured("buckling needs `loads`: the factor is a multiple of them")
     mats, _ = body_materials(mdl, materials, mat)
