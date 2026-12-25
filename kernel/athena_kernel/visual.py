@@ -6,13 +6,15 @@ One request draws one thing, as frames the harness puts together (`visuals.py`):
   turntable  the camera going once round it
   motion     its joints moving, each frame tested for bodies running into each other
   explode    the design coming apart into its bodies
-  stress     the last `simulate("stress")` on the part, colours and movement
-  heat       the last `simulate("thermal")`, colours
-  replay     the last `simulate("motion")`, the machine as the engine moved it
+  field      any solved result in colours that can be read off (`field_draw.py`)
+  stress     `field` of the last `simulate("stress")`, bending, as a video
+  heat       `field` of the last `simulate("thermal")`, as a video
+  graph      what `motion`, `coupled` or a script's log gave over time (`graphs.py`)
+  replay     the last `simulate("motion")` or `coupled`, the machine as it moved
 
 Nothing here changes the design, and nothing is made up: poses are `posing`'s, a
-collision is what `sweep` calls one, and a result is the one last computed, said
-to be out of date when the bodies have changed since.
+collision is what `sweep` calls one, and a result is one that was kept as it was
+solved (`field_store.py`), said to be out of date when the bodies have changed.
 """
 import os
 import threading
@@ -21,7 +23,8 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 from . import mechanics  # noqa: F401  (before `posing`: each names the other)
-from . import kept_results, looks, mesh, model, photo, posing, render, structural
+from . import (field_draw, field_keep, field_store, graphs, looks, mesh, model, photo, posing, render,
+               structural)
 
 try:
     import numpy as np
@@ -29,7 +32,7 @@ try:
 except Exception:                        # pragma: no cover - bundle has both
     np = Image = None
 
-KINDS = ("photo", "turntable", "motion", "explode", "stress", "heat", "replay")
+KINDS = ("photo", "turntable", "motion", "explode", "stress", "heat", "field", "graph", "replay")
 FPS = 24
 #: degrees about Z (-90 looks at the front) and above the floor
 VIEWS = {"hero": (-38, 24), "front": (-90, 6), "back": (90, 6), "right": (0, 6),
@@ -140,9 +143,9 @@ class _Standing:
 class _Shot:
     """One frame: the meshes, their looks, and the words on it."""
 
-    def __init__(self, meshes, look, words="", colours=None, azimuth=None):
+    def __init__(self, meshes, look, words="", azimuth=None):
         self.meshes, self.looks, self.words = meshes, look, words
-        self.colours, self.azimuth = colours, azimuth
+        self.azimuth = azimuth
 
 
 # ── the moves of an exploded view ───────────────────────────────────────────
@@ -158,53 +161,6 @@ def _apart(kit, amount):
     return out * np.where(main, 1.0, 0.35) * reach * 1.1 * amount
 
 
-# ── a result on the part ────────────────────────────────────────────────────
-
-def _ramp(t):
-    """Blue, cyan, green, yellow, red for 0 to 1 (sRGB, 0 to 1)."""
-    stops = np.array([[0.16, 0.26, 0.72], [0.10, 0.62, 0.86], [0.30, 0.78, 0.46],
-                      [0.98, 0.83, 0.22], [0.96, 0.47, 0.15], [0.80, 0.12, 0.16]])
-    t = np.clip(np.asarray(t, dtype=float), 0, 1) * (len(stops) - 1)
-    i = np.minimum(t.astype(int), len(stops) - 2)
-    f = (t - i)[:, None]
-    return stops[i] * (1 - f) + stops[i + 1] * f
-
-
-class _Skin:
-    """The surface of an analysed mesh: one vertex per node and face, so an
-    edge between two faces stays sharp."""
-
-    def __init__(self, got):
-        tri6 = np.array(got["tris"], dtype=np.int64)
-        face = np.array(got["surfaces"], dtype=np.int64) if len(got["surfaces"]) == len(tri6) \
-            else np.arange(len(tri6))
-        t = np.concatenate([tri6[:, [0, 3, 5]], tri6[:, [3, 1, 4]],
-                            tri6[:, [5, 4, 2]], tri6[:, [3, 4, 5]]])
-        nodes = np.array(got["nodes"], dtype=float)
-        key = np.repeat(np.tile(face, 4), 3) * len(nodes) + t.ravel()
-        only, back = np.unique(key, return_inverse=True)
-        self.node = only % len(nodes)
-        self.tris = back.reshape(-1, 3)
-        self.at = nodes[self.node]
-        self.u = None if got["u"] is None else np.array(got["u"], dtype=float)[self.node]
-        self.values = np.array(got["values"], dtype=float)[self.node]
-        # the borders of the faces: an edge that one triangle of a face has
-        e = np.sort(np.concatenate([self.tris[:, [0, 1]], self.tris[:, [1, 2]],
-                                    self.tris[:, [2, 0]]]), axis=1)
-        pairs, count = np.unique(e, axis=0, return_counts=True)
-        self.border = pairs[count == 1]
-
-    def mesh(self, scale=0.0):
-        p = self.at if self.u is None or not scale else self.at + self.u * scale
-        c = p[self.tris]
-        n = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
-        normal = np.zeros_like(p)
-        for i in range(3):
-            np.add.at(normal, self.tris[:, i], n)
-        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
-        return (p, normal, self.tris, p[self.border[:, 0]], p[self.border[:, 1]], False)
-
-
 # ── words and scales on the picture ─────────────────────────────────────────
 
 def _font(size):
@@ -214,25 +170,12 @@ def _font(size):
         return ImageFont.load_default()
 
 
-def _write(picture, words, dark, scale=None):
+def _write(picture, words, dark):
     draw = ImageDraw.Draw(picture)
-    w, h = picture.size
-    ink = (236, 238, 242) if dark else (44, 49, 58)
-    pad, size = int(h * 0.035), max(13, int(h * 0.026))
+    h = picture.size[1]
     if words:
-        draw.text((pad, h - pad), words, fill=ink, font=_font(size), anchor="ld")
-    if scale:
-        title, low, high = scale
-        tall, wide = int(h * 0.42), max(10, int(w * 0.013))
-        x, y = w - pad - int(w * 0.07) - wide, (h - tall) // 2
-        bar = (_ramp(np.linspace(1, 0, tall)) * 255).astype(np.uint8)
-        picture.paste(Image.fromarray(np.repeat(bar[:, None], wide, axis=1), "RGB"), (x, y))
-        small = _font(max(12, int(h * 0.021)))
-        for i in range(5):
-            v = high + (low - high) * i / 4
-            draw.text((x + wide + 8, y + tall * i // 4), f"{v:.4g}", fill=ink, font=small,
-                      anchor="lm")
-        draw.text((x + wide, y - int(h * 0.03)), title, fill=ink, font=small, anchor="rd")
+        draw.text((int(h * 0.035), h - int(h * 0.035)), words, fill=(236, 238, 242) if dark else (44, 49, 58),
+                  font=_font(max(13, int(h * 0.026))), anchor="ld")
     return picture
 
 
@@ -307,7 +250,7 @@ def _motion(kit, opts, count, said):
     keys = _path(opts, joints)
     total = keys[-1][0]
     test = opts.get("collisions", True) is not False
-    spent, hits, untested, shots = 0.0, {}, 0, []
+    spent, hits, untested, shots, met = 0.0, {}, 0, [], []
     red = photo.Look(HIT, "plastic")
     n = count(total)
     for i in range(n):
@@ -327,8 +270,12 @@ def _motion(kit, opts, count, said):
             + (f"   + {len(live) - 3} more" if len(live) > 3 else "")
         if bad:
             words += "   COLLISION"
+            if not met:
+                met.append(i)
         shots.append(_Shot(moved, [red if b in bad else k for b, k in zip(kit.names, kit.looks)],
                            words))
+    if met:
+        opts["moments"] = sorted({0, met[0], n // 2, n - 1})
     if test:
         for (a, b), (pose, v) in list(hits.items())[:8]:
             at = ", ".join(f"{k} = {x:.4g}" for k, x in pose.items() if abs(x) > 1e-6)
@@ -343,34 +290,59 @@ def _motion(kit, opts, count, said):
     return shots, list(range(n)), total
 
 
-def _replay(kit, opts, count, said):
-    got, changed = kept_results.last("motion")
+def _which(kinds, opts, what):
+    """The result that is asked for, else this design's last of *kinds*, not one of an older design."""
+    asked = opts.get("result")
+    if asked:
+        return asked
+    got, changed = field_keep.last(*kinds)
     if got is None:
-        raise _err("no motion to replay: run `simulate` `motion` on this design first")
+        raise _err(f"no {what} to show: run `simulate` {' or '.join(f'`{QUERY.get(k, k)}`' for k in kinds)} on this "
+                   f"design first. {field_draw.kept_words()}")
     if changed:
-        raise _err("the design has changed since its last `simulate` `motion`, so that motion is not "
-                   "this design's: run it again, then replay it")
-    t = np.array(got["t_s"], dtype=float)
-    joints = {j["name"]: j for j in model.meta()["joints"]}
-    slow = float(opts.get("slow") or 1.0)
-    real = float(t[-1] - t[0])
-    total = min(MAX_VIDEO_S, max(real * slow, 0.2))
-    n = count(total)
-    members = {}
-    for o in model.bodies():
-        part = model.part_of(o)
-        members[o.Label] = part.Label if part is not None else f"loose:{o.Label}"
-    shots = []
-    for when in np.linspace(t[0], t[0] + total / slow, n):
+        raise _err(f"the design has changed since its last `simulate` `{QUERY.get(got.split('-')[0], got.split('-')[0])}`, "
+                   f"so that result is not this design's: run it again, or name it (`result` \"{got}\") to see it as "
+                   f"it was")
+    return got
+
+
+#: the query a kind of result comes from
+QUERY = {"heat": "thermal", "fitted": "flow"}
+
+
+class _Track:
+    """Where every body is at each moment of a kept `motion` or `coupled`."""
+
+    def __init__(self, id_):
+        self.rec = rec = field_store.load(id_)
+        f = self.facts = rec.facts
+        if f["kind"] not in ("motion", "coupled"):
+            raise _err(f"{id_} is of `{f['kind']}`, in which nothing moves with time")
+        self.t = rec["t"].astype(float)
+        self.joints = {j["name"]: j for j in model.meta()["joints"]}
+        self.dofs = dict(zip(f["dofs"], rec["dofs"])) if f["kind"] == "motion" else {
+            j: rec["series"][f["names"].index(n)] for j, n in f["joints"].items()}
+        base = rec if f["kind"] == "motion" else field_store.load(f["dynamics"]) if f.get("dynamics") else None
+        self.bases = {} if base is None else {b: base[f"base_{i}"].astype(float)
+                                              for i, b in enumerate(base.facts["bases"])}
+        self.base_t = None if base is None else base["t"].astype(float)
+        self.subtree = {} if base is None else base.facts["subtree"]
+        self.members = {}
+        for o in model.bodies():
+            part = model.part_of(o)
+            self.members[o.Label] = part.Label if part is not None else f"loose:{o.Label}"
+
+    def moves(self, when):
+        """{body: 4 x 4} from as built to where it is at *when*, straight between the kept instants."""
         values = {}
-        for dof, series in got["joints"].items():
+        for dof, series in self.dofs.items():
             name = dof.split(":")[0]
-            if name in joints and (":" not in dof or dof.endswith(":turn")
-                                   or joints[name]["motion"] == "slider"):
-                values.setdefault(name, float(np.interp(when, t, np.array(series, dtype=float))))
+            if name in self.joints and (":" not in dof or dof.endswith(":turn")
+                                        or self.joints[name]["motion"] == "slider"):
+                values.setdefault(name, float(np.interp(when, self.t, series)))
         moves = {b: _matrix(m) for b, m in posing.posed(values, collisions=False)["moves"].items()}
-        k = int(np.argmin(np.abs(t - when)))
-        for base, track in got["bases"].items():
+        for base, track in self.bases.items():
+            k = int(np.argmin(np.abs(self.base_t - when)))
             x, y, z, w, i, j, q = track[k]
             turn = np.eye(4)
             turn[:3, :3] = [[1 - 2 * (j * j + q * q), 2 * (i * j - w * q), 2 * (i * q + w * j)],
@@ -378,70 +350,154 @@ def _replay(kit, opts, count, said):
                             [2 * (i * q - w * j), 2 * (j * q + w * i), 1 - 2 * (i * i + j * j)]]
             turn[:3, 3] = x, y, z
             for body in moves:
-                if members.get(body) in got["subtree"].get(base, ()):
+                if self.members.get(body) in self.subtree.get(base, ()):
                     moves[body] = turn @ moves[body]
+        return moves
+
+
+def _replay(kit, opts, count, said):
+    id_ = _which(("motion", "coupled"), opts, "motion")
+    if field_keep.changed(id_):
+        raise _err(f"the design has changed since {id_} was solved, so its bodies cannot be put where they were: "
+                   f"run it again")
+    track = _Track(id_)
+    f, t = track.facts, track.t
+    slow = float(opts.get("slow") or 1.0)
+    real = float(t[-1] - t[0])
+    total = min(MAX_VIDEO_S, max(real * slow, 0.2))
+    n = count(total)
+    spots = np.linspace(t[0], t[0] + total / slow, n)
+    marks = _marks(opts, f, t, spots[-1])
+    every = np.union1d(spots, [m[0] for m in marks])
+    why = {m[0]: m[1] for m in marks}
+    shots = []
+    for when in every:
+        moves = track.moves(when)
         shots.append(_Shot([_moved(m, moves[b]) for m, b in zip(kit.meshes, kit.names)], kit.looks,
-                           f"t = {when - t[0]:.2f} s" + (f"   {slow:g}x slower" if slow != 1 else "")))
-    said.append(f"the last `simulate` `motion`, {total / slow:.3g} s of its {real:.3g} s, "
+                           f"t = {when - t[0]:.3g} s" + (f"   {slow:g}x slower" if slow != 1 else "")
+                           + (f"   {why[when]}" if why.get(when) else "")))
+    said.append(f"{id_}, {total / slow:.3g} s of its {real:.3g} s, "
                 + ("in real time" if slow == 1 else f"{slow:g} times slower"))
-    if got.get("status") not in (None, "measured"):
-        said.append(f"that simulation is {got['status']}, so what the video shows is no better")
-    if got.get("slides"):
+    if f.get("status") not in (None, "measured", "MEASURED"):
+        said.append(f"that simulation is {f['status']}, so what the video shows is no better")
+    if f.get("doubts"):
+        said.append(f"in doubt: {f['doubts'][0]}")
+    if f.get("slides"):
         said.append("no friction with the table was stated, so the base slides and turns freely on "
                     "it: `base: \"fixed\"` holds it still, `table_friction` gives it a grip")
-    return shots, list(range(n)), total
+    opts["moments"] = [int(np.argmin(np.abs(every - m[0]))) for m in marks]
+    return shots, [int(np.argmin(np.abs(every - s))) for s in spots], total
 
 
-def _result(kind, opts, count, said, still):
-    got, changed = kept_results.last(kind)
-    query = {"stress": "stress", "heat": "thermal"}[kind]
-    if got is None:
-        raise _err(f"no {kind} result to show: run `simulate` `{query}` on this design first")
-    if changed:
-        raise _err(f"the design has changed since its last `simulate` `{query}`, so that result is not "
-                   f"this design's: run it again, then show it")
-    skin = _Skin(got)
-    peak, least = float(skin.values.max()), float(skin.values.min())
-    top = float(np.percentile(skin.values, 99.7)) if kind == "stress" else peak
-    if kind == "stress":
-        least, top = 0.0, max(top, 1e-9)
-        title, unit = "MPa", "MPa"
+def _marks(opts, facts, t, end):
+    """[(seconds, why)] of the instants the agent is shown: those it names, else the start, what
+    happened, and the end."""
+    asked = opts.get("at")
+    if asked is not None:
+        out = []
+        for one in asked if isinstance(asked, list) else [asked]:
+            when = {"start": float(t[0]), "end": float(end)}.get(one, one)
+            if not isinstance(when, (int, float)) or not t[0] <= when <= end + 1e-9:
+                raise _err(f"`at` is seconds from {t[0]:g} to {end:g}, \"start\" or \"end\", or a list of them")
+            out.append((float(when), ""))
+        return out
+    rows = [(float(t[0]), "")]
+    rows += [(float(e["t_s"]), e["what"]) for e in facts.get("events") or [] if t[0] <= e["t_s"] <= end]
+    rows += [(float(v["passed_at_s"]), f"{v['of']} passes its limit") for v in facts.get("limits") or []
+             if v.get("passed_at_s") is not None and v["passed_at_s"] <= end]
+    if len(rows) == 1:
+        rows += [(float(t[0] + (end - t[0]) * k / 4), "") for k in (1, 2, 3)]
+    rows.append((float(end), ""))
+    got = {}
+    for when, words in sorted(rows):
+        got[when] = ", ".join(w for w in (got.get(when), words) if w)
+    keep = list(got.items())
+    return keep if len(keep) <= 9 else [*keep[:8], keep[-1]]
+
+
+def _carrier(id_, opts):
+    """How a heated body is put where its joints had it, with the bodies that have no field in grey."""
+    if not str(id_).startswith("coupled-") or field_keep.changed(id_):
+        return None
+    track = _Track(id_)
+    heated = set(track.facts.get("heated") or ())
+    if not track.dofs and not track.bases:
+        return None
+    hidden = [opts["hide"]] if isinstance(opts.get("hide"), str) else list(opts.get("hide") or [])
+    rest = [] if opts.get("bodies") else [o.Label for o in model.bodies()
+                                          if o.Label not in heated and o.Label not in hidden]
+    kit = _Set({"bodies": rest}) if rest else None
+
+    def at(source, t):
+        moves = track.moves(t)
+        return moves, [] if kit is None else [
+            (_moved(m, moves[b]), photo.Look(field_draw.BODY, "matte")) for m, b in zip(kit.meshes, kit.names)]
+    return at
+
+
+def _field(kind, folder, opts, still, size):
+    """`field`, and `stress` and `heat`, which are it with the usual choices made."""
+    if kind == "field":
+        opts["result"] = _which((), opts, "result")
     else:
-        top = max(top, least + 1e-9)
-        title, unit = "°C", "°C"
-    scale, moved = 0.0, ""
-    if skin.u is not None:
-        reach = float(np.linalg.norm(skin.at.max(axis=0) - skin.at.min(axis=0)))
-        most = float(np.linalg.norm(skin.u, axis=1).max())
-        if most > 0:
-            asked = opts.get("exaggerate")
-            scale = structural.number(asked, "exaggerate", nonneg=True) if asked is not None \
-                else max(1.0, float(f"{0.06 * reach / most:.1g}"))
-            moved = f"   moves {most:.3g} mm, drawn {scale:g}x"
-    words = f"{'von Mises stress, peak' if kind == 'stress' else 'hottest'} {peak:.4g} {unit}{moved}"
-    look = [photo.Look((200, 200, 200), "matte")]
+        opts["result"] = _which((kind,), opts, f"{kind} result")
+        opts["moved"] = True
+    opts["size"] = size
+    if opts.get("captions") is False:
+        raise _err("a picture of a result keeps its scale and its words: leave out `captions`")
 
-    def shot(f):
-        value = skin.values * f if kind == "stress" else skin.values
-        return _Shot([skin.mesh(scale * f)], look, words,
-                     colours={0: _ramp((value - least) / (top - least))})
-    if kind == "stress":
-        said.append(f"peak von Mises {peak:.4g} MPa on the surface" + (
-            f" (colours stop at {top:.4g} MPa; the hottest spots are above it)" if top < peak * 0.97
-            else "") + (f"; movement drawn {scale:g} times larger than it is" if scale else ""))
-    else:
-        said.append(f"{least:.4g} to {peak:.4g} °C on the surface")
-    legend = (title, least, top)
-    if still:
-        return [shot(1.0)], [0], 0.0, legend
-    if kind == "heat" or not scale:
-        shots, order, total = _turn([shot(1.0)], opts, count)
-        return shots, order, total, legend
-    total = float(opts.get("seconds") or 4.0)
-    n = max(8, count(total) // 3)
-    shots = [shot(_smooth(i / (n - 1))) for i in range(n)]
-    order = list(range(n)) + [n - 1] * (n // 2) + list(range(n - 1, -1, -1)) + [0] * (n // 4)
-    return shots, order, total, legend
+    def changed(source):
+        return field_keep.changed(source.id, facts=source.facts)
+    one = None if isinstance(opts["result"], (list, tuple)) else opts["result"]
+    try:
+        if still:
+            listed = field_draw.expand(opts)
+            if listed:
+                opts["result"] = [i for i, _ in listed][:field_draw.MOST_PANELS]
+            return field_draw.picture(opts, folder, changed,
+                                      _carrier(one, opts) if one and opts.get("at") is not None else None)
+        fps = 12 if one else 10
+        return field_draw.video(opts, folder, fps, _carrier(one, opts) if one else None, changed)
+    except field_store.FieldError as exc:
+        raise _err(str(exc)) from None
+
+
+def _graph(folder, opts, size):
+    try:
+        lines, limits, events, said = [], [], [], []
+        ids = opts.get("result")
+        logged = opts.get("logged")
+        if ids is None and not logged:
+            ids = _which(("motion", "coupled"), opts, "series")
+        ids = [] if ids is None else [ids] if isinstance(ids, str) else list(ids)
+        over = "time, s"
+        for id_ in ids:
+            some, lim, what, words = graphs.of_result(id_)
+            for k in some if len(ids) + bool(logged) > 1 else ():
+                k.name = f"{id_[-4:]}: {k.name}"
+            lines += some
+            limits += lim
+            events += what if len(ids) == 1 else []
+            said += words
+        if logged:
+            some, over_what = graphs.of_log(logged)
+            if not some:
+                raise _err("the script logged no numbers that make a line: `log(name, [t, value])` or "
+                           "`log(name, {\"t\": .., ..})` as it goes")
+            lines += some
+            if not ids:
+                over = ", ".join(sorted(over_what))
+        chosen = graphs.choose(lines, opts.get("names"))
+        path = os.path.join(folder, "0000.png")
+        marked = events if opts.get("events", len(events) <= 4) else []
+        told, size = graphs.draw(chosen, path, size, limits, marked, said, over, str(opts.get("caption") or ", ".join(ids)))
+        left = [k.name for k in lines if k not in chosen]
+        if left:
+            told.append(f"not drawn: {', '.join(left[:40])}" + (f" and {len(left) - 40} more" if len(left) > 40 else ""))
+        return {"frames": [path], "order": [0], "fps": 1, "size": list(size), "says": told + said, "still": True,
+                "seconds": 0, "bodies": None, "tag": ""}
+    except field_store.FieldError as exc:
+        raise _err(str(exc)) from None
 
 
 def _turn(shots, opts, count):
@@ -450,7 +506,7 @@ def _turn(shots, opts, count):
     total = float(opts.get("seconds") or 6.0)
     n = count(total)
     s = shots[0]
-    return ([_Shot(s.meshes, s.looks, s.words, s.colours, azimuth=first + 360.0 * i / n)
+    return ([_Shot(s.meshes, s.looks, s.words, azimuth=first + 360.0 * i / n)
              for i in range(n)], list(range(n)), total)
 
 
@@ -513,7 +569,7 @@ def frames(kind, folder, options=None):
     if kind not in KINDS:
         raise _err(f"`show` draws {', '.join(KINDS)}, not {kind!r}")
     opts = dict(options or {})
-    still = kind == "photo" or bool(opts.get("still"))
+    still = kind in ("photo", "graph") or bool(opts.get("still")) or (kind == "field" and not opts.get("video"))
     size = tuple(int(v) for v in opts.get("size") or ((1600, 1200) if still else (1280, 800)))
     if len(size) != 2 or not all(240 <= v <= 2400 for v in size):
         raise _err("`size` is [width, height], 240 to 2400 pixels each")
@@ -524,10 +580,14 @@ def frames(kind, folder, options=None):
     if opts.get("seconds") is not None:
         opts["seconds"] = min(MAX_VIDEO_S, max(0.5, structural.number(opts["seconds"], "seconds",
                                                                       positive=True)))
+    if kind == "graph":
+        return _graph(folder, opts, (1500, 1000) if not opts.get("size") else size)
+    if kind in ("field", "stress", "heat"):
+        return _field(kind, folder, opts, still, size)
     azimuth, elevation = _view(opts)
     quality = photo.STILL if still else photo.FRAME
-    said, legend, floor = [], None, None
-    kit = None if kind in ("stress", "heat") else _Set(opts)
+    said, floor = [], None
+    kit = _Set(opts)
 
     fps = _fps(kit, size, quality, kind, opts) if not still else FPS
 
@@ -535,8 +595,6 @@ def frames(kind, folder, options=None):
         return max(2, int(round(seconds * fps)))
     if kind == "photo":
         shots, order = [_photo_shot(kit, opts, said)], [0]
-    elif kind in ("stress", "heat"):
-        shots, order, _, legend = _result(kind, opts, count, said, still)
     elif kind == "turntable":
         shots, order, _ = _turn([_photo_shot(kit, opts, said)], opts, count)
     elif kind == "explode":
@@ -576,11 +634,10 @@ def frames(kind, folder, options=None):
         s = shots[i]
         cam = camera if s.azimuth is None else photo.frame(cloud, s.azimuth, elevation, size=size)
         picture = photo.draw(s.meshes, s.looks, cam, floor=floor, backdrop=backdrop, quality=quality,
-                             vertex_colours=s.colours,
                              lights=standing.lights(s) if standing else lights,
-                             edges=0.35 if s.colours is None else 0.25)
+                             edges=0.35)
         if opts.get("captions") is not False:
-            _write(picture, s.words, dark, legend)
+            _write(picture, s.words, dark)
         path = os.path.join(folder, f"{i:04d}.png")
         picture.save(path, "PNG", compress_level=1)
         return path
@@ -590,14 +647,12 @@ def frames(kind, folder, options=None):
         with ThreadPoolExecutor(3) as pool:
             paths = list(pool.map(one, range(len(shots))))
     return {"frames": paths, "order": order, "fps": fps, "size": list(size), "says": said,
-            "still": still, "seconds": round(time.monotonic() - started, 2),
-            "bodies": kit.names if kit else None}
+            "still": still, "seconds": round(time.monotonic() - started, 2), "bodies": kit.names,
+            **({"moments": opts["moments"]} if opts.get("moments") else {})}
 
 
 def _fps(kit, size, quality, kind, opts):
     """Frames a second that `BUDGET_S` allows, from the cost of one frame."""
-    if kit is None:
-        return FPS
     camera = photo.frame(photo.corners_of(kit.low, kit.high), size=size)
     began = time.monotonic()
     photo.draw(kit.meshes, kit.looks, camera, quality=quality)
