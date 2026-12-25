@@ -156,7 +156,9 @@ for query, word in (("modal", "vibration"), ("buckling", "buckling")):
         between=['Base:faces(at="max z")', 'Top:faces(at="min z")'])], **more)
     check(f"{query} is linear and says why it cannot",
           not m["measured"] and f"LINEAR analysis of {word}" in m["summary"], m["summary"])
-m = ask("stress", **{**COLUMN, "time_limit_s": 0.6}, contact=[FACES])
+# The solver always gets at least 2 s, and a fast machine solves the 4 mm mesh in that
+# (the release of 2026-12-25 did), so this mesh is one no machine solves in it.
+m = ask("stress", **{**COLUMN, "mesh_mm": 1.25, "time_limit_s": 0.6}, contact=[FACES])
 check("out of time: NOT MEASURED, and no number",
       not m["measured"] and "time" in m["summary"] and "max_von_mises_mpa" not in m, m["summary"])
 m = blocks("Top", [0, 0, -1000], dict(friction=0.2))
