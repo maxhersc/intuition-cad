@@ -297,7 +297,8 @@ def _which(kinds, opts, what):
         return asked
     got, changed = field_keep.last(*kinds)
     if got is None:
-        raise _err(f"no {what} to show: run `simulate` {' or '.join(f'`{QUERY.get(k, k)}`' for k in kinds)} on this "
+        which = " or ".join(f"`{QUERY.get(k, k)}`" for k in kinds) or "a query that solves for a field"
+        raise _err(f"no {what} to show: run `simulate` {which} on this "
                    f"design first. {field_draw.kept_words()}")
     if changed:
         raise _err(f"the design has changed since its last `simulate` `{QUERY.get(got.split('-')[0], got.split('-')[0])}`, "
@@ -362,8 +363,10 @@ def _replay(kit, opts, count, said):
                    f"run it again")
     track = _Track(id_)
     f, t = track.facts, track.t
-    slow = float(opts.get("slow") or 1.0)
     real = float(t[-1] - t[0])
+    # what is longer than a video may be is shown whole, faster, unless a pace is asked for
+    slow = float(opts.get("slow") or (1.0 if real <= MAX_VIDEO_S else 8.0 / real))
+    pace = "" if slow == 1 else f"{slow:.3g}x slower" if slow > 1 else f"{1 / slow:.3g}x faster"
     total = min(MAX_VIDEO_S, max(real * slow, 0.2))
     n = count(total)
     spots = np.linspace(t[0], t[0] + total / slow, n)
@@ -374,10 +377,10 @@ def _replay(kit, opts, count, said):
     for when in every:
         moves = track.moves(when)
         shots.append(_Shot([_moved(m, moves[b]) for m, b in zip(kit.meshes, kit.names)], kit.looks,
-                           f"t = {when - t[0]:.3g} s" + (f"   {slow:g}x slower" if slow != 1 else "")
+                           f"t = {when - t[0]:.3g} s" + (f"   {pace}" if pace else "")
                            + (f"   {why[when]}" if why.get(when) else "")))
     said.append(f"{id_}, {total / slow:.3g} s of its {real:.3g} s, "
-                + ("in real time" if slow == 1 else f"{slow:g} times slower"))
+                + (pace or "in real time"))
     if f.get("status") not in (None, "measured", "MEASURED"):
         said.append(f"that simulation is {f['status']}, so what the video shows is no better")
     if f.get("doubts"):
@@ -468,7 +471,7 @@ def _graph(folder, opts, size):
         ids = opts.get("result")
         logged = opts.get("logged")
         if ids is None and not logged:
-            ids = _which(("motion", "coupled"), opts, "series")
+            ids = _which(("motion", "coupled", "heat"), opts, "series")
         ids = [] if ids is None else [ids] if isinstance(ids, str) else list(ids)
         over = "time, s"
         for id_ in ids:

@@ -448,7 +448,9 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
         drawn = render._line_pixels(scene, camera.project, (height, width), buffer, bits, unit,
                                     deep[0], bias)
         line = np.nonzero(drawn & (buffer != 0))[0]
-        canvas[line] *= 1 - edges
+        dark = exact[line] & (canvas[line] @ np.array([0.2126, 0.7152, 0.0722]) < 0.09)
+        canvas[line[~dark]] *= 1 - edges
+        canvas[line[dark]] += (1 - canvas[line[dark]]) * 0.35 * edges     # a light line where the field is dark
 
     # a filmic shoulder only above the mid tones, so a colour stays its colour
     over = (canvas > 0.72) & ~exact[:, None]

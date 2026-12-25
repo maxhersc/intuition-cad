@@ -32,8 +32,8 @@ def _guarded(work):
                 while len(_last) > 8:
                     _last.popitem(last=False)
             return id_
-        except Exception:       # noqa: BLE001 — never costs the analysis its answer
-            return None
+        except Exception as exc:       # noqa: BLE001 — never costs the analysis its answer
+            return field_store.failed(exc)
     return call
 
 
@@ -67,7 +67,7 @@ def changed(id_, facts=None, unsaid=False):
     return unsaid if not keys else keys_of(keys) != keys
 
 
-def _facts(names, answer, fields, **more):
+def _facts(names, answer, fields, /, **more):
     return {"design": model.doc().Label, "bodies": list(names), "keys": keys_of(names), "fields": fields,
             "estimates": list(answer.get("estimates") or answer.get("guessed") or []),
             "summary": str(answer.get("summary") or "")[:400], **more}
@@ -142,7 +142,10 @@ def heat(mdl, mesh, temps, out):
         more = {"frame_t": sorted(rows), "frames": np.array([rows[t] for t in sorted(rows)])}
     return field_store.save("heat", _facts(
         mdl.names, out, ["temperature"], query="thermal", mesh_mm=out["mesh"]["size_mm"],
-        peak_at_s=march.get("peak_at_s"), balances=out.get("heat_balance", {}).get("closes")),
+        peak_at_s=march.get("peak_at_s"), limits=[
+            {"of": b["body"], "max": march["limit_c"], "ok": b.get("over_limit_from_s") is None,
+             "passed_at_s": b.get("over_limit_from_s")} for b in march.get("bodies") or [] if march.get("limit_c") is not None],
+        balances=out.get("heat_balance", {}).get("closes")),
         {**_solid(mdl, mesh), "temps": temps, **more})
 
 

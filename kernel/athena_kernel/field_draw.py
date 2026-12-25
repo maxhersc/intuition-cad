@@ -703,6 +703,13 @@ def size_words(view):
     return "movement at true size" if view.enlarge == 1 else f"movement drawn {view.enlarge:g} times larger than it is"
 
 
+def _notes(sources):
+    """(what is so of every one of them, {id: what is so of it alone})."""
+    every = [s.notes() for s in sources]
+    shared = [n for n in every[0] if all(n in e for e in every)]
+    return shared, {s.id: [n for n in e if n not in shared] for s, e in zip(sources, every)}
+
+
 def picture(options, folder, changed=lambda source: False, carrier=None):
     """One picture, or one sheet of them at one scale: {frames, says, ...}."""
     began = time.monotonic()
@@ -712,8 +719,9 @@ def picture(options, folder, changed=lambda source: False, carrier=None):
     sources = [field_source.open_(i) for i in ids]
     view = View(options, sources)
     jobs = []                                   # (source, instant, title, mode)
+    notes, own = _notes(sources)
     for s in sources:
-        name = s.id if len(sources) > 1 else ""
+        name = ", ".join([s.id, *own[s.id]]) if len(sources) > 1 else ""
         for t, title in _instants(options.get("at"), s, view.field) or [(None, "")]:
             jobs.append((s, t, "   ".join(x for x in (name, title) if x), view.mode))
     if len(jobs) > MOST_PANELS:
@@ -739,7 +747,7 @@ def picture(options, folder, changed=lambda source: False, carrier=None):
     warn = list(dict.fromkeys(w for s in sources for w in s.words()))
     if old:
         warn.append("NOT THE DESIGN AS IT IS NOW")
-    foot = [x for x in ("; ".join([*dict.fromkeys(n for s in sources for n in s.notes()), *filter(None, [
+    foot = [x for x in ("; ".join([*notes, *filter(None, [
         size_words(view)])]), (("scale as asked; " if scale.stated else "") + cut_off).strip("; ")) if x]
     out = finish(panels, [j[2] for j in jobs], scale, heading(view, scale, sources[0]), warn, foot)
     path = os.path.join(folder, "0000.png")
@@ -777,10 +785,11 @@ def _shown(cut, view, window):
 def kept_words():
     """What is kept, for a request that named nothing or something that is gone."""
     rows = field_store.rows()
+    lost = f". The last one could not be kept ({field_store.fault})" if field_store.fault else ""
     if not rows:
-        return "nothing solved is kept yet: `simulate` stress, thermal, modal, buckling, flow, motion or coupled first"
+        return lost[2:] if lost else "nothing solved is kept yet: `simulate` stress, thermal, modal, buckling, flow, motion or coupled first"
     return (f"{len(rows)} results are kept ({sum(r[2] for r in rows) / 1e6:.0f} MB; past "
-            f"{field_store.KEEP_BYTES / 1e9:g} GB the longest unused go): " + ", ".join(r[1] for r in rows[:12]))
+            f"{field_store.KEEP_BYTES / 1e9:g} GB the longest unused go): " + ", ".join(r[1] for r in rows[:12]) + lost)
 
 
 # ── moving pictures ─────────────────────────────────────────────────────────
@@ -871,6 +880,12 @@ def video(options, folder, fps, carrier=None, changed=lambda source: False):
         said.append("the camera goes once round it: this result has no time of its own")
         if view.flat:
             raise FieldError("a steady result cut flat does not move: ask for the picture, or give a `view`")
+    inner = (int(size[0] / 1.13) // 2 * 2, int((size[1] - 0) / 1.21) // 2 * 2)
+    window = None
+    if view.flat:                               # one frame of reference for all, whatever moves in it
+        ends = [_window(view, s) for s in opened.values()]
+        window = np.min([e[0] for e in ends], axis=0), np.max([e[1] for e in ends], axis=0)
+        inner = flat_size(inner, [window])
     sets, extras = [], []
     linear = view.field in ("displacement", "von_mises")
     fixed = {}
@@ -879,7 +894,6 @@ def video(options, folder, fps, carrier=None, changed=lambda source: False):
         if key not in fixed:
             carry, extra = carrier(s, t) if carrier and t is not None and view.section is None else (None, [])
             if view.flat:
-                window = _window(view, s)
                 patches = [_shown(s.cut(view.field, view.section["axis"], view.section["at"], bodies=view.bodies,
                                         t=t, mode=view.mode), view, window)]
             else:
@@ -894,9 +908,9 @@ def video(options, folder, fps, carrier=None, changed=lambda source: False):
     warn = list(dict.fromkeys(w for s in sources for w in s.words()))
     if any(changed(s) for s in opened.values()):
         warn.append("NOT THE DESIGN AS IT IS NOW")
-    foot = ["; ".join(filter(None, [*dict.fromkeys(n for s in sources[:1] for n in s.notes()), size_words(view)])),
+    notes, own = _notes(list(opened.values()))
+    foot = ["; ".join(filter(None, [*notes, size_words(view)])),
             f"one scale throughout{'; ' + cut_off if cut_off else ''}"]
-    inner = (int(size[0] / 1.13) // 2 * 2, int((size[1] - 0) / 1.21) // 2 * 2)
     camera = None
     if not view.flat:
         clouds = [p["points"][np.unique(p["tris"])][::max(1, len(sets) // 8)] for s in sets for p in s if len(p["tris"])]
@@ -912,13 +926,14 @@ def video(options, folder, fps, carrier=None, changed=lambda source: False):
     paths = []
     for i, (s, t, _, azimuth, title) in enumerate(states):
         if view.flat:
-            inside = flat(view, s, scale, inner, t)
+            inside = flat(view, s, scale, inner, t, window)
         else:
             cam = camera if azimuth is None else photo.frame(
                 ring, azimuth, angles(options)[1], size=inner, fill=0.74)
             inside = draw(sets[i], cam, scale, bool(options.get("mesh")), extras[i])
-        out = finish([inside], [title or " "], scale, heading(view, scale, s), warn, foot)
-        out = out.resize((size[0] // 2 * 2, size[1] // 2 * 2), Image.LANCZOS) if abs(
+        told = [w for w in own[s.id] if not (w.startswith("posed") and "pose." in title)] if len(opened) > 1 else []
+        out = finish([inside], [", ".join(filter(None, [title, *told])) or " "], scale, heading(view, scale, s), warn, foot)
+        out = out.resize((size[0] // 2 * 2, size[1] // 2 * 2), Image.LANCZOS) if not view.flat and abs(
             out.size[0] - size[0]) + abs(out.size[1] - size[1]) > 40 else _even(out)
         paths.append(os.path.join(folder, f"{i:04d}.png"))
         out.save(paths[-1], "PNG", compress_level=1)

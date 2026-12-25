@@ -25,8 +25,17 @@ class Line:
 def of_result(id_):
     """([Line], [limit rows], [event rows], whether something else is to be said)."""
     rec = field_store.load(id_)
+    if "frame_t" in rec and "series" not in rec:
+        # a march of temperatures: each body's hottest and coldest at the instants kept
+        tets, body, temps = rec["tets"], rec["tet_body"], rec["frames"]
+        mine = [(n, np.unique(tets[body == b])) for b, n in enumerate(rec.facts["bodies"])]
+        lines = [Line(f"{n}.{what}", "°C", rec["frame_t"], pick(temps[:, at], axis=1))
+                 for n, at in mine if len(at) for what, pick in (("max", np.max), ("min", np.min))]
+        limits = [{**v, "of": f"{v['of']}.max"} for v in rec.facts.get("limits") or []]
+        return lines, limits, [], []
     if "t" not in rec or "series" not in rec:
-        raise FieldError(f"{id_} has no series over time: `graph` is of `motion`, `coupled` and a script's log")
+        raise FieldError(f"{id_} has no series over time: `graph` is of `motion`, `coupled`, a "
+                         "`thermal` `transient` and a script's log")
     t, y, f = rec["t"], rec["series"], rec.facts
     lines = [Line(n, u, t, row) for n, u, row in zip(f["names"], f["units"], y)]
     said = [w for w in [f["status"] if f.get("status") not in (None, "measured", "MEASURED") else "",
@@ -105,7 +114,7 @@ def draw(lines, path, size=(1500, 1000), limits=(), events=(), said=(), over="ti
     picture = Image.new("RGB", (w, h), (255, 255, 255))
     pen = ImageDraw.Draw(picture)
     small, big = font(max(13, int(w * 0.0125))), font(max(15, int(w * 0.017)))
-    top, foot, left = int(h * 0.02) + 34 + 26 * len(said), 62, int(w * 0.075)
+    top, foot, left = int(h * 0.02) + 22 + 26 * len(said), 62, int(w * 0.075)
     longest = max(pen.textlength(k.name, font=small) for k in lines)
     right = int(min(max(longest + 40, w * 0.08), w * 0.34))
     pen.text((left, 12), title, fill=INK, font=big)
@@ -120,7 +129,7 @@ def draw(lines, path, size=(1500, 1000), limits=(), events=(), said=(), over="ti
     def across(t):
         return left + (np.asarray(t, dtype=float) - low_t) / (high_t - low_t) * (w - left - right)
     for n, (unit, rows) in enumerate(panels):
-        y0, y1 = top + each * n + 14, top + each * (n + 1) - 16
+        y0, y1 = top + each * n + 30, top + each * (n + 1) - 16
         mine = [(lim, lim["max"] if lim.get("max") is not None else lim.get("min")) for lim in limits
                 if any(k.name.split(": ")[-1] == str(lim["of"]).strip().lstrip("=").strip() for k in rows)]
         every = np.concatenate([k.y[np.isfinite(k.y)] for k in rows] + [[float(b)] for _, b in mine if b is not None])
@@ -138,7 +147,7 @@ def draw(lines, path, size=(1500, 1000), limits=(), events=(), said=(), over="ti
             if n == len(panels) - 1:
                 pen.text((across(v), y1 + 8), f"{v:.6g}", fill=INK, font=small, anchor="ma")
         pen.rectangle([left, y0, w - right, y1], outline=(150, 155, 163))
-        pen.text((left + 6, y0 + 4), unit or "no unit stated", fill=INK, font=small)
+        pen.text((left, y0 - 5), unit or "no unit stated", fill=INK, font=small, anchor="ls")
         for e in events:
             if low_t <= e["t_s"] <= high_t:
                 x = float(across(e["t_s"]))
@@ -170,8 +179,9 @@ def draw(lines, path, size=(1500, 1000), limits=(), events=(), said=(), over="ti
             ends.append([float(points[-1, 1]), k.name, colour])
             a, b = int(np.argmax(k.y[ok])), int(np.argmin(k.y[ok]))
             t, y = k.t[ok], k.y[ok]
-            told.append(f"{k.name}: {y[0]:.4g} to {y[-1]:.4g}, least {y[b]:.4g} at {t[b]:.4g}, most {y[a]:.4g} at "
-                        f"{t[a]:.4g}" + (f" {unit}" if unit else ""))
+            u, at = f" {unit}" if unit else "", f" at {'t = ' if over.startswith('time') else ''}"
+            told.append(f"{k.name}: {y[0]:.4g} to {y[-1]:.4g}{u}, least {y[b]:.4g}{at}{t[b]:.4g}, most {y[a]:.4g}"
+                        f"{at}{t[a]:.4g}")
         # the names at the lines' ends, moved apart where they would overlap
         ends.sort()
         gap = small.size * 1.25 if hasattr(small, "size") else 16

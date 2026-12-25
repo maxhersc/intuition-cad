@@ -350,7 +350,7 @@ lines, limits, events, said = graphs.of_result(rows)
 check("a coupled run's names, units and doubts come out of it", [k.name for k in lines] == ["joint.arm", "heat.Board.max", "wild"]
       and any("CUT SHORT" in w for w in said) and any("COARSE" in w for w in said), said)
 told, size = graphs.draw(lines, TMP / "graph.png", limits=limits, said=said)
-check("what is told of a line is what it did", told[1].startswith("heat.Board.max: 20 to 100") and "most 100 at 10" in told[1], told[1])
+check("what is told of a line is what it did", told[1].startswith("heat.Board.max: 20 to 100 °C") and "most 100 at t = 10" in told[1], told[1])
 # the line's own colour, column by column, against the series
 picture = np.asarray(Image.open(TMP / "graph.png").convert("RGB")).astype(int)
 one = [k for k in lines if k.name == "wild"]

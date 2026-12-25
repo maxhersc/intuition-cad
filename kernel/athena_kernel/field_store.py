@@ -43,6 +43,18 @@ class FieldError(ValueError):
     """Why something cannot be drawn, in words."""
 
 
+#: why the last result that was not kept was not, for whoever then asks for its picture
+fault = ""
+
+
+def failed(exc):
+    """A result could not be kept. `AI_CAD_FIELDS_STRICT`, which the tests set, raises instead."""
+    global fault
+    if os.environ.get("AI_CAD_FIELDS_STRICT"):
+        raise exc
+    fault = f"{type(exc).__name__}: {exc}"[:300]
+
+
 def folder():
     """The folder of records, or None where nothing is to be kept."""
     named = os.environ.get("AI_CAD_FIELDS", "").strip()
@@ -120,8 +132,8 @@ def save(kind, facts, arrays):
             prune()
         note(id_, facts.get("fields") or [], path.stat().st_size)
         return id_
-    except Exception:           # noqa: BLE001 — never costs the analysis its answer
-        return None
+    except Exception as exc:    # noqa: BLE001 — never costs the analysis its answer
+        return failed(exc)
 
 
 def load(id_):
