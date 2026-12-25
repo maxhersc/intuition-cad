@@ -126,6 +126,7 @@ class Case:
     loss: np.ndarray | None = None  # per cell and axis, 1/m: pressure lost = loss u^2 rho / 2 a metre
     joints: dict = field(default_factory=dict)  # {(body, body): m2 K/W}
     fixed: dict = field(default_factory=dict)   # {(axis, end): deg C} walls held at a temperature
+    kept: dict = field(default_factory=dict)    # {body: deg C} bodies held at a temperature
     exchanging: bool = False        # `exchange` will be asked: the mean has settled when it has
     pushing: bool = False           # the bodies' forces are asked: likewise
     moving: list = field(default_factory=list)  # [Moving]
@@ -942,8 +943,8 @@ class Solver:
                   for a in range(3)]
         if warm:
             # how fast heat alone could drive it, for the first steps
-            if c.fixed:
-                top = max(abs(t - c.room) for t in c.fixed.values())
+            if c.fixed or c.kept:
+                top = max(max(abs(t - c.room) for t in [*c.fixed.values(), *c.kept.values()]), 1e-3)
             else:
                 top = 30.0
                 if not any(o.any() for o in self.open):
@@ -1074,7 +1075,7 @@ class Solver:
     def _all_one_temperature(self):
         """Nothing makes heat and all that comes in is as warm as the room: nothing to solve."""
         c = self.case
-        return not (c.heat.any() or c.fixed or c.expansion > 0
+        return not (c.heat.any() or c.fixed or c.kept or c.expansion > 0
                     or any(f.boundary and f.temp != c.room for f in c.fans))
 
     # ── heat ──
@@ -1161,8 +1162,14 @@ class Solver:
                     dg[-end] += w
                     rt[-end] += w * c.fixed[a, end]
         size = int(np.prod(n))
-        mat = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-                            shape=(size, size)) + sp.diags(diag.ravel())
+        vals, rows = np.concatenate(vals), np.concatenate(rows)
+        if c.kept:                      # a kept body's own balance says its temperature and nothing else
+            mine, own = np.isin(c.solid, list(c.kept)), float(np.median(diag))
+            vals = np.where(mine.ravel()[rows], 0.0, vals)
+            diag[mine] = own
+            for body, t in c.kept.items():
+                right[c.solid == body] = own * t
+        mat = sp.csr_matrix((vals, (rows, np.concatenate(cols))), shape=(size, size)) + sp.diags(diag.ravel())
         return mat.tocsr(), right, flux
 
     def _more(self, temp, flux):
@@ -1213,7 +1220,8 @@ class Solver:
         temperature throughout: (W/K matrix, W each gives the fluid with every body at the
         room's temperature). Body i gives the fluid
         `fixed[i] + sum_j matrix[i, j] (T_j - room)`: off the diagonal is one body standing in
-        another's warm air. The flow is held as it is, so not for one that heat drives."""
+        another's warm air. The flow is held as it is, so of one that heat drives this is right near
+        the temperatures it was solved at and no farther."""
         c, was = self.case, self.temp
         bodies = range(len(c.k))
         given = self._held(lambda: np.array([self.wall_heat(b)[0] for b in bodies]), tries)
@@ -1445,7 +1453,7 @@ class Solver:
         made = c.heat
         if c.exchanging and not made.any() and (c.solid >= 0).any():
             c.heat = np.where(c.solid >= 0, 1.0 / (c.solid >= 0).sum(), 0.0)
-        bodies = [c.solid == b for b in np.unique(c.solid[c.solid >= 0])] if c.heat.any() or c.fixed else []
+        bodies = [c.solid == b for b in np.unique(c.solid[c.solid >= 0])] if c.heat.any() or c.fixed or c.kept else []
         got, pushes = [], []
         for *u, p in (early, late):
             self.u, self.p = u, p
@@ -1536,7 +1544,7 @@ class Solver:
         return {o: float(p.mean()) for o, p in passed.items()}
 
     def _heat_leaves(self):
-        if self.case.fixed or not self.case.heat.any():
+        if self.case.fixed or self.case.kept or not self.case.heat.any():
             return True
         return any(np.maximum(-np.moveaxis(self.u[a], a, 0)[0], 0).any()
                    or np.maximum(np.moveaxis(self.u[a], a, 0)[-1], 0).any() for a in range(3))
@@ -1579,9 +1587,22 @@ class Solver:
                 if (a, end) in c.fixed:
                     held += (self._held_side(a, end, k) * (t[-end] - c.fixed[a, end])).sum()
         carried = rho_cp * (out_qt - in_qt)
-        return {"made_w": float(c.heat.sum()), "carried_w": float(carried), "held_w": float(held),
+        return {"made_w": float(c.heat.sum()) + sum(map(self.kept_w, c.kept)), "carried_w": float(carried), "held_w": float(held),
                 "in_c": float(in_qt / in_q) if in_q > 0 else None,
                 "out_c": float(out_qt / out_q) if out_q > 0 else None, "flow_m3_s": float(out_q)}
+
+    def kept_w(self, body):
+        """W it takes to hold a kept body where it is held: what leaves it, less what it makes."""
+        c, (g, k) = self.case, self._conductances()
+        mine = c.solid == body
+        out = -float(c.heat[mine].sum())
+        for a in range(3):
+            m, t = np.moveaxis(mine, a, 0), np.moveaxis(self.temp, a, 0)
+            out += (g[a] * (t[:-1] - t[1:]) * (m[:-1].astype(float) - m[1:])).sum()
+            for end in (0, 1):
+                if (a, end) in c.fixed:
+                    out += (self._held_side(a, end, k) * (t[-end] - c.fixed[a, end]) * m[-end]).sum()
+        return float(out)
 
     def wall_heat(self, body):
         """(W given to the fluid, wetted m2, mean wall deg C over it) of one body."""

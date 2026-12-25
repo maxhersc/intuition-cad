@@ -123,6 +123,34 @@ for number, n, want, off in ((1e4, 24, 2.243, 0.025), (1e5, 32, 4.519, 0.045)):
     check(f"Rayleigh {number:.0e}: Nusselt {want} to {100 * off:.1f} %", r.settled
           and abs(nu / want - 1) < off, nu)
 
+section("a plate held warm in still air: Churchill and Chu 1975, laminar")
+# half of it, by symmetry; the room is open to the side, below and above
+L, H, NU_AIR, K_AIR, CP_AIR, RHO_AIR = 0.1, 0.0025, 1.6e-5, 0.026, 1006.0, 1.15
+across = [H / 1.5] * 14
+while sum(across) < 0.09:
+    across.append(min(across[-1] * 1.15, 0.008))
+n = (len(across), 2, 112)
+up = (np.arange(112) + 0.5) * H
+solid = np.full(n, -1)
+solid[0][:, (up > 0.06) & (up < 0.16)] = 0
+for warmer in (10.0, 40.0):
+    film = 1 / (293 + warmer / 2)
+    s = v.Solver(v.Case(solid, (np.array(across), H, H), sides(n, x0=v.SLIP, x1=v.OPEN, y0=v.SLIP, y1=v.SLIP, z0=v.OPEN,
+                                                               z1=v.OPEN),
+                        RHO_AIR, NU_AIR * RHO_AIR, K_AIR, CP_AIR, [200.0], np.zeros(n), expansion=film, turbulent=False,
+                        kept={0: 20 + warmer}))
+    r = s.run()
+    flat = (s._conductances()[0][0][0] * (s.temp[0] - s.temp[1]))[solid[0] == 0].sum()
+    got = flat / (L * 2 * H) / warmer * L / K_AIR
+    prandtl = NU_AIR * RHO_AIR * CP_AIR / K_AIR
+    rayleigh = 9.80665 * film * warmer * L ** 3 / NU_AIR ** 2 * prandtl
+    want = 0.68 + 0.670 * rayleigh ** 0.25 / (1 + (0.492 / prandtl) ** (9 / 16)) ** (4 / 9)
+    check(f"{warmer:g} K warmer, Rayleigh {rayleigh:.3g}: Nusselt to 6 %", r.settled and abs(got / want - 1) < 0.06, (got, want))
+    check("  ...what holds it there is what the air carries off", abs(r.heat["made_w"] / r.heat["carried_w"] - 1) < 1e-3, r.heat)
+g, fixed = s.exchange()
+check("...and `exchange` gives that heat at the temperature it was solved at",
+      abs((g[0, 0] * 40 + fixed[0]) / s.wall_heat(0)[0] - 1) < 1e-3, (g, fixed))
+
 section("a fan on its curve, inside and at the side")
 curve = lambda rise: float(np.clip((5 - rise) / 5, 0, 1)) * 8e-6    # noqa: E731
 n = (30, 8, 2)
@@ -211,4 +239,4 @@ for broken, words in ((dict(sides=sides(n)), "no other opening"),
     except v.Broken as exc:
         said = str(exc)
     check(f"  a box with {words}: said", words in said, said)
-raise SystemExit(report(min_checks=29))
+raise SystemExit(report(min_checks=34))

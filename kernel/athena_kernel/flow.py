@@ -67,7 +67,7 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
          inlet_c=None, k_w_mk=None, k_source=None, materials=None, contacts=None, resistances=None,
          buoyancy=None, turbulence=None, cell_mm=None, probes=None, planes=None, converge=None,
          source=None, time_limit_s=DEFAULT_SECONDS, pose=None, exchange=False, max_cells=None,
-         max_iterations=None, detail=None, moving=None, discs=None, engine=None, minutes=None, cores=None, job=None,
+         max_iterations=None, detail=None, moving=None, discs=None, temperatures=None, engine=None, minutes=None, cores=None, job=None,
          stop=False):
     """See the module's own words and docs/sim/cooling.md. *engine* "fitted" solves the same setup
     on cells that follow the bodies' skins, with a separate program (`fitted.py`)."""
@@ -84,7 +84,7 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
             else:
                 setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk, k_source, materials,
                                contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange), detail, moving,
-                               discs, fitted=True)
+                               discs, temperatures, fitted=True)
                 out = fitted.flow(started, setup, fitted.Asked(
                     cell_mm=cell_mm, probes=probes, planes=planes, converge=converge is not False, max_cells=max_cells,
                     max_iterations=max_iterations, minutes=minutes, cores=cores, stop=bool(stop), seconds=seconds))
@@ -100,7 +100,7 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
         out = _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk,
                     k_source, materials, contacts, resistances, buoyancy, turbulence, cell_mm,
                     probes, planes, converge, source, time_limit_s, pose, exchange, max_cells,
-                    max_iterations, detail, moving, discs)
+                    max_iterations, detail, moving, discs, temperatures)
     except NotMeasured as exc:
         return {**not_measured(exc.args[0]), **said}
     except vf.Broken as exc:
@@ -179,7 +179,8 @@ class _Setup:
 
     def __init__(self, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
                  materials, contacts, resistances, buoyancy, turbulence, source, pose=None,
-                 exchanging=False, detail=None, moving=None, discs=None, fitted=False):
+                 exchanging=False, detail=None, moving=None, discs=None, temperatures=None,
+                 fitted=False):
         self.fitted = fitted                    # solved by `fitted.py`, not on box cells
         if inlet_c is None:
             raise NotMeasured("`inlet_c` is needed: the temperature the fluid comes in at (deg C)")
@@ -226,7 +227,15 @@ class _Setup:
 
         materials = materials or {}
         self.k = []
-        heatless = k is None and not (heat or materials or exchanging or any(
+        self.kept = {}
+        for n, row in enumerate(_entries(temperatures, "temperatures", ("body", "temp_c"))):
+            if row.get("body") not in self.names or row.get("temp_c") is None:
+                raise NotMeasured(f"temperatures[{n}] is {{body, temp_c}}: one of {self.names}, held at that temperature "
+                                  f"whatever it takes")
+            self.kept[self.names.index(row["body"])] = _number(row["temp_c"], f"temperatures[{n}].temp_c")
+        if self.kept and fitted:
+            raise NotMeasured("the fitted engine carries no heat: `temperatures` are for the box engine")
+        heatless = k is None and not (heat or materials or exchanging or temperatures or any(
             isinstance(v, dict) for v in (sides or {}).values()))
         for name in self.names:
             if heatless:                        # nothing makes heat, so nothing asks how it is conducted
@@ -300,7 +309,7 @@ class _Setup:
         for n, row in enumerate(_entries(detail, "detail", (
                 "body", "box", "faces", "cell_mm", "level", "wake", "layers", "why"))):
             self._detail(n, row)
-        makes = any(w for _, _, w in self.heat) or self.held
+        makes = any(w for _, _, w in self.heat) or self.held or self.kept
         if buoyancy is None:
             buoyancy = not self.fans and not self.discs and (bool(makes) or not self.moving)
         self.expansion = self.fluid.expansion if buoyancy else 0.0
@@ -639,7 +648,7 @@ class _Setup:
         size = tuple(w / 1000 if self.regions else float(w[0]) / 1000 for w in wide)
         case = vf.Case(solid, size, sides, self.fluid.density, self.fluid.viscosity,
                        self.fluid.k, self.fluid.cp, self.k, heat, fans, self.inlet, self.expansion,
-                       turbulent=self.turbulent, loss=loss, joints=self.joints, fixed=self.held,
+                       turbulent=self.turbulent, loss=loss, joints=self.joints, fixed=self.held, kept=self.kept,
                        exchanging=self.exchanging, pushing=self.pushing,
                        moving=self._walls(solid, edges, mid, sides), pushes=pushes)
         return case, {"n": n, "d": d, "mid": mid, "edges": edges, "wide": wide, "volumes": volumes,
@@ -734,11 +743,12 @@ def _run(setup, want, deadline, coarser=1.0, start=None):
 
 def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
           materials, contacts, resistances, buoyancy, turbulence, cell_mm, probes, planes, converge,
-          source, limit, pose, exchange, max_cells, max_iterations, detail, moving, discs):
+          source, limit, pose, exchange, max_cells, max_iterations, detail, moving, discs,
+          temperatures):
     seconds = structural.number(limit, "time_limit_s", positive=True)
     setup = _Setup(bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k, k_source,
                    materials, contacts, resistances, buoyancy, turbulence, source, pose, bool(exchange),
-                   detail, moving, discs)
+                   detail, moving, discs, temperatures)
     if converge is None:                # precision was asked for, so how far it was reached is said
         converge = bool(setup.regions) and not exchange
     setup.max_cells = MAX_CELLS if max_cells is None else int(structural.number(max_cells, "max_cells",
@@ -768,7 +778,7 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
         t = np.where(mine, got.temp, -np.inf)
         at = np.unravel_index(int(t.argmax()), n)
         q, area, wall = solver.wall_heat(b)
-        made = float(case.heat[mine].sum())
+        made = float(case.heat[mine].sum()) + (solver.kept_w(b) if b in case.kept else 0.0)
         row.update(max_temp_c=round(float(t.max()), 3),
                    at_mm=[round(float(grid["mid"][a][at[a]]), 3) for a in range(3)],
                    mean_temp_c=round(float(np.average(got.temp[mine], weights=np.broadcast_to(
@@ -778,6 +788,12 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
         if wall is not None and abs(wall - setup.inlet) > 1e-3 and area:
             row["mean_h_w_m2k"] = round(q / area / (wall - setup.inlet), 4)
             row["mean_surface_c"] = round(wall, 3)
+            film = 1e3 * setup.fluid.k / max(abs(row["mean_h_w_m2k"]), 1e-9)
+            beside = min(float(solver.least[mine].min()) * 1e3, *(float(w.max()) for w in grid["wide"]))
+            if setup.expansion and film < 1.2 * beside:
+                warnings.append(f"{name}: the warm film on it is about {film:.2g} mm and its cells {beside:.2g}: too coarse for "
+                                f"air that heat drives, and its heat reads LOW (a 40 mm block 40 K warm: 30 % low on cells of "
+                                f"two films, 12 % at 1.3, 4 % at one). Give cells under the film's thickness round it (`detail`)")
         push, rub, _ = solver.forces(b)
         row["force_n"] = [float(f"{v:.5g}") for v in push + rub]
         row["friction_n"] = [float(f"{v:.5g}") for v in rub]
@@ -863,15 +879,18 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
     if setup.pose is not None:
         out["pose"] = {k: round(float(v), 6) for k, v in setup.pose.wanted.items()}
     if exchange:
-        if setup.expansion:
-            raise NotMeasured("`exchange` is of a flow that fans drive: with `buoyancy` the flow itself "
-                              "changes with the temperatures")
+        if setup.expansion and not setup.kept:
+            raise NotMeasured("`exchange` of a flow that heat drives is only right at the temperatures it is solved at: "
+                              "say them with `temperatures` [{body, temp_c}]. In `simulate` \"coupled\", make each "
+                              "\"=heat.<body>.mean\", with a `grid` over it")
         matrix, fixed = solver.exchange()
         out["exchange"] = {
             "bodies": list(setup.names), "room_c": setup.inlet,
             "w_per_k": [[float(f"{v:.6g}") for v in line] for line in matrix],
             "fixed_w": [float(f"{v:.6g}") for v in fixed],
             "wetted_mm2": [r.get("wetted_mm2", 0.0) for r in rows]}
+        if setup.expansion:
+            out["exchange"]["right_at_c"] = {setup.names[b]: t for b, t in setup.kept.items()}
     if hot:
         out["max_temp_c"], out["hottest_body"] = hot["max_temp_c"], hot["body"]
     if setup.expansion:

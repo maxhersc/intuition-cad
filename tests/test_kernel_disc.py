@@ -52,7 +52,7 @@ m = ask("flow", discs=[{"ask": {"body": "Prop", **FLY}}], **WIND)
 print("  ", m.get("summary"))
 d = (m.get("discs") or [{}])[0]
 check("the thrust and the torque put on the air are the propeller's",
-      near(d.get("thrust_n"), alone["thrust_n"], 2e-3) and near(abs(d.get("torque_nm", 0)), alone["torque_nm"], 5e-3), (d, alone["summary"]))
+      near(d.get("thrust_n"), alone["thrust_n"], 2e-3) and near(d.get("torque_nm"), alone["torque_nm"], 5e-3), (d, alone["summary"]))
 check("it is in the flow as its push, not as a body", [r["body"] for r in m.get("bodies", [])] == ["bar"], m.get("bodies"))
 check("a little less goes through it than in a clean stream, for the bar stands in its way",
       4 < d.get("alone_m_s", 0) and 0.8 < d.get("through_m_s", 0) / d.get("alone_m_s", 1) < 1, d)
