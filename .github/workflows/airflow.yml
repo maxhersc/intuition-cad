@@ -34,7 +34,7 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           python3 kernel/athena_kernel/cfd_fetch.py --get
       - run: python3 tools/airflow_cases.py sphere_100 --cores 4 --out sphere_100.json
-      - run: python3 tests/run_tests.py cfd_engine kernel_flow_fitted
+      - run: python3 tests/run_tests.py cfd_engine kernel_flow_fitted kernel_links kernel_field_pictures
         env:     # the tests keep a home of their own, so the program is named
           AI_CAD_OPENFOAM: /home/runner/.local/share/Athena/airflow/conda
       - uses: actions/upload-artifact@v4
