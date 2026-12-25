@@ -63,13 +63,14 @@ What the queries said about their own answers is carried up whatever the script 
 
 ## Searching
 
-There is no optimizer among the queries, because a script with scipy needs none (decided 2026-12-24 on the figures below). Three examples to read and change, in [scripts/](scripts/):
+There is no optimizer among the queries, because a script with scipy needs none (decided 2026-12-24 on the figures below). Examples to read and change, in [scripts/](scripts/):
 
 | Script | Question | How |
 |---|---|---|
 | [`lightest.py`](scripts/lightest.py) | one goal under limits | a few points spread over the range, then scipy's COBYQA from the best two |
 | [`tradeoffs.py`](scripts/tradeoffs.py) | several goals: the set of best trade-offs | differential evolution on the front itself, thinly covered parts first |
 | [`cheap_then_costly.py`](scripts/cheap_then_costly.py) | a cheap check on many, a costly one on the leaders | each costly answer corrects the cheap one near it, until nothing lighter is left in doubt |
+| [`few_fine.py`](scripts/few_fine.py) | a whole table at near the fine answer's accuracy | every design roughly, a few finely (below) |
 
 What each says is the best it FOUND, with how much of each limit it uses.
 
@@ -98,6 +99,35 @@ What was learned writing them:
 Time: 28 finite-element solves took 64.5 s one at a time and 29.0 s with three threads, with the same answers. A simple part is rebuilt in hundredths of a second; the example gearbox took 3 to 14 s a variant with other work on the computer.
 
 **Not verified:** no search was run on airflow or on more than six numbers; nothing found was built or tested.
+
+## Few fine runs: rough answers corrected by good ones
+
+[`few_fine.py`](scripts/few_fine.py) solves every design of a table roughly and some finely, and corrects the rough answers by what the fine ones show of their error. It tries nine forms (the difference, the ratio, or the fine answers alone; each a constant, a plane or a thin-plate spline) and takes the one that predicts a left-out fine run best. The miss it says is each fine run predicted from the others, the form chosen again without it. `plan: true` says the expected time first, `keep` picks the answers up after a stop (with what was unsettled about them), `check: true` solves the rest to measure the real miss. Its table goes into a `coupled` run through [`table_link.py`](scripts/table_link.py), a code link.
+
+No part of the product was added for it: the script tool, `variant`, a file of the script's own and a `coupled` code link were enough.
+
+**It only works where the rough answer's error changes smoothly with the inputs.** On box cells that means body faces on cell boundaries at every design and both cell sizes: a face that lands mid-cell is snapped, and the error jumps from one design to the next.
+
+Drag of a block in a stream, 2-D, built-in box solver, on an Apple-silicon Mac, 2026-12-24 (shares of the fine answer; "typical" is the median):
+
+| Table | Fine runs | Miss said, typical / worst | Real miss, typical / worst | Rough alone | Fine alone, no rough |
+|---|---|---|---|---|---|
+| 5 x 4, 5 mm cells by 2.5 mm, faces on cells | 9 of 20 | 0.10 / 0.95 % | 0.08 / 0.67 % | 4.7 / 5.4 % | 1.4 / 2.8 % |
+| 5 x 5, 5 mm by 1.7 mm, faces between cells | 14 of 25 | 3.6 / 19.7 % | 3.5 / 14.6 % | 9.1 / 20.6 % | the correction chose this |
+
+The time saved there is small (first table: 17 s rough and 9 fine runs of about 3 s, against 60 s for all 20 finely). It is worth its cost when a fine answer is many times dearer than a rough one.
+
+Made-up functions, 12 random ones of each kind, 2 inputs (10 fine of 36) and 3 (14 of 64), medians over the 12, worst miss over the designs:
+
+| The rough answer's error | Said, 2 / 3 inputs | Real, 2 / 3 inputs | Real more than twice the said |
+|---|---|---|---|
+| smooth | 3.3 / 4.0 % | 1.9 / 4.0 % | 3 of 24 |
+| a step partway along one input | 8.4 / 9.3 % | 10.8 / 12.3 % | 4 of 24 |
+| a bump in one place | 5.4 / 3.6 % | 14.3 / 5.3 % | **15 of 24** |
+| 5 % noise | 8.8 / 18.7 % | 14.4 / 14.8 % | 6 of 24 |
+| unrelated to the truth | 62 / 73 % | 58 / 90 % | 2 of 24 |
+
+**The said miss is a guide, not a bound.** What no fine run falls near is seen by neither: the worst bump was missed by 31 % of the range. `forms_apart`, how far the forms that do nearly as well differ on the designs not solved finely, catches more of the noisy cases and no more of the bumps. The correction aims at the fine answer, whose own error (the fine mesh, the model) it cannot see. A run of the real fitted airflow engine as the fine answer was not tried.
 
 ## Measured (`tests/test_kernel_analysis_script.py`)
 

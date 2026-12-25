@@ -75,6 +75,22 @@ def link(t, values, state):
 
 `def link(t, values, state)` (`function` names another) returns `{name: finite number}`, the same names every time, read as `cell.volts`. `values` are numbers or formulas, read at t. `state` starts as `state` says and is the link's memory. It is called once at each instant, in time order, in a process of its own for each pass, so the half-step run starts from a fresh state; a model that counts calls instead of using `t` changes with the step, and the step check then says TOO COARSE. Its outputs are held for the step as a signal is. The same trust as a controller: the project's own code, not fenced. A link that raises, hangs past `step_limit_s` or returns something else ends the run there (CUT SHORT), with the line.
 
+## A table worked out beforehand, and grids of two or three inputs
+
+A `grid` is solved lazily: only the corners of the cells the run passes through, so a tensor grid costs less than the product of its sizes. (A run that stayed within one cell of a 5 x 5 grid solved 5 times: the 4 corners and the between-nodes check.) To have every position solved ahead of the clock, or many roughly and a few finely, a script does it and a code link reads the table: [`few_fine.py`](scripts/few_fine.py) and [`table_link.py`](scripts/table_link.py) (see [script.md](script.md)).
+
+**Leaving combinations out of a grid is not safe in general**, so `grid` does not. Worst error over the whole grid, as a share of its range, from 5 nodes an input (measured 2026-12-24):
+
+| The answer | Only the lines through the middle, added / multiplied (9 or 13 nodes) | Every other node, straight between (9 or 27 nodes) |
+|---|---|---|
+| a sum of one-input terms | 0 / 4 to 6 % | 7 to 13 % |
+| a product, as speed² x area x a factor of angle | 18 to 24 % / 0 | 5 to 8 % |
+| inputs that act on each other | 60 to 71 % | 15 to 19 % |
+| a jump whose place moves (as stall does) | 45 to 50 % | 23 to 25 % |
+| the drag of a block, two inputs, box cells | 1 to 2 % | 3 to 4 % |
+
+The lines are exact when the structure is the one assumed, and the nodes they solve cannot show whether it is. A table that skips needs to be checked at combinations it did not solve.
+
 ## Limits a call raises
 
 | Argument | Default | Above it |
