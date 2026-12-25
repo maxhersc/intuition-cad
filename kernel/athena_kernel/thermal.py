@@ -66,13 +66,14 @@ class Case:
     def __init__(self, mdl, temperatures, heat, convection, figures, source=None, more=None):
         fixed = ti.parse_temperatures(temperatures)
         heat = ti.parse_heat(heat)
+        self.airs, convection = ti.split_air(convection)
         films = ti.parse_convection(convection, source)
         self.more = more or More(mdl)
-        if not fixed and not films and not self.more.sinks and not self.more.transient:
+        if not fixed and not films and not self.airs and not self.more.sinks and not self.more.transient:
             raise NotMeasured(ti.NO_STEADY_STATE)
         self.mdl, self.figures = mdl, figures
         #: whether the plain steady problem CalculiX is given is all of it
-        self.plain = not self.more.any and all(
+        self.plain = not self.more.any and not self.airs and all(
             table is None and len(set(axes)) == 1 for axes, table in (f["k_law"] for f in figures))
         self.probes, self.step_scale = None, 1.0
         self.fixed = [(sel, mdl.faces(sel, "a temperature's `faces`"), t) for sel, t in fixed]
@@ -419,6 +420,8 @@ def _said(case):
     out = [a for n, a in enumerate(ti.ASSUMPTIONS) if not lifted.get(n)]
     if case.films:
         out.append(ti.FILM_ASSUMPTION)
+    if case.airs:
+        out.append(ti.AIR_ASSUMPTION)
     if case.mdl.several:
         resist = [f"{a} and {b}" for a, b, _, _ in case.more.contacts]
         out.append(ti.BONDED_ASSUMPTION if not resist else

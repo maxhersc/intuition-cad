@@ -4,6 +4,7 @@
 design's last `flow` (`kept_results`). `stress` and `buckling` take it as the load {"from": "flow"}: the
 forces go to the triangles of their mesh by `surface_map`, with the total force and moment kept. A
 finished fitted run is on disk, so {"from": "flow", "job": id} takes that one whenever it is asked.
+`thermal` takes the same as a `convection` entry: h and air temperature by place, from a box flow.
 
 A body goes with its forces: solved at one pose and stressed at another, they turn with it."""
 from __future__ import annotations
@@ -175,6 +176,54 @@ def _laid(kept, name, move, amounts=()):
         notes.append(f"{name} has changed since that flow, whose load is laid on it as it is now: right when only its "
                      f"inside changed, else run `flow` again")
     return faces, forces, total, moment, more, notes
+
+
+def _heat_of(kept):
+    """{body: (W/K, W) of its faces} (`voxel_flow.Solver.films`), worked out when first asked for."""
+    if kept["engine"] == "fitted":
+        raise NotMeasured("the fitted engine carries no heat, so it has no cooling to give: solve the flow with "
+                          "`engine: \"box\"`")
+    live = kept["live"]
+    if live.get("films") is None:
+        solver = live.get("solver")
+        if solver is None:
+            raise NotMeasured(f"that flow had more than {BIG:,} cells and no heat in it, so its fields were not kept: "
+                              f"give it its `heat`, or a larger `cell_mm`")
+        live["films"] = {live["names"][b]: v for b, v in solver.films().items()}
+        live["solver"] = None                   # nothing more is asked of it
+    return live["films"]
+
+
+def cool(setup, value, who):
+    """[(body, triangles of the mesh, W/K on each, W on each, notes)]: what the last `flow` takes
+    from each body's skin: `W/K * T - W` where the skin is at T."""
+    kept, mdl = last_flow(value, who), setup.model
+    films, skin, out = _heat_of(kept), Skin(mdl, setup.mesh), []
+    for b, name in enumerate(mdl.names):
+        if kept["skins"].get(name) is None or b not in skin.of:
+            continue
+        faces, _, _, _, more, notes = _laid(kept, name, _matrix(mdl.placing.moves[b]), films[name])
+        tris = skin.of[b]
+        try:
+            lay = surface_map.Map(faces, tris)
+        except ValueError:
+            raise NotMeasured(f"{who}: the skin of {name} in that flow lies nowhere on it as it is here") from None
+        got = [lay.carry(m) for m in more]
+        on = lay.wet
+        out.append((name, tris["index"][on], got[0][on], got[1][on], notes))
+    if not out:
+        raise NotMeasured(f"{who}: that flow ({', '.join(kept['names'])}) had none of the bodies here in its cells "
+                          f"({', '.join(mdl.names)})")
+    more = []
+    left = [n for n in mdl.names if n not in {r[0] for r in out}]
+    if left:
+        more.append(f"{', '.join(left)}: not in that flow's cells, so not cooled by it")
+    if kept["answer"]["settled"] is False:
+        more.append("the flow behind this cooling HAD NOT SETTLED: do not trust it, or what follows from it")
+    if kept["setup"]["expansion"]:
+        more.append("heat drove that flow, and its speeds are kept as they were: right near the temperatures it had, less so "
+                    "the further the bodies are from them")
+    return out, more + [f"flow: {w}" for w in kept["answer"]["warnings"] if not w.startswith("the flow had not settled")]
 
 
 class Skin:

@@ -59,9 +59,17 @@ class Conductivity:
 
 @dataclass
 class Film:
+    """A surface in air. By place: *h* (n,) and *held* (n,), the heat a surface at nought takes in
+    there, mW/mm2 (h times the air's temperature, where the h is not nought)."""
     tris: np.ndarray            # (n, 6) nodes
     h: float                    # mW/(mm2 K)
     ambient: float
+    held: np.ndarray | None = None
+
+    def each(self):
+        """(h, held) of every triangle, (n, 1)."""
+        h = np.broadcast_to(np.asarray(self.h, float), len(self.tris))[:, None]
+        return h, h * self.ambient if self.held is None else np.asarray(self.held, float)[:, None]
 
 
 @dataclass
@@ -292,9 +300,9 @@ class Assembled:
         parts = [sp.csr_matrix((self.size, self.size))]
         for film in pb.films:
             area, _ = face_areas(nodes, film.tris)
-            parts.append(_blocks(film.tris, film.h * np.einsum("np,pi,pj->nij", area, _TRI_N,
-                                                               _TRI_N), self.size))
-            np.add.at(self.load, film.tris, film.h * film.ambient * area @ _TRI_N)
+            h, held = film.each()
+            parts.append(_blocks(film.tris, np.einsum("np,pi,pj->nij", h * area, _TRI_N, _TRI_N), self.size))
+            np.add.at(self.load, film.tris, held * area @ _TRI_N)
         for c in pb.contacts:
             area, _ = face_areas(nodes, c.a)
             m = c.conductance * np.einsum("np,pi,pj->nij", area, _TRI_N, _TRI_N)
@@ -399,7 +407,8 @@ class Assembled:
         for f in self.pb.films:
             area, _ = face_areas(self.nodes, f.tris)
             t = temps[f.tris] @ _TRI_N.T
-            out["films"].append((float((f.h * area * (f.ambient - t)).sum()) / fem.W_TO_DECK,
+            h, held = f.each()
+            out["films"].append((float((area * (held - h * t)).sum()) / fem.W_TO_DECK,
                                  float(area.sum()), float((area * t).sum() / area.sum())))
         for r, area in self.radiators:
             t = temps[r.tris] @ _TRI_N.T

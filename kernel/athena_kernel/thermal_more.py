@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from . import fem, heat_solver as hs, infill as infill_module
+from . import air_load, fem, heat_solver as hs, infill as infill_module
 from . import thermal_more_inputs as tm
 from .stress import _r
 from .stress_inputs import NotMeasured, stated
@@ -234,6 +234,25 @@ class Built:
         for n, (row, rows) in enumerate(zip(case.films, film_on)):
             films.append(hs.Film(open_to_air(rows, f"convection[{n}]", True),
                                  row[2][0] * fem.W_M2_TO_DECK, row[3]))
+        self.air_rows = []
+        for value in case.airs:
+            got, said = air_load.cool(setup, value, "a `convection` entry")
+            for name, at, per_k, held, notes in got:
+                open_ = np.array([t not in taken and not all(i in fixed for i in tris[t]) for t in at.tolist()], bool)
+                if not open_.all():
+                    notes.append(f"{name}: where its skin is held at a temperature or has a `convection` or `streams` entry of "
+                                 f"its own, the flow's cooling is left out ({100 * per_k[~open_].sum() / per_k.sum():.0f} % "
+                                 f"of it)")
+                self.notes += notes
+                if not open_.any():
+                    continue
+                mine = np.array([tris[t] for t in at[open_].tolist()])
+                area = hs.face_areas(nodes, mine)[0].sum(1)
+                per_k, held = per_k[open_], held[open_]
+                self.air_rows.append((name, float(per_k.sum()), float(held.sum())))
+                films.append(hs.Film(mine, per_k * fem.W_TO_DECK / area, float(held.sum() / per_k.sum()),
+                                     held * fem.W_TO_DECK / area))
+            self.notes += said
         glows = [hs.Radiation(open_to_air(rows, f"radiation[{n}]", False), row[2][0], row[3])
                  for n, (row, rows) in enumerate(zip(more.radiation, glow_on))]
         contacts = [hs.Contact(*pairs[n], fem.W_M2_TO_DECK / r)
@@ -294,7 +313,10 @@ class Built:
             "heat": [], "convection": [
                 {"faces": row[0], "heat_out_w": _r(-w, 6), "area_mm2": _r(area, 3),
                  "mean_surface_c": _r(mean), "h_w_m2k": row[2][0], "ambient_c": row[3]}
-                for row, (w, area, mean) in zip(case.films, flows["films"])]}
+                for row, (w, area, mean) in zip(case.films, flows["films"])] + [
+                {"from": "flow", "body": name, "heat_out_w": _r(-w, 6), "area_mm2": _r(area, 3), "mean_surface_c": _r(mean),
+                 "w_per_k": _r(per_k, 6), "h_w_m2k": _r(per_k / area * 1e6), "ambient_c": _r(held / per_k)}
+                for (name, per_k, held), (w, area, mean) in zip(self.air_rows, flows["films"][len(case.films):])]}
         for (kind, said, _, _), (watts, area) in zip(case.heat, self.heat_rows):
             row = {"body" if kind == "body" else "faces": said, "heat_in_w": _r(watts, 6)}
             if area:
@@ -355,7 +377,7 @@ def solve_transient(case, setup, deadline, step=None, probes=None):
     built, tr = Built(case, setup), case.more.transient
     asm, n = built.asm, built.asm.n
     if tr.start == "steady":
-        if not (case.fixed or case.films or case.more.sinks):
+        if not (case.fixed or case.films or case.airs or case.more.sinks):
             raise NotMeasured("`start_c` \"steady\" needs something that takes heat away: with "
                               "none there is no steady state to start from; give `start_c` in "
                               "deg C")
