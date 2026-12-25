@@ -16,7 +16,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import flow_detail as fd
-from . import fluids, limits, mechanics, model, pick, solid_props, structural
+from . import air_load, fluids, limits, mechanics, model, pick, solid_props, structural
 from . import voxel_flow as vf
 from .cooling import Curve
 from .model import KernelError
@@ -94,6 +94,7 @@ def flow(bodies=None, heat=None, fans=None, openings=None, sides=None, domain=No
             # a run goes on and a missing program is fetched with the design unchanged: the harness
             # keeps a read's answer until the design changes, unless it is marked so (`kernel_reads.py`)
             out["cut_short"] = True
+        air_load.keep_fitted(out)
         return out
     try:
         out = _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, k_w_mk,
@@ -883,6 +884,7 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
         + f"; {n[0]} x {n[1]} x {n[2]} cells of {', '.join(f'{v:.3g}' for v in d)} mm"
         + (" and up" if setup.regions else "")
         + (f"; resting on the caller's own estimate of {', '.join(names)}" if names else ""))
+    air_load.keep_box(setup, solver, out)
     return out
 
 

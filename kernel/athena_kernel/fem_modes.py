@@ -39,6 +39,7 @@ from . import fem, structural
 from .model import KernelError
 from . import layer_checks, layers
 from .stress import (
+    _air_words,
     _again, _face_words, _materials, _pt, _r, _stated_density, Setup, body_densities, body_materials,
     common_inputs, in_body_axes, mesh_size, parse_print_frame,
     printed_names)
@@ -390,7 +391,7 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
     if not fixed_refs and not held:
         raise NotMeasured("nothing holds the body: name the faces that are fixed in `fixed`, "
                           "or give `supports`")
-    load_specs = [(sel, mdl.faces(sel, "a load's `faces`"), kind, value)
+    load_specs = [(sel, mdl.faces(sel, "a load's `faces`") if sel else [], kind, value)
                   for sel, kind, value in parse_loads(loads)]
     if not load_specs:
         raise NotMeasured("buckling needs `loads`: the factor is a multiple of them")
@@ -433,6 +434,7 @@ def _buckling(started, body, fixed, loads, modes, E_gpa, E_source, poisson, pois
         if frame is None:
             out["assumptions"].append("`yield_mpa` is judged only with `print_frame`; run "
                                       "`stress` at the critical load to see the stress then")
+    _air_words(out, setup)
     _guess_words(mat, out, None, frame, yld)
     if converge:
         h2 = h / 2.0

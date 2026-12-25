@@ -71,6 +71,28 @@ check("the heat put in leaves with the air", abs(r.heat["carried_w"] - 1) < 1e-6
       and abs(r.heat["out_c"] - 20 - 1 / (RHO * CP * 4e-6)) < 1e-3, r.heat)
 check("no flow is lost", r.mass_error < 1e-6 and r.settled and not r.swinging, r.mass_error)
 
+section("what the fluid does to a body, face by face")
+skin, (more, held) = s.skin(0), s.films()[0]
+push, rub, turn = s.forces(0)
+check("the faces' forces and moment add up to the body's", np.allclose(skin["forces"].sum(0), push + rub, atol=1e-12)
+      and np.allclose(skin["moment"], turn, atol=1e-14), (skin["forces"].sum(0).tolist(), (push + rub).tolist()))
+g, k = s._conductances()
+watts, wall = s._given(0, g, k)
+check("at the solved wall temperatures the films carry the solved watts, all of the heat put in",
+      np.allclose(more * wall - held, watts, atol=1e-12) and abs(watts.sum() - 1) < 1e-6, watts.sum())
+s, r = slit(1.0, 0.002, 0.03, 90, 24, walls=1, turbulent=False)
+more, held = s.films()[0]
+stream = RHO * CP * 1.0 * 0.002 * 0.002
+# Stephan's fit for plates at one temperature, speed and heat both developing (as reviews quote it)
+x, pr = 0.03 / (0.004 * 0.004 / NU * RHO * CP * NU / K), RHO * CP * NU / K
+fit = 7.55 + 0.024 * x ** -1.14 / (1 + 0.0358 * pr ** 0.17 * x ** -0.64)
+want = stream * (1 - math.exp(-fit * K / 0.004 * 2 * 0.03 * 0.002 / stream))
+check(f"a body one degree warmer throughout warms the stream as Nusselt {fit:.2f} does, to 1.5 %",
+      abs(more.sum() / want - 1) < 0.015, (more.sum(), want))
+at = np.argsort(s.skin(0)["centres"][:, 0])
+check("  ...most at its front, where the air is cold", more[at[:20]].mean() > 5 * more[at[-20:]].mean() > 0,
+      (more[at[:20]].mean(), more[at[-20:]].mean()))
+
 section("a turbulent slit: Dean's friction, Gnielinski's Nusselt")
 for number, friction in ((1e4, 0.12), (4e4, 0.05)):
     speed = number * NU / 0.04
@@ -155,4 +177,4 @@ for broken, words in ((dict(sides=sides(n)), "no other opening"),
     except v.Broken as exc:
         said = str(exc)
     check(f"  a box with {words}: said", words in said, said)
-raise SystemExit(report(min_checks=21))
+raise SystemExit(report(min_checks=25))

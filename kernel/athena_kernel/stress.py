@@ -59,7 +59,7 @@ from collections import Counter
 import FreeCAD as App
 import Part
 
-from . import (fem, fem_joints, fem_pose, infill as _infill, kept_results, layer_checks, layers,
+from . import (air_load, fem, fem_joints, fem_pose, infill as _infill, kept_results, layer_checks, layers,
                load_spread, model, pick, solid_props, stress_contact, structural)
 from .layers import parse_print_frame
 from .model import KernelError
@@ -379,7 +379,18 @@ class Setup:
         #: the loads' sizes added up, however they point (N)
         self.gross = 0.0
         areas = []
+        #: what a fluid's load came to on each body, and what is to be said of it
+        self.air, self.air_notes = [], []
         for sel, refs, kind, value in loads:
+            if kind == "air":
+                more, push, gross, area, rows, notes = air_load.put(self, value)
+                fem.add_forces(forces, more)
+                total = [t + float(p) for t, p in zip(total, push)]
+                self.gross += gross
+                areas.append(area)
+                self.air += rows
+                self.air_notes += notes
+                continue
             tris = sorted({t for r in refs for t in hits[("load", r)]})
             if not tris:
                 raise NotMeasured("a loaded face holds no mesh triangle: the mesh is too coarse "
@@ -902,7 +913,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
                           "support is a fixed face here), or give `supports`")
     load_specs = []
     for sel, kind, value in parse_loads(loads):
-        ids = mdl.faces(sel, "a load's `faces`")
+        ids = mdl.faces(sel, "a load's `faces`") if sel else []
         load_specs.append((sel, ids, kind, value))
     if not load_specs and not gravity and heat is None and not mdl.contacts.presses(mdl):
         raise NotMeasured("nothing loads the body: give `loads`, `gravity: true` or `thermal`")
@@ -939,6 +950,7 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
     _more_estimates(out, mdl, mats, own, frame)
     if any(kind == "points" for _, _, kind, _ in load_specs):
         out["assumptions"].append(load_spread.WORDS)
+    _air_words(out, setup)
     if heat is not None:
         heat.words(out, mdl, setup, setup.heat)
     _as_built(out, mdl, setup)
@@ -969,6 +981,14 @@ def _stress(started, body, fixed, loads, gravity, E_gpa, E_source, poisson, pois
                       values=[fem.von_mises(s) for s in fields.s],
                       yield_mpa=yld[0] if yld else None, summary=out.get("summary"))
     return out
+
+
+def _air_words(out, setup):
+    """What a fluid's load came to on each body, and what its own answer says of itself."""
+    if setup.air:
+        out["fluid_load"] = setup.air
+        out["assumptions"].append(air_load.WORDS)
+        out["warnings"] = [*setup.air_notes, *out["warnings"]]
 
 
 def _placed_frame(mdl, frame):
