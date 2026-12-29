@@ -95,9 +95,13 @@ def private_home() -> Path:
 class KernelError(RuntimeError):
     """The kernel could not be started, or stopped answering."""
 
+    fault_kind = "unavailable"
+
 
 class KernelTimeout(KernelError):
     """A request got no answer in time. The kernel is still running it."""
+
+    fault_kind = "timeout"
 
 
 def find_kernel() -> Path | None:
@@ -550,6 +554,7 @@ class Kernel:
         except Exception:
             pass
         return {"request_id": request_id, "status": "failure", "stdout": "",
+                "fault": {"kind": "internal", "code": "KernelCrash", "stage": "run"},
                 "error": ("KernelCrash: the CAD kernel stopped while running "
                           "this operation. It was restarted and the design "
                           "is back at the last step that succeeded. The "

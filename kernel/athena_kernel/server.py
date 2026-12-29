@@ -25,7 +25,7 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import (PROTOCOL, assembly, dyn_export, geom, guard, helpers, imports,  # noqa: E402
+from . import (PROTOCOL, assembly, dyn_export, faults, geom, guard, helpers, imports,  # noqa: E402
                kinds, measure, mesh, model, ops, parts, pick, plus, print_plate, program,
                render, sandbox, state, visual)
 
@@ -178,6 +178,8 @@ class PostconditionFailed(Exception):
     """A guarded script's declared postconditions were not met. Raised INSIDE
     the script's transaction so the ordinary failure path aborts it."""
 
+    fault_kind, fault_stage = "validation", "verify"
+
     def __init__(self, violated, measured):
         super().__init__("; ".join(violated))
         self.violated, self.measured = violated, measured
@@ -214,6 +216,7 @@ def handle_execute_script(request):
         expect, problems = guard.parse(request["expect"])
         if problems:
             return {"status": "failure", "stdout": "", "state": _state(),
+                    "fault": faults.label("validation", "ValueError", "input"),
                     "error": "ValueError: the script was NOT run; its postconditions "
                              "cannot be read: " + "; ".join(problems),
                     "render_updated": False, "rollback": {"aborted": False}}
@@ -223,6 +226,7 @@ def handle_execute_script(request):
     snapshot = _guard_snapshot() if expect is not None else None
     document.openTransaction("script")
     sandbox.begin()
+    stage = "parse"
     try:
         code = compile(script, SCRIPT_NAME, "exec")
         # Only what a script may use: math, FreeCAD and the kernel's own names
@@ -230,6 +234,7 @@ def handle_execute_script(request):
         # so the design is exactly as it was. This also replaced the research
         # arms' own switch (ATHENA_SCRIPT_SANDBOX, 2026-11-26): every agent
         # script is fenced, the arms' included.
+        stage = "fence"
         problems = [] if UNFENCED else sandbox.check(script)
         if problems:
             raise sandbox.SandboxError(sandbox.refusal(problems))
@@ -247,6 +252,7 @@ def handle_execute_script(request):
             namespace.update(plus.API)
         if not UNFENCED:
             namespace = sandbox.sandboxed(namespace)
+        stage = "run"
         with contextlib.redirect_stdout(out):
             exec(code, namespace)
             if request.get("bare") and request.get("with_plus"):
@@ -288,6 +294,7 @@ def handle_execute_script(request):
         except Exception as exc2:
             error += f"\n(rollback failed: {exc2})"
         reply = {"status": "failure", "stdout": out.getvalue(), "error": error,
+                 "fault": faults.of(exc, stage, (SCRIPT_NAME, PROGRAM_NAME)),
                  "state": _state(), "render_updated": False,
                  "rollback": {"aborted": True}}
         if violated is not None:
@@ -722,6 +729,7 @@ def _dispatch(kind, request):
         return handler(request)
     except BaseException as exc:
         return {"status": "failure", "stdout": "",
+                "fault": faults.of(exc, faults.REQUEST_STAGES.get(kind, faults.OTHER)),
                 "error": f"{type(exc).__name__}: {exc}",
                 "state": _state(), "render_updated": False}
 

@@ -182,6 +182,7 @@ import paths  # noqa: E402
 import acceptance  # noqa: E402
 import updates  # noqa: E402
 import telemetry  # noqa: E402
+import faults  # noqa: E402
 import exports  # noqa: E402
 import assembly_files  # noqa: E402
 import import_files  # noqa: E402
@@ -1404,6 +1405,35 @@ def _clean_stale_pools(parent: Path) -> None:
             shutil.rmtree(old, ignore_errors=True)
 
 
+#: The arguments that say which of a tool's operations was called. Only a value
+#: off the tool's own `enum` is ever counted, so a new operation or a new tool
+#: with one reports itself, and a free string never does.
+OPERATION_ARGUMENTS = ("query", "action", "format")
+_operations: dict | None = None
+
+
+def operation_of(name: str, arguments) -> str:
+    """The operation a call asked for, off the tool's own list: "" for a tool
+    with no such list or a call that named none, `other` for one not on it."""
+    global _operations
+    if _operations is None:
+        found = {}
+        for tool in mcp_tools(False, ALL):
+            for key, spec in (tool["inputSchema"].get("properties") or {}).items():
+                wanted = key in OPERATION_ARGUMENTS or (tool["name"], key) == ("show", "kind")
+                if wanted and spec.get("enum"):
+                    found.setdefault(tool["name"], (key, frozenset(map(str, spec["enum"]))))
+        _operations = found
+    if name not in _operations or not isinstance(arguments, dict):
+        return ""
+    key, allowed = _operations[name]
+    said = arguments.get(key)
+    if said in (None, ""):
+        return ""
+    said = str(said).strip().lower()
+    return said if said in allowed else faults.OTHER
+
+
 class _KernelOf:
     """The kernel a session's design lives in, found (and started) only when
     something first asks it for anything, so a call that never reaches the CAD
@@ -1513,6 +1543,7 @@ class AthenaServer(StdioServer):
 
     def _call(self, params: dict) -> dict:
         began, bad = time.monotonic(), True
+        faults.clear()
         try:
             result = super()._call(params)
             bad = bool(result["isError"])
@@ -1523,10 +1554,17 @@ class AthenaServer(StdioServer):
                     result["content"] = list(result.get("content") or []) + [
                         mcp_stdio.text_block(line + " Tell the person.")]
             return result
+        except Exception as exc:
+            faults.note(exc)
+            raise
         finally:
             # `serve` and `handle` let only a listed tool's name get here.
+            fault = faults.taken()
             if params.get("name") != "page_call":      # the person's clicks, not the agent's calls
-                self.usage.count(str(params.get("name")), bad, time.monotonic() - began)
+                name = str(params.get("name"))
+                self.usage.count(name, bad, time.monotonic() - began,
+                                 operation_of(name, params.get("arguments")),
+                                 fault if bad else None)
 
     def deliver(self, name: str, result: dict, send) -> None:
         """The first answer on a machine that has not been told of the usage
@@ -1581,6 +1619,7 @@ class AthenaServer(StdioServer):
             try:
                 ref = project_files.resolve(self._project_folder(), design)
             except project_files.DesignError as exc:
+                faults.note(faults.of(exc, "input"))
                 return MAIN, None, str(exc)
             return f"file:{ref.rel}", ref, ""
         if session in (None, ""):
@@ -2088,10 +2127,12 @@ class AthenaServer(StdioServer):
         file = slot.file
         slot.last_build = "failed"
         if file is None:
+            faults.note(faults.label("validation", "NoDesignNamed", "input"))
             return ("`build` needs a design: pass `design` as a path in the "
                     "project (`parts/base.py`) or a part's name (`base`).", True)
         text, why = file.text()
         if text is None:
+            faults.note(faults.label("validation", "DesignNotReadable", "input"))
             return why, True
         digest = project_files.sha(text)
         rel, built = file.ref.rel, file.built
@@ -2099,6 +2140,7 @@ class AthenaServer(StdioServer):
         tree, graph = (assembly_files.tree_of(root, file.ref) if root is not None
                        else (digest, None))
         if graph is not None and graph.cycle:
+            faults.note(faults.label("validation", "DesignCycle", "input"))
             return (f"{rel} cannot be built: it places itself, through "
                     f"{assembly_files.cycle_text(graph.cycle)}. Break the cycle "
                     f"(a design may place others, never itself).", True)
@@ -2260,11 +2302,13 @@ class AthenaServer(StdioServer):
         try:
             iref = import_files.resolve(root, arguments.get("file"))
         except import_files.ImportFileError as exc:
+            faults.note(faults.of(exc, "input"))
             return [text_block(str(exc))], True
         design = arguments.get("design") or import_files.design_rel(iref.rel)
         try:
             ref = project_files.resolve(root, design)
         except project_files.DesignError as exc:
+            faults.note(faults.of(exc, "input"))
             return [text_block(str(exc))], True
         text = import_files.wrapper(iref.rel, kind=arguments.get("kind") or None,
                                     part=arguments.get("part"), name=arguments.get("name") or None)
