@@ -43,7 +43,8 @@ reads got them in a line, and the seconds the model spent thinking were idle.
   so its wording is unchanged. Any write drops the job.
 - `kernel_pool.py`: `keep_spare` (the next home kernel started ahead), `lease`,
   `warm`, `discard`.
-- `kernel_client.py`: `AI_CAD_REQUEST_LOG=<file>` logs each request.
+- `timing.py`: `AI_CAD_REQUEST_LOG=<file>` logs each tool call (waiting apart
+  from work) and each kernel request; `tools/profile_tools.py --summary` reads it.
 
 Off switches: `AI_CAD_SPEEDUPS=0` (all), `AI_CAD_PARALLEL_READS=0`,
 `AI_CAD_READ_KERNELS` (copies; default 2, 0 none), `AI_CAD_READ_CACHE=0`,
