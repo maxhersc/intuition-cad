@@ -2,12 +2,16 @@
 which client, with which tools, and which of those fail.
 
 The owner's decision (2026-12-14): ON BY DEFAULT, clearly said, off in one
-command. Two events exist, and `_server` and `_tool` below build all there is
-in them:
+command. Three events exist, and `_server`, `_tool` and `_install` below build
+all there is in them:
 
-    server started   the client's name, off a fixed list
-    tool used        a tool's name, its calls, how many answered an error,
-                     and their seconds
+    server started     the client's name, off a fixed list
+    tool used          a tool's name, its operation, its calls, how many answered
+                       an error, their seconds; for the errors, their kind, code
+                       and stage (`faults.py`), and how many the same tool later
+                       got past in the same server session
+    install completed  once per machine, when an install of a machine new to
+                       Intuition CAD finishes (`install_done`)
 
 Each carries a random id made on this machine, Intuition CAD's version, the
 operating system, its architecture and Python's version. NEVER sent: a design,
@@ -46,6 +50,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import faults
 import paths
 
 #: The PostHog project's PUBLIC key: it can only add events, never read them.
@@ -59,16 +64,18 @@ EVERY_S = 300.0
 CLIENTS = ("claude-code", "cursor", "windsurf", "codex", "copilot", "vscode",
            "gemini", "cline", "zed", "opencode")
 
-NOTICE = """Intuition CAD counts anonymous usage: which of its tools are used, how often and
-whether they fail, your operating system, client and its version, under a random id.
+NOTICE = """Intuition CAD counts anonymous usage: that it was installed, which of its tools are
+used, how often and whether they fail (the type of error, never its message), your
+operating system, client and Intuition CAD's version, under a random id.
 Never your designs, prompts, file names or folders. What exactly: PRIVACY.md,
 https://github.com/maxhersc/intuition-cad/blob/main/PRIVACY.md
 Turn it off any time: uvx intuition-cad telemetry off"""
 #: The same, in a tool's answer: the agent reads it, so it is asked to pass it on.
 ANSWER_NOTICE = (
-    "Privacy: Intuition CAD counts anonymous usage from now on (which tools are used, how "
-    "often and whether they fail, the operating system, client and version, under a random "
-    "id), never designs, prompts or file names. What exactly: "
+    "Privacy: Intuition CAD counts anonymous usage from now on (that it was installed, which "
+    "tools are used, how often and whether they fail, the type of error but never its "
+    "message, the operating system, client and version, under a random id), never designs, "
+    "prompts or file names. What exactly: "
     "https://github.com/maxhersc/intuition-cad/blob/main/PRIVACY.md To turn it off: "
     "uvx intuition-cad telemetry off. Tell the person.")
 #: `why_off` when the notice is all that is missing.
@@ -103,21 +110,32 @@ def key() -> str:
     return os.environ.get("AI_CAD_TELEMETRY_KEY", "").strip() or KEY
 
 
-def why_off() -> str:
-    """Why nothing is sent from here, in words, or "" when counts are sent."""
-    if not paths.is_installed():
-        return "this is a checkout, which never sends any"
+def opted_out(state: dict) -> str:
+    """The person's own "no", in words, or ""."""
     if os.environ.get("AI_CAD_TELEMETRY", "").strip().lower() in ("0", "off", "false", "no"):
         return "AI_CAD_TELEMETRY turns it off"
     if os.environ.get("DO_NOT_TRACK", "").strip().lower() not in ("", "0", "false"):
         return "DO_NOT_TRACK is set"
-    state = _read()
-    if state.get("off"):
-        return "you turned it off"
+    return "you turned it off" if state.get("off") else ""
+
+
+def _machine() -> str:
+    """Why this run is nobody's use (a CI job, a benchmark run), or ""."""
     if os.environ.get("CI", "").strip().lower() not in ("", "0", "false"):
         return "this is a CI job"
     if os.environ.get("ATHENA_RUN_DIR", "").strip():
         return "this is a benchmark run"
+    return ""
+
+
+def why_off() -> str:
+    """Why nothing is sent from here, in words, or "" when counts are sent."""
+    if not paths.is_installed():
+        return "this is a checkout, which never sends any"
+    state = _read()
+    said = opted_out(state) or _machine()
+    if said:
+        return said
     if not key():
         return "this version has nowhere to send it"
     if not (state.get("noticed") and state.get("id")):
@@ -139,7 +157,53 @@ def _noticed(**more) -> None:
     turned the counts off, or another server shown it, meanwhile."""
     state = _read()
     if not (state.get("off") or state.get("noticed")):
-        _write({**state, "noticed": True, "id": state.get("id") or str(uuid.uuid4()), **more})
+        # A machine that had never been told is a new one: its install is still
+        # to be counted (`install_done`).
+        _write({"install": NEW, **state, "noticed": True,
+                "id": state.get("id") or str(uuid.uuid4()), **more})
+
+
+#: `install` in the state file: NEW (a new machine, not finished yet), then
+#: {"via", "at", "version"} waiting to be sent, then "sent"; "dropped" when the
+#: person had said no. A state file with no `install` that already has an id or
+#: a notice is from before installs were counted, and is never one.
+NEW = "new"
+
+
+def install_done(via: str) -> None:
+    """An install finished: `via` "install" (the command succeeded) or "serve"
+    (no command ever ran and a client started the server, as from the MCP
+    Registry). Counted once per machine, so an update, a reinstall and every
+    later run count nothing. Only keeps it; a server sends it (`Usage.send`),
+    behind the same notice and delay as every count."""
+    try:
+        if not paths.is_installed() or not key():
+            return
+        state = _read()
+        now = state.get("install")
+        if now != NEW and (now is not None or any(k in state for k in ("id", "noticed", "off"))):
+            return
+        if opted_out(state):
+            _write({**state, "install": "dropped"})
+        elif not _machine():
+            import intuition_cad
+            _write({**state, "install": {"via": via, "at": time.time(),
+                                         "version": intuition_cad.__version__}})
+    except Exception:   # noqa: BLE001 — a count is never worth an error
+        pass
+
+
+def _claim() -> Path | None:
+    """The one server that sends the install: of several running, the one that
+    makes this file. A claim left by a process that died is taken over."""
+    path = state_path().with_name("telemetry.install")
+    try:
+        if path.exists() and time.time() - path.stat().st_mtime > 60:
+            path.unlink()
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        return path
+    except OSError:
+        return None
 
 
 def command(action: str) -> int:
@@ -153,7 +217,10 @@ def command(action: str) -> int:
               "next send; nothing more is sent.")
         return 0
     if action == "on":
-        if not _write({"noticed": True, "id": _read().get("id") or str(uuid.uuid4())}):
+        state = _read()
+        kept = {"install": state["install"]} if "install" in state else (
+            {} if state.get("noticed") else {"install": NEW})
+        if not _write({**kept, "noticed": True, "id": state.get("id") or str(uuid.uuid4())}):
             print(f"Could not write {state_path()}.")
             return 1
         print(NOTICE)
@@ -190,9 +257,26 @@ def _server(ident: str, client: str) -> dict:
     return _event("server started", ident, {"client": client})
 
 
-def _tool(ident: str, client: str, tool: str, calls: int, errors: int, seconds: float) -> dict:
+def _tool(ident: str, client: str, row: tuple, calls: int, errors: int, seconds: float,
+          recovered: int) -> dict:
+    """One row of a tool's counts. A call that failed is in the row of its own
+    (operation, kind, code, stage), so `errors` summed by any of them is the
+    count of that error, and summed by tool is what it always was."""
+    tool, operation, kind, code, stage = row
+    more = {"operation": operation} if operation else {}
+    if kind:
+        more.update(error_kind=kind, error_code=code, error_stage=stage, recovered=recovered)
     return _event("tool used", ident, {"client": client, "tool": tool, "calls": calls,
-                                       "errors": errors, "seconds": round(seconds, 1)})
+                                       "errors": errors, "seconds": round(seconds, 1), **more})
+
+
+def _install(ident: str, client: str, install: dict) -> dict:
+    """Dated, and versioned, when the install finished, not when it was sent."""
+    event = _event("install completed", ident, {"client": client, "via": install.get("via")})
+    event["properties"]["version"] = install.get("version")
+    event["timestamp"] = datetime.datetime.fromtimestamp(
+        install.get("at", 0), datetime.timezone.utc).isoformat()
+    return event
 
 
 def _post(events: list[dict]) -> None:
@@ -216,7 +300,10 @@ class Usage:
     def __init__(self, post=_post, first_s: float = FIRST_S, every_s: float = EVERY_S):
         self._post, self._first_s, self._every_s = post, first_s, every_s
         self._lock = threading.Lock()
-        self._tools: dict[str, list] = {}       # tool -> [calls, errors, seconds]
+        # (tool, operation, kind, code, stage) -> [calls, errors, seconds, recovered]
+        self._tools: dict[tuple, list] = {}
+        # tool -> {row: errors the same tool has not yet got past}
+        self._unrecovered: dict[str, dict[tuple, int]] = {}
         self._client = "unknown"
         self._hello = False                     # `server started` waits to be sent
         self._thread: threading.Thread | None = None
@@ -250,17 +337,33 @@ class Usage:
                 and 0 <= time.time() - at < self._first_s)
 
     def started(self, client_info) -> None:
+        install_done("serve")
         with self._lock:
             self._client = client_name(client_info)
             self._hello = True
         self._run()
 
-    def count(self, tool: str, error: bool, seconds: float) -> None:
+    def count(self, tool: str, error: bool, seconds: float, operation: str = "",
+              fault: dict | None = None) -> None:
+        """One call. *fault* is a failed call's labels (`faults.label`, which
+        holds them to their lists here too). An error is RECOVERED when the same
+        tool later succeeds in this server's session, on whichever design."""
+        labels = ("", "", "")
+        if error:
+            said = faults.label(**{k: (fault or {}).get(k) for k in ("kind", "code", "stage")})
+            labels = (said["kind"], said["code"], said["stage"])
+        row = (tool, operation, *labels)
         with self._lock:
-            row = self._tools.setdefault(tool, [0, 0, 0.0])
-            row[0] += 1
-            row[1] += bool(error)
-            row[2] += seconds
+            counts = self._tools.setdefault(row, [0, 0, 0.0, 0])
+            counts[0] += 1
+            counts[1] += bool(error)
+            counts[2] += seconds
+            if error:
+                waiting = self._unrecovered.setdefault(tool, {})
+                waiting[row] = waiting.get(row, 0) + 1
+            else:
+                for failed, n in self._unrecovered.pop(tool, {}).items():
+                    self._tools.setdefault(failed, [0, 0, 0.0, 0])[3] += n
         self._run()
 
     def _run(self) -> None:
@@ -272,7 +375,7 @@ class Usage:
 
     def _loop(self) -> None:
         wait = self._first_s
-        while not self._stop.wait(wait):
+        while not self._stop.wait(wait):    # sooner again while something waits
             wait = self._every_s if self.send() else self._first_s
 
     def send(self) -> bool:
@@ -285,17 +388,34 @@ class Usage:
             tools, self._tools = self._tools, {}
             hello, self._hello = self._hello, False
             client = self._client
-        if not (tools or hello):
-            return True
+        install = _read().get("install")
+        install = install if isinstance(install, dict) else None
+        # held like the first send, from when the install finished
+        young = bool(install and time.time() - install.get("at", 0) < self._first_s)
+        if young:
+            install = None
+        if not (tools or hello or install):
+            return not young
+        claim = None
         try:
             if why_off():
                 return True
             ident = str(_read()["id"])
-            self._post(([_server(ident, client)] if hello else [])
-                       + [_tool(ident, client, name, *row) for name, row in sorted(tools.items())])
+            claim = _claim() if install else None
+            events = ([_install(ident, client, install)] if claim else []) \
+                + ([_server(ident, client)] if hello else []) \
+                + [_tool(ident, client, row, *counts) for row, counts in sorted(tools.items())]
+            if events:
+                self._post(events)
+            state = _read()
+            if claim and isinstance(state.get("install"), dict):
+                _write({**state, "install": "sent"})
         except Exception:   # noqa: BLE001 — a count is never worth an error
-            pass
-        return True
+            pass            # an install that did not go is still kept, and tried again
+        finally:
+            if claim:
+                claim.unlink(missing_ok=True)
+        return not young
 
     def close(self) -> None:
         """The last counts, waited for at most as long as one send."""

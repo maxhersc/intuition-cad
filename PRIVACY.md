@@ -17,13 +17,30 @@ what breaks. It is on by default, and no count is sent before this notice has be
 | Event | When | What is in it |
 |---|---|---|
 | `server started` | your client starts Intuition CAD | the client (Claude Code, Cursor, ...; a name not on our list is sent as `other`) |
-| `tool used` | from 30 seconds after it starts, then every 5 minutes, and when it stops | a tool's name (`build`, `check`, ...), the client, how many calls, how many answered an error, how many seconds |
+| `tool used` | from 30 seconds after it starts, then every 5 minutes, and when it stops | a tool's name (`build`, `check`, ...) and which of its operations (`simulate`'s `stress`, ...; only from the tool's own fixed list), the client, how many calls, how many answered an error, how many seconds, and the labels below for errors |
+| `install completed` | once per machine, after a new install; sent by the server the first time it runs, no sooner than any other count | the client, and whether `install` set it up or your client started the server directly (`via`) |
 
-Both also carry a random id made on your machine, Intuition CAD's version, your
+**What an error says.** Only labels, so we can tell what breaks:
+
+- `error_kind`: a bucket (`validation`, `geometry`, `program`, `internal`,
+  `timeout`, `unavailable`, `cancelled` or `other`).
+- `error_code`: the name of the error's type in the code (`NameError`,
+  `OCCError`, ...). A type your design program defines itself is sent as `other`.
+- `error_stage`: where it was raised (`parse`, `run`, `measure`, `export`, ...).
+- `recovered`: how many of those errors were followed by the same tool
+  succeeding before the server stopped.
+
+Never the error's message or traceback.
+
+An update or reinstall on a machine that already ran Intuition CAD sends no
+`install completed`.
+
+All of them also carry a random id made on your machine, Intuition CAD's version, your
 operating system, its processor type (`arm64`) and Python's version.
 
-**Never sent:** designs, prompts, what a tool was asked or answered, error
-messages, names of files, folders or projects, your name, account or machine name.
+**Never sent:** designs, prompts, what a tool was asked or answered (beyond the
+operation's name above), error messages or tracebacks, part names, parameter
+values, names of files, folders or projects, your name, account or machine name.
 
 The counts are stored by [PostHog](https://posthog.com) in the US. PostHog sees
 the IP address a message comes from, as any website does; we ask it not to look

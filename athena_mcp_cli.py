@@ -303,6 +303,7 @@ def install(client: str, workspace_dir: str | None, dev: bool,
         done = subprocess.run([claude, "mcp", "add", "-s", scope, name, "--",
                                entry["command"], *entry["args"]], cwd=where)
         if done.returncode == 0 and INSTALLED:
+            telemetry.install_done("install")   # before the notice is printed
             _athena_notice(claude)
         if done.returncode == 0:
             print(f"Added `{name}` to Claude Code ({scope} scope). Open Claude Code in your "
@@ -346,6 +347,8 @@ def _install_file(client: str, name: str, entry: dict, scope: str,
     except mcp_clients.ConfigError as exc:
         print(exc)
         return 1
+    if INSTALLED:
+        telemetry.install_done("install")       # before the notice is printed
     print(f"Restart {label} (or reload its MCP servers). "
           + mcp_clients.start_folder_note(client))
     return 0

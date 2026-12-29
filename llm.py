@@ -43,6 +43,7 @@ from pathlib import Path
 
 import portable
 
+import faults
 import kernel_client
 import paths
 import providers
@@ -295,6 +296,8 @@ class PipelineError(ValueError):
 
 class PipelineCancelled(Exception):
     """Raised when the user stops an in-progress run (the GUI's Stop button)."""
+
+    fault_kind = "cancelled"
 
 
 # ─── Cancellation ─────────────────────────────────────────────────────────────
@@ -578,16 +581,45 @@ def _kernel_request(request_type: str, script: str | None = None,
                             _render_paths())
     wait = response_timeout(script) if timeout is None else timeout
     try:
-        return kernel_client.active().request(
+        reply = kernel_client.active().request(
             request_type, timeout=wait, poll=raise_if_cancelled, **fields)
-    except kernel_client.KernelTimeout:
-        raise PipelineError(
+        _note_fault(request_type, reply)
+        return reply
+    except kernel_client.KernelTimeout as exc:
+        raise _as_fault(exc, request_type, PipelineError(
             f"Timed out after {wait:g}s waiting for the CAD kernel. It is "
             f"still working on that operation; one this slow is usually a "
             f"boolean over hundreds of faces, so build it in smaller pieces."
-        ) from None
+        )) from None
     except kernel_client.KernelError as exc:
-        raise PipelineError(str(exc)) from None
+        raise _as_fault(exc, request_type, PipelineError(str(exc))) from None
+
+
+def _as_fault(cause: Exception, request_type: str, error: Exception) -> Exception:
+    """*error*, raised in *cause*'s place, keeping *cause*'s labels for the usage
+    counts (`faults.py`)."""
+    error.fault = faults.of(cause, faults.REQUEST_STAGES.get(request_type, faults.OTHER))
+    return error
+
+
+def _from_reply(reply: dict, error: Exception) -> Exception:
+    """*error*, made of a kernel's failure *reply*, keeping the reply's labels."""
+    if isinstance(reply.get("fault"), dict):
+        error.fault = reply["fault"]
+    return error
+
+
+def _note_fault(request_type: str, reply) -> None:
+    """Keep what the kernel said went wrong (labels only), for the usage counts
+    of a call that fails. A script that then succeeds clears it: the harness
+    runs one again after resolving what it asked for."""
+    if not isinstance(reply, dict):
+        return
+    if reply.get("status") == "failure":
+        faults.note(reply.get("fault") or
+                    {"stage": faults.REQUEST_STAGES.get(request_type, faults.OTHER)})
+    elif request_type == "execute_script":
+        faults.clear()
 
 #: A gear train on the kernel is ONE call with no pieces to count, so its
 #: size is read off the call: the tooth counts it names, or the gears it
@@ -792,7 +824,7 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     if reply.get("status") != "success":
         error = str(reply.get("error") or "the CAD kernel gave no answer")
         error = error.strip().splitlines()[-1] if error.strip() else error
-        raise PipelineError(re.sub(r"^\w+Error: ", "", error))
+        raise _from_reply(reply, PipelineError(re.sub(r"^\w+Error: ", "", error)))
     return reply["measurement"]
 
 #: A wall measurement stops itself at 20 s, and the other four are quicker.
@@ -875,7 +907,7 @@ def print_plates(folder: str | Path, stem: str, **asked) -> dict:
         if reply.get("status") != "success":
             error = (str(reply.get("error") or "").strip().splitlines()
                      or ["the CAD kernel wrote no file"])[-1]
-            raise PipelineError(re.sub(r"^\w+Error: ", "", error))
+            raise _from_reply(reply, PipelineError(re.sub(r"^\w+Error: ", "", error)))
         old = re.compile(re.escape(stem) + r"(-\d+)?\.3mf")
         for path in folder.iterdir():
             if old.fullmatch(path.name) and path.is_file():

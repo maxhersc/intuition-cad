@@ -50,8 +50,8 @@ What it can do:
 
 - It runs locally as a stdio server started by your MCP client. Your designs
   are files in your project folder; no design, prompt or file name is uploaded.
-- An installed copy sends anonymous usage counts (which tools were used, how often,
-  whether they failed, the version, operating system and client) under a random id
+- An installed copy sends anonymous usage counts (that it was installed, which tools
+  were used, how often, whether they failed and the type of error, the version, operating system and client) under a random id
   to PostHog in the US. On by default and said at install, or in the
   first tool answer when there was no install; `uvx intuition-cad telemetry off`
   or `AI_CAD_TELEMETRY=0` stops it. What exactly: `PRIVACY.md`.

@@ -27,6 +27,8 @@ KIND = "AthenaKind"
 class KernelError(ValueError):
     """A refusal written for whoever sent the request."""
 
+    fault_kind = "validation"      # the usage counts' bucket (faults.py)
+
 
 # ── documents ───────────────────────────────────────────────────────────────
 #

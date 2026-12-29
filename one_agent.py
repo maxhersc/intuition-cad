@@ -61,6 +61,7 @@ import os
 import acceptance
 import agent_tools
 import design_checks
+import faults
 import fusion_actions
 import guarded_script
 import llm
@@ -1269,6 +1270,7 @@ def measure_answer(args) -> tuple[str, bool]:
     except llm.PipelineCancelled:
         raise
     except llm.PipelineError as exc:
+        faults.note(exc)
         return f"Could not measure: {exc}", True
     return json.dumps(answer, default=str), False
 
@@ -1292,6 +1294,7 @@ def simulate_answer(args) -> tuple[str, bool]:
     except llm.PipelineCancelled:
         raise
     except llm.PipelineError as exc:
+        faults.note(exc)
         return f"Could not simulate: {exc}", True
     return Sized(simulate_text(answer), lambda n: simulate_text(answer, n)), False
 
@@ -1843,6 +1846,7 @@ class _Run:
             stated = program_recipe.params(code)
             program_recipe.library_calls(code)          # it parses
         except program_recipe.ProgramError as exc:
+            faults.note(faults.of(exc, "parse"))
             return f"REFUSED: {exc}", True
         runtime.emit("tool", agent="geometryAgent", tool="run_program", step=self.calls)
         runtime.emit("script", agent="geometryAgent", code=code)
@@ -1851,6 +1855,7 @@ class _Run:
         try:
             response = program_recipe.run(code, pl.run_script_in_fusion)
         except program_recipe.ProgramError as exc:
+            faults.note(faults.of(exc, "resolve"))
             return f"REFUSED: {exc}", True
         ok = response.get("status") == "success"
         ctx.state = response.get("state") or ctx.state
@@ -1956,6 +1961,7 @@ class _Run:
         except (llm.PipelineCancelled, llm.PipelineError):
             raise
         except Exception as exc:    # noqa: BLE001 — a tool's bug is the model's result
+            faults.note(faults.of(exc, "tool"))
             return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         return f"There is no tool `{call.name}`.", True
 

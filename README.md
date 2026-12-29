@@ -152,7 +152,7 @@ you ──▶ your coding agent ──▶ writes parts/bracket.py ──▶ Intu
 - **Fast and parallel.** Each design gets its own kernel process, and results
   are cached by content, so an unchanged part is never rebuilt.
 - **Private.** Your designs never leave your machine. Anonymous usage counts
-  (which tools ran, how often) can be turned off with one command; see
+  (that it was installed, which tools ran, what type of error) can be turned off with one command; see
   [PRIVACY.md](PRIVACY.md).
 
 The full tool reference, settings and internals are in
