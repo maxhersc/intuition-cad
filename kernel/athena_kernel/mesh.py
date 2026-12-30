@@ -188,6 +188,8 @@ def surface_mesh(shape, deflection, faces=None, flat=None):
     """(vertices, normals, triangles) of a shape, without its edges. *flat* is
     `flat_faces(shape)`."""
     vertices, normals, triangles = [], [], []
+    facet = _small_flat(shape, flat)
+    soft = []                       # per vertex: whether it belongs to a facet
     for face in shape.Faces:
         try:
             pts, tris = _triangulate(face, deflection)
@@ -195,6 +197,8 @@ def surface_mesh(shape, deflection, faces=None, flat=None):
             if faces is not None:
                 faces.append(face_info(face, len(triangles), 0))
             continue
+        if flat is not None:
+            soft.extend([facet(face)] * len(pts))
         if faces is not None:
             faces.append(face_info(face, len(triangles), len(tris)))
         base = len(vertices)
@@ -202,7 +206,7 @@ def surface_mesh(shape, deflection, faces=None, flat=None):
         normals.extend(_face_normals(pts, tris))
         triangles.extend((a + base, b + base, c + base) for a, b, c in tris)
     if flat is not None:
-        normals = _facet_normals(vertices, normals)
+        normals = _facet_normals(vertices, normals, triangles, soft)
     return vertices, normals, triangles
 
 
@@ -233,23 +237,39 @@ def edge_lines(shape, deflection, edge_infos=None, flat=None):
 FACET_CREASE_DEG = 45.0
 
 
-def _facet_normals(vertices, normals):
-    """Smooth shading across a faceted body: each vertex takes the mean normal of
-    every facet meeting at its point, unless that mean is more than
-    FACET_CREASE_DEG from its own facet (a real crease stays sharp)."""
+def _small_flat(shape, flat):
+    """A test for the FACETS among a faceted body's faces: flat, and no larger than facets
+    are. A bore, or the machined face of a pad joined to the mesh, is a face of its own."""
+    if flat is None:
+        return None
+    held = [face for faces in flat.values() for face, _ in faces]
+    areas = sorted(face.Area for face in held)
+    most = 30.0 * areas[len(areas) // 2]
+    codes = {face.hashCode() for face in held if face.Area <= most}
+    return lambda face: face.hashCode() in codes
+
+
+def _facet_normals(vertices, normals, triangles, soft):
+    """Smooth shading across a faceted body: each vertex of a facet takes the mean normal
+    of every facet meeting at its point, weighted by their areas (a sliver a trim left says
+    nothing of the surface), unless that mean is more than FACET_CREASE_DEG from its own
+    facet (a real crease stays sharp). The other faces (*soft* false) keep their own."""
     import numpy as np
     if not vertices:
         return normals
     V = np.asarray(vertices, float)
     N = np.asarray(normals, float)
+    T = np.asarray(triangles, int)
+    soft = np.asarray(soft, bool)
+    area = np.linalg.norm(np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]), axis=1)
+    weight = np.bincount(T.ravel(), np.repeat(area, 3), len(V)) * soft
     keys = np.round(V / 1e-4).astype(np.int64)
     _, inverse = np.unique(keys, axis=0, return_inverse=True)
     inverse = inverse.ravel()
-    sums = np.zeros((inverse.max() + 1, 3))
-    np.add.at(sums, inverse, N)
+    sums = np.stack([np.bincount(inverse, N[:, k] * weight) for k in range(3)], 1)
     mean = sums[inverse]
     mean /= np.maximum(np.linalg.norm(mean, axis=1), 1e-12)[:, None]
-    keep = np.einsum("ij,ij->i", mean, N) > math.cos(math.radians(FACET_CREASE_DEG))
+    keep = soft & (np.einsum("ij,ij->i", mean, N) > math.cos(math.radians(FACET_CREASE_DEG)))
     out = np.where(keep[:, None], mean, N)
     return [tuple(r) for r in out]
 

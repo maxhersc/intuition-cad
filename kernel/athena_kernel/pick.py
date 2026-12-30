@@ -48,6 +48,9 @@ WORDS = {"top": (0.0, 0.0, 1.0), "bottom": (0.0, 0.0, -1.0),
 #: can set its own with `tol=` and `tol_deg=`.
 TOL_MM = 0.01
 TOL_DEG = 1.0
+#: How near a face's sampled points must be to another surface to lie `on` it: a
+#: tessellated curve sits this far inside its true surface at most.
+ON_TOL_MM = 0.05
 
 SURFACES = {"Plane": "plane", "Cylinder": "cylinder", "Cone": "cone",
             "Sphere": "sphere", "Toroid": "torus",
@@ -75,6 +78,8 @@ FILTERS = {
         "dia": "mm across, of a cylinder or sphere: a number or (lo, hi)",
         "concave": "True for the inside of a bore, False for a boss",
         "adjacent_to": "faces sharing an edge with those faces: a selector",
+        "on": "faces lying on another body's surface: \"Boss\" or "
+              "\"Boss:faces(at='max x')\"",
         "made_by": "the operation that made or last reshaped the face: its "
                    "1-based step in the log, a feature name such as "
                    "\"ShellFeature\", or a list",
@@ -430,6 +435,25 @@ def _f_nearest(ctx, ids, value, pool):
     return [i for i in ids if d[i] <= best + ctx.tol]
 
 
+def _lies_on(face, skin, box, tol):
+    """Whether every sampled point of *face* (its tessellation's corners and
+    triangle middles) is within *tol* of *skin*."""
+    import Part
+    own = face.BoundBox
+    if not (box.XMin <= own.XMin + tol and box.XMax >= own.XMax - tol
+            and box.YMin <= own.YMin + tol and box.YMax >= own.YMax - tol
+            and box.ZMin <= own.ZMin + tol and box.ZMax >= own.ZMax - tol):
+        return False
+    points, triangles = face.tessellate(0.01)
+    if not triangles:
+        return False
+    step = max(1, len(triangles) // 8)
+    samples = [(points[a] + points[b] + points[c]) * (1.0 / 3.0)
+               for a, b, c in triangles[::step]]
+    samples += points[::max(1, len(points) // 8)]
+    return all(skin.distToShape(Part.Vertex(p))[0] <= tol for p in samples)
+
+
 def _face_filters():
     def normal(ctx, ids, value, pool):
         want, signed = _direction(value, "normal")
@@ -527,10 +551,24 @@ def _face_filters():
                         ok_steps.add(n)
         return [i for i in ids if steps[i] in ok_steps]
 
+    def on(ctx, ids, value, pool):
+        import Part
+
+        from . import topology          # its reader of "Body" and "Body:selector"
+        try:
+            region = topology._region(value, "on")
+        except topology.TopologyError as exc:
+            raise KernelError(str(exc)) from None
+        skin = Part.Compound(region.Faces) if region.Faces else region
+        tol = max(ctx.tol, ON_TOL_MM)
+        box = model.bbox(skin)
+        box.enlarge(tol)
+        return [i for i in ids if _lies_on(pool[i], skin, box, tol)]
+
     return {"normal": normal, "axis": axis, "at": _f_at, "reaches": _f_reaches,
             "within": _f_within, "nearest": _f_nearest, "area": area,
             "kind": kind, "dia": dia, "concave": concave,
-            "adjacent_to": adjacent_to, "made_by": made_by}
+            "adjacent_to": adjacent_to, "made_by": made_by, "on": on}
 
 
 def _edge_filters():

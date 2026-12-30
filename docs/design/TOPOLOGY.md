@@ -302,6 +302,11 @@ stress into it (10.9 MPa against 0.65). A 20 % sandwich cantilever bends within
 12 % of the hand figure (1.648 times the solid beam), and 100 % infill is the
 solid beam. Not with several bodies (NOT MEASURED, said); with `print_frame`, see `docs/sim/layers.md`.
 
+**Since 2026-12-30**: loads may name a `case` (each acts alone; the sum of their
+compliances is least); `max_stress_mpa` finds the volume from a strength
+(`GENERATIVE_DESIGN.md`); the solve runs in a process of its own
+(`topopt_host.py`) and starts on coarse cells; struts flare into the kept bodies.
+
 **Manufacturability** (`kernel/athena_kernel/manufacture.py`), for every process:
 `add_body(..., process=printed | machined | cast | molded)` stamps a body, `state`
 shows it, and `simulate("make")` measures what the process needs from the exact

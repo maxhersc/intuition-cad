@@ -711,6 +711,30 @@ def _far_peak(mdl, mesh, values, constrained, away_mm, limit=4000):
     return None
 
 
+#: The share of the material `von_mises_under_mpa` holds for.
+MOST = 0.999
+
+
+def _most(mesh, values):
+    """The stress all but a thousandth of the material (by volume) is under. A single
+    node's peak goes up with every finer mesh at a sharp inside corner, and on a sliver of
+    an element; this does not."""
+    rows = []
+    for tet in mesh.tets:
+        a, b, c, d = (mesh.nodes[k] for k in tet[:4])
+        u, v, w = ([q[i] - a[i] for i in range(3)] for q in (b, c, d))
+        size = abs(u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
+                   + u[2] * (v[0] * w[1] - v[1] * w[0]))
+        rows.append((sum(values[k] for k in tet[:4]) / 4, size))
+    rows.sort(reverse=True)
+    left = (1 - MOST) * sum(size for _, size in rows)
+    for value, size in rows:
+        left -= size
+        if left <= 0:
+            return value
+    return rows[-1][0]
+
+
 def _measures(mdl, mesh, fields, constrained, h, away_mm):
     """Peak von Mises and displacement, where, and the peak away from the
     constrained faces."""
@@ -1199,6 +1223,7 @@ def _answer(mdl, setup, fields, h, mesh_said, away, constrained, mat, yld, densi
         "measured": True, "status": "MEASURED", "body": mdl.names[0],
         "max_von_mises_mpa": _r(peak, 3), "max_von_mises_at_mm": _pt(mesh.nodes[top]),
         "max_von_mises_face": _face_words(mdl, mesh.nodes[top]),
+        "von_mises_under_mpa": _r(_most(mesh, vm), 3), "von_mises_under_share": MOST,
         "peak_at_constraint": at_constraint,
         "peak_distance_to_constraint_mm": None if d_top == float("inf") else _r(d_top, 3),
         "max_displacement_mm": _r(disp[big], 6), "max_displacement_at_mm": _pt(mesh.nodes[big]),
