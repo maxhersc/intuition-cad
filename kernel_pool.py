@@ -464,7 +464,7 @@ class KernelPool:
             self._cond.notify_all()
         for member in members:
             member.stop()
-        if starting is not None and starting is not threading.current_thread():
+        if starting is not None:
             starting.join(timeout=5)     # it stops what it started after `closed`
         if self._own_root:
             shutil.rmtree(self.root, ignore_errors=True)
