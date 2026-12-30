@@ -741,13 +741,11 @@ def topology(space=None, fixed=None, loads=None, keep=None, avoid=None, volume=0
     data, kept = result(pb)
     key = pb.key()
     cuts = (pb.keep, pb.avoid, pb.space) if join_keep else ([], [], None)
-    if data["stopped"] == "time":
-        shape = _joined(_solid(data, max_triangles=triangles), *cuts)
-        skipped = list(TRIM_SKIPPED)
-    else:
-        shape, skipped = opcache.memo("topology-solid",
-                                      (key, _mesher_version(), bool(join_keep), triangles),
-                                      lambda: _kept_solid(key, data, *cuts, triangles=triangles))
+    try:
+        shape, skipped = _shape_of(key, data, cuts, join_keep, triangles)
+    except (RuntimeError, Part.OCCError) as exc:
+        raise TopologyError(f"the optimized shape did not make a solid ({exc}): it is likely "
+                            f"too thin for the grid; raise `volume` or `min_feature_mm`") from None
     info = numbers(pb, data, E_gpa, E_source, process, kept, k_w_mk, k_source)
     if skipped:
         info["not_trimmed"] = skipped
@@ -762,6 +760,15 @@ def topology(space=None, fixed=None, loads=None, keep=None, avoid=None, volume=0
     LAST.clear()
     LAST.update(info)
     return shape
+
+
+def _shape_of(key, data, cuts, join_keep, triangles):
+    """(the solid, the trims that failed): never kept when the solve was cut by time."""
+    if data["stopped"] == "time":
+        shape = _joined(_solid(data, max_triangles=triangles), *cuts)
+        return shape, list(TRIM_SKIPPED)
+    return opcache.memo("topology-solid", (key, _mesher_version(), bool(join_keep), triangles),
+                        lambda: _kept_solid(key, data, *cuts, triangles=triangles))
 
 
 def _joins(shape, keeps):

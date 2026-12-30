@@ -18,7 +18,7 @@ mounts by (with their holes), and regions to stay out of. Then `generate` with:
 | `loads` | `[{at, force_n}]`, the total force in N on a region |
 | `avoid` | bodies it must not enter |
 | `space` | optional: the only room it may fill. Without it, the box around the connections and loads grown by `margins_mm` (default a tenth of its largest dimension) |
-| `volumes` | share of the free room filled besides the kept bodies, one candidate each (0.05, 0.1, 0.18) |
+| `volumes` | share of the free room filled besides the kept bodies, one candidate each (0.08, 0.12, 0.2) |
 | `materials` | `{name, E_gpa, poisson, density_g_cm3, yield_mpa, source, process, min_feature_mm}` |
 | `limits` | `max_mass_g`, `min_safety_factor`, `max_displacement_mm` |
 | `clear_holes` | keep holes through kept bodies clear along their axis, and nothing past a flat held face (on) |

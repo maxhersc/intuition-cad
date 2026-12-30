@@ -34,7 +34,7 @@ import study
 
 #: The candidate body's name in the copy and in the file written for it.
 BODY = "Generated"
-VOLUMES = (0.05, 0.1, 0.18)
+VOLUMES = (0.08, 0.12, 0.2)
 #: Shapes grown when the call gives no limit of its own; each is a solve.
 MAX_SHAPES = 24
 MAX_MATERIALS = 12
@@ -42,6 +42,9 @@ TIME_LIMIT = 2400.0
 SOLVE_LIMIT = 600.0
 MAX_SOLVE_LIMIT = 900.0          # the longest the harness waits for one (`llm.response_timeout`)
 STRESS_LIMIT = 240.0
+#: How far from the held and loaded faces the stress is read: `stress`'s own default
+#: (one depth of the body) is farther than any point of a slim, branching shape.
+AWAY_MM = 5.0
 #: Coarser than `topology`'s own default: candidates are for choosing between, and
 #: the one taken can be grown finer. Both are the caller's to raise.
 CELLS = 30_000
@@ -302,7 +305,8 @@ def _on(names: list) -> list:
 def stress_args(spec: Spec, material: dict) -> dict:
     out = {"body": BODY, "fixed": _on(spec.fixed),
            "loads": [{"faces": _on(l["at"]), "force_n": l["force_n"]} for l in spec.loads],
-           "poisson": material["poisson"], "time_limit_s": spec.stress_limit}
+           "poisson": material["poisson"], "time_limit_s": spec.stress_limit,
+           "away_mm": AWAY_MM}
     if spec.mesh_mm:
         out["mesh_mm"] = spec.mesh_mm
     for key in ("E_gpa", "E_source", "poisson_source", "source"):
@@ -385,6 +389,8 @@ def evaluate(alt: Alternative, spec: Spec) -> None:
             alt.stress_mpa = away["von_mises_mpa"]
             if material.get("yield_mpa") and alt.stress_mpa > 0:
                 alt.safety = material["yield_mpa"] / alt.stress_mpa
+    if got.get("measured") and material.get("E_gpa") and alt.stress_mpa is None:
+        alt.unmeasured.append(f"stress (no point {AWAY_MM:g} mm from the supports and loads)")
     process = material.get("process")
     if process in shape.make:
         alt.make = _make_words(shape.make[process], process)
