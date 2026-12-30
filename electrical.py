@@ -551,7 +551,7 @@ def load(project, library=True) -> tuple[Record, str]:
 def transact(project, change):
     """Run *change(raw)* on the file's data as it is now, under the lock, and write
     the result back if it returned `changed=True`. *change* returns `(result,
-    changed)`. Returns *result*; raises `ElectricalFileError` for an unreadable
+    changed)` and does nothing slow: every other writer waits. Returns *result*; raises `ElectricalFileError` for an unreadable
     file (never overwritten), an unwritable one or a lock that stayed taken."""
     try:
         with project_contract.locked(project, lock=LOCK, file=FILE):
@@ -672,10 +672,20 @@ def view(project) -> tuple[str, bool]:
 
 # ── changing it ─────────────────────────────────────────────────────────────
 
-def _problems_about(project, raw, ident: str) -> list[str]:
-    """The problems of *raw* that name *ident*, for the answer to a change."""
-    found = [p for p in normalize(raw, _library(project)).problems if ident in p]
-    return found[:8]
+def _flagged(project, text: str, written: list, about) -> str:
+    """*text* with the problems of what was just *written* that *about(problems)* picks.
+
+    Called AFTER the lock is let go: it loads the parts library, which takes 0.1 s here and
+    about 0.5 s on Windows, and every other writer would wait for it (six agents writing at
+    once waited out the 30 s and were refused, 2026-12-30)."""
+    if not written:
+        return text
+    flags = about(normalize(written[-1], _library(project)).problems)
+    return text + (" Kept, with these open: " + "; ".join(flags) if flags else "")
+
+
+def _naming(ident: str):
+    return lambda problems: [p for p in problems if ident in p][:8]
 
 
 def _as_data(value):
@@ -754,6 +764,7 @@ def _add(project, args):
             return "`add what=load` needs `data` {pin, typ, max, duty} and `id` the rail's id.", True
     elif not isinstance(data, dict):
         return f"`add what={what}` needs `data`: the {what}'s fields as an object.", True
+    written: list = []
 
     def change(raw):
         if what == "load":
@@ -777,15 +788,11 @@ def _add(project, args):
                 return (f"the record already holds {MAX_ITEMS} entries; nothing was added.", True), False
             col[ident] = data
             text = f"Added {what} {ident}"
-        flags = _problems_about(project, raw, ident)
-        if flags:
-            text += ". Kept, with these open: " + "; ".join(flags)
-        else:
-            text += "."
-        return (text, False), True
+        written.append(raw)
+        return (text + ".", False), True
 
     text, bad = transact(project, change)
-    return text, bad
+    return _flagged(project, text, written, _naming(ident)), bad
 
 
 def _where(what):
@@ -801,6 +808,7 @@ def _connect(project, args):
     if not name or not isinstance(pins, list) or not pins:
         return "`connect` needs `net` (its name) and `pins`: a list of `component.pin`.", True
     pins = [str(p).strip() for p in pins]
+    written: list = []
 
     def change(raw):
         nets, why = _collection(raw, "net", True)
@@ -822,14 +830,15 @@ def _connect(project, args):
             nets[name] = merged
         text = (f"Net {name} now joins {', '.join(merged)}"
                 + (f" (added {', '.join(added)})" if added and current else "") + ".")
-        flags = _problems_about(project, raw, f"net {name}") + [
-            p for p in _problems_about(project, raw, "on two nets") if any(x in p for x in pins)]
-        if flags:
-            text += " Kept, with these open: " + "; ".join(dict.fromkeys(flags))
+        written.append(raw)
         return (text, False), bool(added) or not existed
 
+    def about(problems):
+        return list(dict.fromkeys(_naming(f"net {name}")(problems) + [
+            p for p in _naming("on two nets")(problems) if any(x in p for x in pins)]))
+
     text, bad = transact(project, change)
-    return text, bad
+    return _flagged(project, text, written, about), bad
 
 
 def _walk(root, parts: list):
@@ -871,6 +880,7 @@ def _set(project, args):
         return "`set` needs `value` (a number, text, or an object such as {\"value\": 3, \"source\": \"datasheet\"}); `null` clears the field.", True
     value = _as_data(args["value"]) if isinstance(args["value"], str) and args["value"][:1] in "[{" \
         else args["value"]
+    written: list = []
 
     def change(raw):
         if parts[0] not in ("components", "rails", "harness", "nets"):
@@ -897,13 +907,11 @@ def _set(project, args):
         else:
             return ("that path runs through a value, not an object; nothing changed.", True), False
         text = (f"Set `{'.'.join(parts)}`" if value is not None else f"Cleared `{'.'.join(parts)}`") + "."
-        flags = _problems_about(project, raw, parts[1] if len(parts) > 1 else parts[0])
-        if flags:
-            text += " Kept, with these open: " + "; ".join(flags)
+        written.append(raw)
         return (text, False), True
 
     text, bad = transact(project, change)
-    return text, bad
+    return _flagged(project, text, written, _naming(parts[1] if len(parts) > 1 else parts[0])), bad
 
 
 def _remove(project, args):

@@ -68,6 +68,7 @@ An average was chosen over a rigid coupling because it does not stiffen the bore
 Found on the way, on ccx 2.23:
 - A spring stiffness written without a decimal point (`500000`) is refused as "*SPRING card without data".
 - The printed reaction at a supported node that is also in an equation includes the joint's own force (95.93 N read for 100 N), and an own node's leaves out a load on the eliminated node (1.334 N for 1.386 N). Both are corrected.
+- **A ccx before 2.23 prints 0 N at an own node, whatever the joint carries** (2026-12-30). FreeCAD 1.1.4 brings 2.22 on Windows, so until 0.8.5 every joint there read 0 N and 0 N m, and the reaction with it, while the displacements and stresses were right. For such a ccx (`fem.RF_SOUND`) the held node gets a `SPRING1` 10⁵ times as stiff as the joint's own size of the stiffest material, and its printed stretch gives the load. Against 2.24 on the same deck the loads agree to the digits that matter for any factor from 10⁵ to 10¹⁰ (0.1 % off at 100), and all of `tests/test_kernel_fem_joints.py` holds on 2.22. A newer ccx gets the deck it always got.
 - Matrix set-up time grows with the cube of the nodes in an equation (0.6 s at 90 a side, 59 s at 430). A side keeps at most 90 nodes, spread evenly.
 
 ## Validation

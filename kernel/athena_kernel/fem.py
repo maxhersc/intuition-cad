@@ -74,6 +74,11 @@ def tool_version(exe: str) -> tuple | None:
     return found and (int(found[1]), int(found[2]))
 
 
+#: The first ccx whose `RF` holds the force of an *EQUATION. 2.22, which FreeCAD 1.1.4 brings
+#: on Windows, prints 0 N at a joint's held node, whatever the joint carries.
+RF_SOUND = (2, 23)
+
+
 # ── plain data ──────────────────────────────────────────────────────────────
 
 @dataclass
@@ -117,6 +122,10 @@ class Boundary:
     contacts: object = None
     #: the equations they became in the last deck written (`fem_joints.equations`)
     equations: list = field(default_factory=list)
+    #: this ccx prints no force at a joint's held node (`RF_SOUND`): hold it by a stiff
+    #: spring and read the stretch. `own` is the own nodes of the last deck written.
+    by_springs: bool = False
+    own: list = field(default_factory=list)
 
 
 @dataclass
@@ -298,14 +307,20 @@ def _mesh_lines(mesh: Mesh, materials: dict | None):
     return out, sets
 
 
-def _joint_deck(fem_joints, mesh, boundary):
-    """(the deck's lines of the boundary's joints, their own nodes); the equations are kept
-    on the boundary for `moved_loads`."""
+def _joint_deck(fem_joints, mesh, boundary, material):
+    """(the deck's lines of the boundary's joints, their own nodes); the equations and the
+    own nodes are kept on the boundary for `moved_loads` and `joint_loads`."""
+    stiff = None
+    if boundary.by_springs:
+        mats = material.values() if isinstance(material, dict) else [material]
+        stiff = fem_joints.stiff_springs(
+            boundary.ties, mesh.nodes, max(max(m.ortho[:3]) if m.ortho else m.E_mpa for m in mats))
     kept = {(n, d) for n in boundary.fixed for d in (1, 2, 3)}
     kept |= {(n, d) for n, dofs in boundary.held.items() for d in dofs}
     try:
         lines, own, boundary.equations = fem_joints.deck_lines(
-            boundary.ties, kept, boundary.forces, len(mesh.nodes), len(mesh.tets))
+            boundary.ties, kept, boundary.forces, len(mesh.nodes), len(mesh.tets), stiff)
+        boundary.own = own
         return lines, own
     except ValueError as exc:
         raise Unavailable(str(exc)) from None
@@ -344,10 +359,13 @@ def moved_loads(mesh: Mesh, boundary: Boundary, material) -> dict:
 
 def joint_loads(dat: str, boundary: Boundary, n_nodes: int, u, moved_on) -> list:
     """Per joint, what its fixed side puts on its moving side, six numbers in the joint's
-    frame: the force on each held own node as printed, a spring's from its stretch."""
+    frame: the force on each held own node as printed (with `by_springs`, from the printed
+    stretch of the spring that holds it), a stated spring's from its stretch."""
     from . import fem_joints
     out, node = [], n_nodes + 1
-    head = re.search(r"forces \(fx,fy,fz\) for set NJOINT[^\n]*\n\s*\n((?:\s*\d+ .*\n?)*)", dat)
+    what = r"displacements \(vx,vy,vz\)" if boundary.by_springs else r"forces \(fx,fy,fz\)"
+    head = re.search(what + r" for set NJOINT[^\n]*\n\s*\n((?:\s*\d+ .*\n?)*)", dat)
+    held_by = {own: k for _, _, own, k in boundary.own}
     printed = {int(p[0]): float(p[1]) for p in
                (row.split() for row in (head.group(1) if head else "").splitlines())
                if len(p) == 4}
@@ -361,6 +379,8 @@ def joint_loads(dat: str, boundary: Boundary, n_nodes: int, u, moved_on) -> list
                 row[c] = -state * moved[c]
             elif node not in printed:
                 raise Unavailable(f"ccx printed no force for the joint {tie.name!r}")
+            elif boundary.by_springs:
+                row[c] = -held_by[node - 1] * printed[node]
             else:
                 row[c] = printed[node] + moved_on.get((node - 1, 1), 0.0)
             node += 1
@@ -424,7 +444,7 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
     own = []
     if boundary.ties:
         from . import fem_joints
-        lines, own = _joint_deck(fem_joints, mesh, boundary)
+        lines, own = _joint_deck(fem_joints, mesh, boundary, material)
         out += lines
     if boundary.contacts is not None:
         from . import fem_contact
@@ -471,7 +491,7 @@ def write_inp(mesh: Mesh, boundary: Boundary, material, procedure: str = "static
         out.append(f"*NODE PRINT, NSET={name}, TOTALS=ONLY")
         out.append("RF")
     if own:
-        out += ["*NODE PRINT, NSET=NJOINT", "RF"]
+        out += ["*NODE PRINT, NSET=NJOINT", "U" if boundary.by_springs else "RF"]
     if boundary.contacts is not None:
         out += fem_contact.print_lines(boundary.contacts)
     out.append("*END STEP")
@@ -771,6 +791,8 @@ def solve_ccx(mesh: Mesh, boundary: Boundary, material: Material, workdir: str,
         raise Unavailable("`ccx` (CalculiX) was not found beside the kernel or on PATH (it is "
                           "not installed here, or was stripped from this build)")
     started = time.monotonic()          # writing a large deck takes seconds of the limit
+    if boundary.ties:
+        boundary.by_springs = (tool_version(exe) or RF_SOUND) < RF_SOUND
     with open(os.path.join(workdir, "job.inp"), "w", encoding="utf-8") as handle:
         handle.write(write_inp(mesh, boundary, material))
     done, seconds = _run_ccx(exe, workdir, limit_s - (time.monotonic() - started))
