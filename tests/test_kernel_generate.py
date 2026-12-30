@@ -122,4 +122,42 @@ print(json.dumps({"solids": len(s.Solids), "mm3": s.Volume, "valid": s.isValid()
 check("each piece is a solid of its own, and a crumb is left out",
       r.get("solids") == 2 and r.get("valid") and abs(r.get("mm3", 0) - 1512) < 0.01, r)
 
-raise SystemExit(report(min_checks=12))
+section("other sizes and places")
+r = kernel_json('''
+import json
+from athena_kernel import pick, topology
+# material grows beside the pad, level with its held face
+ring = Part.makeCylinder(9, 8, V(0, 0, 20), V(1, 0, 0))
+blob = Part.makeBox(40, 40, 40, V(-5, -20, 0))
+past = Part.makeBox(20, 80, 80, V(-20, -40, -20))
+s = topology._joined(blob, [ring], [past])
+model.add_body("Pad", ring); model.add_body("Joined", s)
+ids = [i for i, f in enumerate(s.Faces) if abs(f.CenterOfMass.x) < 1e-6]
+print(json.dumps({"skipped": topology.TRIM_SKIPPED, "valid": s.isValid(),
+                  "areas": sorted(round(s.Faces[i].Area, 1) for i in ids)}))
+''')
+check("a held face keeps its own outline when material ends level with it",
+      r.get("areas", [0])[0] == 254.5 and len(r["areas"]) == 2 and r.get("valid")
+      and not r.get("skipped"), r)
+def sized(k):
+    return kernel_json('''
+import json
+from athena_kernel import topology
+k = %s
+base, knob = "Base%%g" %% k, "Knob%%g" %% k
+model.add_body(base, Part.makeBox(4*k, 10*k, 2*k))
+model.add_body(knob, Part.makeCylinder(3*k, 4*k, V(18*k, 3*k, 8*k), V(0, 1, 0)))
+s = topology.topology(keep=[base, knob], fixed=[base + ':faces(at="min z")'],
+    loads=[{"at": [knob], "force_n": [0, 0, 60]}], volume=0.15, cells=8000, triangles=4000,
+    beyond_keep=True, clear_holes=True)
+print(json.dumps({"valid": s.isValid(), "pieces": topology.LAST["pieces"],
+                  "faces": len(s.Faces), "volume": round(s.Volume / k ** 3, 2)}))
+''' % k)
+
+
+large, small = sized(1.0), sized(0.1)
+check("a part 2 mm long is the part 20 mm long, triangle for triangle (corners nearer than a "
+      "fixed distance were welded, which tore small ones)",
+      large.get("valid") and large.get("pieces") == 1 and large == small, (large, small))
+
+raise SystemExit(report(min_checks=14))

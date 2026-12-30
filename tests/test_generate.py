@@ -30,6 +30,8 @@ check("nothing to hold, load or grow around is refused in words",
       and refused({**ASK, "keep": []}, "keep"))
 check("a face in `keep` is refused: it would keep nothing",
       refused({**ASK, "keep": ["Wall:faces(at=\"min x\")"]}, "whole bodies"))
+check("a misspelled argument is refused, not run without",
+      refused({**ASK, "volume": 0.1}, "no `volume`"))
 check("a solve longer than the harness waits is refused", refused({**ASK, "solve_limit_s": 5000},
       "solve_limit_s"))
 check("a body named only as held or loaded is kept too",
@@ -144,4 +146,18 @@ G.run([{"action": "program", "args": {"code": "x = 1"}}], None, "", G.spec_of(AS
 check("shapes past the limit did not run and the rest say why they failed",
       many[0].ran and many[0].error == "no kernel here" and not many[-1].ran)
 
-raise SystemExit(report(min_checks=27))
+section("what the table says")
+bare = G.spec_of({**ASK, "materials": [{"name": "mystery", "density_g_cm3": 1}]})
+one = G.shapes_of(bare)[0]
+one.ran, one.volume_mm3 = True, 1000.0
+said = G.table(G.alternatives_of(bare, [one]), [one], bare, 1.0, {})
+check("a material without its figures is said to lack them",
+      "mystery states no E_gpa, yield_mpa: no stress and displacement" in said, said)
+lost = G.shapes_of(G.spec_of(ASK))
+for s in lost:
+    s.ran, s.error = True, "no body named 'Nope'"
+said = G.table([], lost, G.spec_of(ASK), 1.0, {})
+check("one reason for every shape is said once, with no stress to explain",
+      said.count("Nope") == 1 and "99.9" not in said, said)
+
+raise SystemExit(report(min_checks=32))

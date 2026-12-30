@@ -22,7 +22,7 @@ mounts by (with their holes), and regions to stay out of. Then `generate` with:
 | `materials` | `{name, E_gpa, poisson, density_g_cm3, yield_mpa, source, process, min_feature_mm}` |
 | `limits` | `max_mass_g`, `min_safety_factor`, `max_displacement_mm` |
 | `clear_holes` | keep holes through kept bodies clear along their axis, and nothing past a flat held face (on) |
-| `cells`, `solve_limit_s`, `stress_limit_s`, `mesh_mm`, `time_limit_s` | resolution and time |
+| `cells`, `solve_limit_s`, `stress_limit_s`, `mesh_mm`, `time_limit_s` | resolution and time; past `time_limit_s` no new shape is started, and one under way is finished |
 
 ## What it does
 

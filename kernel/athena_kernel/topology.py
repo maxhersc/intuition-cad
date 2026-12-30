@@ -71,6 +71,8 @@ SIGMA = 1.0
 TAUBIN = 40
 #: And so many again once it has fewer triangles.
 EVENED = 10
+#: What a cell measures while the triangles are made fewer.
+MESH_SCALE = 10.0
 #: How far the stress in the finished part is above the grid's own figure: a cell's
 #: stress is its middle's, and the exact pads meet the shape at a crease the grid does
 #: not have (2.7 to 4 times, against `stress` on a bracket, 2026-12-30). `generate`
@@ -513,7 +515,8 @@ def _mesher_version():
         import inspect
         h = hashlib.sha1(str((UPSAMPLE, SIGMA, TAUBIN, EVENED, REACH_CELLS, BLEND, INSET)).encode())
         for obj in (topopt.smooth_surface, topopt.reach_into, topopt.surface_nets,
-                    topopt.unpinch, topopt.taubin, topopt._distance, _solid, _solids_of, _solid_of, _joined):
+                    topopt.unpinch, topopt.taubin, topopt._distance, _solid, _solids_of, _solid_of, _less,
+                    _joined):
             h.update(inspect.getsource(obj).encode())
         _MESHER[0] = h.hexdigest()[:12]
     return _MESHER[0]
@@ -849,7 +852,8 @@ def _solid(data, keeps=(), space=None, max_triangles=None):
         for k in keeps:
             fine |= _inside(k, data["origin_mm"], data["cell_mm"] / UPSAMPLE, fine.shape, 0.5)
     verts, tris = topopt.smooth_surface(field, UPSAMPLE, SIGMA, TAUBIN, fine, INSET, BLEND)
-    v = np.asarray(verts, float) * data["cell_mm"] + np.asarray(data["origin_mm"])
+    v = np.asarray(verts, float)
+    place = lambda p: p * data["cell_mm"] + np.asarray(data["origin_mm"])
     t = np.asarray(tris, int)
     if not len(t):
         raise TopologyError("the optimization left no material above half density")
@@ -858,17 +862,20 @@ def _solid(data, keeps=(), space=None, max_triangles=None):
     # Fewer triangles by collapsing edges now and then pinches the surface shut on itself:
     # then with more of them, and at last as it is.
     for most in (cap, 1.4 * cap, None):
-        mesh = Mesh.Mesh(v[t].tolist())
-        if most and mesh.CountFacets > most:
-            mesh.decimate(data["cell_mm"] * 0.1, 1.0 - most / mesh.CountFacets)
-        elif most:
+        points, facets = v, t
+        if most and len(t) > most:
+            # In cells, enlarged: a Mesh welds corners nearer than a fixed distance, which
+            # tore the surface of a part 20 mm long.
+            mesh = Mesh.Mesh((v * MESH_SCALE)[t].tolist())
+            mesh.decimate(MESH_SCALE * 0.1, 1.0 - most / mesh.CountFacets)
+            points = np.array([tuple(q) for q in mesh.Topology[0]]) / MESH_SCALE
+            facets = np.array(mesh.Topology[1])
+        elif most and why is not None:
             continue
         try:
-            points = np.array([tuple(q) for q in mesh.Topology[0]])
-            facets = np.array(mesh.Topology[1])
-            if most:        # collapsing edges left it uneven
+            if facets is not t:     # collapsing edges left it uneven
                 points = topopt.taubin(points, facets, EVENED)
-            solid = _solids_of([tuple(q) for q in points.tolist()], facets.tolist())
+            solid = _solids_of(place(points), facets)
             if not solid.isValid():
                 solid.fix(1e-4, 1e-4, 1e-4)
             if solid.isValid():
@@ -1032,6 +1039,13 @@ def _kept_solid(key, data, keeps, avoids=(), space=None, triangles=MAX_TRIANGLES
     return shape, skipped
 
 
+def _less(solid, cuts):
+    """*solid* without what *cuts* share with it, as solids; itself where they only touch."""
+    into = [c for c in cuts if c.BoundBox.intersect(solid.BoundBox)
+            and solid.common(c).Volume > 1e-6 * solid.Volume]
+    return solid.cut(into).Solids if into else [solid]
+
+
 def _joined(shape, keeps, avoids=(), space=None):
     """The trimmed solid: within the exact `space`, the exact `keep` shapes fused in,
     the exact `avoid` shapes cut out. A step that fails is skipped and named in
@@ -1052,10 +1066,14 @@ def _joined(shape, keeps, avoids=(), space=None):
         TRIM_SKIPPED.append(name)
     solids = [x for k in keeps for x in k.Solids]
     cuts = [x for a in avoids for x in a.Solids]
+    # The surface is cut before the kept bodies join it, and they on their own: cut
+    # together along a held face, that face and the material beside it became one, and
+    # nothing could tell any more which part of it is held.
+    solids = [y for x in solids for y in _less(x, cuts)]
     steps = [(name, make) for name, make, there in (
         ("the space", lambda s: s.common(space), space is not None),
-        ("keep", lambda s: s.fuse(solids), solids),
-        ("avoid", lambda s: s.cut(cuts), cuts)) if there]
+        ("avoid", lambda s: s.cut(cuts), cuts),
+        ("keep", lambda s: s.fuse(solids), solids)) if there]
     # All of them, looked at once: a look at every facet takes as long as a boolean.
     try:
         whole = shape

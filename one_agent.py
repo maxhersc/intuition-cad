@@ -1007,7 +1007,8 @@ def core_tools() -> list[dict]:
              "cells": {"type": "integer"},
              "stress_limit_s": {"type": "number"},
              "solve_limit_s": {"type": "number"},
-             "time_limit_s": {"type": "number"}},
+             "time_limit_s": {"type": "number", "description": "no new shape is started after "
+                              "this (default 2400); one under way is finished"}},
              "required": ["keep", "fixed", "loads"]}},
         {"name": "study",
          "description": STUDY_HELP,

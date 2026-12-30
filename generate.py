@@ -184,7 +184,16 @@ def _material(raw, n) -> dict:
     return out
 
 
+#: What the tool takes; the last three name the design and are read before it.
+FIELDS = ("keep", "fixed", "loads", "avoid", "space", "volumes", "margins_mm", "materials",
+          "limits", "min_feature_mm", "cell_mm", "check", "clear_holes", "mesh_mm", "cells",
+          "stress_limit_s", "solve_limit_s", "time_limit_s", "design", "session", "assembly")
+
+
 def spec_of(args: dict) -> Spec:
+    extra = sorted(set(args) - set(FIELDS))
+    if extra:
+        raise GenerateError(f"there is no `{extra[0]}`; it takes {', '.join(FIELDS[:-3])}")
     loads = args.get("loads")
     loads = [loads] if isinstance(loads, dict) else loads
     if not loads:
@@ -569,10 +578,11 @@ def table(alts: list[Alternative], shapes: list[Shape], spec: Spec, seconds: flo
             _f(a.mass_g) if a.material else f"({_f(s.volume_mm3, '{:.0f}')} mm3)",
             _f(a.displacement_mm), _f(a.stress_mpa), _f(a.peak_mpa), _f(a.safety, "{:.2f}"), a.make or "-",
             verdict]))
+    failed: dict = {}
     for shape in shapes:
         if shape.ran and shape.error:
-            lines.append(f"fill {fill_words(shape)}: not made: "
-                         + " ".join(shape.error.split()))
+            failed.setdefault(" ".join(shape.error.split()), []).append(fill_words(shape))
+    lines += [f"fill {', '.join(fills)}: not made: {error}" for error, fills in failed.items()]
     why = dict.fromkeys(got.get("summary") for s in shapes for got, _ in s.stress.values()
                         if not got.get("measured"))
     lines += [f"stress NOT MEASURED: {w}" for w in why if w]
@@ -582,12 +592,20 @@ def table(alts: list[Alternative], shapes: list[Shape], spec: Spec, seconds: flo
     if not spec.materials:
         lines.append("No `materials` given, so no mass, stress or displacement: give each a name, "
                      "E_gpa, density_g_cm3, yield_mpa and their sources.")
-    lines.append("Stress: 99.9 % of the material is under it, in the worst load case; safety is "
-                 "yield over it. The local peak (5 mm or more from the held and loaded faces) is "
-                 "at a crease or a sliver of the mesh and moves with the mesh: a brittle part, or "
-                 "one loaded many times, is judged on it, with a finer `simulate stress`. "
-                 "Buckling, fatigue and a printed part's layers are not in these figures: run "
-                 "`simulate` on the one you take.")
+    for m in spec.materials:
+        lacks = [k for k in ("E_gpa", "density_g_cm3", "yield_mpa") if not m.get(k)]
+        if lacks:
+            without = {"E_gpa": "stress and displacement", "density_g_cm3": "mass",
+                       "yield_mpa": "safety factor, and no part sized for strength"}
+            lines.append(f"{m['name']} states no {', '.join(lacks)}: no "
+                         + ", no ".join(without[k] for k in lacks) + ".")
+    if any(a.stress_mpa is not None for a in alts):
+        lines.append("Stress: 99.9 % of the material is under it, in the worst load case; safety is "
+                     "yield over it. The local peak (5 mm or more from the held and loaded faces) is "
+                     "at a crease or a sliver of the mesh and moves with the mesh: a brittle part, or "
+                     "one loaded many times, is judged on it, with a finer `simulate stress`. "
+                     "Buckling, fatigue and a printed part's layers are not in these figures: run "
+                     "`simulate` on the one you take.")
     if files:
         shown = ", ".join(f"{n}: {p}" for n, p in sorted(files.items()))
         lines.append(f"Each alternative is a design file ({shown}). To take one, copy it into "

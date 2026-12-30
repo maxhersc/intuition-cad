@@ -177,6 +177,7 @@ import mcp_stdio  # noqa: E402
 import one_agent  # noqa: E402
 import pipeline  # noqa: E402
 import runtime  # noqa: E402
+import study
 from mcp_stdio import StdioServer, text_block  # noqa: E402
 import timing  # noqa: E402
 import paths  # noqa: E402
@@ -1651,6 +1652,7 @@ class AthenaServer(StdioServer):
                 atexit.register(shutil.rmtree, root, ignore_errors=True)
                 self._pool = kernel_pool.KernelPool(
                     size=kernel_pool.server_pool_size(), root=root)
+                study.root = root / "study"
                 # a kernel started ahead of the next design (SPEED.md)
                 self._pool.keep_spare = self._speedy() and kernel_reads.warm_on()
             return self._pool
