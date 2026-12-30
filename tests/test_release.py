@@ -163,11 +163,12 @@ check("over shares that each run one module at a time",
       "run_tests.py -j" not in suite and "--jobs" not in suite)
 check("only main triggers it", re.search(r"branches: \[main\]", wf) is not None)
 check("only main is ever tagged", "if: github.ref == 'refs/heads/main'" in wf)
-check("the tag waits for the suite on Linux AND on Windows",
-      re.search(r"tag:\n    needs: \[test, windows\]\n", wf) is not None)
-check("the release runs the Windows workflow, when there is something to release",
-      re.search(r"  windows:\n    needs: plan\n    if: needs\.plan\.outputs\.release == 'true'\n"
-                r"    uses: \./\.github/workflows/windows\.yml\n", wf) is not None)
+check("the tag waits for the suite on Linux, Windows AND macOS",
+      re.search(r"tag:\n    needs: \[test, windows, macos\]\n", wf) is not None)
+for system in ("windows", "macos"):
+    check(f"the release runs the {system} workflow, when there is something to release",
+          re.search(rf"  {system}:\n    needs: plan\n    if: needs\.plan\.outputs\.release == 'true'\n"
+                    rf"    uses: \./\.github/workflows/{system}\.yml\n", wf) is not None)
 check("nothing lets the tag run past a failed suite", "always()" not in wf.split("  tag:", 1)[1].split("  publish:", 1)[0])
 check("it tags with the script", "tools/release.py --auto" in wf)
 check("it writes the text with the script", "tools/release.py --body" in wf)

@@ -1,0 +1,84 @@
+# The full test suite on an Apple-silicon Mac with the real kernel. Called by
+# release.yml, which publishes nothing until it passes, and by suite-check.yml;
+# also run by hand. It publishes nothing itself.
+#
+# 5 shares, not 16: a Free plan account runs at most 5 macOS jobs at once.
+# Intel Macs are not tested.
+name: macos
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The caller's name is in the group: a run by hand never cancels a release's.
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SHARDS: 5
+  PYTHONUTF8: "1"
+  AI_CAD_TELEMETRY: "0"
+
+jobs:
+  shard:
+    runs-on: macos-15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
+      - name: Packages
+        run: python -m pip install -q -r requirements.txt
+      - name: The kernel, as `intuition-cad install` downloads it
+        run: python -c "import kernel_fetch; print(kernel_fetch.fetch())"
+      - name: This share of the test suite
+        shell: bash
+        run: |
+          set -o pipefail
+          python tests/run_tests.py --shard "${{ matrix.shard }}/$SHARDS" \
+            --report "shard-${{ matrix.shard }}.json" 2>&1 | tee "suite-${{ matrix.shard }}.log"
+      - name: Keep the log and the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-shard-${{ matrix.shard }}
+          path: |
+            suite-${{ matrix.shard }}.log
+            shard-${{ matrix.shard }}.json
+          overwrite: true
+
+  all:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: macos-shard-*
+          path: reports
+          merge-multiple: true
+      - name: Every module ran once and passed
+        if: always()
+        run: python3 tests/_shards.py collect reports --shards "$SHARDS" --summary "$GITHUB_STEP_SUMMARY"
+      - name: No share failed, was cancelled or was skipped
+        if: always()
+        env:
+          RESULT: ${{ needs.shard.result }}
+        run: |
+          [ "$RESULT" = success ] || { echo "the shards' result is '$RESULT'"; exit 1; }

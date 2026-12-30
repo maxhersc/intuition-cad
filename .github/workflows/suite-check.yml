@@ -9,6 +9,7 @@ on:
       - .github/workflows/suite.yml
       - .github/workflows/suite-check.yml
       - .github/workflows/windows.yml
+      - .github/workflows/macos.yml
       - tests/run_tests.py
       - tests/_shards.py
       - tools/cloud_setup.sh
@@ -23,10 +24,13 @@ jobs:
   windows:
     uses: ./.github/workflows/windows.yml
 
-  # Stands where release.yml's `tag` job stands: runs only if both suites passed.
+  macos:
+    uses: ./.github/workflows/macos.yml
+
+  # Stands where release.yml's `tag` job stands: runs only if every suite passed.
   gate:
-    needs: [test, windows]
+    needs: [test, windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: echo "Both suites passed; a release would be tagged here."
+      - run: echo "Every suite passed; a release would be tagged here."
