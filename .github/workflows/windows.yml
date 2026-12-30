@@ -1,8 +1,11 @@
-# The full test suite on Windows with the real kernel (docs/WINDOWS.md). Run by
-# hand, and on pushes to a branch named claude/windows*. It publishes nothing.
+# The full test suite on Windows with the real kernel (docs/WINDOWS.md). Called
+# by release.yml, which publishes nothing until it passes, and by
+# suite-check.yml; also run by hand, and on pushes to a branch named
+# claude/windows*. It publishes nothing itself.
 name: windows
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: ["claude/windows*"]
@@ -10,8 +13,9 @@ on:
 permissions:
   contents: read
 
+# The caller's name is in the group: a run by hand never cancels a release's.
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -52,3 +56,29 @@ jobs:
             suite-${{ matrix.shard }}.log
             shard-${{ matrix.shard }}.json
           overwrite: true
+
+  all:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: windows-shard-*
+          path: reports
+          merge-multiple: true
+      - name: Every module ran once and passed
+        if: always()
+        run: python3 tests/_shards.py collect reports --shards "$SHARDS" --summary "$GITHUB_STEP_SUMMARY"
+      - name: No share failed, was cancelled or was skipped
+        if: always()
+        env:
+          RESULT: ${{ needs.shard.result }}
+        run: |
+          [ "$RESULT" = success ] || { echo "the shards' result is '$RESULT'"; exit 1; }

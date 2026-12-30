@@ -1,6 +1,6 @@
-# The suite as the release runs it, with no way to publish: read-only
+# The suites as the release runs them, with no way to publish: read-only
 # permissions and no job that tags, uploads or calls anything outside. Runs on
-# a pull request that changes how the suite is run.
+# a pull request that changes how they are run.
 name: suite-check
 
 on:
@@ -8,6 +8,7 @@ on:
     paths:
       - .github/workflows/suite.yml
       - .github/workflows/suite-check.yml
+      - .github/workflows/windows.yml
       - tests/run_tests.py
       - tests/_shards.py
       - tools/cloud_setup.sh
@@ -19,10 +20,13 @@ jobs:
   test:
     uses: ./.github/workflows/suite.yml
 
-  # Stands where release.yml's `tag` job stands: runs only if the suite passed.
+  windows:
+    uses: ./.github/workflows/windows.yml
+
+  # Stands where release.yml's `tag` job stands: runs only if both suites passed.
   gate:
-    needs: test
+    needs: [test, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: echo "The suite passed; a release would be tagged here."
+      - run: echo "Both suites passed; a release would be tagged here."

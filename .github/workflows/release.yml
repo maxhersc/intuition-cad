@@ -5,6 +5,8 @@
 #   test     lint and the FULL suite on Linux, with the real kernel, gmsh and
 #            ccx, split over 16 parallel jobs (suite.yml; tests/_shards.py).
 #            One failed, missing or verdict-less module stops the release
+#   windows  the same full suite on Windows (windows.yml), at the same time;
+#            it stops the release the same way
 #   tag      raises the version (a patch, or the `minor` / `major` label of a
 #            merged pull request), writes the notes from the pull requests'
 #            titles, and pushes one `Release` commit and its tag to main
@@ -73,8 +75,13 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/suite.yml
 
+  windows:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/windows.yml
+
   tag:
-    needs: test
+    needs: [test, windows]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

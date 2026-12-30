@@ -21,7 +21,12 @@ something a user gets is tested and published with no step from anyone
    each module, its shard and what failed, and the logs are the run's
    `suite-log` artifact. A failed, cancelled or missing shard stops the
    release.
-3. **tag**: the version is raised (a patch, 0.5.0 → 0.5.1; a merged pull
+   **windows** (`.github/workflows/windows.yml`) runs the same full suite on
+   GitHub's Windows machines at the same time, with the kernel downloaded as
+   `install` gets it, and the same check that every module ran once and passed
+   (the owner, 2026-12-30: versions up to 0.8.5 reported 0 N at every joint on
+   Windows). macOS is not tested by a release.
+3. **tag** (only when both passed): the version is raised (a patch, 0.5.0 → 0.5.1; a merged pull
    request labelled `minor` makes it 0.6.0, `major` 1.0.0), in every file a
    user reads it in (`VERSION_FILES`). The notes are the merged pull
    requests' titles, written to `release-notes/<version>.md`. One
@@ -86,13 +91,17 @@ time still runs. To refresh the times from a green run, download its
 `python3 tests/_shards.py times <folder> --shards 16`.
 
 `tools/cloud_setup.sh` takes about 40 s on a runner, so it is not cached.
-`.github/workflows/suite-check.yml` runs the same suite, with no way to
-publish, on a pull request that changes how the suite is run.
+`.github/workflows/suite-check.yml` runs both suites, with no way to
+publish, on a pull request that changes how they are run.
+
+The two suites are 32 jobs and at most 20 run at once, so some wait and a
+release takes longer than either suite alone.
 
 ## When it goes wrong
 
-- **The suite fails:** nothing is tagged or published. The next merge that
-  fixes it releases everything.
+- **Either suite fails:** nothing is tagged or published. The next merge that
+  fixes it releases everything. A failure that is not the code's (a runner or
+  download that broke) goes away with "Re-run failed jobs" on the run's page.
 - **Publishing fails after the tag was pushed** (an expired token, say):
   fix the cause and rerun the failed jobs from the run's page; the tag and
   the notes are already on `main`.
