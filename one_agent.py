@@ -876,16 +876,20 @@ GENERATE_HELP = (
     "it grows around), `fixed` (held), `loads` (total force in N on a region), `avoid`. "
     "Holes through kept bodies are kept clear along their axis and nothing grows past a "
     "flat held face (`clear_holes: false` stops both); put an `avoid` body wherever else "
-    "something must go. One "
-    "candidate is grown per value of `volumes` (share of the free room filled besides the kept bodies, default 0.08, "
-    "0.12, 0.2) and of `margins_mm` (room beyond the connections; or give `space`), and "
-    "judged in each material given in materials [{name, E_gpa, density_g_cm3, yield_mpa, source, "
-    "process}]: mass in g, largest displacement in mm, stress in MPa away from the supports, "
+    "something must go. Keep "
+    "what is given small: a ring round each bolt hole, not a whole plate, since a kept body is "
+    "weight the shape cannot lose. Loads that never act together get different `case` names; "
+    "each then acts alone and the worst counts. For each yield_mpa in materials [{name, E_gpa, "
+    "density_g_cm3, yield_mpa, source, process}] one part is sized to be as light as the strength "
+    "allows (`limits.min_safety_factor`, else 2), and one stiffer part is grown per value of "
+    "`volumes` (share of the free room filled, default 0.07, 0.12) and of `margins_mm` (room "
+    "beyond the connections; or give `space`). Each is measured: mass in g, largest "
+    "displacement in mm, the stress in MPa that 99.9 % of it is under, the local peak, "
     "safety factor, and for a machined, cast or molded one what `simulate make` measures. "
     "`limits` marks who fails. The answer is one ranked table, a picture and a design file "
     "per alternative under build/generate/; copy the chosen one into parts/ and `build` it. "
-    "The design is not changed and no model is called. Shapes are stiffest for their "
-    "material, not strength- or buckling-optimized. A figure that cannot be measured is "
+    "The design is not changed and no model is called. Buckling and fatigue are "
+    "not in it. A figure that cannot be measured is "
     "NOT MEASURED. Takes minutes."
 )
 
@@ -977,7 +981,8 @@ def core_tools() -> list[dict]:
                        "description": "where it is held: a body or \"Body:faces(...)\""},
              "loads": {"type": "array", "items": {"type": "object", "properties": {
                  "at": {"type": "string"},
-                 "force_n": {"type": "array", "items": {"type": "number"}}},
+                 "force_n": {"type": "array", "items": {"type": "number"}},
+                 "case": {"type": "string", "description": "loads of one case act together"}},
                  "required": ["at", "force_n"]}},
              "avoid": {"type": "array", "items": {"type": "string"},
                        "description": "space it must stay out of"},

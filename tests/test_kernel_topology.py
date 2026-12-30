@@ -25,7 +25,6 @@ the volume asked changes the volume reached.
 """
 import json
 import os
-import time
 
 os.environ["AI_CAD_BACKEND"] = "kernel"
 os.environ["AI_CAD_KERNEL_UNFENCED"] = "1"     # the scripts import kernel modules
@@ -129,13 +128,12 @@ shape = topology(space=space, keep=[pad, hub], avoid=[bore], fixed=[pad.Faces[1]
                  E_gpa=2.3, E_source="datasheet: PETG", process="printed", cell_mm=2.5)
 add_body("Arm", shape.cut(bore))
 '''
-t = time.time()
-r = kernel_json(f"import json\nfrom athena_kernel import program, topology\nprogram.run({PROGRAM!r})\n"
+r = kernel_json(f"import json, time\nfrom athena_kernel import program, topology\nbegan = time.time()\nprogram.run({PROGRAM!r})\nbuilt = time.time() - began\n"
                 "s = model.shape_of(model.get_body('Arm'))\n"
                 "cyl = [round(f.Surface.Radius, 3) for f in s.Faces if 'Cylinder' in str(f.Surface)]\n"
                 "print(json.dumps({'valid': s.isValid(), 'volume': s.Volume, 'faces': len(s.Faces), "
-                "'cylinders': cyl, 'last': topology.LAST}))")
-first = time.time() - t
+                "'cylinders': cyl, 'built_s': built, 'last': topology.LAST}))")
+first = r.get("built_s", 0)     # the build alone: the request also draws a picture
 last = r.get("last", {})
 check("the program builds a valid body", r.get("valid") is True, r.get("error") or "")
 check("the exact keep shapes are in it: the 5 mm bore is a true cylinder",
@@ -143,11 +141,10 @@ check("the exact keep shapes are in it: the 5 mm bore is a true cylinder",
 check("its numbers: the fill asked, the stiffness, the grid, the process, the limits",
       abs(last.get("volume_fraction_reached", 0) - 0.3) < 0.02 and last.get("process") == "printed"
       and last.get("compliance_nmm", 0) > 0 and len(last.get("limits", [])) == 4, last)
-t = time.time()
-r2 = kernel_json(f"import json\nfrom athena_kernel import program, topology\nprogram.run({PROGRAM!r})\n"
+r2 = kernel_json(f"import json, time\nfrom athena_kernel import program, topology\nbegan = time.time()\nprogram.run({PROGRAM!r})\nbuilt = time.time() - began\n"
                  "print(json.dumps({'volume': model.shape_of(model.get_body('Arm')).Volume, "
-                 "'last': topology.LAST}))")
-again = time.time() - t
+                 "'built_s': built, 'last': topology.LAST}))")
+again = r2.get("built_s", 1e9)
 check("a second build of the same program is kept, not solved again",
       r2.get("last", {}).get("kept") is True and again < first / 3,
       f"first {first:.1f} s, again {again:.1f} s")

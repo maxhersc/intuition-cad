@@ -750,7 +750,7 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     # so the wait follows it: the limit and a margin, never less than the rest.
     usual = {"motion": 30.0, "stress": 45.0, "print": 45.0, "drive": 45.0, "cnc": 45.0,
              "thermal": 45.0, "modal": 45.0, "buckling": 45.0, "make": 45.0,
-             "topology": 240.0, "flow": 90.0, "coupled": 120.0,
+             "topology": 240.0, "topology_ahead": 240.0, "flow": 90.0, "coupled": 120.0,
              "airfoil": 600.0, "wing": 600.0, "propeller": 600.0}
     if which in usual:
         try:
@@ -772,6 +772,10 @@ def measure(query: str, design: str | None = None, **args) -> dict:
         else:
             margin = 20.0
         wait = max(wait, limit + margin)
+    if which == "topology_ahead":       # each run has its own limit; they go side by side
+        runs = args.get("runs") or []
+        wait = max(wait, 60.0 + len(runs) * max(
+            [float(r.get("time_limit_s") or 240.0) + 30.0 for r in runs] or [0.0]))
     if which == "held":
         # the limit is sent, so the kernel's and the wait cannot differ
         if args.get("time_limit_s") is None:

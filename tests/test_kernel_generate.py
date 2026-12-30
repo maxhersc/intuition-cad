@@ -73,4 +73,53 @@ print(json.dumps({"stopped": first["stopped"], "kept": kept}))
 check("a solve the time limit cut is solved again, not read back",
       r.get("stopped") != "time" or r.get("kept") is False, r)
 
-raise SystemExit(report(min_checks=7))
+section("sized for strength, in load cases, solved ahead")
+r = kernel_json('''
+import json, time
+from athena_kernel import topology
+def call(stress):
+    return dict(keep=["Wall", "Tip"], fixed=['Wall:faces(at="min x")'], volume=0.5,
+        loads=[{"at": ["Tip"], "force_n": [0, 0, -300], "case": "down"},
+               {"at": ["Tip"], "force_n": [0, 100, 0], "case": "side"}],
+        max_stress_mpa=stress, cells=6000, beyond_keep=True, clear_holes=True)
+ahead = topology.solve_ahead([call(5.0), call(40.0)])
+# what a picture or a look at its validity leaves in a body
+for name in ("Wall", "Tip"):
+    s = model.get_body(name).Shape
+    s.tessellate(0.1); s.isValid()
+out = {}
+for stress in (5.0, 40.0):
+    s = topology.topology(triangles=3000, **call(stress))
+    out[str(stress)] = {"mm3": s.Volume, "valid": s.isValid(), **{k: topology.LAST[k] for k in
+        ("pieces", "kept", "estimated_peak_mpa", "free_share")}}
+print(json.dumps({"ahead": ahead, "out": out, "chosen": topology.LAST["chosen"]}))
+''')
+strong, light = (r.get("out", {}).get(k, {}) for k in ("5.0", "40.0"))
+check("both were solved ahead, and found by the programs that asked for them",
+      r.get("ahead", {}).get("solved") == 2 and strong.get("kept") and light.get("kept"), r)
+check("each is one valid piece", all(x.get("valid") and x.get("pieces") == 1
+                                     for x in (strong, light)), r)
+check("a higher allowed stress is a lighter part", light.get("mm3", 9e9) < strong.get("mm3", 0), r)
+check("the load cases are said", any("2 load cases" in c for c in r.get("chosen", [])), r)
+
+section("a surface that is several pieces")
+r = kernel_json('''
+import json
+import numpy as np
+from athena_kernel import topology
+def box(x, size):
+    s = Part.makeBox(size, size, size, V(x, 0, 0))
+    pts, tris = s.tessellate(0.1)
+    return [tuple(p) for p in pts], tris
+points, triangles = [], []
+for x, size in ((0, 10), (20, 8), (40, 1)):
+    p, t = box(x, size)
+    triangles += [tuple(k + len(points) for k in tri) for tri in t]
+    points += p
+s = topology._solids_of(points, triangles)
+print(json.dumps({"solids": len(s.Solids), "mm3": s.Volume, "valid": s.isValid()}))
+''')
+check("each piece is a solid of its own, and a crumb is left out",
+      r.get("solids") == 2 and r.get("valid") and abs(r.get("mm3", 0) - 1512) < 0.01, r)
+
+raise SystemExit(report(min_checks=12))
