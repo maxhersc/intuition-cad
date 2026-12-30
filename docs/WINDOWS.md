@@ -6,7 +6,8 @@ says what was changed so that `uvx --from <wheel URL> intuition-cad install`
 can work on Windows 10 and 11 (x86_64).
 
 **Tested since 2026-12-22 on GitHub's Windows Server machines**
-(`.github/workflows/windows.yml`): the whole suite, with the real FreeCAD
+(`.github/workflows/windows.yml`), and since 2026-12-30 **no release is made
+until it passes** (`RELEASING.md`): the whole suite, with the real FreeCAD
 archive downloaded and unpacked as an install does it, the real server over
 stdio, gmsh, CalculiX and MuJoCo. That found and fixed: a save lost when another
 program had the file open (`portable.replace`), labels with no font, an entry

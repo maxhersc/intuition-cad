@@ -109,10 +109,24 @@ check("every script the workflow runs is there",
       len(scripts) >= 2 and all((ROOT / s).is_file() for s in scripts), scripts)
 check("it can only read", "permissions:\n  contents: read\n" in wf and not re.search(r": write\b", wf)
       and "secrets" not in wf)
+win = code("windows.yml")
+matrix = [int(v) for v in re.search(r"shard: \[([\d, ]+)\]", win)[1].split(",")]
+check("Windows can be called, and runs every share of the full suite",
+      "  workflow_call:\n" in win and matrix == list(range(1, int(re.search(r"SHARDS: (\d+)", win)[1]) + 1))
+      and '--shard "${{ matrix.shard }}/$SHARDS"' in win and "set -o pipefail" in win
+      and "fail-fast: false" in win and not re.search(r"tests/run_tests.py [a-z]", win), matrix)
+check("its last job always runs, collects every share and fails a share that failed",
+      re.search(r"  all:\n    needs: shard\n    if: always\(\)", win) is not None
+      and '_shards.py collect reports --shards "$SHARDS"' in win and '[ "$RESULT" = success ]' in win)
+check("a run by hand cannot cancel a release's", "group: windows-${{ github.workflow }}-" in win)
+check("it can only read", "permissions:\n  contents: read\n" in win and not re.search(r": write\b", win)
+      and "secrets" not in win)
 checking = code("suite-check.yml")
+check("a change to either suite is checked before it merges",
+      "needs: [test, windows]" in checking and "- .github/workflows/windows.yml" in checking)
 check("the test-only workflow cannot publish",
       "contents: read" in checking and not re.search(r": write\b", checking)
       and "secrets" not in checking and "release.py" not in checking
       and "release.yml" not in checking)
 
-raise SystemExit(report(min_checks=35))
+raise SystemExit(report(min_checks=40))
