@@ -159,8 +159,8 @@ its subagents, its own file tools and git) decides the order.
 - `serve --workspace DIR` gives a server its own kernel settings, logs and
   renders, for running many at once; `swarm --root DIR --count N` writes one
   config per worker. See `SWARM.md`.
-- **The core set by default.** A server lists 17 tools: `project`, `build`, `import`,
-  `state`, `render`, `measure`, `simulate`, `accept`,
+- **The core set by default.** A server lists 19 tools: `project`, `build`, `import`,
+  `state`, `render`, `measure`, `simulate`, `run_code`, `generate`, `accept`,
   `check`, `done`, `part`, `catalog`, `bom`, `review`, `show`, `export` and `page`. `serve --tools all` (or
   `AI_CAD_TOOLS=all`, or `install --tools all`) also lists the contract between parts
   (`contract`, `interfaces`, `envelope`, `integrate`), the electrical record
@@ -310,7 +310,7 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_TELEMETRY` | on (installed copy only) | `0` stops the anonymous usage counts (`telemetry.py`, [PRIVACY.md](PRIVACY.md)); so does `DO_NOT_TRACK=1`, or `uvx intuition-cad telemetry off`. |
 | `AI_CAD_TELEMETRY_URL` | PostHog, US | Another URL to send the counts to (the tests). |
 | `AI_CAD_TELEMETRY_KEY` | the project's public key | Another project's key (the tests). |
-| `AI_CAD_TOOLS` | `core` | `all` lists every tool, not only the 16 of the core set (`TOOL_SURFACE.md`); `serve --tools` wins over it, and `--dev`, `--run-dir` and a research arm list `all` whatever it says. |
+| `AI_CAD_TOOLS` | `core` | `all` lists every tool, not only the 19 of the core set (`TOOL_SURFACE.md`); `serve --tools` wins over it, and `--dev`, `--run-dir` and a research arm list `all` whatever it says. |
 | `AI_CAD_REVIEWER` | — | The MCP server's `review`, which prepares a packet for a reader that did not build the design (`DESIGN_REVIEW.md`), is listed unless this is `0`. |
 
 **Runs and edits**

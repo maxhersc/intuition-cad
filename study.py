@@ -136,6 +136,9 @@ def tests_of(raw, items: list[dict], held: bool) -> list[Test]:
 # ─── one variant ────────────────────────────────────────────────────────────
 
 _pool: kernel_pool.KernelPool | None = None
+#: Where its folders go: the MCP server names one in its workspace, so that what a copy
+#: solved is found by the kernel that builds the design. None: a temporary folder.
+root = None
 #: One study at a time: variants share one kernel process and its one design.
 _lock = threading.Lock()
 DESIGN = "athena-study"
@@ -144,7 +147,7 @@ DESIGN = "athena-study"
 def pool() -> kernel_pool.KernelPool:
     global _pool
     if _pool is None:
-        _pool = kernel_pool.KernelPool(size=1)
+        _pool = kernel_pool.KernelPool(size=1, root=root)
     return _pool
 
 

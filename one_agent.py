@@ -75,6 +75,7 @@ import rewind_edit
 import recipe_runs
 import runtime
 import script_run
+import generate
 import study
 import timing
 
@@ -870,6 +871,30 @@ RUN_CODE_HELP = (
     "'axis': 'x', 'load_along': 'z'}, load_n=10, E_gpa=200, source='brief: steel')\n      low, "
     "high = (t, high) if a['deflection_mm'] > 1 else (low, t)\n  result = high")
 
+GENERATE_HELP = (
+    "Generative design: make the part from what it must do. Build the design with only what "
+    "is GIVEN, as bodies (pads and bosses it bolts or mounts by, a ring round each bore, "
+    "regions to stay out of); no shape of the part is needed. Then name `keep` (the bodies "
+    "it grows around), `fixed` (held), `loads` (total force in N on a region), `avoid`. "
+    "Holes through kept bodies are kept clear along their axis and nothing grows past a "
+    "flat held face (`clear_holes: false` stops both); put an `avoid` body wherever else "
+    "something must go. Keep "
+    "what is given small: a ring round each bolt hole, not a whole plate, since a kept body is "
+    "weight the shape cannot lose. Loads that never act together get different `case` names; "
+    "each then acts alone and the worst counts. For each yield_mpa in materials [{name, E_gpa, "
+    "density_g_cm3, yield_mpa, source, process}] one part is sized to be as light as the strength "
+    "allows (`limits.min_safety_factor`, else 2), and one stiffer part is grown per value of "
+    "`volumes` (share of the free room filled, default 0.07, 0.12) and of `margins_mm` (room "
+    "beyond the connections; or give `space`). Each is measured: mass in g, largest "
+    "displacement in mm, the stress in MPa that 99.9 % of it is under, the local peak, "
+    "safety factor, and for a machined, cast or molded one what `simulate make` measures. "
+    "`limits` marks who fails. The answer is one ranked table, a picture and a design file "
+    "per alternative under build/generate/; copy the chosen one into parts/ and `build` it. "
+    "The design is not changed and no model is called. Buckling and fatigue are "
+    "not in it. A figure that cannot be measured is "
+    "NOT MEASURED. Takes minutes."
+)
+
 STUDY_HELP = (
     "Try values of the design's numbers and compare the test results. `vary` "
     "names numbers the program states in `P`, each with the values to "
@@ -949,6 +974,42 @@ def core_tools() -> list[dict]:
              "args": {"description": "the query's arguments; for a script anything, its `args`"},
              "time_limit_s": {"type": "number"},
              "seed": {"type": "integer"}}}},
+        {"name": "generate",
+         "description": GENERATE_HELP,
+         "input_schema": {"type": "object", "properties": {
+             "keep": {"type": "array", "items": {"type": "string"},
+                      "description": "bodies the part is grown around"},
+             "fixed": {"type": "array", "items": {"type": "string"},
+                       "description": "where it is held: a body or \"Body:faces(...)\""},
+             "loads": {"type": "array", "items": {"type": "object", "properties": {
+                 "at": {"type": "string"},
+                 "force_n": {"type": "array", "items": {"type": "number"}},
+                 "case": {"type": "string", "description": "loads of one case act together"}},
+                 "required": ["at", "force_n"]}},
+             "avoid": {"type": "array", "items": {"type": "string"},
+                       "description": "space it must stay out of"},
+             "space": {"type": "string", "description": "optional: the only room it may fill"},
+             "volumes": {"type": "array", "items": {"type": "number"}},
+             "margins_mm": {"type": "array", "items": {"type": "number"}},
+             "materials": {"type": "array", "items": {"type": "object", "properties": {
+                 "name": {"type": "string"}, "E_gpa": {"type": "number"},
+                 "poisson": {"type": "number"}, "density_g_cm3": {"type": "number"},
+                 "yield_mpa": {"type": "number"}, "source": {"type": "string"},
+                 "process": {"type": "string", "enum": list(generate.PROCESSES)},
+                 "min_feature_mm": {"type": "number"}}}},
+             "limits": {"type": "object", "properties": {
+                 k: {"type": "number"} for k in generate.LIMIT_FIELDS}},
+             "min_feature_mm": {"type": "number"},
+             "cell_mm": {"type": "number"},
+             "check": {"type": "boolean"},
+             "clear_holes": {"type": "boolean"},
+             "mesh_mm": {"type": "number"},
+             "cells": {"type": "integer"},
+             "stress_limit_s": {"type": "number"},
+             "solve_limit_s": {"type": "number"},
+             "time_limit_s": {"type": "number", "description": "no new shape is started after "
+                              "this (default 2400); one under way is finished"}},
+             "required": ["keep", "fixed", "loads"]}},
         {"name": "study",
          "description": STUDY_HELP,
          "input_schema": {"type": "object", "properties": {
@@ -1418,6 +1479,10 @@ class _Run:
             return self.simulate({"query": args["query"], "args": args.get("args")})
         return script_run.handle(self, args, text=lambda out: Sized(
             simulate_text(out), lambda n: simulate_text(out, n)))
+
+    def generate(self, args):
+        """Candidate parts grown from connections and loads (`generate.py`)."""
+        return generate.handle(self, args, measure=_measure)
 
     def study(self, args):
         """Values of `P` against test results, on copies (`study.py`)."""
@@ -1948,7 +2013,7 @@ class _Run:
     def dispatch(self, call):
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "measure": self.measure, "simulate": self.simulate,
-                   "study": self.study, RUN_CODE: self.run_code,
+                   "study": self.study, "generate": self.generate, RUN_CODE: self.run_code,
                    "look": self.look,
                    "script": self.script, "program": self.program,
                    PROGRAM_EDIT: self.program_edit,
