@@ -1,6 +1,6 @@
 """Topology optimization of a design region into a body (TOPOLOGY.md).
 
-    topology(space, fixed, loads, keep=None, avoid=None, volume=0.3,
+    topology(space=None, fixed=..., loads=..., keep=None, avoid=None, volume=0.3,
              min_feature_mm=None, cell_mm=None, E_gpa=None, E_source=None, poisson=0.3,
              process=None, max_iterations=None, time_limit_s=None)
 
@@ -64,6 +64,9 @@ UPSAMPLE = 3
 SIGMA = 1.0
 TAUBIN = 25
 REACH_CELLS = 2
+#: Room added on every side of the connections when no `space` is given, as a share
+#: of the largest dimension of the box around them (`margin_mm` states it).
+MARGIN_SHARE = 0.1
 PROCESSES = ("printed", "machined", "cast", "molded", "any")
 CACHE_VERSION = "topology-1"
 
@@ -130,6 +133,56 @@ def _regions(value, who):
 
 def _key(shape):
     return opcache.shape_key(shape)
+
+
+def _holes(keeps, space_box):
+    """A cylinder for every full round hole in the *keeps*, run right through the
+    space, so nothing grows across it."""
+    reach = space_box.DiagonalLength
+    out, seen = [], set()
+    for keep in keeps:
+        for face in keep.Faces:
+            if type(face.Surface).__name__ != "Cylinder":
+                continue
+            u0, u1, v0, v1 = face.ParameterRange
+            if u1 - u0 < 2 * math.pi - 1e-3:
+                continue
+            axis, centre = face.Surface.Axis, face.Surface.Center
+            point = face.valueAt(u0, (v0 + v1) / 2)
+            away = point - centre
+            away = away - axis * away.dot(axis)
+            if face.normalAt(u0, (v0 + v1) / 2).dot(away) >= 0:
+                continue                        # a boss, not a hole
+            foot = centre - axis * centre.dot(axis)
+            key = (round(face.Surface.Radius, 4), tuple(round(c, 3) for c in foot),
+                   tuple(round(abs(c), 4) for c in axis))
+            if key in seen:
+                continue
+            seen.add(key)
+            mid = point - away
+            out.append(Part.makeCylinder(face.Surface.Radius, 2 * reach,
+                                         mid - axis * reach, axis))
+    return out
+
+
+def _behind(fixed, space_box):
+    """For every flat held face, the room on the far side of its plane, as a box."""
+    reach = space_box.DiagonalLength
+    out = []
+    for region in fixed:
+        if region.Solids:           # a whole body held: no one face says which side
+            continue
+        for face in region.Faces:
+            if not model.is_planar(face):
+                continue
+            normal = V(*model.outward(face))
+            centre = face.CenterOfMass
+            square = Part.makePlane(4 * reach, 4 * reach, V(0, 0, 0), V(0, 0, 1))
+            square.translate(V(-2 * reach, -2 * reach, 0))
+            square.Placement = App.Placement(centre, App.Rotation(V(0, 0, 1), normal))\
+                .multiply(square.Placement)
+            out.append(square.extrude(normal * reach))
+    return out
 
 
 # ── voxels ──────────────────────────────────────────────────────────────────
@@ -279,14 +332,9 @@ class Problem:
 
     def __init__(self, space, fixed, loads, keep=None, avoid=None, volume=0.3,
                  min_feature_mm=None, cell_mm=None, poisson=0.3, max_iterations=None,
-                 time_limit_s=None):
+                 time_limit_s=None, margin_mm=None, clear_holes=False, cells=None,
+                 beyond_keep=False):
         spaces = _regions(space, "`space`")
-        if not spaces:
-            raise TopologyError("`space` is the region material may go in: a Part solid "
-                                "or a body's name")
-        self.space = spaces[0] if len(spaces) == 1 else spaces[0].fuse(spaces[1:])
-        if not self.space.Solids:
-            raise TopologyError("`space` has no solid: it is the VOLUME material may fill")
         self.keep = _regions(keep, "`keep`")
         self.avoid = _regions(avoid, "`avoid`")
         self.fixed = _regions(fixed, "`fixed`")
@@ -294,8 +342,28 @@ class Problem:
             raise TopologyError("nothing is held (`fixed`): with no support every shape "
                                 "is free to move, so none is stiffest")
         self.loads = _loads(loads)
+        said = []
+        if spaces:
+            if margin_mm is not None:
+                said.append("`margin_mm` is not used: `space` is given")
+            self.space = spaces[0] if len(spaces) == 1 else spaces[0].fuse(spaces[1:])
+        else:
+            self.space = self._space_around(margin_mm, said)
+        if not self.space.Solids:
+            raise TopologyError("`space` has no solid: it is the VOLUME material may fill")
+        if clear_holes:
+            holes = _holes(self.keep, model.bbox(self.space))
+            if holes:
+                self.avoid = self.avoid + holes
+                said.append(f"{len(holes)} hole(s) through `keep` bodies kept clear along their "
+                            "axis, for the pin or screw and the tool that turns it")
+            behind = _behind(self.fixed, model.bbox(self.space))
+            if behind:
+                self.avoid = self.avoid + behind
+                said.append("nothing grows past a flat held face, into what it is mounted on")
         self.heat = isinstance(self.loads[0][1], float)
         self.volume = _number(volume, "volume", 0.02, 0.9)
+        self.beyond_keep = bool(beyond_keep)
         self.poisson = _number(poisson, "poisson", 0.0, 0.49)
         self.max_iterations = int(_number(max_iterations or DEFAULT_ITERATIONS,
                                           "max_iterations", 5, MAX_ITERATIONS))
@@ -305,16 +373,16 @@ class Problem:
             box.add(model.bbox(k))
         self.box = box
         dims = (box.XLength, box.YLength, box.ZLength)
-        said = []
         if cell_mm is not None:
             h = _number(cell_mm, "cell_mm", positive=True)
             said.append(f"cell {h:g} mm stated")
         else:
-            h = (dims[0] * dims[1] * dims[2] / DEFAULT_CELLS) ** (1 / 3)
+            budget = int(_number(cells or DEFAULT_CELLS, "cells", 1000, MAX_CELLS))
+            h = (dims[0] * dims[1] * dims[2] / budget) ** (1 / 3)
             if min_feature_mm is not None:
                 h = min(h, _number(min_feature_mm, "min_feature_mm", positive=True) / 3)
             h = max(h, min(dims) / 64.0) if min(dims) > 0 else h
-            said.append(f"cell {h:.3g} mm chosen for about {DEFAULT_CELLS:,} cells"
+            said.append(f"cell {h:.3g} mm chosen for about {budget:,} cells"
                         + (" or a third of `min_feature_mm`" if min_feature_mm else ""))
         counts = [topopt.round_up(max(4, int(math.ceil(d / h)) + 2), 4) for d in dims]
         cells = counts[0] * counts[1] * counts[2]
@@ -339,6 +407,27 @@ class Problem:
         self._key = None
         self.key()
 
+    def _space_around(self, margin_mm, said):
+        """The room material may fill when none was drawn: the box around everything
+        that is held, loaded or kept, grown by the margin on every side."""
+        shapes = self.keep + self.fixed + [s for regions, _ in self.loads for s in regions]
+        box = model.bbox(shapes[0])
+        for s in shapes[1:]:
+            box.add(model.bbox(s))
+        largest = max(box.XLength, box.YLength, box.ZLength)
+        margin = (MARGIN_SHARE * largest if margin_mm is None
+                  else _number(margin_mm, "margin_mm", lo=0.0))
+        lo = (box.XMin - margin, box.YMin - margin, box.ZMin - margin)
+        size = (box.XLength + 2 * margin, box.YLength + 2 * margin, box.ZLength + 2 * margin)
+        if min(size) <= 1e-6:
+            raise TopologyError("the connections are all in one plane and the margin is 0, so "
+                                "there is no room for material: give `margin_mm` or `space`")
+        said.append(f"no `space` given: the box around the connections and loads grown "
+                    f"{margin:.3g} mm on every side"
+                    + ("" if margin_mm is not None else " (`margin_mm` states it)")
+                    + f", {size[0]:.3g} x {size[1]:.3g} x {size[2]:.3g} mm")
+        return Part.makeBox(*size, V(*lo))
+
     def key(self):
         """The run's identity, computed ONCE: a shape's BREP text gains its
         triangulation when the solve tessellates it, so hashing it again later gave
@@ -353,7 +442,7 @@ class Problem:
                  [_key(s) for s in self.fixed],
                  [([_key(s) for s in r], f if self.heat else f.tolist()) for r, f in self.loads],
                  round(self.volume, 6), round(self.poisson, 6), round(self.h, 9), self.n,
-                 round(self.radius, 6), self.max_iterations, _solver_version()]
+                 round(self.radius, 6), self.max_iterations, self.beyond_keep, _solver_version()]
         return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()
 
 
@@ -368,7 +457,7 @@ def _solver_version():
         h = hashlib.sha1(CACHE_VERSION.encode())
         for obj in (topopt.ke_h8, topopt.ke_heat, topopt.Grid, topopt._interp_1d, topopt.prolongations,
                     topopt._Multigrid, topopt._Stiffness, topopt.density_filter,
-                    topopt.project, topopt.optimize, topopt.full_compliance, _inside, _near,
+                    topopt.project, topopt.optimize, topopt.full_compliance, topopt._damping, _inside, _near,
                     _node_mask, _solve):
             h.update(inspect.getsource(obj).encode())
         _SOLVER[0] = h.hexdigest()[:12]
@@ -455,12 +544,21 @@ def _solve(pb: Problem):
     if not design.any():
         raise TopologyError("no cell of `space` is free to change once `keep` and `avoid` "
                             "are taken out")
+    share = pb.volume
+    held, free = int(solid.sum()), int(design.sum())
+    if pb.beyond_keep:          # `volume` is of the room left once the keeps are in
+        share = (held + pb.volume * free) / (held + free)
+    elif held >= pb.volume * (held + free):
+        raise TopologyError(
+            f"`keep` and the loaded and held cells alone fill {100 * held / (held + free):.0f} % "
+            f"of the space, so `volume` {pb.volume:g} leaves nothing to connect them with: "
+            f"raise `volume`, or give more room")
     deadline = time.monotonic() + pb.seconds
     full = topopt.full_compliance(n, design.ravel(), solid.ravel(), force, fixed_dofs, pb.poisson,
                                   pb.heat)
     extra: dict = {}
     dens, history, stopped = topopt.optimize(
-        n, design.ravel(), solid.ravel(), force, fixed_dofs, pb.volume, pb.radius,
+        n, design.ravel(), solid.ravel(), force, fixed_dofs, share, pb.radius,
         nu=pb.poisson, max_iterations=pb.max_iterations, deadline=deadline, out=extra,
         heat=pb.heat)
     dens = dens.reshape(n)
@@ -498,12 +596,15 @@ def _unpack(text, shape):
 def result(pb: Problem):
     """(data, kept): the run for *pb*, from memory, disk or a solve."""
     key = pb.key()
-
-    def compute():
-        return diskcache.cached("topology", key, lambda: _solve(pb), min_seconds=0)
-    hit, _ = diskcache.get("topology", key)
-    data = opcache.memo("topology-data", (key,), compute, weight=lambda d: len(d["field"]) // 40)
-    return data, hit
+    hit, data = diskcache.get("topology", key)
+    # A solve the time limit cut is never taken back: the limit is not in the key, so
+    # keeping it would make a longer limit (or a quieter machine) change nothing.
+    if hit and data.get("stopped") != "time":
+        return data, True
+    data = _solve(pb)
+    if data["stopped"] != "time":
+        diskcache.put("topology", key, data)
+    return data, False
 
 
 # ── the answer and the solid ────────────────────────────────────────────────
@@ -625,45 +726,66 @@ def _solid(data, sigma=None, upsample=None, taubin=None, max_triangles=None):
     return solid
 
 
-def topology(space, fixed, loads, keep=None, avoid=None, volume=0.3, min_feature_mm=None,
-             cell_mm=None, E_gpa=None, E_source=None, poisson=0.3, process=None,
-             max_iterations=None, time_limit_s=None, join_keep=True,
-             k_w_mk=None, k_source=None):
+def topology(space=None, fixed=None, loads=None, keep=None, avoid=None, volume=0.3,
+             min_feature_mm=None, cell_mm=None, E_gpa=None, E_source=None, poisson=0.3,
+             process=None, max_iterations=None, time_limit_s=None, join_keep=True,
+             k_w_mk=None, k_source=None, margin_mm=None, clear_holes=False, cells=None, triangles=None, beyond_keep=False):
     """The program function: the optimized solid. With `join_keep` (default) it is
     trimmed to the exact `space`, the exact `keep` shapes are fused in and the exact
     `avoid` shapes cut out, so a bolt face, a bore or the space's wall is exact."""
     if process is not None and process not in PROCESSES:
         raise TopologyError(f"`process` is one of {', '.join(PROCESSES)} (got {process!r})")
     pb = Problem(space, fixed, loads, keep, avoid, volume, min_feature_mm, cell_mm, poisson,
-                 max_iterations, time_limit_s)
+                 max_iterations, time_limit_s, margin_mm, clear_holes, cells, beyond_keep)
+    triangles = int(_number(triangles or MAX_TRIANGLES, "triangles", 1000, MAX_TRIANGLES))
     data, kept = result(pb)
     key = pb.key()
-    shape = opcache.memo("topology-solid", (key, _mesher_version(), bool(join_keep)),
-                         lambda: _kept_solid(key, data, pb.keep if join_keep else [],
-                                             pb.avoid if join_keep else [],
-                                             pb.space if join_keep else None))
+    cuts = (pb.keep, pb.avoid, pb.space) if join_keep else ([], [], None)
+    if data["stopped"] == "time":
+        shape = _joined(_solid(data, max_triangles=triangles), *cuts)
+        skipped = list(TRIM_SKIPPED)
+    else:
+        shape, skipped = opcache.memo("topology-solid",
+                                      (key, _mesher_version(), bool(join_keep), triangles),
+                                      lambda: _kept_solid(key, data, *cuts, triangles=triangles))
     info = numbers(pb, data, E_gpa, E_source, process, kept, k_w_mk, k_source)
-    if TRIM_SKIPPED:
-        info["not_trimmed"] = list(TRIM_SKIPPED)
-        info["summary"] += ("; NOT trimmed by " + ", ".join(TRIM_SKIPPED)
+    if skipped:
+        info["not_trimmed"] = skipped
+        info["summary"] += ("; NOT trimmed by " + ", ".join(skipped)
                             + " (the boolean failed: the surface there is the smooth one)")
     info["faces"] = len(shape.Faces)
+    info.update(_joins(shape, pb.keep if join_keep else []))
+    if info["pieces"] > 1 or info["unjoined_keeps"]:
+        info["summary"] += (f"; NOT ONE PART: {info['pieces']} separate pieces (a kept region "
+                            "with no load or support on it has nothing to be joined by)")
     print("topology: " + info["summary"])
     LAST.clear()
     LAST.update(info)
     return shape
 
 
+def _joins(shape, keeps):
+    """How many separate pieces the result is, and which `keep` regions (by their
+    place in the list) are not in the largest."""
+    solids = sorted(shape.Solids, key=lambda s: -s.Volume)
+    if not solids:
+        return {"pieces": 0, "unjoined_keeps": list(range(len(keeps)))}
+    main = solids[0]
+    out = [i for i, k in enumerate(keeps)
+           if k.Solids and main.common(k).Volume < 0.5 * k.Volume]
+    return {"pieces": len(solids), "unjoined_keeps": out}
+
+
 #: The numbers of the last `topology()` a program ran (for its answer).
 LAST: dict = {}
 
 
-def _kept_solid(key, data, keeps, avoids=(), space=None):
+def _kept_solid(key, data, keeps, avoids=(), space=None, triangles=MAX_TRIANGLES):
     """The solid, from its exact BREP on disk when a kernel made it before (making
     it from the triangles and fusing the keeps took 13 s for a 12,000-triangle
     bracket; reading it back takes well under one)."""
     disk_key = (key, _mesher_version(), [_key(k) for k in keeps], [_key(a) for a in avoids],
-                _key(space) if space is not None else None)
+                _key(space) if space is not None else None, triangles)
     hit, text = diskcache.get("topology-solid", disk_key)
     if hit and text:
         shape = Part.Shape()
@@ -671,12 +793,14 @@ def _kept_solid(key, data, keeps, avoids=(), space=None):
             shape.importBrepFromString(text)
             solids = shape.Solids
             if solids:
-                return solids[0] if len(solids) == 1 else shape
+                return (solids[0] if len(solids) == 1 else shape), []
         except Exception:
             pass
-    shape = _joined(_solid(data), keeps, avoids, space)
-    diskcache.put("topology-solid", disk_key, shape.exportBrepToString())
-    return shape
+    shape = _joined(_solid(data, max_triangles=triangles), keeps, avoids, space)
+    skipped = list(TRIM_SKIPPED)
+    if not skipped:         # a failed trim is tried again next time, and said every time
+        diskcache.put("topology-solid", disk_key, shape.exportBrepToString())
+    return shape, skipped
 
 
 def _joined(shape, keeps, avoids=(), space=None):
@@ -712,16 +836,16 @@ def _joined(shape, keeps, avoids=(), space=None):
 TRIM_SKIPPED: list = []
 
 
-def topology_preview(space, fixed, loads, keep=None, avoid=None, volume=0.3,
+def topology_preview(space=None, fixed=None, loads=None, keep=None, avoid=None, volume=0.3,
                      min_feature_mm=None, cell_mm=None, E_gpa=None, E_source=None,
                      poisson=0.3, process=None, max_iterations=None, time_limit_s=None,
-                     k_w_mk=None, k_source=None):
+                     k_w_mk=None, k_source=None, margin_mm=None):
     """The `simulate("topology")` query: the numbers, never a body (read-only)."""
     try:
         if process is not None and process not in PROCESSES:
             raise TopologyError(f"`process` is one of {', '.join(PROCESSES)} (got {process!r})")
         pb = Problem(space, fixed, loads, keep, avoid, volume, min_feature_mm, cell_mm,
-                     poisson, max_iterations, time_limit_s)
+                     poisson, max_iterations, time_limit_s, margin_mm)
         data, kept = result(pb)
         out = numbers(pb, data, E_gpa, E_source, process, kept, k_w_mk, k_source)
     except TopologyError as exc:

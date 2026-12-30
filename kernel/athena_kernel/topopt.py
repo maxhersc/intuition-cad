@@ -137,19 +137,34 @@ def prolongations(n, levels: int = 4, dofs: int = 3):
     return Ps
 
 
+def _damping(A, Dinv, steps=12):
+    """4 / (3 x the largest eigenvalue of D^-1 A), by power iteration from a fixed
+    start, with a tenth added because the estimate comes from below."""
+    v = np.random.default_rng(0).random(A.shape[0])
+    largest = 1.0
+    for _ in range(steps):
+        v = Dinv * (A @ v)
+        largest = float(np.linalg.norm(v)) or 1.0
+        v /= largest
+    return 4.0 / (3.0 * 1.1 * largest)
+
+
 class _Multigrid:
-    def __init__(self, A, Ps, smooth=2, omega=0.6):
+    def __init__(self, A, Ps, smooth=1):
         self.As = [A]
         for P in Ps:
             self.As.append((P.T @ self.As[-1] @ P).tocsr())
-        self.Ps, self.smooth, self.omega = Ps, smooth, omega
+        self.Ps, self.smooth = Ps, smooth
         self.Dinv = [1.0 / a.diagonal() for a in self.As]
+        # Each level's Jacobi damping from its own largest eigenvalue: a fixed 0.6 is
+        # past what 3D hexahedra take, and CG then needed hundreds of iterations.
+        self.omega = [_damping(a, d) for a, d in zip(self.As[:-1], self.Dinv)]
         self.coarse = sla.splu(self.As[-1].tocsc())
 
     def _cycle(self, lvl, b):
         if lvl == len(self.Ps):
             return self.coarse.solve(b)
-        A, Di, w = self.As[lvl], self.Dinv[lvl], self.omega
+        A, Di, w = self.As[lvl], self.Dinv[lvl], self.omega[lvl]
         x = w * Di * b
         for _ in range(self.smooth - 1):
             x += w * Di * (b - A @ x)

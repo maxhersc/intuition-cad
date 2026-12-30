@@ -2216,4 +2216,5 @@ QUERIES = {"mass": mass, "balance": balance, "statics": statics,
            "airfoil": _lifting.airfoil, "wing": _lifting.wing, "propeller": _lifting.propeller,
            "coupled": _coupled.coupled,
            "motion": _refuse(_motion.motion),
-           "drive": drive.drive, "topology": topology.topology_preview, "make": manufacture.make}
+           "drive": drive.drive, "topology": topology.topology_preview, "make": manufacture.make,
+           "topology_last": lambda: dict(topology.LAST)}

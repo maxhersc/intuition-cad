@@ -74,6 +74,7 @@ import rewind_edit
 import recipe_runs
 import runtime
 import script_run
+import generate
 import study
 
 AGENT = "oneAgent"
@@ -868,6 +869,26 @@ RUN_CODE_HELP = (
     "'axis': 'x', 'load_along': 'z'}, load_n=10, E_gpa=200, source='brief: steel')\n      low, "
     "high = (t, high) if a['deflection_mm'] > 1 else (low, t)\n  result = high")
 
+GENERATE_HELP = (
+    "Generative design: make the part from what it must do. Build the design with only what "
+    "is GIVEN, as bodies (pads and bosses it bolts or mounts by, a ring round each bore, "
+    "regions to stay out of); no shape of the part is needed. Then name `keep` (the bodies "
+    "it grows around), `fixed` (held), `loads` (total force in N on a region), `avoid`. "
+    "Holes through kept bodies are kept clear along their axis and nothing grows past a "
+    "flat held face (`clear_holes: false` stops both); put an `avoid` body wherever else "
+    "something must go. One "
+    "candidate is grown per value of `volumes` (share of the free room filled besides the kept bodies, default 0.05, "
+    "0.1, 0.18) and of `margins_mm` (room beyond the connections; or give `space`), and "
+    "judged in each material given in materials [{name, E_gpa, density_g_cm3, yield_mpa, source, "
+    "process}]: mass in g, largest displacement in mm, stress in MPa away from the supports, "
+    "safety factor, and for a machined, cast or molded one what `simulate make` measures. "
+    "`limits` marks who fails. The answer is one ranked table, a picture and a design file "
+    "per alternative under build/generate/; copy the chosen one into parts/ and `build` it. "
+    "The design is not changed and no model is called. Shapes are stiffest for their "
+    "material, not strength- or buckling-optimized. A figure that cannot be measured is "
+    "NOT MEASURED. Takes minutes."
+)
+
 STUDY_HELP = (
     "Try values of the design's numbers and compare the test results. `vary` "
     "names numbers the program states in `P`, each with the values to "
@@ -947,6 +968,40 @@ def core_tools() -> list[dict]:
              "args": {"description": "the query's arguments; for a script anything, its `args`"},
              "time_limit_s": {"type": "number"},
              "seed": {"type": "integer"}}}},
+        {"name": "generate",
+         "description": GENERATE_HELP,
+         "input_schema": {"type": "object", "properties": {
+             "keep": {"type": "array", "items": {"type": "string"},
+                      "description": "bodies the part is grown around"},
+             "fixed": {"type": "array", "items": {"type": "string"},
+                       "description": "where it is held: a body or \"Body:faces(...)\""},
+             "loads": {"type": "array", "items": {"type": "object", "properties": {
+                 "at": {"type": "string"},
+                 "force_n": {"type": "array", "items": {"type": "number"}}},
+                 "required": ["at", "force_n"]}},
+             "avoid": {"type": "array", "items": {"type": "string"},
+                       "description": "space it must stay out of"},
+             "space": {"type": "string", "description": "optional: the only room it may fill"},
+             "volumes": {"type": "array", "items": {"type": "number"}},
+             "margins_mm": {"type": "array", "items": {"type": "number"}},
+             "materials": {"type": "array", "items": {"type": "object", "properties": {
+                 "name": {"type": "string"}, "E_gpa": {"type": "number"},
+                 "poisson": {"type": "number"}, "density_g_cm3": {"type": "number"},
+                 "yield_mpa": {"type": "number"}, "source": {"type": "string"},
+                 "process": {"type": "string", "enum": list(generate.PROCESSES)},
+                 "min_feature_mm": {"type": "number"}}}},
+             "limits": {"type": "object", "properties": {
+                 k: {"type": "number"} for k in generate.LIMIT_FIELDS}},
+             "min_feature_mm": {"type": "number"},
+             "cell_mm": {"type": "number"},
+             "check": {"type": "boolean"},
+             "clear_holes": {"type": "boolean"},
+             "mesh_mm": {"type": "number"},
+             "cells": {"type": "integer"},
+             "stress_limit_s": {"type": "number"},
+             "solve_limit_s": {"type": "number"},
+             "time_limit_s": {"type": "number"}},
+             "required": ["keep", "fixed", "loads"]}},
         {"name": "study",
          "description": STUDY_HELP,
          "input_schema": {"type": "object", "properties": {
@@ -1414,6 +1469,10 @@ class _Run:
             return self.simulate({"query": args["query"], "args": args.get("args")})
         return script_run.handle(self, args, text=lambda out: Sized(
             simulate_text(out), lambda n: simulate_text(out, n)))
+
+    def generate(self, args):
+        """Candidate parts grown from connections and loads (`generate.py`)."""
+        return generate.handle(self, args, measure=_measure)
 
     def study(self, args):
         """Values of `P` against test results, on copies (`study.py`)."""
@@ -1939,7 +1998,7 @@ class _Run:
     def dispatch(self, call):
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "measure": self.measure, "simulate": self.simulate,
-                   "study": self.study, RUN_CODE: self.run_code,
+                   "study": self.study, "generate": self.generate, RUN_CODE: self.run_code,
                    "look": self.look,
                    "script": self.script, "program": self.program,
                    PROGRAM_EDIT: self.program_edit,

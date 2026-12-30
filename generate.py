@@ -1,0 +1,614 @@
+"""Generative design: from connections and loads to several finished parts
+(docs/design/GENERATIVE_DESIGN.md).
+
+The design holds only what is GIVEN: the bodies the part has to connect (bosses,
+bores' rings, mounting pads), the regions it must stay out of, and nothing of the
+part itself. `generate` names where it is held and loaded, derives the room
+material may fill, grows one candidate per combination of margin and volume,
+measures each in every material, and answers with one table, a picture of the
+candidates and a design file for each.
+
+Every candidate is the design's own program with a `topology(...)` call added,
+built in a kernel of its own (`study.py`), so the design and its file are not
+touched. No model is called.
+
+The shape hardly depends on the material (only on Poisson's ratio, weakly), so one
+shape is grown per margin, volume and smallest feature, at the first material's ratio.
+It is analysed once per distinct ratio; for another material of that ratio the
+displacement is scaled by the moduli and the stress is the same (linear, isotropic,
+loads as forces).
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import llm
+import program_recipe
+import study
+
+#: The candidate body's name in the copy and in the file written for it.
+BODY = "Generated"
+VOLUMES = (0.05, 0.1, 0.18)
+#: Shapes grown when the call gives no limit of its own; each is a solve.
+MAX_SHAPES = 24
+MAX_MATERIALS = 12
+TIME_LIMIT = 2400.0
+SOLVE_LIMIT = 600.0
+MAX_SOLVE_LIMIT = 900.0          # the longest the harness waits for one (`llm.response_timeout`)
+STRESS_LIMIT = 240.0
+#: Coarser than `topology`'s own default: candidates are for choosing between, and
+#: the one taken can be grown finer. Both are the caller's to raise.
+CELLS = 30_000
+TRIANGLES = 16_000
+#: Candidates in the answer's picture.
+PICTURES = 6
+DIR = "generate"
+
+MATERIAL_FIELDS = ("name", "E_gpa", "E_source", "poisson", "poisson_source", "density_g_cm3",
+                   "density_source", "yield_mpa", "yield_source", "source", "process",
+                   "min_feature_mm")
+LIMIT_FIELDS = ("max_mass_g", "min_safety_factor", "max_displacement_mm")
+PROCESSES = ("printed", "machined", "cast", "molded", "any")
+
+
+class GenerateError(ValueError):
+    """Why nothing can be generated, in words."""
+
+
+# ─── what is asked ──────────────────────────────────────────────────────────
+
+@dataclass
+class Spec:
+    keep: list
+    avoid: list
+    fixed: list
+    loads: list
+    space: str | None
+    margins: list
+    volumes: list
+    materials: list
+    limits: dict
+    min_feature_mm: float | None
+    cell_mm: float | None
+    check: bool
+    time_limit: float
+    solve_limit: float
+    stress_limit: float = STRESS_LIMIT
+    mesh_mm: float | None = None
+    clear_holes: bool = True
+    cells: int = CELLS
+
+
+@dataclass
+class Shape:
+    """One grown geometry: everything but the material's arithmetic."""
+    margin: float | None
+    volume: float
+    poisson: float                  # the one the shape is grown at
+    min_feature: float | None
+    ran: bool = False
+    error: str = ""
+    volume_mm3: float | None = None
+    info: dict = field(default_factory=dict)
+    stress: dict = field(default_factory=dict)      # poisson -> (answer, the E it was solved at)
+    make: dict = field(default_factory=dict)      # process -> the `make` row
+    picture: Path | None = None
+    seconds: float = 0.0
+
+
+@dataclass
+class Alternative:
+    number: int
+    shape: Shape
+    material: dict | None
+    mass_g: float | None = None
+    displacement_mm: float | None = None
+    stress_mpa: float | None = None
+    safety: float | None = None
+    make: str = ""
+    failed: list = field(default_factory=list)
+    unmeasured: list = field(default_factory=list)
+    guessed: list = field(default_factory=list)
+    front: bool = False
+
+
+def _number(value, name, lo=None, hi=None, positive=False) -> float:
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value)):
+        raise GenerateError(f"`{name}` is a number (got {value!r})")
+    if positive and value <= 0 or lo is not None and value < lo or hi is not None and value > hi:
+        bound = "more than 0" if positive else f"between {lo:g} and {hi:g}" if hi is not None \
+            else f"at least {lo:g}"
+        raise GenerateError(f"`{name}` is {bound} (got {value:g})")
+    return float(value)
+
+
+def _names(value, name) -> list:
+    if value in (None, "", []):
+        return []
+    out = [value] if isinstance(value, str) else value
+    if not isinstance(out, list) or not all(isinstance(v, str) and v.strip() for v in out):
+        raise GenerateError(f"`{name}` is a list of body names or \"Body:faces(...)\"")
+    return [v.strip() for v in out]
+
+
+def _list(value, default) -> list:
+    if value in (None, []):
+        return list(default)
+    return list(value) if isinstance(value, list) else [value]
+
+
+def _material(raw, n) -> dict:
+    who = f"materials[{n}]"
+    if not isinstance(raw, dict):
+        raise GenerateError(f"{who} is an object: {', '.join(MATERIAL_FIELDS)}")
+    extra = [k for k in raw if k not in MATERIAL_FIELDS]
+    if extra:
+        raise GenerateError(f"{who} has no field {extra[0]!r}; its fields are "
+                            f"{', '.join(MATERIAL_FIELDS)}")
+    out = dict(raw)
+    out["name"] = str(raw.get("name") or f"material {n + 1}").strip()
+    for key in ("E_gpa", "density_g_cm3", "yield_mpa", "min_feature_mm"):
+        if raw.get(key) is not None:
+            out[key] = _number(raw[key], f"{who}.{key}", positive=True)
+    out["poisson"] = _number(raw.get("poisson", 0.3), f"{who}.poisson", 0.0, 0.49)
+    if raw.get("process") is not None and raw["process"] not in PROCESSES:
+        raise GenerateError(f"{who}.process is one of {', '.join(PROCESSES)}")
+    return out
+
+
+def spec_of(args: dict) -> Spec:
+    loads = args.get("loads")
+    loads = [loads] if isinstance(loads, dict) else loads
+    if not loads:
+        raise GenerateError("`loads` names no load: give [{\"at\": \"<body>\", "
+                            "\"force_n\": [fx, fy, fz]}]")
+    clean = []
+    for n, load in enumerate(loads):
+        force = load.get("force_n") if isinstance(load, dict) else None
+        if not (isinstance(force, list) and len(force) == 3):
+            raise GenerateError(f"loads[{n}] is {{\"at\": \"<body>\", \"force_n\": "
+                                "[fx, fy, fz]}, the total force in newtons")
+        at = _names(load.get("at"), f"loads[{n}].at")
+        if not at:
+            raise GenerateError(f"loads[{n}] names no region (`at`)")
+        clean.append({"at": at, "force_n": [_number(f, f"loads[{n}].force_n") for f in force]})
+    fixed = _names(args.get("fixed"), "fixed")
+    if not fixed:
+        raise GenerateError("`fixed` names where the part is held: a body or "
+                            "\"Body:faces(...)\"")
+    keep = _names(args.get("keep"), "keep")
+    if not keep:
+        raise GenerateError("`keep` names the bodies the part is grown around (mounting pads, "
+                            "bosses, the ring round a bore): draw them in the design and name "
+                            "them here")
+    if any(":" in n.split("(", 1)[0] for n in keep):
+        raise GenerateError("`keep` names whole bodies, not faces of one")
+    space = args.get("space") or None
+    if space is not None and not isinstance(space, str):
+        raise GenerateError("`space` is one body's name")
+    avoid = _names(args.get("avoid"), "avoid")
+    # what is held or loaded is part of the answer: its body is kept
+    for name in fixed + [n for load in clean for n in load["at"]]:
+        body = name.split("(", 1)[0].split(":", 1)[0].strip()
+        if ":" not in name.split("(", 1)[0]:
+            body = name
+        if body not in keep and body not in avoid and body != space:
+            keep.append(body)
+    margins = _list(args.get("margins_mm"), [None])
+    margins = [None if m is None else _number(m, "margins_mm", lo=0.0) for m in margins]
+    volumes = [_number(v, "volumes", 0.02, 0.9) for v in _list(args.get("volumes"), VOLUMES)]
+    materials = [_material(m, n) for n, m in enumerate(_list(args.get("materials"), []))]
+    if len(materials) > MAX_MATERIALS:
+        raise GenerateError(f"at most {MAX_MATERIALS} materials in one call")
+    names = [m["name"] for m in materials]
+    if len(set(names)) != len(names):
+        raise GenerateError("two materials have the same `name`")
+    limits = args.get("limits") or {}
+    if not isinstance(limits, dict) or set(limits) - set(LIMIT_FIELDS):
+        raise GenerateError(f"`limits` is an object of {', '.join(LIMIT_FIELDS)}")
+    limits = {k: _number(v, f"limits.{k}", positive=True) for k, v in limits.items()}
+    opt = lambda k: (None if args.get(k) is None else _number(args[k], k, positive=True))
+    solve_limit = opt("solve_limit_s") or SOLVE_LIMIT
+    if solve_limit > MAX_SOLVE_LIMIT:
+        raise GenerateError(f"`solve_limit_s` is at most {MAX_SOLVE_LIMIT:g}")
+    return Spec(keep=keep, avoid=avoid, fixed=fixed, loads=clean,
+                space=space, margins=[None] if space else margins,
+                volumes=list(dict.fromkeys(volumes)), materials=materials, limits=limits,
+                min_feature_mm=opt("min_feature_mm"), cell_mm=opt("cell_mm"),
+                check=args.get("check", True) is not False,
+                time_limit=opt("time_limit_s") or TIME_LIMIT,
+                solve_limit=solve_limit, stress_limit=opt("stress_limit_s") or STRESS_LIMIT,
+                mesh_mm=opt("mesh_mm"), cells=int(opt("cells") or CELLS), clear_holes=args.get("clear_holes", True) is not False)
+
+
+def _mine(spec: Spec, shape: Shape) -> list[dict]:
+    """The materials a shape was grown for."""
+    return [m for m in spec.materials
+            if m.get("min_feature_mm", spec.min_feature_mm) == shape.min_feature]
+
+
+def shapes_of(spec: Spec) -> list[Shape]:
+    """Every geometry to grow. Materials that share a smallest feature share theirs."""
+    features = list(dict.fromkeys(m.get("min_feature_mm", spec.min_feature_mm)
+                                  for m in spec.materials)) or [spec.min_feature_mm]
+    ratio = {f: next((m["poisson"] for m in spec.materials
+                      if m.get("min_feature_mm", spec.min_feature_mm) == f), 0.3)
+             for f in features}
+    out = [Shape(margin, volume, ratio[feature], feature)
+           for feature, margin, volume
+           in itertools.product(features, spec.margins, spec.volumes)]
+    if len(out) > MAX_SHAPES:
+        raise GenerateError(f"that is {len(out)} shapes to grow, more than {MAX_SHAPES}: give "
+                            "fewer volumes, margins or smallest features")
+    return out
+
+
+# ─── the program a candidate is ─────────────────────────────────────────────
+
+def _region(text: str) -> str:
+    """A region as the program says it: the body's solid, or the selector."""
+    return repr(text) if ":" in text.split("(", 1)[0] else f"body({text!r})"
+
+
+def snippet(spec: Spec, shape: Shape) -> str:
+    regions = lambda names: "[" + ", ".join(_region(n) for n in names) + "]"
+    loads = ", ".join(f"{{\"at\": {regions(l['at'])}, \"force_n\": {tuple(l['force_n'])}}}"
+                      for l in spec.loads)
+    args = [f"keep={regions(spec.keep)}", f"fixed={regions(spec.fixed)}", f"loads=[{loads}]",
+            f"volume={shape.volume!r}", f"poisson={shape.poisson!r}",
+            f"time_limit_s={spec.solve_limit!r}"]
+    args += [f"cells={spec.cells}", f"triangles={TRIANGLES}", "beyond_keep=True"]
+    if spec.clear_holes:
+        args.append("clear_holes=True")
+    if spec.space:
+        args.insert(0, f"space={_region(spec.space)}")
+    if spec.avoid:
+        args.insert(1, f"avoid={regions(spec.avoid)}")
+    for key, value in (("margin_mm", shape.margin), ("min_feature_mm", shape.min_feature),
+                       ("cell_mm", spec.cell_mm)):
+        if value is not None:
+            args.append(f"{key}={value!r}")
+    return f"_generated = topology({', '.join(args)})\nadd_body({BODY!r}, _generated)\n"
+
+
+def _bodies_given(spec: Spec) -> list[str]:
+    """The bodies that stand for the problem, not for the part."""
+    names = spec.keep + spec.avoid + ([spec.space] if spec.space else [])
+    return list(dict.fromkeys(n for n in names if ":" not in n.split("(", 1)[0]))
+
+
+def file_text(code: str, spec: Spec, alt: Alternative) -> str:
+    """The alternative as a design file of its own."""
+    shape, material = alt.shape, alt.material
+    head = (f"# Generated part, alternative {alt.number}: {100 * shape.volume:.0f} % of the room"
+            + (f", {material['name']}" if material else "") + ".\n")
+    gone = "".join(f"remove_body({n!r})\n" for n in _bodies_given(spec))
+    return (head + code.rstrip() + "\n\n" + snippet(spec, shape) + gone)
+
+
+# ─── measuring ──────────────────────────────────────────────────────────────
+
+def _on(names: list) -> list:
+    return [f"faces(on={json.dumps(n)})" for n in names]
+
+
+def stress_args(spec: Spec, material: dict) -> dict:
+    out = {"body": BODY, "fixed": _on(spec.fixed),
+           "loads": [{"faces": _on(l["at"]), "force_n": l["force_n"]} for l in spec.loads],
+           "poisson": material["poisson"], "time_limit_s": spec.stress_limit}
+    if spec.mesh_mm:
+        out["mesh_mm"] = spec.mesh_mm
+    for key in ("E_gpa", "E_source", "poisson_source", "source"):
+        if material.get(key) is not None:
+            out[key] = material[key]
+    return out
+
+
+def _processes(spec: Spec) -> list[str]:
+    return list(dict.fromkeys(m["process"] for m in spec.materials
+                              if m.get("process") in ("machined", "cast", "molded")))
+
+
+def measure_shape(spec: Spec, shape: Shape, state: dict, measure, render, picture: Path) -> None:
+    """Everything about one built candidate that its shape decides."""
+    body = next((b for b in (state or {}).get("bodies") or [] if b.get("name") == BODY), None)
+    if body is None:
+        shape.error = "no candidate body was made"
+        return
+    if body.get("volume_cm3") is not None:
+        shape.volume_mm3 = 1000.0 * body["volume_cm3"]
+    shape.info = measure("topology_last") or {}
+    for material in _mine(spec, shape):
+        ratio = material["poisson"]
+        if not spec.check or not material.get("E_gpa") or ratio in shape.stress:
+            continue
+        try:
+            answer = measure("stress", **stress_args(spec, material))
+        except llm.PipelineCancelled:
+            raise
+        except Exception as exc:        # noqa: BLE001 — that cell is NOT MEASURED
+            answer = {"measured": False, "summary": f"could not measure: {exc}"}
+        unbalanced = next((w for w in answer.get("warnings") or []
+                           if w.startswith("the reaction does not")), None)
+        if unbalanced:
+            answer = {"measured": False, "summary": "NOT MEASURED: " + unbalanced}
+        shape.stress[ratio] = (answer, material["E_gpa"])
+    for process in _processes(spec):
+        try:
+            answer = measure("make", body=BODY, process=process)
+            shape.make[process] = next(iter(answer.get("bodies") or []), answer)
+        except llm.PipelineCancelled:
+            raise
+        except Exception as exc:        # noqa: BLE001
+            shape.make[process] = {"measured": False, "why": str(exc)}
+    try:
+        if render(picture):
+            shape.picture = picture
+    except llm.PipelineCancelled:
+        raise
+    except Exception:                   # noqa: BLE001 — a picture is not a result
+        pass
+
+
+# ─── the alternatives ───────────────────────────────────────────────────────
+
+def _make_words(row: dict, process: str) -> str:
+    if not row or row.get("measured") is False:
+        return "not measured"
+    bits = []
+    if row.get("undercut_mm2") is not None:
+        bits.append(f"undercut {row['undercut_mm2']:.0f} mm2")
+    if row.get("unreachable_mm2") is not None:
+        bits.append(f"unreachable {row['unreachable_mm2']:.0f} mm2")
+    if row.get("sharp_inside_corners") is not None:
+        bits.append(f"{row['sharp_inside_corners']} sharp inside corners")
+    return ", ".join(bits) or process
+
+
+def evaluate(alt: Alternative, spec: Spec) -> None:
+    """The figures of one material on one shape, and the limits they meet."""
+    shape, material = alt.shape, alt.material or {}
+    if material.get("density_g_cm3") and shape.volume_mm3 is not None:
+        alt.mass_g = shape.volume_mm3 / 1000.0 * material["density_g_cm3"]
+    got, solved_at = shape.stress.get(material.get("poisson"), ({}, None))
+    if got.get("measured") and material.get("E_gpa"):
+        alt.displacement_mm = got["max_displacement_mm"] * solved_at / material["E_gpa"]
+        away = got.get("peak_away_from_constraints")
+        if away:
+            alt.stress_mpa = away["von_mises_mpa"]
+            if material.get("yield_mpa") and alt.stress_mpa > 0:
+                alt.safety = material["yield_mpa"] / alt.stress_mpa
+    process = material.get("process")
+    if process in shape.make:
+        alt.make = _make_words(shape.make[process], process)
+    pieces = shape.info.get("pieces")
+    if pieces and (pieces > 1 or shape.info.get("unjoined_keeps")):
+        alt.failed.append(f"in {pieces} pieces")
+    if shape.info.get("not_trimmed"):
+        alt.failed.append("not trimmed by " + ", ".join(shape.info["not_trimmed"]))
+    if spec.check and material.get("E_gpa") and alt.displacement_mm is None:
+        alt.unmeasured.append("stress")
+    for figure in ("E_gpa", "density_g_cm3", "yield_mpa"):
+        source = str(material.get(figure.split("_")[0] + "_source")
+                     or material.get("source") or "guess")
+        if material.get(figure) is not None and source.startswith("guess"):
+            alt.guessed.append(figure)
+    if shape.info.get("stopped") == "time":
+        alt.unmeasured.append("unfinished solve (`solve_limit_s`)")
+    for key, value, worse, label in (
+            ("max_mass_g", alt.mass_g, lambda v, l: v > l, "mass"),
+            ("min_safety_factor", alt.safety, lambda v, l: v < l, "safety factor"),
+            ("max_displacement_mm", alt.displacement_mm, lambda v, l: v > l, "displacement")):
+        if key not in spec.limits:
+            continue
+        if value is None:
+            alt.unmeasured.append(label)
+        elif worse(value, spec.limits[key]):
+            alt.failed.append(f"{label} {value:.3g} (limit {spec.limits[key]:g})")
+
+
+def alternatives_of(spec: Spec, shapes: list[Shape]) -> list[Alternative]:
+    out: list[Alternative] = []
+    for shape in shapes:
+        if not shape.ran or shape.error:
+            continue
+        for material in _mine(spec, shape) or [None]:
+            alt = Alternative(len(out) + 1, shape, material)
+            evaluate(alt, spec)
+            out.append(alt)
+    mark_front(out)
+    return out
+
+
+def _pair(alt: Alternative):
+    """(what it weighs, how much it gives), both to be small: mass and displacement
+    with materials, else volume and compliance. None when one is not measured."""
+    if alt.material is not None:
+        pair = (alt.mass_g, alt.displacement_mm)
+    else:
+        share = alt.shape.info.get("stiffness_vs_full_space")
+        pair = (alt.shape.volume_mm3, 1.0 / share if share else None)
+    return None if None in pair else pair
+
+
+def mark_front(alts: list[Alternative]) -> None:
+    """Mark those no other is both lighter and stiffer than (of those that fail no limit)."""
+    rows = [(a, _pair(a)) for a in alts if not a.failed]
+    rows = [(a, p) for a, p in rows if p is not None]
+    for alt, (w, d) in rows:
+        alt.front = not any(o.number != alt.number and ow <= w and od <= d and (ow < w or od < d)
+                            for o, (ow, od) in rows)
+
+
+def ranked(alts: list[Alternative]) -> list[Alternative]:
+    """Those that fail nothing first, then the unbeaten, then the lightest."""
+    def key(a):
+        weight = a.mass_g if a.mass_g is not None else (a.shape.volume_mm3 or math.inf)
+        return (bool(a.failed), bool(a.unmeasured), not a.front, weight, a.number)
+    return sorted(alts, key=key)
+
+
+# ─── the answer ─────────────────────────────────────────────────────────────
+
+def _f(value, form="{:.3g}") -> str:
+    return "-" if value is None else form.format(value)
+
+
+def table(alts: list[Alternative], shapes: list[Shape], spec: Spec, seconds: float,
+          files: dict) -> str:
+    lines = [f"Generated {len(alts)} alternative(s) from {sum(s.ran and not s.error for s in shapes)} "
+             f"shape(s). The design is unchanged. * = none here is both lighter and stiffer.",
+             "# | material | fill | margin mm | mass g | max move mm | stress MPa | safety | "
+             "make | limits"]
+    for a in ranked(alts):
+        s = a.shape
+        verdict = ("FAILS " + "; ".join(a.failed) if a.failed else
+                   "NOT MEASURED " + "; ".join(a.unmeasured) if a.unmeasured else
+                   "meets all" if spec.limits else "-")
+        if a.guessed:
+            verdict += f" (on your estimate of {', '.join(a.guessed)})"
+        lines.append(" | ".join([
+            f"{a.number}{'*' if a.front else ''}",
+            a.material["name"] if a.material else "-", f"{100 * s.volume:.0f} %",
+            "given space" if spec.space else _f(s.margin) if s.margin is not None else "auto",
+            _f(a.mass_g) if a.material else f"({_f(s.volume_mm3, '{:.0f}')} mm3)",
+            _f(a.displacement_mm), _f(a.stress_mpa), _f(a.safety, "{:.2f}"), a.make or "-",
+            verdict]))
+    for shape in shapes:
+        if shape.ran and shape.error:
+            lines.append(f"fill {100 * shape.volume:.0f} %: not made: "
+                         + " ".join(shape.error.split()))
+    why = dict.fromkeys(got.get("summary") for s in shapes for got, _ in s.stress.values()
+                        if not got.get("measured"))
+    lines += [f"stress NOT MEASURED: {w}" for w in why if w]
+    left = [s for s in shapes if not s.ran]
+    if left:
+        lines.append(f"NOT RUN ({len(left)} shape(s), by the time limit; `time_limit_s` raises it)")
+    if not spec.materials:
+        lines.append("No `materials` given, so no mass, stress or displacement: give each a name, "
+                     "E_gpa, density_g_cm3, yield_mpa and their sources.")
+    lines.append("Stress is the peak AWAY from the held and loaded faces (the peak at their edges "
+                 "is not a yield prediction). Shapes are optimized for stiffness, not strength; "
+                 "buckling, fatigue and a printed part's layers are not in them: run `simulate` "
+                 "on the one you take.")
+    if files:
+        shown = ", ".join(f"{n}: {p}" for n, p in sorted(files.items()))
+        lines.append(f"Each alternative is a design file ({shown}). To take one, copy it into "
+                     "`parts/` and `build` it, then `export` it.")
+    lines.append(f"{seconds:.0f} s.")
+    return "\n".join(lines)
+
+
+def contact_sheet(shapes: list[Shape], alts: list[Alternative], path: Path) -> Path | None:
+    """One picture of the best few shapes, numbered as the table is."""
+    seen, picked = set(), []
+    for alt in ranked(alts):
+        if id(alt.shape) not in seen and alt.shape.picture:
+            seen.add(id(alt.shape))
+            picked.append(alt)
+    picked = picked[:PICTURES]
+    if not picked:
+        return None
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return picked[0].shape.picture
+    tiles = [Image.open(a.shape.picture).convert("RGB") for a in picked]
+    w, h = tiles[0].size
+    cols = min(3, len(tiles))
+    sheet = Image.new("RGB", (cols * w, math.ceil(len(tiles) / cols) * h), "white")
+    draw = ImageDraw.Draw(sheet)
+    for n, (alt, tile) in enumerate(zip(picked, tiles)):
+        x, y = (n % cols) * w, (n // cols) * h
+        sheet.paste(tile, (x, y))
+        same = [a.number for a in alts if id(a.shape) == id(alt.shape)]
+        draw.text((x + 8, y + 8), f"#{', #'.join(map(str, same))}  "
+                  f"{100 * alt.shape.volume:.0f} % fill", fill="black")
+    sheet.save(path)
+    return path
+
+
+# ─── the tool ───────────────────────────────────────────────────────────────
+
+def _render(path: Path) -> bool:
+    llm.send_request_to_fusion("render", render={"iso": str(path)}, timeout=120,
+                               options={"bodies": [BODY], "size": [640, 480]})
+    return path.exists()
+
+
+def run(entries: list, plan: dict | None, material: str, spec: Spec, shapes: list[Shape],
+        folder: Path, *, measure, build=None, render=_render, clock=time.monotonic) -> None:
+    """Grow and measure every shape. A shape not reached inside the time limit did not run."""
+    build = build or study.built
+    at = next(i for i in range(len(entries) - 1, -1, -1)
+              if program_recipe.is_program(entries[i]))
+    code = str(entries[at]["args"]["code"])
+    began = clock()
+    with study._lock:
+        for n, shape in enumerate(shapes):
+            llm.raise_if_cancelled()
+            if n and clock() - began >= spec.time_limit:
+                break
+            llm.note_progress(f"generate: shape {n + 1} of {len(shapes)} "
+                              f"({100 * shape.volume:.0f} % fill)", n, len(shapes))
+            started = clock()
+            shape.ran = True
+            mine = [dict(e) for e in entries]
+            mine[at] = {**mine[at], "args": {**mine[at]["args"],
+                                             "code": code.rstrip() + "\n\n" + snippet(spec, shape)}}
+            try:
+                with build(mine, plan, material, {}) as (error, state):
+                    if error:
+                        shape.error = str(error)
+                    else:
+                        measure_shape(spec, shape, state, measure, render,
+                                      folder / f"shape-{n + 1}.png")
+            except llm.PipelineCancelled:
+                raise
+            except Exception as exc:        # noqa: BLE001 — one shape's failure is its line
+                shape.error = f"could not be built or measured: {exc}"
+            shape.seconds = clock() - started
+
+
+def handle(run_, args: dict, *, measure) -> tuple[str, bool]:
+    """The `generate` tool for one agent run (`one_agent._Run`)."""
+    try:
+        spec = spec_of(args)
+        shapes = shapes_of(spec)
+        entries, code, note = study._source(run_)
+        if any(b.get("name") == BODY for b in (run_.ctx.state or {}).get("bodies") or []):
+            raise GenerateError(f"the design already has a body {BODY!r}; generate from the "
+                                "design that holds only the connections, or rename it")
+    except (GenerateError, study.StudyError) as exc:
+        return f"Nothing generated: {exc}.", True
+    name = run_.file.ref.slug if run_.file is not None else "scratch"
+    root = run_.file.ref.project if run_.file is not None else None
+    folder = (root / "build" / DIR / name) if root is not None \
+        else Path(llm.LOG_DIR) / DIR / f"{int(time.time())}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("shape-*.png"):
+        old.unlink()
+    began = time.monotonic()
+    run(entries, run_.ctx.plan, "", spec, shapes, folder, measure=measure)
+    alts = alternatives_of(spec, shapes)
+    files = {}
+    if alts:
+        for old in folder.glob("alternative-*.py"):
+            old.unlink()
+    for alt in alts:
+        path = folder / f"alternative-{alt.number}.py"
+        path.write_text(file_text(code, spec, alt), encoding="utf-8")
+        files[alt.number] = path.relative_to(root).as_posix() if root else str(path)
+    text = note + table(alts, shapes, spec, time.monotonic() - began, files)
+    (folder / "table.md").write_text(text + "\n", encoding="utf-8")
+    sheet = contact_sheet(shapes, alts, folder / "candidates.png")
+    if sheet is not None:
+        run_.picture = str(sheet)
+    return text, not alts

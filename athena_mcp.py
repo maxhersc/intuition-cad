@@ -754,6 +754,7 @@ MCP_PREFIX = {
     "simulate": "On one design, or an assembly (`design`): when you choose to test it. ",
     "run_code": "On one design, or an assembly (`design`). ",
     "study": "On one design, or an assembly (`design`); a long one answers after minutes. ",
+    "generate": "On one design (`design`), which holds what the part connects to. ",
     "accept": ("A design's own requirements, kept in this server: for requirements every agent "
                "and server shares, write `[[requirement]]` tables in `project.toml` (see "
                "`check`). "),
@@ -1080,6 +1081,7 @@ ANNOTATIONS = {
     # runs a Python file of the project with no fence: it can do anything a program can
     "run_code": {"readOnlyHint": False},
     "study": {"readOnlyHint": True},
+    "generate": {"readOnlyHint": True},     # candidates on copies; writes under build/generate/
     "render": {"readOnlyHint": True},
     "show": {"readOnlyHint": True},     # writes under build/show/, as `render` its picture
     "review": {"readOnlyHint": True},
@@ -1172,6 +1174,7 @@ TOOL_TIER = {
     "intent": "core",           # AI_CAD_DESIGN_REVIEW=1 only: listed when asked for
     "critique": "core",
     "study": "engineering",     # parameter sweeps: rebuilds a design per value
+    "generate": "core",         # generative design: the part made from loads and connections
     "contract": "engineering",  # interfaces.json between parts (agent teams)
     "interfaces": "engineering",
     "envelope": "engineering",
@@ -1274,8 +1277,8 @@ def _all_tools(dev: bool) -> list[dict]:
     # A research arm filters the product list as it stood when the research
     # ran (the typed catalog and `script`); the product builds with `program`.
     for tool in one_agent.tools("actions" if arm else None):
-        if tool["name"] in LEFT_OUT or (arm and tool["name"] == "study"):
-            continue        # a research arm is measured as it was, without `study`
+        if tool["name"] in LEFT_OUT or (arm and tool["name"] in ("study", "generate")):
+            continue        # a research arm is measured as it was, without `study` or `generate`
         schema = tool["input_schema"]
         if tool["name"] == "check" and not arm:
             schema = {**schema, "properties": {**schema.get("properties", {}), "scope": CHECK_SCOPE}}
