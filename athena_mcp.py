@@ -178,10 +178,12 @@ import one_agent  # noqa: E402
 import pipeline  # noqa: E402
 import runtime  # noqa: E402
 from mcp_stdio import StdioServer, text_block  # noqa: E402
+import timing  # noqa: E402
 import paths  # noqa: E402
 import acceptance  # noqa: E402
 import updates  # noqa: E402
 import telemetry  # noqa: E402
+import faults  # noqa: E402
 import exports  # noqa: E402
 import assembly_files  # noqa: E402
 import import_files  # noqa: E402
@@ -1324,10 +1326,11 @@ class _SlotLock:
         self._readers = 0
 
     def __enter__(self):
-        self._lock.acquire()
-        with self._cv:
-            while self._readers:
-                self._cv.wait()
+        with timing.waiting("lock"):
+            self._lock.acquire()
+            with self._cv:
+                while self._readers:
+                    self._cv.wait()
         return self
 
     def __exit__(self, *exc):
@@ -1336,7 +1339,7 @@ class _SlotLock:
 
     @contextlib.contextmanager
     def shared(self):
-        with self._lock:                 # waits for an exclusive call
+        with timing.held(self._lock, "lock"):   # waits for an exclusive call
             with self._cv:
                 self._readers += 1
         try:
@@ -1405,6 +1408,35 @@ def _clean_stale_pools(parent: Path) -> None:
         # (portable.pid_alive). Only a process known to be gone is cleaned up.
         if old.name.isdigit() and portable.pid_alive(int(old.name)) is False:
             shutil.rmtree(old, ignore_errors=True)
+
+
+#: The arguments that say which of a tool's operations was called. Only a value
+#: off the tool's own `enum` is ever counted, so a new operation or a new tool
+#: with one reports itself, and a free string never does.
+OPERATION_ARGUMENTS = ("query", "action", "format")
+_operations: dict | None = None
+
+
+def operation_of(name: str, arguments) -> str:
+    """The operation a call asked for, off the tool's own list: "" for a tool
+    with no such list or a call that named none, `other` for one not on it."""
+    global _operations
+    if _operations is None:
+        found = {}
+        for tool in mcp_tools(False, ALL):
+            for key, spec in (tool["inputSchema"].get("properties") or {}).items():
+                wanted = key in OPERATION_ARGUMENTS or (tool["name"], key) == ("show", "kind")
+                if wanted and spec.get("enum"):
+                    found.setdefault(tool["name"], (key, frozenset(map(str, spec["enum"]))))
+        _operations = found
+    if name not in _operations or not isinstance(arguments, dict):
+        return ""
+    key, allowed = _operations[name]
+    said = arguments.get(key)
+    if said in (None, ""):
+        return ""
+    said = str(said).strip().lower()
+    return said if said in allowed else faults.OTHER
 
 
 class _KernelOf:
@@ -1516,6 +1548,7 @@ class AthenaServer(StdioServer):
 
     def _call(self, params: dict) -> dict:
         began, bad = time.monotonic(), True
+        faults.clear()
         try:
             result = super()._call(params)
             bad = bool(result["isError"])
@@ -1526,10 +1559,17 @@ class AthenaServer(StdioServer):
                     result["content"] = list(result.get("content") or []) + [
                         mcp_stdio.text_block(line + " Tell the person.")]
             return result
+        except Exception as exc:
+            faults.note(exc)
+            raise
         finally:
             # `serve` and `handle` let only a listed tool's name get here.
+            fault = faults.taken()
             if params.get("name") != "page_call":      # the person's clicks, not the agent's calls
-                self.usage.count(str(params.get("name")), bad, time.monotonic() - began)
+                name = str(params.get("name"))
+                self.usage.count(name, bad, time.monotonic() - began,
+                                 operation_of(name, params.get("arguments")),
+                                 fault if bad else None)
 
     def deliver(self, name: str, result: dict, send) -> None:
         """The first answer on a machine that has not been told of the usage
@@ -1584,6 +1624,7 @@ class AthenaServer(StdioServer):
             try:
                 ref = project_files.resolve(self._project_folder(), design)
             except project_files.DesignError as exc:
+                faults.note(faults.of(exc, "input"))
                 return MAIN, None, str(exc)
             return f"file:{ref.rel}", ref, ""
         if session in (None, ""):
@@ -1856,7 +1897,7 @@ class AthenaServer(StdioServer):
                     if speedy:
                         self._here.carry = self._carry()
                     if shared and slot.state is None:
-                        with slot.open_lock:
+                        with timing.held(slot.open_lock, "lock"):
                             if slot.state is None:
                                 self._open("(no request given; opened by a tool call)")
                     blocks, bad = self._call_on(slot, name, arguments, arm)
@@ -1881,6 +1922,7 @@ class AthenaServer(StdioServer):
         progress = getattr(llm._call_hooks, "progress", None)
         mode = self.reads.snapshot_mode()
         read_only = getattr(llm._call_hooks, "read_only", False)
+        record = timing.current()
 
         def run(fn):
             with contextlib.ExitStack() as stack:
@@ -1889,6 +1931,7 @@ class AthenaServer(StdioServer):
                 if kernel is not None:
                     stack.enter_context(kernel_client.using(kernel))
                 stack.enter_context(self.reads.adopt(mode))
+                stack.enter_context(timing.within(record))
                 llm.use_design(design)
                 llm.set_call_hooks(poll, progress)
                 self._here.carry = run_with
@@ -2091,10 +2134,12 @@ class AthenaServer(StdioServer):
         file = slot.file
         slot.last_build = "failed"
         if file is None:
+            faults.note(faults.label("validation", "NoDesignNamed", "input"))
             return ("`build` needs a design: pass `design` as a path in the "
                     "project (`parts/base.py`) or a part's name (`base`).", True)
         text, why = file.text()
         if text is None:
+            faults.note(faults.label("validation", "DesignNotReadable", "input"))
             return why, True
         digest = project_files.sha(text)
         rel, built = file.ref.rel, file.built
@@ -2102,6 +2147,7 @@ class AthenaServer(StdioServer):
         tree, graph = (assembly_files.tree_of(root, file.ref) if root is not None
                        else (digest, None))
         if graph is not None and graph.cycle:
+            faults.note(faults.label("validation", "DesignCycle", "input"))
             return (f"{rel} cannot be built: it places itself, through "
                     f"{assembly_files.cycle_text(graph.cycle)}. Break the cycle "
                     f"(a design may place others, never itself).", True)
@@ -2110,6 +2156,7 @@ class AthenaServer(StdioServer):
             state.ctx.refresh_state()
             if project_files.fingerprint(state.ctx.state) == built.get("fingerprint"):
                 slot.last_build = "unchanged"
+                timing.note("build_unchanged")
                 placed = self._placed_lines(built.get("uses") or {}, {})
                 imported = self._imported_lines(root, built.get("imports") or {}, [])
                 return (f"{rel} is unchanged since its last build (sha256 "
@@ -2263,11 +2310,13 @@ class AthenaServer(StdioServer):
         try:
             iref = import_files.resolve(root, arguments.get("file"))
         except import_files.ImportFileError as exc:
+            faults.note(faults.of(exc, "input"))
             return [text_block(str(exc))], True
         design = arguments.get("design") or import_files.design_rel(iref.rel)
         try:
             ref = project_files.resolve(root, design)
         except project_files.DesignError as exc:
+            faults.note(faults.of(exc, "input"))
             return [text_block(str(exc))], True
         text = import_files.wrapper(iref.rel, kind=arguments.get("kind") or None,
                                     part=arguments.get("part"), name=arguments.get("name") or None)
@@ -3316,7 +3365,8 @@ class AthenaServer(StdioServer):
             if slot.stack is None:
                 continue
             try:
-                with slot.lock, self._aim(slot):
+                # the server's own requests, nobody's call (`timing.py`)
+                with timing.background("close"), slot.lock, self._aim(slot):
                     self._close(slot)
             except Exception as exc:   # noqa: BLE001 — an epitaph never blocks exit
                 print(f"athena_mcp: could not close the run: {exc}", file=sys.stderr)

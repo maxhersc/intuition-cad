@@ -61,6 +61,7 @@ import os
 import acceptance
 import agent_tools
 import design_checks
+import faults
 import fusion_actions
 import guarded_script
 import llm
@@ -76,6 +77,7 @@ import runtime
 import script_run
 import generate
 import study
+import timing
 
 AGENT = "oneAgent"
 
@@ -1329,6 +1331,7 @@ def measure_answer(args) -> tuple[str, bool]:
     except llm.PipelineCancelled:
         raise
     except llm.PipelineError as exc:
+        faults.note(exc)
         return f"Could not measure: {exc}", True
     return json.dumps(answer, default=str), False
 
@@ -1352,6 +1355,7 @@ def simulate_answer(args) -> tuple[str, bool]:
     except llm.PipelineCancelled:
         raise
     except llm.PipelineError as exc:
+        faults.note(exc)
         return f"Could not simulate: {exc}", True
     return Sized(simulate_text(answer), lambda n: simulate_text(answer, n)), False
 
@@ -1626,9 +1630,12 @@ class _Run:
         """A measurement a head start made (or is making: wait for it); the
         value is left in `_taken` and returned, None when there is none."""
         wait = self.pending.get(key)
-        while wait is not None and not wait.wait(0.25):
-            llm.raise_if_cancelled()
+        with timing.waiting("precompute"):
+            while wait is not None and not wait.wait(0.25):
+                llm.raise_if_cancelled()
         self._taken = self.precomputed.pop(key, None)
+        if self._taken is not None:
+            timing.note("precomputed")
         return self._taken
 
     def acceptance_line(self) -> str:
@@ -1907,6 +1914,7 @@ class _Run:
             stated = program_recipe.params(code)
             program_recipe.library_calls(code)          # it parses
         except program_recipe.ProgramError as exc:
+            faults.note(faults.of(exc, "parse"))
             return f"REFUSED: {exc}", True
         runtime.emit("tool", agent="geometryAgent", tool="run_program", step=self.calls)
         runtime.emit("script", agent="geometryAgent", code=code)
@@ -1915,6 +1923,7 @@ class _Run:
         try:
             response = program_recipe.run(code, pl.run_script_in_fusion)
         except program_recipe.ProgramError as exc:
+            faults.note(faults.of(exc, "resolve"))
             return f"REFUSED: {exc}", True
         ok = response.get("status") == "success"
         ctx.state = response.get("state") or ctx.state
@@ -2020,6 +2029,7 @@ class _Run:
         except (llm.PipelineCancelled, llm.PipelineError):
             raise
         except Exception as exc:    # noqa: BLE001 — a tool's bug is the model's result
+            faults.note(faults.of(exc, "tool"))
             return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         return f"There is no tool `{call.name}`.", True
 

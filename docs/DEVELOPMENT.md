@@ -28,8 +28,8 @@ each part.
    claude mcp add -s user athena -- python3 "$PWD/athena_mcp.py" serve   # from this checkout
    ```
 
-An installed copy sends anonymous usage counts (which tools, how often, whether they
-failed), never designs, prompts or file names; `uvx intuition-cad telemetry off` stops
+An installed copy sends anonymous usage counts (that it was installed, which tools, how
+often, whether they failed and the type of error), never designs, prompts or file names; `uvx intuition-cad telemetry off` stops
 it, and [PRIVACY.md](PRIVACY.md) says exactly what is in them. A checkout sends none.
 `install` tells the person first; a client that starts `serve` without it (the MCP
 Registry's entry) is told in the server's first tool answer, and no count is sent before.
@@ -303,7 +303,7 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 | `AI_CAD_READ_KERNELS` | `2` | Copies of a design the MCP server reads from beside its own kernel (0 = none); `AI_CAD_SPEEDUPS=0` turns all of `SPEED.md` off. |
 | `AI_CAD_BUILD_RENDER` | unset | `1` draws the four views after every build again (into the run log); a build draws none since 2026-12-18 (`SPEED_BUILDS.md`). |
 | `AI_CAD_PRECOMPUTE_DELAY_S` | `2` | Seconds a design waits after a write before measuring ahead what `check` and `render` will ask; a call sooner cancels it. |
-| `AI_CAD_REQUEST_LOG` | unset | A file every kernel request is logged to (kind, query, seconds, kernel), for `tools/profile_tools.py`. |
+| `AI_CAD_REQUEST_LOG` | unset | Opt-in timing: a file with one JSON line per tool call (waiting apart from work) and per kernel request. Names, times and sizes only. `python3 tools/profile_tools.py --summary <file or folder>` says where the wall clock went. |
 | `AI_CAD_UPDATE_CHECK` | on (installed copy only) | `0` stops the installed server asking PyPI, at most once a day, whether a newer release exists (`updates.py`), and so updating itself. |
 | `AI_CAD_AUTO_UPDATE` | on (installed copy only) | `0` stops a newer release installing itself for the next session; the notice still says it is out (`intuition-cad auto-update off` does the same). |
 | `AI_CAD_RELEASES_API` | GitHub's `releases/latest` | Another URL to ask for the latest release (the tests use a local file). |

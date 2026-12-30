@@ -86,6 +86,8 @@ ALLOWED_SAY = ("A script can import `math`, `cmath`, `numpy`, `scipy`, `re`, "
 class SandboxError(Exception):
     """A script reached for something scripts may not use."""
 
+    fault_kind, fault_stage = "validation", "fence"
+
 
 #: What a script reached for at run time, in order. Cleared by `begin()` before
 #: each script and read by the server after it.

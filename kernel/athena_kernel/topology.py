@@ -116,6 +116,8 @@ HEAT_LIMITS = (
 class TopologyError(Exception):
     """The inputs cannot be optimized; the message is the sentence."""
 
+    fault_kind = "geometry"
+
 
 # ── regions ─────────────────────────────────────────────────────────────────
 

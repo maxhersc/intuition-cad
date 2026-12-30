@@ -29,7 +29,8 @@ _AX = {"x": V(1, 0, 0), "y": V(0, 1, 0), "z": V(0, 0, 1)}
 
 
 class FinishError(model.KernelError):
-    pass
+
+    fault_kind = "geometry"
 
 
 def _dir(axis):

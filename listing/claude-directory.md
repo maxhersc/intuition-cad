@@ -2,7 +2,7 @@
 
 Written for Anthropic's connectors directory and any directory that asks for
 the same things (a name, a one-line summary, a description, what it does with
-data, how to set it up, example prompts). Written for version 0.8.1.
+data, how to set it up, example prompts). Written for version 0.8.3.
 
 ## Name
 
@@ -50,8 +50,8 @@ What it can do:
 
 - It runs locally as a stdio server started by your MCP client. Your designs
   are files in your project folder; no design, prompt or file name is uploaded.
-- An installed copy sends anonymous usage counts (which tools were used, how often,
-  whether they failed, the version, operating system and client) under a random id
+- An installed copy sends anonymous usage counts (that it was installed, which tools
+  were used, how often, whether they failed and the type of error, the version, operating system and client) under a random id
   to PostHog in the US. On by default and said at install, or in the
   first tool answer when there was no install; `uvx intuition-cad telemetry off`
   or `AI_CAD_TELEMETRY=0` stops it. What exactly: `PRIVACY.md`.
@@ -73,7 +73,7 @@ Linux (x86_64 or aarch64). Without uv, `curl -fsSL https://ai-cad-website.vercel
 installs both.
 
 ```bash
-uvx intuition-cad@0.8.1 install
+uvx intuition-cad@0.8.3 install
 ```
 
 `install` downloads the CAD kernel once and registers the server with Claude
