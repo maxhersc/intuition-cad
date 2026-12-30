@@ -69,7 +69,9 @@ _WINDOWS_RELATIVE = tuple(f"{folder}/{name}.exe" for folder in ("bin", "Library/
 _CONDA_ROOTS = (".local/share/mamba", ".local/share/micromamba", "micromamba",
                 "miniforge3", "mambaforge", "miniconda3", "anaconda3")
 
-START_TIMEOUT_SECONDS = 60.0
+#: Generous because the FIRST start after an install compiles FreeCAD's Python
+#: and may be virus-scanned file by file. A process that dies still fails at once.
+START_TIMEOUT_SECONDS = 180.0
 
 #: How many designs the kernel keeps open at once; it closes the least
 #: recently used when another is named. Sent to it, so this and the number of
@@ -383,9 +385,12 @@ class Kernel:
             if isinstance(line, dict) and line.get("ready"):
                 self.info = line
                 return line
+        slow = self.running()
         self.stop()
         raise KernelError(
-            f"the CAD kernel at {exe} did not start. " + (
+            f"the CAD kernel at {exe} did not start" + (
+                f" within {START_TIMEOUT_SECONDS:g}s. The first start after an "
+                f"install can be slow: try again" if slow else "") + ". " + (
                 f"Its log is {self.log_path}." if self.log_path else ""))
 
     @staticmethod

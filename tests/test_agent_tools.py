@@ -117,6 +117,9 @@ check("the catalog's index fits its own result limit, and names every operation"
 full, bad = agent_tools.catalog(None, {"ids": ["spur_gear", "nonsense"]})
 check("named operations come with their slots, and an unknown id is named",
       "mesh_with" in full and "NOT IN THE CATALOG: nonsense" in full and not bad, full[-200:])
+near_miss, bad = agent_tools.catalog(None, {"ids": ["spur_gears"]})
+check("an id that is nearly right is told the one that is",
+      "Closest: spur_gear" in near_miss and bad, near_miss[-200:])
 told, bad = agent_tools.catalog(None, {"ids": ["blade", "wing"]})
 check("`blade` and `wing` answer their arguments, the forms of a section, and which size is a radius",
       not bad and "hub_mm=None" in told and "hub of RADIUS `hub_mm`" in told and "hole of DIAMETER `bore_mm`" in told

@@ -1004,7 +1004,8 @@ def ensure_fusion_ready():
     try:
         kernel_client.active().start()
     except kernel_client.KernelError as exc:
-        raise PipelineError(str(exc)) from None
+        # keep the kernel's labels: a start that failed is not a bad request
+        raise _as_fault(exc, "", PipelineError(str(exc))) from None
 
 # Ortho views older than this relative to the ISO render are treated as
 # leftovers from an earlier run rather than companions of the current one.

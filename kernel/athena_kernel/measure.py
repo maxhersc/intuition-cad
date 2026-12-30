@@ -1117,6 +1117,11 @@ def _plane(plane):
             raise model.KernelError(
                 "a plane is {\"axis\": \"z\", \"at\": 10} (or \"z=10\"), or "
                 "{\"point\": [x, y, z], \"normal\": [x, y, z]}")
+    if isinstance(plane, dict) and len(plane) == 1:
+        # {"z": 10}, the form `measure`'s own description shows
+        (key, at), = plane.items()
+        if str(key).lower() in ("x", "y", "z"):
+            plane = {"axis": key, "at": at}
     if not isinstance(plane, dict):
         raise model.KernelError(
             "a plane is {\"axis\": \"z\", \"at\": 10} (or \"z=10\"), or "

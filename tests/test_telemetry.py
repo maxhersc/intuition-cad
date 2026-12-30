@@ -277,6 +277,19 @@ with kernel_client.using(Silent()):
 check("a kernel that does not answer is a `timeout`, though raised as another error",
       got == {"kind": "timeout", "code": "KernelTimeout", "stage": "measure"}, got)
 
+class Stuck:
+    def start(self):
+        raise kernel_client.KernelError(SECRET)
+
+
+with kernel_client.using(Stuck()):
+    try:
+        llm.ensure_fusion_ready()
+    except llm.PipelineError as exc:
+        got = faults.of(exc)
+check("a kernel that does not start is `unavailable`, not a refused request",
+      got == {"kind": "unavailable", "code": "KernelError", "stage": "other"}, got)
+
 section("recovered: the same tool later succeeded")
 
 
