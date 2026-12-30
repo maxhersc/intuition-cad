@@ -354,13 +354,13 @@ lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",
                             "params": {"name": n, "arguments": {}}}) + "\n"
                 for i, n in enumerate(["w", "r", "r", "r", "w"], 1))
 out = io.StringIO()
-t0 = time.monotonic()
 srv.serve(io.StringIO(lines), out)
-took = time.monotonic() - t0
 replies = [json.loads(line) for line in out.getvalue().splitlines()]
 check("the real serve loop answers all five", len(replies) == 5)
-check("three reads between two writes take three slots, not five",
-      took < 1.4, f"{took:.2f}s")
+order = [f"{what} {name}" for what, name, _ in sorted(srv.events, key=lambda e: e[2])]
+check("three reads between two writes take three slots, not five: the first write ends, "
+      "all three reads start before any ends, and the last write starts after them all",
+      order == ["start w", "end w"] + ["start r"] * 3 + ["end r"] * 3 + ["start w", "end w"], order)
 
 section("a design's lock")
 import athena_mcp  # noqa: E402

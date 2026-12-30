@@ -109,24 +109,32 @@ check("every script the workflow runs is there",
       len(scripts) >= 2 and all((ROOT / s).is_file() for s in scripts), scripts)
 check("it can only read", "permissions:\n  contents: read\n" in wf and not re.search(r": write\b", wf)
       and "secrets" not in wf)
-win = code("windows.yml")
-matrix = [int(v) for v in re.search(r"shard: \[([\d, ]+)\]", win)[1].split(",")]
-check("Windows can be called, and runs every share of the full suite",
-      "  workflow_call:\n" in win and matrix == list(range(1, int(re.search(r"SHARDS: (\d+)", win)[1]) + 1))
-      and '--shard "${{ matrix.shard }}/$SHARDS"' in win and "set -o pipefail" in win
-      and "fail-fast: false" in win and not re.search(r"tests/run_tests.py [a-z]", win), matrix)
-check("its last job always runs, collects every share and fails a share that failed",
-      re.search(r"  all:\n    needs: shard\n    if: always\(\)", win) is not None
-      and '_shards.py collect reports --shards "$SHARDS"' in win and '[ "$RESULT" = success ]' in win)
-check("a run by hand cannot cancel a release's", "group: windows-${{ github.workflow }}-" in win)
-check("it can only read", "permissions:\n  contents: read\n" in win and not re.search(r": write\b", win)
-      and "secrets" not in win)
+for system, runner in (("windows", "windows-latest"), ("macos", "macos-15")):
+    text = code(f"{system}.yml")
+    size = int(re.search(r"SHARDS: (\d+)", text)[1])
+    matrix = [int(v) for v in re.search(r"shard: \[([\d, ]+)\]", text)[1].split(",")]
+    check(f"{system} can be called, and runs every share of the full suite there",
+          "  workflow_call:\n" in text and f"runs-on: {runner}\n" in text
+          and matrix == list(range(1, size + 1))
+          and '--shard "${{ matrix.shard }}/$SHARDS"' in text and "set -o pipefail" in text
+          and "fail-fast: false" in text and not re.search(r"tests/run_tests.py [a-z]", text), matrix)
+    check(f"{system}: its last job always runs, collects every share and fails a share that failed",
+          re.search(r"  all:\n    needs: shard\n    if: always\(\)", text) is not None
+          and '_shards.py collect reports --shards "$SHARDS"' in text
+          and '[ "$RESULT" = success ]' in text
+          and f"name: {system}-shard-" in text and f"pattern: {system}-shard-*" in text)
+    check(f"{system}: a run by hand cannot cancel a release's",
+          f"group: {system}-${{{{ github.workflow }}}}-" in text)
+    check(f"{system}: it can only read",
+          "permissions:\n  contents: read\n" in text and not re.search(r": write\b", text)
+          and "secrets" not in text)
 checking = code("suite-check.yml")
-check("a change to either suite is checked before it merges",
-      "needs: [test, windows]" in checking and "- .github/workflows/windows.yml" in checking)
+check("a change to any suite is checked before it merges",
+      "needs: [test, windows, macos]" in checking and "- .github/workflows/windows.yml" in checking
+      and "- .github/workflows/macos.yml" in checking)
 check("the test-only workflow cannot publish",
       "contents: read" in checking and not re.search(r": write\b", checking)
       and "secrets" not in checking and "release.py" not in checking
       and "release.yml" not in checking)
 
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=44))
