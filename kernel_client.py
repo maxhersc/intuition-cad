@@ -416,6 +416,9 @@ class Kernel:
                     proc.wait(timeout=3)
                 except Exception:
                     proc.kill()
+                    proc.wait(timeout=5)     # its files are let go once it is gone
+        except subprocess.TimeoutExpired:
+            pass
         finally:
             for stream in (proc.stdin, proc.stdout):
                 try:

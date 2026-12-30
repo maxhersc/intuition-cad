@@ -1,5 +1,6 @@
 """The arithmetic of a joint between two meshed bodies (`kernel/athena_kernel/fem_joints.py`;
-docs/sim/fem-joints.md), tested on any machine with numpy and no kernel, gmsh or ccx.
+docs/sim/fem-joints.md), tested on any machine with numpy (one section wants gmsh and ccx, and says
+SKIP without them).
 
 What is pinned:
 
@@ -8,6 +9,8 @@ What is pinned:
   * a joint's equations are zero for a motion the joint allows and not for one it stops;
   * the equations handed to CalculiX each eliminate a dof of their own, that no support
     holds and no other equation has (ccx refuses or silently misreads the rest);
+  * a ccx that prints no force at a joint's held node (2.22, on Windows) is given a stiff
+    spring there and its stretch is read: the same loads, on the real ccx where there is one;
   * a stiffness is written with a decimal point (ccx 2.23 read `500000` as no data);
   * counting what rigid pieces can still do: a pinned arm swings, a held one does not, a
     pinned triangle stands, three pins in a line move by a hair;
@@ -16,9 +19,14 @@ What is pinned:
 import importlib
 import importlib.util
 import math
+import os
+import subprocess
 import sys
+import tempfile
 
 from _harness import ROOT, check, report, section
+
+import kernel_client
 
 try:
     np = importlib.import_module("numpy")       # MuJoCo brings it; the kernel has its own
@@ -171,4 +179,67 @@ check("a frame is right-handed on its axis",
           and math.isclose(np.dot(fj.frame(a)[2], a), math.dist(a, (0, 0, 0)))
           for a in ((1, 0, 0), (0, -1, 0), (0.3, 0.4, 2))))
 
-raise SystemExit(report(min_checks=27))
+section("a ccx that prints no force at a joint's held node")
+stiff = fj.stiff_springs([sprung], NODES, 2e5)
+lines, own, _ = fj.deck_lines([sprung], set(), {}, len(NODES), 7, stiff)
+springs = [float(lines[k + 2]) for k, line in enumerate(lines) if line.startswith("*SPRING")]
+check("every held motion has a stiff spring, the stated one keeps its own",
+      len(springs) == 6 and min(springs[:5]) >= fj.HELD_BY * 2e5 and springs[5] == 5e5, springs)
+b = fem.Boundary(fixed=set(), ties=[sprung], by_springs=True, own=own)
+n = len(NODES)
+dat = " displacements (vx,vy,vz) for set NJOINT and time  0.1000000E+01\n\n" + "".join(
+    f"{n + 1 + k:10d} {1e-9 * (k + 1):.6E}  0.000000E+00  0.000000E+00\n" for k in range(6))
+row = fem.joint_loads(dat, b, n, [(0.0, 0.0, 0.0)] * n, {})[0]
+check("its load is the stiffness times the stretch, against it",
+      all(math.isclose(row[k], -stiff[0][k] * 1e-9 * (k + 1), rel_tol=1e-6) for k in range(5)), row)
+
+folder = kernel_client.find_kernel()
+for tool, var in (("gmsh", "AI_CAD_GMSH"), ("ccx", "AI_CAD_CCX")):
+    beside = [folder.parent / name for name in fem.tool_names(tool)] if folder else []
+    if fem.find_tool(tool) is None and any(p.is_file() for p in beside):
+        os.environ[var] = str(next(p for p in beside if p.is_file()))
+if fem.find_tool("gmsh") is None or fem.find_tool("ccx") is None:
+    print("SKIP  gmsh and ccx are not both here: the two ways are not compared")
+else:
+    # a bar in two halves, 0.5 mm apart, joined by a joint held in all six motions
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "two.geo"), "w", encoding="utf-8") as handle:
+            handle.write('SetFactory("OpenCASCADE");\nBox(1) = {0, -5, -5, 40, 10, 10};\n'
+                         "Box(2) = {40.5, -5, -5, 40, 10, 10};\nMesh.MshFileVersion = 2.2;\n"
+                         "Mesh.SaveAll = 1;\nMesh.ElementOrder = 2;\nMesh.MeshSizeMax = 5;\n")
+        subprocess.run([fem.find_tool("gmsh"), "two.geo", "-3", "-o", "two.msh", "-format", "msh2",
+                        "-v", "1"], cwd=tmp, check=True, capture_output=True, timeout=120)
+        with open(os.path.join(tmp, "two.msh"), encoding="utf-8") as handle:
+            mesh = fem.parse_msh2(handle.read())
+
+        def face(x):
+            return [t for t in mesh.tris if all(abs(mesh.nodes[k][0] - x) < 1e-6 for k in t)]
+        middle = (40.25, 0.0, 0.0)
+        tie = fj.make_tie("j", fj.side(face(40.5), mesh.nodes, middle),
+                          fj.side(face(40.0), mesh.nodes, middle), middle, (0, 1, 0), ["tied"] * 6)
+        tip = min(range(len(mesh.nodes)), key=lambda k: math.dist(mesh.nodes[k], (80.5, 5, 5)))
+        push = (30.0, -20.0, 50.0)
+        fixed = {k for t in face(0.0) for k in t}
+        got, sound = {}, fem.RF_SOUND
+        for way, version in (("as this ccx is", sound), ("by springs", (99, 0))):
+            fem.RF_SOUND = version
+            got[way] = fem.solve(mesh, fem.Boundary(fixed=fixed, forces={tip: push}, ties=[tie]),
+                                 fem.Material(2e5, 0.3), tmp, 60)
+        fem.RF_SOUND = sound
+    e1, e2, axis = tie.frame
+    for way, f in got.items():
+        force = [sum(f.joint_loads[0][c] * d[k] for c, d in enumerate((e1, e2, axis)))
+                 for k in range(3)]
+        check(f"{way}: the joint carries the load put on the far half, sign and all",
+              all(abs(a + p) < 1e-3 for a, p in zip(force, push)), force)
+        check(f"{way}: and the support's reaction is that load",
+              all(abs(a + p) < 1e-3 for a, p in zip(f.reaction, push)), f.reaction)
+    one_way, other = got.values()
+    size = max(map(abs, one_way.joint_loads[0]))
+    check("the six loads are the same both ways, to 1e-5 of the largest",
+          all(abs(a - c) < 1e-5 * size for a, c in zip(one_way.joint_loads[0], other.joint_loads[0])),
+          (one_way.joint_loads[0], other.joint_loads[0]))
+    check("and the part bends the same", math.dist(one_way.u[tip], other.u[tip])
+          < 1e-4 * math.dist(one_way.u[tip], (0, 0, 0)), (one_way.u[tip], other.u[tip]))
+
+raise SystemExit(report(min_checks=29))

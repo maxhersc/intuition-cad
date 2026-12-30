@@ -121,6 +121,9 @@ class KernelPool:
         #: a design takes it.
         self._spare: Member | None = None
         self._spare_starting = False
+        #: The spare being started and its thread, so `shutdown` can stop it too.
+        self._spare_member: Member | None = None
+        self._spare_thread: threading.Thread | None = None
         self._starting = 0
         self.keep_spare = False
         self._cond = threading.Condition()
@@ -239,20 +242,26 @@ class KernelPool:
         def run():
             member = None
             try:
-                member = Member(folder, self.executable)
+                with self._cond:
+                    if self._closed:
+                        return
+                    member = self._spare_member = Member(folder, self.executable)
                 with timing.background("spare"), timing.kernel_start():
                     member.start()
             except Exception:    # noqa: BLE001 — a spare that fails is just not there
                 member = None
             with self._cond:
                 self._spare_starting = False
+                self._spare_member = None
                 if member is not None and not self._closed:
                     self._spare = member
                     member = None
             if member is not None:
                 member.stop()
 
-        threading.Thread(target=run, name="kernel-spare", daemon=True).start()
+        thread = threading.Thread(target=run, name="kernel-spare", daemon=True)
+        self._spare_thread = thread
+        thread.start()
 
     # ── read copies: a snapshot opened in a member, kept for reuse ──────────
 
@@ -443,13 +452,20 @@ class KernelPool:
     # ── shutdown ────────────────────────────────────────────────────────────
 
     def shutdown(self) -> None:
-        """Stop every member and remove the pool's folder. Safe to repeat."""
+        """Stop every member, the spare too (started or starting), and remove the pool's
+        folder. Safe to repeat. A kernel left running keeps its files open, and Windows
+        then leaves the folder on the disk."""
         with self._cond:
             self._closed = True
             members, self._members, self._free = self._members, [], []
+            members += [m for m in (self._spare, self._spare_member) if m is not None]
+            self._spare = None
+            starting = self._spare_thread
             self._cond.notify_all()
         for member in members:
             member.stop()
+        if starting is not None:
+            starting.join(timeout=5)     # it stops what it started after `closed`
         if self._own_root:
             shutil.rmtree(self.root, ignore_errors=True)
         try:

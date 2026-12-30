@@ -15,6 +15,12 @@ person's own Windows 10 or 11 PC, a real Claude Code or other client there, and
 a slicer opened on a print file.** Where the text below says something was not
 verified on Windows, it was written before that.
 
+**Found there on 2026-12-30** and fixed: `stress` read 0 N at every joint
+(Windows' kernel brings CalculiX 2.22; `docs/sim/fem-joints.md`); writers of
+`electrical.json` were refused after 30 s because each loaded the parts library
+with the lock held; the kernel started ahead of need was not stopped with the
+server, which left its folder on the disk.
+
 ## 1. What was changed
 
 **The kernel download** (`kernel_fetch.py`). FreeCAD 1.1.4's **portable

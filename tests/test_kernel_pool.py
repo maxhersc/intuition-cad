@@ -378,7 +378,22 @@ try:
 except kernel_client.KernelError:
     refused = True
 check("a shut-down pool refuses a fork", refused)
+for started in (True, False):
+    sp = kernel_pool.KernelPool(size=2, root=TMP / f"spare-{started}")
+    sp.keep_spare = True
+    sp.home("one")                       # starts a spare in the background
+    until = time.monotonic() + 60
+    while started and sp._spare is None and time.monotonic() < until:
+        time.sleep(0.05)
+    while not started and (sp._spare_member is None or sp._spare_member.pid() is None) \
+            and sp._spare is None and time.monotonic() < until:
+        time.sleep(0.002)
+    spare = sp._spare or sp._spare_member
+    pid = spare.pid()
+    sp.shutdown()
+    check(f"a spare that {'is ready' if started else 'is still starting'} is stopped with the pool "
+          f"(Windows keeps the folder of one left running)", pid and not alive(pid), pid)
 check("shutting down twice is harmless", pool.shutdown() is None)
 check("the shared kernel was never made", kernel_client._shared is None)
 
-raise SystemExit(report(min_checks=57))
+raise SystemExit(report(min_checks=59))

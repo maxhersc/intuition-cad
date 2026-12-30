@@ -36,6 +36,7 @@ from _harness import ROOT, check, report, section
 import bom
 import electrical as el
 import integrate_checks as ic
+import portable
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-electrical-"))
 
@@ -209,10 +210,16 @@ if os.environ.get("RACE_NO_LOCK") == "1":
     pc.locked = lambda *a, **k: contextlib.nullcontext()
 while not go.exists():
     time.sleep(0.001)
+refused = []
 for i in range({EACH}):
-    el.run(project, {{"action": "add", "what": "component", "id": f"{{me}}-{{i}}",
-                     "data": {{"kind": "led", "pins": {{"A": {{}}, "K": {{}}}}}}}})
-    el.run(project, {{"action": "connect", "net": f"{{me}}-{{i}}-net", "pins": [f"{{me}}-{{i}}.A", f"{{me}}-{{i}}.K"]}})
+    for change in (
+            {{"action": "add", "what": "component", "id": f"{{me}}-{{i}}",
+              "data": {{"kind": "led", "pins": {{"A": {{}}, "K": {{}}}}}}}},
+            {{"action": "connect", "net": f"{{me}}-{{i}}-net", "pins": [f"{{me}}-{{i}}.A", f"{{me}}-{{i}}.K"]}}):
+        text, bad = el.run(project, change)
+        refused += [text] if bad else []
+if refused:
+    sys.exit("refused: " + "; ".join(refused))
 """
 
 
@@ -232,7 +239,7 @@ RACE = project("race")
 started = time.monotonic()
 codes, outs = race(RACE)
 final = raw(RACE)
-check("every process finished cleanly", codes == [0] * WORKERS, [o[1][-300:] for o in outs if o[1]])
+check("every process finished cleanly, none of its changes refused", codes == [0] * WORKERS, [o[1][-300:] for o in outs if o[1]])
 check(f"all {WORKERS * EACH} components and all {WORKERS * EACH} nets are in the file",
       len(final["components"]) == WORKERS * EACH and len(final["nets"]) == WORKERS * EACH,
       (len(final["components"]), len(final["nets"])))
@@ -241,6 +248,27 @@ check("the file reads back with no problem", el.load(RACE, library=False)[0].pro
 print(f"      {WORKERS} processes x {EACH} rounds of add + connect: {time.monotonic() - started:.2f} s, none lost")
 check("the lock file is under build/ (gitignored) and is its own, not the contract's",
       (RACE / "build" / "electrical.lock").exists() and not (RACE / "build" / "interfaces.lock").exists())
+HELD = project("held")
+free, real_library = [], el._library
+
+
+def library_with_the_lock_tried(folder):
+    with open(HELD / "build" / "electrical.lock", "a+") as handle:
+        free.append(portable.try_lock(handle))
+        if free[-1]:
+            portable.unlock(handle)
+    return real_library(folder)
+
+
+el._library = library_with_the_lock_tried
+try:
+    el.run(HELD, {"action": "add", "what": "component", "id": "c", "data": {"kind": "led", "pins": {"A": {}}}})
+    el.run(HELD, {"action": "connect", "net": "n", "pins": ["c.A"]})
+    el.run(HELD, {"action": "set", "path": "components.c.kind", "value": "lamp"})
+finally:
+    el._library = real_library
+check("the parts library is loaded with the lock let go, whatever the change (loading it under the "
+      "lock kept six writers waiting past the 30 s on Windows)", free == [True] * 3, free)
 RACE2 = project("race-nolock")
 codes2, _ = race(RACE2, no_lock=True)
 lost = WORKERS * EACH - len(raw(RACE2).get("components", {}))

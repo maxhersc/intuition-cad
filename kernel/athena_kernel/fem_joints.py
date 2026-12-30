@@ -20,8 +20,10 @@ hole.
 
 In CalculiX each equation is an *EQUATION whose last term is a node of its own that is
 held still (*BOUNDARY), so the force on that node is what the joint carries; a stated
-stiffness puts a SPRING1 there instead. *EQUATION, *BOUNDARY and SPRING1 were each run in
-*STATIC, *FREQUENCY and *BUCKLE on ccx 2.23 before they were used here.
+stiffness puts a SPRING1 there instead. A ccx before 2.23 prints 0 for that force (Windows'
+FreeCAD 1.1.4 brings 2.22), so there a very stiff SPRING1 holds it and its stretch is read.
+*EQUATION, *BOUNDARY and SPRING1 were each run in *STATIC, *FREQUENCY and *BUCKLE on ccx
+2.23 before they were used here.
 """
 import math
 from dataclasses import dataclass, field
@@ -39,6 +41,9 @@ WAYS = ("free", "held", "welded")
 MAX_NODES = 90
 #: An equation's coefficient smaller than this (against its largest) is left out.
 TINY = 1e-12
+#: How much stiffer than the joint's own size of material a spring standing for "held still"
+#: is (`stiff_springs`). Measured on ccx 2.22 against 2.24's own reactions, see fem-joints.md.
+HELD_BY = 1e5
 
 
 @dataclass
@@ -283,9 +288,26 @@ def equations(ties, held_dofs, loaded, first_node):
     return out, own
 
 
-def deck_lines(ties, held_dofs, loaded, n_nodes, n_elements):
-    """The CalculiX lines of the joints, before the *STEP, the own nodes, the equations."""
+def stiff_springs(ties, nodes, e_mpa):
+    """[six stiffnesses] a joint for a ccx that prints no force at a held own node
+    (`fem.RF_SOUND`): HELD_BY times what a block of the stiffest material (*e_mpa*) the size
+    of the joint's faces would give, so holding by it moves nothing that can be seen."""
+    import numpy as np
+    out = []
+    for tie in ties:
+        at = np.array([nodes[n] for side in (tie.moving, tie.fixed) for n in side.nodes], float)
+        size = float(np.linalg.norm(at - at.mean(axis=0), axis=1).max()) or 1.0
+        k = HELD_BY * e_mpa * size
+        out.append([k] * 3 + [k * size * size] * 3)
+    return out
+
+
+def deck_lines(ties, held_dofs, loaded, n_nodes, n_elements, stiff=None):
+    """The CalculiX lines of the joints, before the *STEP, the own nodes, the equations.
+    *stiff* (`stiff_springs`) holds by a spring each motion that is otherwise held still."""
     eqs, own = equations(ties, held_dofs, loaded, n_nodes)
+    if stiff is not None:
+        own = [(j, c, node, stiff[j][c] if k is None else k) for j, c, node, k in own]
     if not own:
         return [], [], []
     out = ["*NODE, NSET=NJOINT"]

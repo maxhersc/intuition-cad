@@ -22,6 +22,8 @@ for var in ("AI_CAD_TELEMETRY", "DO_NOT_TRACK", "CI", "ATHENA_RUN_DIR"):
     os.environ.pop(var, None)
 
 TMP = Path(tempfile.mkdtemp(prefix="kernel-telemetry-"))
+# `support_dir` is moved below, and on Windows the kernel is looked for inside it
+os.environ["AI_CAD_KERNEL"] = str(kernel_client.find_kernel())
 os.environ["AI_CAD_RUNTIME_DIR"] = str(TMP / "run")
 os.environ["AI_CAD_LOG_DIR"] = str(TMP / "logs")
 import athena_mcp  # noqa: E402
