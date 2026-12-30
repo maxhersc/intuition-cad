@@ -363,6 +363,9 @@ check("  ...and an outline: a polygon of points that all lie on the sphere and t
       len(points) >= 12 and all(abs(math.dist(p, (0, 0, 0)) - 10) < 0.01
                                 and abs(p[2] - 3) < 1e-3 for p in points),
       len(points))
+short, _ = ask("section", plane={"z": 3}, bodies="Ball")
+check('the shorthand the tool describes, {"z": 3}, is the same cut as "z=3"',
+      short and cut and short["area_mm2"] == cut["area_mm2"], short and short["area_mm2"])
 equator, _ = ask("section", plane={"axis": "z", "at": 0}, bodies=["Ball"])
 check("at the equator: pi x 100 = 314.159 mm2",
       equator and near(equator["area_mm2"], math.pi * 100, 5e-3))

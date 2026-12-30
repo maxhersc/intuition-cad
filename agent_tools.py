@@ -32,6 +32,7 @@ entry (`board_or_connector`).
 """
 from __future__ import annotations
 
+import difflib
 import json
 from pathlib import Path
 
@@ -308,7 +309,11 @@ def catalog(run, args):
         out.append(f"ops.{action.id}(...): {action.purpose}")
         out += [_slot_line(s) for s in action.slots]
     if unknown:
-        out.append(f"NOT IN THE CATALOG: {', '.join(unknown)}")
+        names = [a.id for a in fusion_actions.ACTIONS if a.id != "place_part"] + list(LIFTING)
+        close = dict.fromkeys(m for u in unknown for m in difflib.get_close_matches(u, names))
+        out.append(f"NOT IN THE CATALOG: {', '.join(unknown)}. "
+                   + (f"Closest: {', '.join(close)}." if close else
+                      "Call `catalog` with no `ids` for the list."))
     return "\n".join(out), bool(unknown) and len(unknown) == len(ids)
 
 
