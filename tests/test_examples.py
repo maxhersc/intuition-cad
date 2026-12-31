@@ -137,4 +137,12 @@ check("the server runs from the frozen lockfile, the file in the plugin",
 check("the server goes back to the person's project folder",
       "CLAUDE_PROJECT_DIR" in (plugin / "server.py").read_text())
 
-raise SystemExit(report(min_checks=84))
+anti = ROOT / "antigravity-plugin"
+ag = json.loads((anti / "plugin.json").read_text())
+ag_run = json.loads((anti / "mcp_config.json").read_text())["mcpServers"]["intuition-cad"]
+check("the Antigravity plugin runs the version it names",
+      ag_run["args"] == [f"intuition-cad@{ag['version']}", "serve"], ag_run["args"])
+check("  ...and carries its logo and three prompts",
+      (anti / ag["logo"]).is_file() and len(ag["suggestedPrompts"]) == 3)
+
+raise SystemExit(report(min_checks=86))

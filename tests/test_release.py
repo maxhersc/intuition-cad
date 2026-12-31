@@ -78,7 +78,8 @@ check("the raised version line reads back",
 HISTORY = {"listing/CHECKLIST.md"}
 # Raised after PyPI has the release, by the workflow's `plugin` job
 # (tools/plugin_bump.py), so not with the other version files.
-PLUGIN_FILES = {"plugin/pyproject.toml", "plugin/.claude-plugin/plugin.json", "plugin/uv.lock"}
+PLUGIN_FILES = {"plugin/pyproject.toml", "plugin/.claude-plugin/plugin.json", "plugin/uv.lock",
+                "antigravity-plugin/plugin.json", "antigravity-plugin/mcp_config.json"}
 tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True,
                          text=True).stdout.split()
 naming = set()

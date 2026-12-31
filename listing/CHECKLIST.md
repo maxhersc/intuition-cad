@@ -14,6 +14,8 @@ in step with each release.
 | `claude-directory.md` | Anthropic's connectors directory, and any directory that asks for a name, a summary, a description, data handling, setup and example prompts. |
 | `pitch.md` | One paragraph and three bullets for every list and directory, and the awesome-mcp-servers line. |
 | `openai-request.md` | The request to OpenAI for a local server to be let in. |
+| `grok-build.md` | The entry for xAI's Grok Build marketplace. |
+| `../antigravity-plugin/` | The plugin for Google Antigravity's marketplace. |
 | `../plugin/` | The plugin Anthropic's directory takes. |
 | `logo-400.png` | The logo at 400 x 400, the website's, for Cline and any directory that asks for one. |
 | `../llms-install.md` | How an agent installs it (Cline reads it when it sets a server up). |
@@ -104,6 +106,29 @@ Not open to submit: a plugin with a local server is taken from approved
 partners only. Send `openai-request.md` to ask. OpenAI's own pages could not be
 read from here; this is from search results quoting
 https://developers.openai.com/plugins/deploy/submission (2026-12-31).
+
+### 9. Google Antigravity Marketplace
+
+The plugin is `antigravity-plugin/`. Submit it on the Antigravity Marketplace
+partner intake form, https://forms.gle/2EX5RFYPoJe1UgxR9 (the address is from
+another project's pull request, ngrok/skills #47: check it is Google's before
+filling it in). First `agy plugin validate --strict antigravity-plugin` on a
+machine with Antigravity, and add it there once to see which folder the server
+starts in: that is not verified. Every example read was a hosted server, so a
+local one may be turned down.
+
+### 10. xAI: the Grok Build plugin marketplace
+
+Submitted by pull request to https://github.com/xai-org/plugin-marketplace,
+not a form: `grok-build.md` has the entry and the steps.
+
+The lists inside grok.com and Grok Bot take servers at a public web address
+only, which this is not.
+
+### Meta
+
+Nothing to submit. Meta's connector directories ask for a hosted HTTPS server
+(from search results; its pages were not read), which this is not.
 
 ## When the domain arrives
 
