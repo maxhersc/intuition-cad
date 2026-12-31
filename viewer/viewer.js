@@ -327,7 +327,7 @@
     if (all.isEmpty()) all.set(new T.Vector3(-10, -10, -10), new T.Vector3(10, 10, 10));
     reach = Math.max(all.getSize(new T.Vector3()).length() / 2, 1);
     shine(all.getCenter(new T.Vector3()), reach);
-    listBodies(); info(); section(); recompile();
+    listBodies(); section(); recompile();
   }
   function fit(side) {
     var to = SIDES[side];
@@ -367,7 +367,7 @@
     b.visible = on; b.group.visible = on; b.check.checked = on; follow();
     if (!on && selected === i) select(-1);
     if (!on && chosen.some(function (c) { return c.b === i; })) {
-      chosen.filter(function (c) { return c.b === i; }).forEach(unpick); info(); changedMarks();
+      chosen.filter(function (c) { return c.b === i; }).forEach(unpick); changedMarks();
     }
     draw();
   }
@@ -377,20 +377,7 @@
     if (bodies[selected]) bodies[selected].li.classList.remove("sel");
     selected = i;
     if (i >= 0) bodies[i].li.classList.add("sel");
-    paintAll(); info();
-  }
-  function info() {
-    var box = $("info"); box.textContent = "";
-    show("info", selected >= 0);
-    if (selected < 0) return;
-    var d = bodies[selected].data, bits = [];
-    box.append(el("b", "", d.name));
-    if (d.size_mm) bits.push(d.size_mm.map(function (v) { return fmt(v); }).join(" × ") + " mm");
-    if (d.mass_g !== null && d.mass_g !== undefined) bits.push(fmt(d.mass_g) + " g");
-    if (bits.length) box.append(el("div", "num", bits.join("   ")));
-    var words = [d.material, d.kind === "made" ? "" : d.kind, d.library].filter(Boolean).join(", ");
-    if (words) box.append(el("div", "sub", words));
-    if (chosen.length) box.append(el("div", "picked", chosen.map(said).join("; ")));
+    paintAll();
   }
 
   // ── the cut ──────────────────────────────────────────────────────────────
@@ -689,10 +676,9 @@
   function undoStroke() {
     if (stale || !strokes.length) { strokes = []; drawing = null; stale = false; }
     else { strokes.pop(); if (strokes.length) picture(); else drawing = null; }
-    showInk(); kept_(); changedMarks();
+    showInk(); changedMarks();
   }
-  function dropDrawing() { strokes = []; stroke = null; drawing = null; stale = false; showInk(); kept_(); }
-  function kept_() { show("drawn", !!drawing); }
+  function dropDrawing() { strokes = []; stroke = null; drawing = null; stale = false; showInk(); }
   function inPolygon(p, s) {
     var inside = false;
     for (var i = 0, j = s.length - 1; i < s.length; j = i++)
@@ -744,7 +730,7 @@
       c.fillStyle = "#ffffff"; c.fillText(String(n + 1), at[0], at[1]);
     });
     drawing = { image: sheet.toDataURL("image/png"), over: facesAt(along_), inside: facesAt(within) };
-    kept_();
+   
   }
 
   // ── kept for the agent ───────────────────────────────────────────────────
@@ -775,7 +761,6 @@
     if (on) { if (measuring) setMeasuring(false); menu(false); }
   }
   $("drawBtn").onclick = function () { setDrawMode(!drawMode); };
-  $("drawnDrop").onclick = function () { dropDrawing(); changedMarks(); };
   window.addEventListener("keyup", function (e) { if (e.key === "Shift" && !pressed) endStroke(); });
   window.addEventListener("blur", function () { pressed = null; endStroke(); });
 
