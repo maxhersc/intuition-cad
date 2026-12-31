@@ -802,8 +802,7 @@
     api("sims?design=" + encodeURIComponent(data.design)).then(function (got) {
       if (!got.ok || !got.sims.length || show_) return;
       pin(null); dropPicks(); select(-1); stop(); setDrawMode(false); setMeasuring(false);
-      show_ = { sims: got.sims, n: -1, began: 0, was: Object.assign({}, values), skin: null,
-                eye: { az: eye.az, el: eye.el, scale: eye.scale } };
+      show_ = { sims: got.sims, n: -1, began: 0, was: Object.assign({}, values), skin: null };
       $("run").textContent = "Stop"; $("app").classList.add("showing"); ready();
       nextSim(); requestAnimationFrame(frame);
     });
@@ -811,7 +810,7 @@
   /* Everything back as it was built, before the next one or at the end. */
   function unshow() {
     if (show_.skin) { scene.remove(show_.skin.mesh); show_.skin.mesh.geometry.dispose(); show_.skin.mesh.material.dispose(); show_.skin = null; }
-    Object.assign(eye, show_.eye); place(); showKey([]);
+    showKey([]);
     bodies.forEach(function (b) { b.group.visible = b.visible; b.dimmed = false; });
     paintAll();
     Object.keys(values).forEach(function (k) { values[k] = show_.was[k] || 0; });
@@ -884,7 +883,6 @@
       show_.air = air(sim);
       words = show_.air ? show_.air.words : sim.kind;
       if (show_.air) showKey(show_.air.keys || []);
-      if (show_.air && show_.air.view) { Object.assign(eye, show_.air.view); place(); }
       if (show_.air) (show_.air.hide || []).forEach(function (n) { if (bodies[byName[n]]) bodies[byName[n]].group.visible = false; });
     }
     var on = show_.air ? show_.air.solid || [] : tested(sim);
@@ -918,11 +916,6 @@
       var all_ = linked(values);
       Object.keys(all_).forEach(function (k) { values[k] = all_[k]; });
       motions();
-    }
-    if (!pressed && !held) {
-      var from = show_.air && show_.air.view;          // one with its own view only sways
-      if (from) eye.az = from.az + 0.2 * Math.sin(t * 0.6); else eye.az += 0.004;
-      place();
     }
     draw();
     if (p >= 1) nextSim();

@@ -93,9 +93,9 @@ for hand, at in (("right", "(0, 0, 0)"), ("left", "(20, -10, 30)")):
     check(f"{hand}: the air goes down from a rotor that pushes up", not held or sim["flow"][2] < -0.99, sim["flow"])
     check(f"{hand}: a headline with the figure and what it means",
           "9000 rpm" in sim["words"] and "enough to lift" in sim["words"] and len(sim["words"]) < 90, sim["words"])
-    check(f"{hand}: a key to the colours, and an angle to see it from",
+    check(f"{hand}: a key to the colours, and the camera left to the person",
           "hardest" in sim["keys"][0]["label"] and any("air pushed down" in k["label"] for k in sim["keys"])
-          and set(sim["view"]) == {"az", "el"}, (sim["keys"], sim["view"]))
+          and "view" not in sim, sim["keys"])
 
 section("a solid with no record is sliced, and drawn where it is")
 build(f"""blade('Made', {STATIONS}, count=2, hub_mm=8, te_mm=0.4, at=(5, 6, 7))

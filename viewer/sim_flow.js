@@ -81,13 +81,13 @@
                                              side: T.DoubleSide, clippingPlanes: c.clip }));
     tubes.frustumCulled = false; tubes.renderOrder = 2;
   }
-  var PERIOD = 1.1, TAIL = 0.75, FAINT = 0.85;
+  var PERIOD = 0.9, TAIL = 0.7, FAINT = 0.3;
   function flow(seconds) {
     if (!tubes) return;
     for (var i = 0; i < count; i++) {
       var since = (seconds - when[i]) / PERIOD + offset[i];       // how long ago a parcel's head passed
       since -= Math.floor(since);
-      var left = Math.max(0, 1 - since / TAIL), a = strength[i] * (FAINT + (1 - FAINT) * left * left);
+      var left = Math.max(0, 1 - since / TAIL), a = strength[i] * (FAINT + (1 - FAINT) * Math.sqrt(left));
       colours[12 * i + 3] = colours[12 * i + 7] = colours[12 * i + 11] = a;
     }
     tubes.geometry.attributes.color.needsUpdate = true;
@@ -100,12 +100,8 @@
   var words = fluid + (fluid === "Water" ? " flow" : "flow") + " \u00b7 up to " + c.fmt(sim.fastest_m_s, sim.fastest_m_s < 1 ? 2 : 1) + " m/s";
   var keys = [{ colours: css.slice(1), label: fluid + " speed", ends: ["slow", speed + " m/s"] }];
   if (!sim.settled) keys.push({ label: "Rough: the flow had not settled" });
-  var view = null;
-  // from ahead and to one side, above: the stream runs up and to the right
-  if (sim.wind && Math.abs(sim.wind.way[2]) < 0.5)
-    view = { az: Math.atan2(sim.wind.way[1], sim.wind.way[0]) - 0.75 * Math.PI, el: 0.5, scale: c.reach * 1.02 };
   return {
-    words: words, keys: keys, view: view, seconds: 10, solid: names, hide: glass.map(function (s) { return s.body; }),
+    words: words, keys: keys, seconds: 10, solid: names, hide: glass.map(function (s) { return s.body; }),
     frame: function (p, seconds) { flow(seconds); },
     dispose: function () {
       parts.forEach(function (m) { c.scene.remove(m); m.geometry.dispose(); m.material.dispose(); });

@@ -89,7 +89,6 @@
   return {
     words: sim.words,
     keys: sim.keys,
-    view: sim.view,
     seconds: 8,
     hide: hide,
     solid: hide.length ? hide : ["(none)"],      // everything else is faded

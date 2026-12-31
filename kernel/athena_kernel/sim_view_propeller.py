@@ -164,16 +164,6 @@ def _keys(got, grey, flow):
     return keys + [slow]
 
 
-def _angle(axis, flow):
-    """Where to look from: down onto a flat disc, else from ahead and to one side of it."""
-    if abs(axis[2]) > 0.7:
-        return {"az": -math.pi / 4, "el": 0.7}
-    ahead = -flow if flow is not None else axis
-    level = np.array([ahead[0], ahead[1], 0.0]) / math.hypot(ahead[0], ahead[1])
-    eye = 0.6 * level + 0.8 * np.array([level[1], -level[0], 0.0])
-    return {"az": math.atan2(eye[1], eye[0]), "el": 0.45}
-
-
 def view(got):
     from .sim_views import _b64
     local, tris, radii, (low, high) = _blade(got)
@@ -213,5 +203,4 @@ def view(got):
             "axis": thrust.tolist(), "turn": -1 if got["hand"] == "left" else 1,
             "flow": None if flow is None else flow.tolist(),
             "tip_mm": float(got["rows"][-1]["r_mm"]), "hide": got["names"] if got["built"] else [],
-            "words": _words(got), "keys": _keys(got, bool((values == PLAIN).any()), flow),
-            "view": _angle(thrust, flow)}
+            "words": _words(got), "keys": _keys(got, bool((values == PLAIN).any()), flow)}
