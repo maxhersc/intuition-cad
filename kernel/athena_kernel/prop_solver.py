@@ -679,4 +679,5 @@ def design(rpm, speed_m_s, tip_mm, hub_mm, count, density, viscosity, sound, pol
             "check": {k: check.get(k) for k in ("thrust_n", "power_w", "torque_nm", "efficiency", "figure_of_merit",
                                                 "ct", "cp", "rings_outside_polar", "cavitation", "warnings")},
             "assumptions": [*ASSUMPTIONS, "least loss to the wake alone (Betz): strength, noise and how it runs "
-                            "away from this one point are not weighed"], "warnings": warnings}
+                            "away from this one point are not weighed"], "warnings": warnings,
+            "drawn": (blade, check)}             # for the page; `lifting` takes it out of the answer
