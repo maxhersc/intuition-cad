@@ -178,4 +178,29 @@ finally:
     v._Aggregates = real
 check("a preconditioner that does nothing leaves them to the factors", off < 1e-6, off)
 
-raise SystemExit(report(min_checks=24))
+
+def marched():
+    s.temp = np.full(s.n, 20.0)
+    s._heat_march(1.0, True)
+    return s.temp.ravel().copy()
+
+
+s.temp = np.full(s.n, 20.0)
+stepped, heat, flux = s._heat_matrix()
+hold = s.case.density * s.case.cp * s.vol.ravel()                  # over a step of 1 s
+a = (stepped + v.sp.diags(hold)).tocsr()
+rhs = (heat + s._more(s.temp, flux)).ravel() + hold * 20.0
+want = v.sla.spsolve(a.tocsc(), rhs)
+off = np.abs(marched() - want).max() / np.ptp(want)
+check("a step of the heat that buoyancy takes is the direct solve's", np.ptp(want) > 0.1 and off < 1e-5, off)
+old = v.bicgstab(a, rhs, np.full(rhs.size, 20.0),
+                 v.sla.spilu(a.tocsc(), drop_tol=1e-3, fill_factor=5).solve, 1e-6, 60)[0]
+v._Aggregates = lambda *_: (lambda r: 0 * r)
+try:
+    got = marched()
+finally:
+    v._Aggregates = real
+check("...and with a preconditioner that does nothing, the factors' as before", np.array_equal(got, old),
+      float(np.abs(got - old).max()))
+
+raise SystemExit(report(min_checks=26))
