@@ -134,6 +134,8 @@ server_cfg = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["intui
 check("the server runs from the frozen lockfile, the file in the plugin",
       server_cfg["command"] == "uv" and "--frozen" in server_cfg["args"]
       and server_cfg["args"][-1] == "${CLAUDE_PLUGIN_ROOT}/server.py")
+check("  ...and may fetch Python 3.14, which few machines have yet",
+      "--no-python-downloads" not in server_cfg["args"], server_cfg["args"])
 check("the server goes back to the person's project folder",
       "CLAUDE_PROJECT_DIR" in (plugin / "server.py").read_text())
 
@@ -145,4 +147,4 @@ check("the Antigravity plugin runs the version it names",
 check("  ...and carries its logo and three prompts",
       (anti / ag["logo"]).is_file() and len(ag["suggestedPrompts"]) == 3)
 
-raise SystemExit(report(min_checks=86))
+raise SystemExit(report(min_checks=87))

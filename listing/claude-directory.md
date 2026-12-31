@@ -68,9 +68,10 @@ What it can do:
 
 ## Setup
 
-Requires `uv` (https://docs.astral.sh/uv/) on macOS (Apple silicon or Intel) or
-Linux (x86_64 or aarch64). Without uv, `curl -fsSL https://ai-cad-website.vercel.app/install.sh | sh`
-installs both.
+Requires `uv` (https://docs.astral.sh/uv/) on macOS (Apple silicon or Intel),
+Linux (x86_64 or aarch64) or Windows (x86_64). Without uv,
+`curl -fsSL https://ai-cad-website.vercel.app/install.sh | sh` installs both
+(on Windows, in PowerShell: `irm https://ai-cad-website.vercel.app/install.ps1 | iex`).
 
 ```bash
 uvx intuition-cad@0.8.6 install

@@ -10,7 +10,8 @@ Cowork sessions that run on your computer, not in chat.
 
 ## Setup
 
-1. Install `uv` (https://docs.astral.sh/uv/) and Python 3.14: `uv python install 3.14`.
+1. Install `uv` (https://docs.astral.sh/uv/). It fetches Python 3.14 the first
+   time the plugin starts, if you don't have it.
 2. Download the CAD kernel once: `uvx intuition-cad kernel`.
 3. Open Claude in a project folder. The folder the server starts in is the project.
 

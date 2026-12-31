@@ -24,10 +24,13 @@ plugin in another repository. It takes our `plugin/` folder, which has the
     "path": "plugin"
   },
   "homepage": "https://ai-cad-website.vercel.app",
-  "keywords": ["cad", "3d printing", "engineering", "step"],
+  "keywords": ["intuition cad", "intuition-cad"],
   "domains": ["ai-cad-website.vercel.app"]
 }
 ```
+
+Keywords are brand-scoped because xAI's contributing guide pushes back on
+generic ones (they trigger Grok Build's plugin suggestion on unrelated asks).
 
 Not verified: that Grok Build fills in `${CLAUDE_PLUGIN_ROOT}` and passes the
 project folder as Claude Code does. Install it there once and `build` a part

@@ -7,7 +7,6 @@
         "--directory", "${CLAUDE_PLUGIN_ROOT}",
         "--project", "${CLAUDE_PLUGIN_ROOT}",
         "--frozen", "--isolated", "--no-dev", "--no-build", "--no-config",
-        "--no-python-downloads",
         "${CLAUDE_PLUGIN_ROOT}/server.py"
       ],
       "env": {

@@ -1,6 +1,6 @@
 # Intuition CAD
 
-Real CAD for coding agents. Describe a part in plain English and Claude designs
+Real CAD for coding agents. Describe a part in plain English and your agent designs
 it as exact, parametric solids (OpenCASCADE, through a headless FreeCAD on your
 machine), then measures, simulates and checks it against your numbers, and
 exports STEP, STL or 3MF. It calls no model and needs no API key.
