@@ -16,7 +16,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import flow_detail as fd
-from . import fluids, limits, mechanics, model, pick, structural
+from . import fluids, kept_results, limits, mechanics, model, pick, structural
 from . import voxel_flow as vf
 from .cooling import Curve
 from .model import KernelError
@@ -848,7 +848,20 @@ def _flow(started, bodies, heat, fans, openings, sides, domain, fluid, inlet_c, 
         + f"; {n[0]} x {n[1]} x {n[2]} cells of {', '.join(f'{v:.3g}' for v in d)} mm"
         + (" and up" if setup.regions else "")
         + (f"; resting on the caller's own estimate of {', '.join(names)}" if names else ""))
+    _keep(setup, grid, got)
     return out
+
+
+def _keep(setup, grid, got):
+    """The solved field, held for the design page's picture (`sim_view_flow`).
+    Never fails the analysis."""
+    try:
+        kept_results.keep("flow", setup.names, shapes=list(setup.shapes),
+                          u=[a.astype(np.float32) for a in got.u], p=got.p.astype(np.float32),
+                          solid=grid["solid"] >= 0, edges=grid["edges"], fluid=setup.fluid.name,
+                          settled=bool(got.settled))
+    except Exception:
+        pass
 
 
 def _joints(setup, solver):
