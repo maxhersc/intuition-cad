@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 
 [[package]]
@@ -69,7 +69,7 @@ wheels = [
 
 [[package]]
 name = "intuition-cad"
-version = "0.8.6"
+version = "0.8.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "av" },
@@ -81,19 +81,19 @@ dependencies = [
     { name = "rich" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c5/21/7d74d544a96bbc4c3e77565017c53a0ad969d63400dc6ecf1a1409b630af/intuition_cad-0.8.6-py3-none-any.whl", hash = "sha256:34a2fdeea656dc064a2959a9b1c0898227f99ef13ddc186f01331104dc4fc8fd", size = 2623832, upload-time = "2026-12-30T18:26:17.158Z" },
+    { url = "https://files.pythonhosted.org/packages/90/ba/785bfcae93df27724f10df5dfa445a284e8326b01a6bfb32d39e4833955e/intuition_cad-0.8.7-py3-none-any.whl", hash = "sha256:37f81e99b270f43fcd7c529ca850df3bc5e35b299915b751ce986cf655a9894a", size = 2623874, upload-time = "2026-12-31T19:47:56.158Z" },
 ]
 
 [[package]]
 name = "intuition-cad-plugin"
-version = "0.8.6"
+version = "0.8.7"
 source = { virtual = "." }
 dependencies = [
     { name = "intuition-cad" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "intuition-cad", specifier = "==0.8.6" }]
+requires-dist = [{ name = "intuition-cad", specifier = "==0.8.7" }]
 
 [[package]]
 name = "markdown-it-py"
