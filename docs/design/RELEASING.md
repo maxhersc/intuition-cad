@@ -41,6 +41,11 @@ something a user gets is tested and published with no step from anyone
    set, after the PyPI upload when that is on, so a page that shows the PyPI
    command never rebuilds before the package is there.
 
+**The Claude plugin** (`plugin/`) locks the package from PyPI, so the
+`plugin` job raises it after the upload (`tools/plugin_bump.py <version>`) and
+pushes a `Plugin <version>` commit to `main`. If the job fails, run that
+command and commit `plugin/`.
+
 **An existing release on PyPI.** Actions → release → Run workflow with
 `pypi_existing` set to a published tag (`v0.6.0`) puts that release's wheel on
 PyPI as it is and rebuilds the website; it releases nothing and runs no suite

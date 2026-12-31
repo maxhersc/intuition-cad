@@ -1,0 +1,27 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "intuition-cad",
+  "displayName": "Intuition CAD",
+  "version": "0.8.6",
+  "description": "Real CAD for coding agents: design parametric parts in a local kernel, then measure, simulate and check them, and export STEP.",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Design a wall shelf bracket for 100 N and check its stress with a safety factor of 2.",
+    "Make a two-stage 9:1 spur gearbox and show it turns a full turn without any collision.",
+    "Design a case for a Raspberry Pi Zero 2 W that prints without supports."
+  ],
+  "author": {
+    "name": "maxhersc",
+    "url": "https://github.com/maxhersc"
+  },
+  "homepage": "https://ai-cad-website.vercel.app",
+  "repository": "https://github.com/maxhersc/intuition-cad",
+  "license": "LicenseRef-PolyForm-Shield-1.0.0",
+  "keywords": [
+    "cad",
+    "3d printing",
+    "engineering",
+    "step",
+    "simulation"
+  ]
+}

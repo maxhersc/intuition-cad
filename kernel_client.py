@@ -273,12 +273,14 @@ def install_hint() -> str:
                 "`bin\\freecadcmd.exe` (docs/WINDOWS.md).")
     if sys.platform != "darwin":
         return ("Intuition CAD's CAD kernel was not found. Run "
-                "`tools/cloud_setup.sh` (FreeCAD 1.1 from conda-forge into "
+                "`uvx intuition-cad kernel` (FreeCAD 1.1.4, into "
                 f"{linux_kernel_dir()}), put a FreeCAD 1.1 `freecadcmd` on PATH, "
-                "or set AI_CAD_KERNEL to one (docs/LINUX.md).")
-    return ("Intuition CAD's CAD kernel was not found. Set AI_CAD_KERNEL to a "
-            "FreeCAD 1.1 `freecadcmd`, or unpack FreeCAD.app under "
-            f"{_SEARCH[0]}.")
+                "or set AI_CAD_KERNEL to one. In a source checkout, "
+                "`tools/cloud_setup.sh` installs it too (docs/LINUX.md).")
+    return ("Intuition CAD's CAD kernel was not found. Run `uvx intuition-cad "
+            f"kernel` (FreeCAD 1.1.4, into {kernel_dir()}, where FreeCAD.app "
+            "can also be unpacked by hand), or set AI_CAD_KERNEL to a FreeCAD "
+            "1.1 `freecadcmd`.")
 
 
 #: Every Kernel made in this process, so a bridge that has lost its app can
