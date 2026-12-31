@@ -1921,6 +1921,8 @@ class AthenaServer(StdioServer):
                             if slot.state is None:
                                 self._open("(no request given; opened by a tool call)")
                     blocks, bad = self._call_on(slot, name, arguments, arm)
+                    if name in ("simulate", "check", "done") and not bad and not arm:
+                        self._keep_sim_views(slot)
                     if speedy and not shared and not bad:
                         self._precompute_after(slot, name)
             finally:
@@ -1930,6 +1932,22 @@ class AthenaServer(StdioServer):
             blocks = [text_block(slot.cancel_note + "\n" + blocks[0]["text"])] + blocks[1:]
             slot.cancel_note = ""
         return blocks, bad
+
+    def _keep_sim_views(self, slot) -> None:
+        """What was just simulated, written for the design page to play. Never
+        fails a call: what cannot be written is only not shown."""
+        built = slot.file.built if slot.file is not None else None
+        if not built or slot.state is None:
+            return
+        with contextlib.suppress(Exception):
+            folder = (project_files.build_dir(project_files.project_root(self._project_folder()))
+                      / "page" / f"{slot.file.ref.slug}.sims")
+            llm.measure("sim_views", folder=str(folder), stamp=built["tree_sha"])
+            swept = slot.state.__dict__.pop("swept", None)
+            if swept:
+                folder.mkdir(parents=True, exist_ok=True)
+                project_files.write_atomic(folder / "sweep.json", json.dumps(
+                    {"kind": "sweep", "stamp": built["tree_sha"], "sequences": swept}))
 
     # ── speed: work on copies, and work done ahead (SPEED.md) ───────────────
 

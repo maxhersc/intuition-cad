@@ -470,9 +470,9 @@
   // ── faces and edges, picked ──────────────────────────────────────────────
   var BLUE = 0x1a80fa, EDGE_REACH = 6, chosen = [];
   function mm(v) { return fmt(Math.abs(v) < 0.05 ? 0 : v, 1); }
-  function edgeSays(r) {                    // "25 mm", "Ø8 mm", "R4 mm"
-    return r.kind === "circle" && r.radius_mm ? "Ø" + mm(2 * r.radius_mm) + " mm"
-      : r.kind === "arc" && r.radius_mm ? "R" + mm(r.radius_mm) + " mm" : mm(r.length_mm) + " mm";
+  function edgeSays(r) {                    // "25 mm", "25.1 mm  (Ø8)"
+    var round = r.radius_mm && (r.kind === "circle" ? "Ø" + mm(2 * r.radius_mm) : r.kind === "arc" ? "R" + mm(r.radius_mm) : "");
+    return mm(r.length_mm) + " mm" + (round ? "  (" + round + ")" : "");
   }
   function said(c) {
     if (c.kind === "edge") return "edge " + edgeSays(c.info);
@@ -523,7 +523,7 @@
       var b = bodies[edge.b], run = b.data.edge_runs[edge.run], mid = new T.Vector3(), pts = runPoints(b, run);
       pts.forEach(function (p) { mid.add(p); });
       mid.divideScalar(pts.length);
-      c = { b: edge.b, kind: "edge", index: run.index, info: run, at: run.centre_mm || mid.toArray(), on: pts[pts.length >> 1], pts: pts };
+      c = { b: edge.b, kind: "edge", index: run.index, info: run, at: run.centre_mm || mid.toArray(), on: pts.length === 2 ? pts[0].clone().lerp(pts[1], 0.5) : pts[pts.length >> 1], pts: pts };
     } else if (h) {
       var i = h.object.userData.index, f = faceOf(bodies[i], h.faceIndex), info = bodies[i].data.faces[f];
       if (info) c = { b: i, kind: "face", index: f, info: info, at: info.centroid_mm,
@@ -763,6 +763,96 @@
   $("drawBtn").onclick = function () { setDrawMode(!drawMode); };
   window.addEventListener("keyup", function (e) { if (e.key === "Shift" && !pressed) endStroke(); });
   window.addEventListener("blur", function () { pressed = null; endStroke(); });
+
+  // ── what was simulated, played ───────────────────────────────────────────
+  // The agent's own analyses, drawn moving. Nothing is measured or run again.
+  var show_ = null, SHOW_S = 6;
+  var RAMP = [[0.16, 0.26, 0.72], [0.10, 0.62, 0.86], [0.30, 0.78, 0.46], [0.98, 0.83, 0.22], [0.96, 0.47, 0.15], [0.80, 0.12, 0.16]];
+  function tint(out, i, t) {
+    var x = Math.max(0, Math.min(1, t)) * (RAMP.length - 1), k = Math.min(Math.floor(x), RAMP.length - 2), f = x - k;
+    var c = new T.Color().setRGB(RAMP[k][0] + (RAMP[k + 1][0] - RAMP[k][0]) * f, RAMP[k][1] + (RAMP[k + 1][1] - RAMP[k][1]) * f,
+      RAMP[k][2] + (RAMP[k + 1][2] - RAMP[k][2]) * f, T.SRGBColorSpace);
+    out[3 * i] = c.r; out[3 * i + 1] = c.g; out[3 * i + 2] = c.b;
+  }
+  function skin(sim) {
+    var at = new Float32Array(bytes(sim.positions)), values = new Float32Array(bytes(sim.values));
+    var g = new T.BufferGeometry(), colours = new Float32Array(at.length);
+    for (var i = 0; i < values.length; i++) tint(colours, i, (values[i] - sim.low) / (sim.top - sim.low));
+    g.setAttribute("position", new T.BufferAttribute(at.slice(), 3));
+    g.setAttribute("color", new T.BufferAttribute(colours, 3));
+    g.setIndex(new T.BufferAttribute(new Uint32Array(bytes(sim.indices)), 1));
+    g.computeVertexNormals();
+    var mesh = new T.Mesh(g, new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0, side: T.DoubleSide, clippingPlanes: clip }));
+    var moved = sim.moved && new Float32Array(bytes(sim.moved)), most = 0;
+    for (var k = 0; moved && k < moved.length; k += 3) most = Math.max(most, Math.hypot(moved[k], moved[k + 1], moved[k + 2]));
+    var scale = most > 0 ? Math.max(1, Number((0.12 * reach / most).toPrecision(1))) : 0;
+    return { mesh: mesh, at: at, moved: moved, scale: scale };
+  }
+  function playSims() {
+    if (working || !data) return;
+    api("sims?design=" + encodeURIComponent(data.design)).then(function (got) {
+      if (!got.ok || !got.sims.length || show_) return;
+      pin(null); dropPicks(); select(-1); stop(); setDrawMode(false); setMeasuring(false);
+      show_ = { sims: got.sims, n: -1, began: 0, was: Object.assign({}, values), skin: null, az: eye.az };
+      $("run").textContent = "Stop"; $("app").classList.add("showing"); ready();
+      nextSim(); requestAnimationFrame(frame);
+    });
+  }
+  /* Everything back as it was built, before the next one or at the end. */
+  function unshow() {
+    if (show_.skin) { scene.remove(show_.skin.mesh); show_.skin.mesh.geometry.dispose(); show_.skin.mesh.material.dispose(); show_.skin = null; }
+    bodies.forEach(function (b) { b.group.visible = b.visible; });
+    Object.keys(values).forEach(function (k) { values[k] = show_.was[k] || 0; });
+    motions();
+  }
+  function nextSim() {
+    unshow();
+    show_.n = (show_.n + 1) % show_.sims.length; show_.began = performance.now();
+    var sim = show_.sims[show_.n], words = "";
+    if (sim.kind === "stress" || sim.kind === "heat") {
+      show_.skin = skin(sim); scene.add(show_.skin.mesh);
+      sim.names.forEach(function (n) { if (bodies[byName[n]]) bodies[byName[n]].group.visible = false; });
+      words = sim.kind === "stress" ? "Stress, up to " + fmt(sim.peak, 1) + " MPa"
+        + (show_.skin.scale > 1 ? ", bending drawn " + show_.skin.scale + "× larger" : "")
+        : "Temperature, " + fmt(sim.low, 1) + " to " + fmt(sim.top, 1) + " °C";
+    } else words = sim.kind === "motion" ? "Motion" : "Joints through their range";
+    hits("wait", words);
+  }
+  function frame(now) {
+    if (!show_) return;
+    var sim = show_.sims[show_.n], t = Math.max(0, (now - show_.began) / 1000);
+    var length = sim.kind === "motion" ? Math.max(SHOW_S / 2, sim.seconds) : SHOW_S, p = Math.min(1, t / length);
+    var swing = (1 - Math.cos(p * 4 * Math.PI)) / 2;            // there and back, twice
+    if (show_.skin && show_.skin.moved) {
+      var s = show_.skin, to = s.mesh.geometry.attributes.position;
+      for (var i = 0; i < s.at.length; i++) to.array[i] = s.at[i] + s.moved[i] * s.scale * swing;
+      to.needsUpdate = true; s.mesh.geometry.computeVertexNormals();
+    } else if (sim.kind === "motion") {
+      Object.keys(sim.moves).forEach(function (name) {
+        var b = bodies[byName[name]], list = sim.moves[name];
+        if (!b) return;
+        var m = list[Math.min(list.length - 1, Math.floor(p * list.length))];
+        b.group.matrix.set.apply(b.group.matrix, m); b.group.matrixWorldNeedsUpdate = true;
+      });
+    } else if (sim.kind === "sweep") {
+      var q = sim.sequences[Math.min(sim.sequences.length - 1, Math.floor(p * sim.sequences.length))];
+      var u = p === 1 ? 1 : (p * sim.sequences.length) % 1, wave = (1 - Math.cos(u * 2 * Math.PI)) / 2;
+      Object.keys(values).forEach(function (k) { values[k] = 0; });
+      q.joints.forEach(function (j) { var r = q.range[j]; values[j] = r[0] + (r[1] - r[0]) * wave; });
+      var all_ = linked(values);
+      Object.keys(all_).forEach(function (k) { values[k] = all_[k]; });
+      motions();
+    }
+    if (!pressed && !held) { eye.az += 0.004; place(); }
+    draw();
+    if (p >= 1) nextSim();
+    requestAnimationFrame(frame);
+  }
+  function stopShow() {
+    if (!show_) return;
+    unshow(); show_ = null;
+    $("run").textContent = "Run"; $("app").classList.remove("showing"); hits("wait", ""); ready(); askPose(); draw();
+  }
 
   // ── joints ───────────────────────────────────────────────────────────────
   // The kernel's own rules (`assembly.linked_values`, `pose_state`), so a part
@@ -1165,24 +1255,20 @@
     });
   }
 
-  var working = false;
+  var working = false, sims = [];
   var code = {};                             // {design: whether its file holds any code}
   function ready() {
     var d = $("design").value, none = !d || code[d] === false;
-    $("run").disabled = $("check").disabled = working || none;
-    $("run").title = none ? "There is no code to run yet" : "";
+    $("run").disabled = !show_ && (working || !sims.length);
+    $("run").title = sims.length ? "Play what was simulated" : "Nothing has been simulated on this design yet";
     $("design").disabled = working || !d;
-    document.querySelectorAll("#numbers input, #numbers button").forEach(function (b) { b.disabled = working; });
     return !none;
   }
-  function busy(on, which) {
-    working = on; ready();
-    $("run").textContent = on && which === "run" ? "Running…" : "Run";
-    $("check").textContent = on && which === "check" ? "Checking…" : "Check";
-  }
+  function busy(on) { working = on; ready(); }
   function bare() { if (!data) say($("design").value.replace(/\.py$/, "") + " has no code yet."); }
   function take(next, home) {
     var keep = data && data.design === next.design ? values : {}, sameView = data && data.design === next.design && !home;
+    stopShow();
     // pins stay where they were put; a rebuild renumbers faces, so picks and lines go
     var same = data && data.design === next.design;
     if (writing) writing.done(false);
@@ -1203,79 +1289,19 @@
     });
     motions();
     if (!sameView) fit("home");
-    listNumbers(data.numbers);
     document.title = data.design + " - Intuition CAD";
     askPose();
   }
   function run(quiet) {
     if (working) return Promise.resolve();
     if (!ready()) { bare(); return Promise.resolve(); }
-    busy(true, "run");
+    busy(true);
     if (!data) say("Building " + $("design").value + "…");
     return api("run", { design: $("design").value }).then(function (got) {
       busy(false); if (!gone) say("");
       if (!got.ok) { if (!gone) failed(got.text); return; }
       take(got.data);
-      changed(false);
-      if (!quiet || !$("results").dataset.kind) results(null);
-    });
-  }
-  // ── the design's own numbers (`P`): typed here, written to its file, rebuilt ──
-  var undo = [];
-  function listNumbers(list) {
-    var ul = $("numberList"), at = document.activeElement && document.activeElement.name;
-    list = (live && list) || [];
-    show("numbersBtn", !!list.length);
-    if (!list.length) numbers(false);
-    ul.textContent = "";
-    list.forEach(function (n) {
-      var li = el("li"), label = el("label"), name = el("span", "", n.name), box = el("input");
-      if (n.note) name.append(el("span", "note", n.note));
-      box.type = "number"; box.step = "any"; box.name = n.name; box.value = n.value; box.autocomplete = "off";
-      box.onchange = function () {
-        var v = box.valueAsNumber;
-        if (!isFinite(v)) { box.value = n.value; return; }
-        if (v !== n.value) setNumber(n.name, v, n.value);
-      };
-      box.onkeydown = function (e) { if (e.key === "Escape") { box.value = n.value; box.blur(); } };
-      label.append(name, box); li.append(label); ul.append(li);
-      if (at === n.name) box.focus();
-    });
-    show("numberUndo", undo.length > 0 && undo[undo.length - 1].design === data.design);
-  }
-  function numbers(on) { show("numbers", on); $("numbersBtn").setAttribute("aria-expanded", String(on)); }
-  function numberSaid(text) { $("numberSaid").textContent = text || ""; show("numberSaid", !!text); }
-  function setNumber(name, to, from, undoing) {
-    if (working) { listNumbers(data.numbers); return; }
-    var values = {}, was = {}, design = data.design;
-    values[name] = to; was[name] = from;
-    numberSaid(""); busy(true, "run");
-    api("set", { design: design, values: values, was: was }).then(function (got) {
-      busy(false);
-      if (gone) return;
-      if (!got.ok) {
-        if (got.numbers) data.numbers = got.numbers;
-        listNumbers(data.numbers);
-        var why = (String(got.text).match(/^\w*Error\w*: (.*)$/m) || [])[1] || "";
-        numberSaid(got.put_back ? name + " = " + to + " does not build, so it is back to " + from + "." + (why && why.length <= 120 ? " " + why : "") : got.text);
-        return;
-      }
-      if (undoing) undo.pop(); else undo.push({ design: design, name: name, to: from, from: to });
-      take(got.data); changed(false); results(null);
-    });
-  }
-  $("numbersBtn").onclick = function () { numbers($("numbers").hidden); };
-  $("numbers").onsubmit = function (e) { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); };
-  $("numberUndo").onclick = function () { var u = undo[undo.length - 1]; if (u) setNumber(u.name, u.to, u.from, true); };
-
-  function check() {
-    if (working || !ready()) return;
-    busy(true, "check");
-    api("check", { design: $("design").value }).then(function (got) {
-      busy(false);
-      if (!got.ok) { if (!gone) failed(got.text); return; }
-      take(got.data); changed(false);
-      results(got.results, "Checked just now", got.facts);
+      results();
     });
   }
   function failed(text) {
@@ -1285,37 +1311,15 @@
   function panel(kind) {
     var box = $("results"), x = el("button", "quiet close", "Close");
     box.textContent = ""; box.dataset.kind = kind; box.hidden = false;
-    x.onclick = function () { results(null); };
+    x.onclick = results;
     box.append(x);
     return box;
   }
-  var WORDS = { pass: "Passed", fail: "Failed", unmeasured: "Not measured", given_up: "Given up", unchecked: "Not measured" };
-  function results(list, title, facts, brief) {
-    if (!list) { $("results").hidden = true; $("results").dataset.kind = ""; return; }
-    var box = panel("check"), bad = list.filter(function (r) { return r.status === "fail"; }).length, ul = el("ul");
-    box.append(el("p", "", title + ": " + (bad ? bad + " of " + list.length + " failed" :
-      list.filter(function (r) { return r.status === "pass"; }).length + " of " + list.length + " passed") + "."));
-    list.slice().sort(function (a, b) { return (a.status === "pass") - (b.status === "pass"); }).forEach(function (r) {
-      var li = el("li"), says = el("div");
-      li.append(el("span", "st " + (r.status === "pass" || r.status === "fail" ? r.status : "other"), WORDS[r.status] || r.status));
-      says.append(el("div", "", r.says || r.id));
-      if (r.measured) says.append(el("div", "sub", r.measured));
-      li.append(says); ul.append(li);
-    });
-    // the agent's own check is one line until it is asked for: the part comes first
-    if (brief) {
-      var more = el("button", "quiet more", "Show");
-      more.onclick = function () { ul.hidden = !ul.hidden; more.textContent = ul.hidden ? "Show" : "Hide"; };
-      box.querySelector("p").append(" ", more); ul.hidden = true;
-    }
-    box.append(ul);
-    (facts || []).forEach(function (f) { box.append(el("p", "sub", f)); });
-  }
-  function changed(on) { $("run").textContent = on && data ? "Run changes" : "Run"; }
+  function results() { $("results").hidden = true; $("results").dataset.kind = ""; }
 
-  // What the agent does is followed: a file it has built is shown, one that
-  // only changed is said to have changed, and its last check is offered.
-  var agentAt = null, onScreen = true;
+  // The file is followed: when it changes, by the agent or by hand, it is built
+  // and shown.
+  var onScreen = true;
   if (inChat && window.IntersectionObserver) new IntersectionObserver(function (seen) { onScreen = seen[seen.length - 1].isIntersecting; }).observe(view);
   function watch() {
     if (document.hidden || !onScreen || working || !$("design").value) return;
@@ -1323,16 +1327,10 @@
     api("status?design=" + encodeURIComponent(design)).then(function (got) {
       if (gone || working || design !== $("design").value) return;
       code[design] = got.ok && got.code;       // a file that was emptied or deleted has none
-      if (!ready()) { changed(false); bare(); return; }
-      if (!data && $("results").dataset.kind !== "failed") say("Press Run to build it.");
+      sims = (got.ok && got.sims) || [];
+      if (!ready()) { if (!show_) bare(); return; }
       if (sentStamp && got.marks_read === sentStamp) wasRead();
-      if (got.changed && got.agent_built) { run(true); return; }
-      changed(got.changed);
-      var c = got.agent_check;
-      if (c && c.current && c.results.length && c.at !== agentAt) {
-        agentAt = c.at;
-        if ($("results").dataset.kind !== "failed") results(c.results, "Your agent’s last check", null, true);
-      }
+      if (got.changed) run(true);
     });
   }
 
@@ -1348,25 +1346,24 @@
     askHost("ui/request-display-mode", { mode: host.displayMode === "fullscreen" ? "inline" : "fullscreen" })
       .then(function (got) { if (got.mode) context({ displayMode: got.mode }); }, function () {});
   };
-  $("run").onclick = function () { run(); };
-  $("check").onclick = check;
+  $("run").onclick = function () { if (show_) stopShow(); else playSims(); };
   $("save").onclick = function () {
     api("save", { design: data ? data.design : "" }).then(function (got) { tell(got.ok ? "Saved" : "Not saved", got.ok ? got.path : got.text); });
   };
   $("design").onchange = function () {
-    agentAt = null; results(null); stop();
+    stopShow(); sims = []; results(); stop();
     if (writing) writing.done(false);
     dropPicks(); dropDrawing(); sentStamp = "";
     pins.forEach(function (p) { if (p.badge) p.badge.remove(); }); pins = [];
     data = null; epoch++; bodies = []; byName = {}; empty(world); empty(overlaps); clearMarks(); select(-1);
-    clearJoints(); $("bodies").textContent = ""; numbers(false); numberSaid(""); show("numbersBtn", false);
+    clearJoints(); $("bodies").textContent = "";
     run();
   };
   window.addEventListener("keydown", function (e) {
     if (/INPUT|SELECT/.test((e.target && e.target.tagName) || "")) return;
     if ((e.metaKey || e.ctrlKey) && (e.key === "z" || e.key === "Z") && drawing) { e.preventDefault(); undoStroke(); return; }
     if (e.metaKey || e.ctrlKey) return;
-    if (e.key === "Escape") { if (drawMode) setDrawMode(false); else if (measuring) setMeasuring(false); else if (!$("menu").hidden) menu(false); else if (!$("numbers").hidden) numbers(false); else { pin(null); dropPicks(); select(-1); changedMarks(); } }
+    if (e.key === "Escape") { if (show_) stopShow(); else if (drawMode) setDrawMode(false); else if (measuring) setMeasuring(false); else if (!$("menu").hidden) menu(false); else { pin(null); dropPicks(); select(-1); changedMarks(); } }
     else if (e.key === "f" || e.key === "F") fit("home");
   });
 

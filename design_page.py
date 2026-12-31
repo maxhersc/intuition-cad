@@ -1,5 +1,5 @@
-"""The design page: a person looks at a design, moves its joints, and presses Run
-and Check themselves, beside the agent and not through it.
+"""The design page: a person looks at a design, moves its joints, marks what they
+mean and watches what the agent simulated, beside the agent and not through it.
 
 A LOCAL PAGE. `ensure(project)` starts one small server per project folder, a
 process of its own (`intuition-cad open --serve`) with CAD kernels of its own, or
@@ -8,14 +8,12 @@ finds the one already running, and returns its address on 127.0.0.1. The MCP too
 ITSELF (the owner, 2026-12-16): the agent gives the link when the person asks, and
 the harness shows it in its side panel or built-in browser.
 
-IT IS SEPARATE FROM THE AGENT. Run builds the design's FILE as the `build` tool
-does, in this process's kernel, with no model and no tokens. Moving a joint
-computes a pose on copies (`posed`, `kernel/athena_kernel/posing.py`) and changes
-nothing. Check measures what the agent measures: the acceptance items it declared
-(left by its last `check` in `build/<design>.check.json`), the project's
-requirements, and `held`; it never writes the agent's record. When the agent has
-built the file the page runs it too, so the view follows the work; a file that
-changed and was not built yet is only said to have changed.
+IT IS SEPARATE FROM THE AGENT. The page builds the design's FILE as the `build`
+tool does, in this process's kernel, with no model and no tokens, and again when
+the file changes. Moving a joint computes a pose on copies (`posed`,
+`kernel/athena_kernel/posing.py`) and changes nothing. Run plays the analyses the
+agent ran (`sim_views`, written under `build/page/`); nothing is run again and
+nothing goes back to the agent.
 
 WHO MAY ASK. The address holds a random token, the server listens on 127.0.0.1
 only, and a request whose Host or Origin is another site's is refused, so a web
@@ -24,7 +22,7 @@ asked anything for `IDLE_SECONDS`.
 
 `page(data)` with the data put in is the same view as ONE FILE
 (`build/page/<design>.html`, the page's Save button): it turns, and its joints
-move, with no server; Run, Check and collisions need the local page.
+move, with no server; Run and collisions need the local page.
 """
 from __future__ import annotations
 
@@ -33,7 +31,6 @@ import base64
 import contextlib
 import hashlib
 import http.server
-import io
 import json
 import math
 import os
@@ -44,7 +41,6 @@ import subprocess
 import sys
 import threading
 import time
-import tokenize
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -237,7 +233,6 @@ class Designs:
         self.engine = _engine_class()(session_id=f"page-{secrets.token_hex(4)}")
         self._shown: dict[str, dict] = {}        # design -> its last payload
         self._tried: dict[str, str] = {}         # design -> the text last run, built or not
-        self._writing = threading.Lock()         # one change of a file at a time
 
     def _ref(self, design):
         import project_files
@@ -288,71 +283,16 @@ class Designs:
                     mesh_file.unlink()
             records = llm.measure("joint_records") if state.get("joints") else {}
         data = payload(mesh, state, records, design=ref.rel, generated=project_files.now_text())
-        data["numbers"] = self.numbers(ref)
         data["marks"] = page_marks.kept(self.project, ref.rel)
         self._shown[ref.rel] = data
         return {"ok": True, "text": text, "design": ref.rel, "data": data}
-
-    def numbers(self, ref) -> list[dict]:
-        """The design's stated numbers (`P`), in the file's order: name, value and the
-        comment beside it."""
-        import program_recipe
-        try:
-            code = (self.project / ref.rel).read_text(encoding="utf-8")
-            stated = program_recipe.params(code)
-        except (OSError, ValueError, SyntaxError):
-            return []
-        said = {}
-        if stated:
-            with contextlib.suppress(tokenize.TokenError, IndentationError, SyntaxError):
-                tokens = tokenize.generate_tokens(io.StringIO(code).readline)
-                notes = {t.start[0]: t.string.lstrip("# ").strip()
-                         for t in tokens if t.type == tokenize.COMMENT}
-                node = program_recipe._p_node(code)
-                lines = [v.end_lineno for v in node.values]
-                for key, value in zip(node.keys, node.values):
-                    # a comment is about a number only when the number has the line to itself
-                    if isinstance(key, ast.Constant) and lines.count(value.end_lineno) == 1:
-                        said[key.value] = notes.get(value.end_lineno, "")
-        return [{"name": n, "value": v, "note": said.get(n, "")} for n, v in stated.items()]
-
-    def set(self, design, values, was=None) -> dict:
-        """Write new values for numbers in `P` into the file and build it. A design that
-        does not build with them gets its file back as it was. *was* is what the page
-        showed: a number someone else has changed since is not written over."""
-        import program_recipe
-        import project_files
-        ref = self._ref(design)
-        path = self.project / ref.rel
-        if not isinstance(values, dict) or not values or not all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-                for v in values.values()):
-            return {"ok": False, "text": "Give each number a value."}
-        with self._writing:
-            before = path.read_text(encoding="utf-8")
-            now = program_recipe.params(before)
-            moved = [n for n in values if n in (was or {}) and now.get(n) != was[n]]
-            if moved:
-                return {"ok": False, "moved": True, "numbers": self.numbers(ref),
-                        "text": f"{', '.join(moved)} changed in the file since this was shown."}
-            try:
-                after = program_recipe.with_params(before, values)
-            except program_recipe.ProgramError as exc:
-                return {"ok": False, "text": str(exc)}
-            project_files.write_atomic(path, after)
-            got = self.run(ref.rel)
-            if not got["ok"] and path.read_text(encoding="utf-8") == after:
-                project_files.write_atomic(path, before)
-                self.run(ref.rel)
-                got.update(put_back=True, numbers=self.numbers(ref))
-        return got
 
     def pose(self, design, values, shapes=False) -> dict:
         import llm
         ref = self._ref(design)
         slot = self._slot(ref)
         if slot.file.built is None:
-            return {"ok": False, "text": "Run the design first."}
+            return {"ok": False, "text": "The design is not built yet."}
         with slot.lock.shared(), self.engine._aim(slot), \
                 self.engine.reads.mode("balance", slot.design_id):
             try:
@@ -369,7 +309,7 @@ class Designs:
         ref = self._ref(design)
         slot = self._slot(ref)
         if slot.file.built is None:
-            return {"ok": False, "text": "Run the design first."}
+            return {"ok": False, "text": "The design is not built yet."}
         text, _ = slot.file.text()
 
         def select(picks):
@@ -378,38 +318,6 @@ class Designs:
                 return llm.measure("picked", picks=picks).get("picked") or []
 
         return page_marks.save(self.project, ref.rel, sent, project_files.sha(text or ""), select)
-
-    def check(self, design) -> dict:
-        """The agent's items, the project's requirements and `held`, measured
-        here on the file as it is now."""
-        import acceptance
-        import project_files
-        ran = self.run(design)
-        if not ran["ok"]:
-            return ran
-        ref = self._ref(design)
-        slot = self._slot(ref)
-        record = project_files.read_check(ref) or {}
-        rows = []
-        with slot.lock.shared(), self.engine._aim(slot), \
-                self.engine.reads.mode("balance", slot.design_id):
-            state = slot.state
-            # as `accept` kept them: normalised already, so not declared again
-            items = [dict(i) for i in record.get("declared") or []
-                     if isinstance(i, dict) and i.get("id") and i.get("kind")]
-            for item, says, problem in self.engine._requirements_of(self.project, ref):
-                if item is None or problem:
-                    rows.append({"id": (item or {}).get("id") or "requirement", "says": says,
-                                 "status": acceptance.UNMEASURED,
-                                 "measured": f"cannot be measured as written: {problem}"})
-                else:
-                    items.append(item)
-            state.items[:] = items
-            state.ctx.refresh_state()
-            rows = [r.as_dict() for r in state.results(deep=True)] + rows
-            facts = state.unasked_facts()
-        return {**ran, "results": rows, "facts": facts,
-                "declared": len(record.get("declared") or [])}
 
     def status(self, design) -> dict:
         """Whether what is shown is still the file, and what the agent last found."""
@@ -425,13 +333,24 @@ class Designs:
             record = project_files.read_record(ref) or {}
             out["agent_built"] = (record.get("pid") != os.getpid()
                                   and (record.get("tree_sha") or record.get("sha256")) == now)
-        check = project_files.read_check(ref)
-        if check:
-            text, _ = slot.file.text()
-            out["agent_check"] = {
-                "at": check.get("at"), "results": check.get("results") or [],
-                "current": check.get("sha256") == project_files.sha(text or "")}
+        out["sims"] = [s["kind"] for s in self.sims(ref.rel)["sims"]]
         return out
+
+    def sims(self, design) -> dict:
+        """What the agent has simulated on the file as it is now, to be played.
+        Nothing is measured here."""
+        import assembly_files
+        import project_files
+        ref = self._ref(design)
+        now = assembly_files.tree_of(self.project, ref)[0]
+        folder = project_files.build_dir(self.project) / "page" / f"{ref.slug}.sims"
+        found = []
+        for kind in ("sweep", "motion", "stress", "heat"):
+            with contextlib.suppress(OSError, ValueError):
+                one = json.loads((folder / f"{kind}.json").read_text(encoding="utf-8"))
+                if one.get("stamp") == now:
+                    found.append(one)
+        return {"ok": True, "sims": found}
 
     def save(self, design) -> dict:
         """The view as one file under `build/page/`."""
@@ -439,7 +358,7 @@ class Designs:
         ref = self._ref(design)
         data = self._shown.get(ref.rel)
         if data is None:
-            return {"ok": False, "text": "Run the design first."}
+            return {"ok": False, "text": "The design is not built yet."}
         path = (project_files.build_dir(self.project) / "page"
                 / (ref.rel.removesuffix(".py").replace("/", "-") + ".html"))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -514,6 +433,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._json({"ok": True, "pid": os.getpid()})
         elif what == "api/designs":
             self._answer(lambda: designs.listing(query.get("design", "")))
+        elif what == "api/sims":
+            self._answer(lambda: designs.sims(query.get("design", "")))
         elif what == "api/status":
             self._answer(lambda: designs.status(query.get("design", "")))
         else:
@@ -534,14 +455,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         what, designs, design = route[0], self.server.designs, sent.get("design", "")
         if what == "api/run":
             self._answer(lambda: designs.run(design))
-        elif what == "api/set":
-            self._answer(lambda: designs.set(design, sent.get("values"), sent.get("was")))
         elif what == "api/pose":
             self._answer(lambda: designs.pose(design, sent.get("pose"), sent.get("shapes")))
         elif what == "api/marks":
             self._answer(lambda: designs.marks(design, sent))
-        elif what == "api/check":
-            self._answer(lambda: designs.check(design))
         elif what == "api/save":
             self._answer(lambda: designs.save(design))
         elif what == "api/quit":
@@ -675,7 +592,7 @@ _PARTS: dict[str, list[str]] = {}
 
 def relay(project: Path, what: str, send: dict | None) -> str:
     """One question of a page shown in a conversation, asked of the project's
-    page server: `run`, `set`, `pose`, `marks`, `check`, `save`, `designs`, `status`, or `part`
+    page server: `run`, `pose`, `marks`, `sims`, `save`, `designs`, `status`, or `part`
     (the next piece of an answer too long for one reply). JSON text."""
     send = send if isinstance(send, dict) else {}
     if what == "part":
@@ -684,11 +601,11 @@ def relay(project: Path, what: str, send: dict | None) -> str:
         if not parts:
             _PARTS.pop(str(send.get("id")), None)
         return json.dumps({"ok": bool(text), "part": text, "left": len(parts)})
-    if what not in ("run", "set", "pose", "marks", "check", "save", "designs", "status"):
+    if what not in ("run", "pose", "marks", "sims", "save", "designs", "status"):
         return json.dumps({"ok": False, "text": "not here"})
     try:
         url = ensure(project)
-        if what in ("designs", "status"):
+        if what in ("designs", "status", "sims"):
             request = urllib.request.Request(
                 f"{url}api/{what}?design={urllib.parse.quote(str(send.get('design') or ''))}")
         else:

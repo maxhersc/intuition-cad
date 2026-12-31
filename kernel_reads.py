@@ -73,7 +73,7 @@ READS = ROUTED | frozenset({"visual", "save_document", "export", "export_bodies"
 #: asker's request: the home's own memory decides how far each call gets,
 #: exactly as it did. `stress`, `thermal`, `motion` and `coupled` (which runs them) leave their result in the
 #: kernel for `show` to draw (`kept_results.py`), so it must be the design's own.
-STATEFUL_QUERIES = frozenset({"wall_thickness", "stress", "thermal", "motion",
+STATEFUL_QUERIES = frozenset({"wall_thickness", "stress", "thermal", "motion", "sim_views",
                               "coupled"})
 
 CACHE_ENTRIES = 256

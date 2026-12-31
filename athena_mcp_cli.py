@@ -772,8 +772,8 @@ def main(argv: list[str] | None = None, prog: str = "athena_mcp.py",
                                       "in Intuition CAD's support folder)")
     tr.add_argument("--no-kernel", action="store_true",
                     help="do not download the CAD kernel when there is none")
-    op = sub.add_parser("open", help="the design page: turn a design, move its joints, run and "
-                                      "check it yourself (prints its address and opens it)")
+    op = sub.add_parser("open", help="the design page: turn a design, move its joints, watch "
+                                      "what was simulated (prints its address and opens it)")
     op.add_argument("design", nargs="?", default="", help="the design to show first (default: any)")
     op.add_argument("--project", help="the project folder (default: the current one)")
     op.add_argument("--print", action="store_true", dest="only_print",
