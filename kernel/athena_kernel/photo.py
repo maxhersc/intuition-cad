@@ -16,7 +16,7 @@ import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-from . import render
+from . import raster_native, render
 
 try:
     import numpy as np
@@ -161,10 +161,13 @@ class _Depth:
                            side - ((v - self.v0) * self.scale + 2.5), d], axis=1)
         low, high = float(d.min()), float(d.max())
         buffer, bits, unit = render._visible(screen, scene, (side, side), (low, high))
-        depth = ((buffer >> bits) - (1 << (60 - bits))) / unit + low
-        self.depth = np.where(buffer == 0, -np.inf, depth).astype(np.float32)
-        if under is not None:                  # what stands still, drawn once
-            self.depth = np.maximum(self.depth, under.depth)
+        still = None if under is None else under.depth
+        self.depth = raster_native.depth(buffer, bits, unit, low, still)
+        if self.depth is None:
+            depth = ((buffer >> bits) - (1 << (60 - bits))) / unit + low
+            self.depth = np.where(buffer == 0, -np.inf, depth).astype(np.float32)
+            if under is not None:              # what stands still, drawn once
+                self.depth = np.maximum(self.depth, still)
         self.texel = 1.0 / self.scale
 
     def sees(self, points, normals):
@@ -210,10 +213,15 @@ class Lights:
         a, b = len(self.sky), len(self.sky) + len(self.keys)
         self.sky_maps, self.key_maps, self.rim_maps = maps[:a], maps[a:b], maps[b:]
         self.rims = rims
+        self.table = raster_native.maps(ways, maps)
 
     def at(self, points, normals):
         """(sky light, key light, rim light) at each point, 0 to about 1.
         The sky is a little blue from above and warm off the floor."""
+        got = raster_native.light(points, normals, self.table, len(self.sky_maps),
+                                  len(self.key_maps))
+        if got is not None:
+            return got
         sky = np.zeros(len(points), dtype=np.float32)
         whole = np.zeros(len(points), dtype=np.float32)
         for way, seen in zip(self.sky, self.sky_maps):
@@ -309,11 +317,7 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
     canvas = np.empty((height * width, 3), dtype=np.float32)
 
     # the backdrop and the table
-    yy, xx = np.divmod(np.arange(height * width), width)
-    away = np.hypot((xx / width - 0.5) * 1.15, yy / height - 0.52)
-    blend = np.clip((away - 0.22) / 0.62, 0, 1)[:, None].astype(np.float32)
-    blend = blend * blend * (3 - 2 * blend)
-    canvas[:] = inner * (1 - blend) + outer * blend
+    floor_light = None
     if table and camera.toward[2] > 0.02:
         # the table at a quarter of the pixels: it only ever holds soft shadow
         step = 2 * s
@@ -345,9 +349,17 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
                 soft = (wide[tuple(left)] + 2 * wide[tuple(mid)] + wide[tuple(end)]) / 4
         soft = Image.fromarray(soft.astype(np.float32), "F")
         soft = np.asarray(soft.resize((width, height), Image.BICUBIC)).ravel()
-        floor_light = np.clip(soft, 0.0, 1.0)[:, None]
-        tint = np.array([0.93, 0.96, 1.0], dtype=np.float32)
-        canvas *= floor_light + (1 - floor_light) * 0.16 * tint
+        floor_light = np.ascontiguousarray(np.clip(soft, 0.0, 1.0), dtype=np.float32)
+
+    if not raster_native.backdrop(canvas, height, width, inner, outer, floor_light):
+        yy, xx = np.divmod(np.arange(height * width), width)
+        away = np.hypot((xx / width - 0.5) * 1.15, yy / height - 0.52)
+        blend = np.clip((away - 0.22) / 0.62, 0, 1)[:, None].astype(np.float32)
+        blend = blend * blend * (3 - 2 * blend)
+        canvas[:] = inner * (1 - blend) + outer * blend
+        if floor_light is not None:
+            tint = np.array([0.93, 0.96, 1.0], dtype=np.float32)
+            canvas *= floor_light[:, None] + (1 - floor_light[:, None]) * 0.16 * tint
 
     # the part
     corner = screen[tris]
@@ -420,6 +432,10 @@ def draw(meshes, looks, camera, floor=None, backdrop="light", quality=STILL, edg
                                     deep[0], bias)
         line = np.nonzero(drawn & (buffer != 0))[0]
         canvas[line] *= 1 - edges
+
+    done = raster_native.finish(canvas, height, width, s)
+    if done is not None:
+        return Image.fromarray(done, "RGB")
 
     # a filmic shoulder only above the mid tones, so a colour stays its colour
     over = canvas > 0.72
