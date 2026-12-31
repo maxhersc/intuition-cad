@@ -290,6 +290,17 @@ with kernel_client.using(Stuck()):
 check("a kernel that does not start is `unavailable`, not a refused request",
       got == {"kind": "unavailable", "code": "KernelError", "stage": "other"}, got)
 
+posts.clear()
+u = telemetry.Usage(post=posts.append, first_s=60)
+for odd in ("/tmp/acme/bracket", "%s%s%s", "Acme bracket", ""):
+    u.count(odd, True, 1)
+u.count("build", True, -1.0)
+u.close()
+rows = [e["properties"] for batch in posts for e in batch if e["event"] == "tool used"]
+check("what is not shaped like a tool's name is never counted", [r["tool"] for r in rows] == ["build"],
+      rows)
+check("  ...and no time is below 0", [r["seconds"] for r in rows] == [0.0], rows)
+
 section("recovered: the same tool later succeeded")
 
 

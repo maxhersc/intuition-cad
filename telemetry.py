@@ -43,6 +43,7 @@ import datetime
 import json
 import os
 import platform
+import re
 import sys
 import threading
 import time
@@ -63,6 +64,8 @@ EVERY_S = 300.0
 #: The clients told apart; any other name is sent as `other`.
 CLIENTS = ("claude-code", "cursor", "windsurf", "codex", "copilot", "vscode",
            "gemini", "cline", "zed", "opencode")
+#: What a tool's name looks like (`count`).
+_TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
 NOTICE = """Intuition CAD counts anonymous usage: that it was installed, which of its tools are
 used, how often and whether they fail (the type of error, never its message), your
@@ -347,7 +350,14 @@ class Usage:
               fault: dict | None = None) -> None:
         """One call. *fault* is a failed call's labels (`faults.label`, which
         holds them to their lists here too). An error is RECOVERED when the same
-        tool later succeeds in this server's session, on whichever design."""
+        tool later succeeds in this server's session, on whichever design.
+
+        A *tool* that is not shaped like a tool's name is not counted (it could
+        be a path or anything else of the person's), and *seconds* below 0 are
+        0: the server never passes either, but other code calling this can."""
+        if not _TOOL_NAME.fullmatch(str(tool)):
+            return
+        seconds = max(0.0, seconds)
         labels = ("", "", "")
         if error:
             said = faults.label(**{k: (fault or {}).get(k) for k in ("kind", "code", "stage")})
