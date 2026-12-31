@@ -815,21 +815,38 @@
     Object.keys(values).forEach(function (k) { values[k] = show_.was[k] || 0; });
     motions();
   }
+  /* The bodies a simulation is about: the ones stress or heat was solved on,
+     else the ones it moves. The rest are faded while it plays. */
+  function tested(sim) {
+    if (sim.kind === "stress" || sim.kind === "heat") return sim.names;
+    var away = function (m) {                  // m: 16 numbers, not where it was built
+      return m.some(function (v, i) { return Math.abs(v - (i % 5 ? 0 : 1)) > (i % 4 === 3 || (i > 11 && i < 15) ? 0.1 : 0.002); });
+    };
+    return bodies.filter(function (b) {
+      if (sim.kind === "motion") return (sim.moves[b.data.name] || []).some(away);
+      return b.data.part && sim.sequences.some(function (q) {
+        return [0, 0.3, 0.7, 1].some(function (f) {
+          var at = {};
+          q.joints.forEach(function (j) { at[j] = q.range[j][0] + (q.range[j][1] - q.range[j][0]) * f; });
+          return away(placed(b.data.part, linked(at), {}).elements);
+        });
+      });
+    }).map(function (b) { return b.data.name; });
+  }
   function nextSim() {
     unshow();
     show_.n = (show_.n + 1) % show_.sims.length; show_.began = performance.now();
     var sim = show_.sims[show_.n], words = "";
     if (sim.kind === "stress" || sim.kind === "heat") {
       show_.skin = skin(sim); scene.add(show_.skin.mesh);
-      bodies.forEach(function (b) {
-        if (sim.names.indexOf(b.data.name) < 0) b.dimmed = true;
-        else b.group.visible = false;                              // the coloured one stands in for it
-      });
-      paintAll();
+      sim.names.forEach(function (n) { if (bodies[byName[n]]) bodies[byName[n]].group.visible = false; });
       words = sim.kind === "stress" ? "Stress, up to " + fmt(sim.peak, 1) + " MPa"
         + (show_.skin.scale > 1 ? ", bending drawn " + show_.skin.scale + "× larger" : "")
         : "Temperature, " + fmt(sim.low, 1) + " to " + fmt(sim.top, 1) + " °C";
     } else words = sim.kind === "motion" ? "Motion" : "Joints through their range";
+    var on = tested(sim);
+    if (on.length) bodies.forEach(function (b) { b.dimmed = on.indexOf(b.data.name) < 0; });
+    paintAll();
     hits("wait", words);
   }
   function frame(now) {
