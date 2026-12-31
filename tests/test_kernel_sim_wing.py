@@ -48,7 +48,7 @@ check("an arrow at each strip, along its lift and not its drag",
 check("a length is the lift for each mm of span",
       [a["load"] for a in got["arrows"]] == [0.02, 0.02], got["arrows"])
 check("the caption is the lift and the angle", got["words"].startswith("Lift 0.3 N at 6°"), got["words"])
-check("  ...and says the stall may come sooner", "sooner" in got["words"], got["words"])
+check("  ...and says the stall may come sooner", "sooner" in str(got["keys"]), got["keys"])
 turned = view_wing.view(kept(frame=[[0, 1, 0], [-1, 0, 0], [0, 0, 1]]))
 check("a flow along another axis is turned back into the design's", turned["arrows"][0]["at"] == [10, 5, 0],
       turned["arrows"][0])
@@ -115,7 +115,7 @@ try:
         {"y_mm": 0, "chord_mm": 80}, {"y_mm": 200, "chord_mm": 80}]}})
     sim = {s["kind"]: s for s in page.sims(D)["sims"]}.get("wing") or {}
     check("a surface of no body is drawn too, and says the stall was not checked",
-          "Stall not checked" in sim.get("words", "") and sim.get("solid") == [], sim.get("words"))
+          "Stall not checked" in str(sim.get("keys")) and sim.get("solid") == [], sim.get("words"))
     (PROJECT / D).write_text((PROJECT / D).read_text().replace("span_mm=600", "span_mm=500"))
     check("what was simulated on the old design is not played", page.sims(D)["sims"] == [])
     agent.call_tool("build", {"design": D})

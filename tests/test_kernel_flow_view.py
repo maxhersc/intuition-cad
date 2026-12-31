@@ -65,7 +65,7 @@ if got:
         lines.append([points[3 * i:3 * i + 3] for i in range(at, at + n)])
         at += n
     times = numbers(got["times"])
-    check("there are many paths, with a speed and a time at every point", len(lines) > 80
+    check("there are many paths, with a speed and a time at every point", len(lines) > 20
           and at == len(times) == len(numbers(got["speeds"])) == len(points) // 3, len(lines))
     inside = [p for line in lines for p in line if 51.5 < p[0] < 68.5 and 21.5 < p[1] < 38.5 and p[2] < 28.5]
     check("no path goes through the block", not inside, inside[:3])

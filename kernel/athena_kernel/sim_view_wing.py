@@ -42,7 +42,7 @@ def _world(frame, v):
     return [sum(frame[k][i] * v[k] for k in range(3)) for i in range(3)]
 
 
-def _words(got, coloured):
+def _words(got):
     at = f"at {got['alpha_deg']:.3g}°"
     why = got["not_held"]
     if why:
@@ -51,10 +51,23 @@ def _words(got, coloured):
                  else "not converged" if "converged" in text else "outside the solved sections")
         return f"Wing {at}: {cause}, so the lift is not shown"
     lift, side = got["lift_n"], got.get("side_force_n") or 0.0
-    name, value = ("Side force", side) if abs(side) > abs(lift) else ("Lift", lift)
-    return f"{name} {value:.3g} N {at}" + (
-        ". Redder is nearer the stall, which may come sooner than shown" if coloured else
-        ". Stall not checked")
+    if abs(side) > abs(lift):
+        return f"Side force {side:.3g} N {at}"
+    held = lift / 9.81
+    weight = f"{held:.2g} kg" if held >= 1 else f"{float(f'{1000 * held:.2g}'):g} g"
+    return f"Lift {lift:.3g} N {at}" + (f": enough to hold up {weight}" if lift > 0 else "")
+
+
+def _keys(got, coloured):
+    speed = got.get("speed_m_s")
+    wind = [{"label": f"Flying at {speed:.3g} m/s"}] if speed else []
+    if got["not_held"]:
+        return wind + [{"colours": ["#8b939c"], "label": "Where the sections are"},
+                       {"colours": ["#cc2029"], "label": "Past its highest lift"}]
+    return wind + [{"colours": ["#2b7fd4"], "label": "Taller arrow: more lift there"}] + (
+        [{"colours": ["#2b7fd4", "#e8a030", "#cc2029"],
+          "label": "Redder is nearer the stall, which may come sooner than shown"}]
+        if coloured else [{"label": "Stall not checked"}])
 
 
 def view(got):
@@ -79,12 +92,12 @@ def view(got):
         if not holds:       # a mark is no lift, up or down: all of one surface's point one way
             sign = -1.0 if sum(a * b for a, b in zip(across, up)) < 0 else 1.0
             whole[r["surface"]] = [u + sign * a for u, a in zip(up, across)]
-        arrows.append({"at": [round(v, 3) for v in _world(frame, r["at_mm"])],
+        arrows.append({"surface": str(r["surface"]), "at": [round(v, 3) for v in _world(frame, r["at_mm"])],
                        "dir": [round(sign * v / size, 5) for v in across],
                        "chord": r["chord_mm"],
                        # lift per length of span, so a narrow strip does not read as a weak one
                        "load": round(size / r["width_mm"], 8) if holds else None,
                        "near": round(near, 3) if holds and near is not None else None,
                        "past": bool(past and not holds)})
-    return {"words": _words(got, coloured), "arrows": arrows, "stream": [round(v, 5) for v in stream],
+    return {"words": _words(got), "keys": _keys(got, coloured), "arrows": arrows, "stream": [round(v, 5) for v in stream],
             "solid": got["solid"], "moves": got["moves"], "holds": holds}
