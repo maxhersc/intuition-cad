@@ -36,6 +36,7 @@ import difflib
 import json
 from pathlib import Path
 
+import faults
 import fusion_actions
 import llm
 import web_facts
@@ -314,7 +315,10 @@ def catalog(run, args):
         out.append(f"NOT IN THE CATALOG: {', '.join(unknown)}. "
                    + (f"Closest: {', '.join(close)}." if close else
                       "Call `catalog` with no `ids` for the list."))
-    return "\n".join(out), bool(unknown) and len(unknown) == len(ids)
+    refused = bool(unknown) and len(unknown) == len(ids)
+    if refused:
+        faults.note(faults.label("validation", "UnknownOperation", "input"))
+    return "\n".join(out), refused
 
 
 def recipe(run, args):
