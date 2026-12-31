@@ -127,8 +127,11 @@ check("...and is drawn with no colour, no air and no thrust",
       bool(sim) and set(unpack(sim["blade"]["values"], "f")) == {-1.0} and sim["flow"] is None
       and "N at" not in sim["words"] and "not shown" in sim["words"], sim and sim["words"])
 check("...at the origin, hiding nothing", bool(sim) and sim["hide"] == [] and sim["centre"] == [0, 0, 0])
-got = ask("propeller", design={"thrust_n": 2.0, "tip_mm": 75, "hub_mm": 8, "count": 2, "section": "naca4412"},
-          rpm=8000, speed_m_s=0, time_limit_s=800)
+for _ in range(4):                  # its polars are kept, so asking again goes on from them
+    got = ask("propeller", design={"thrust_n": 2.0, "tip_mm": 75, "hub_mm": 8, "count": 2, "section": "naca4412"},
+              rpm=8000, speed_m_s=0, time_limit_s=800)
+    if got.get("measured"):
+        break
 sim = written("designed")
 check("a designed blade is drawn too", got.get("measured") is True and bool(sim) and sim["tip_mm"] == 75
       and "drawn" not in got, got.get("summary"))

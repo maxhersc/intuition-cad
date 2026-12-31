@@ -153,8 +153,8 @@ def _keys(got, grey, flow):
     slow = {"label": "Turning much slower than real"}
     if got["not_held"]:
         return [{"colours": [PLAIN_CSS], "label": "Grey blades: the thrust along them can't be trusted here"}, slow]
-    colour = "take" if got["mode"] == "turbine" else "push"
-    keys = [{"colours": RAMP_CSS, "label": f"Blade colour: blue {colour}s little, red {colour}s hardest"}]
+    does = "takes" if got["mode"] == "turbine" else "pushes"
+    keys = [{"colours": RAMP_CSS, "label": f"Blade colour: blue {does} little, red {does} hardest"}]
     if grey:
         keys.append({"colours": [PLAIN_CSS], "label": "Grey: no figure for this part of the blade"})
     if flow is not None:

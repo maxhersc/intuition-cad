@@ -79,7 +79,7 @@
         p.setXYZ(j, centre.x + flow.x * far + side.x * x + other.x * y,
           centre.y + flow.y * far + side.y * x + other.y * y,
           centre.z + flow.z * far + side.z * x + other.z * y);
-        col.setXYZW(j, blue.r, blue.g, blue.b, (end ? 0.7 : 0.05) * Math.max(0, Math.sin(Math.PI * Math.min(1, u))));
+        col.setXYZW(j, blue.r, blue.g, blue.b, (end ? 0.95 : 0.1) * Math.max(0, Math.sin(Math.PI * Math.min(1, u))));
       }
     });
     p.needsUpdate = col.needsUpdate = true;
