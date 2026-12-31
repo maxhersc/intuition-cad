@@ -1,7 +1,7 @@
 """Topology optimization on a voxel grid, and the density field made into a
 closed triangle surface (TOPOLOGY.md sections 5 and 10).
 
-No FreeCAD in this file: numpy and scipy only, so every rule here runs and is
+No FreeCAD in this file: numpy and scipy only (and the native library when it is built), so every rule here runs and is
 tested on any machine (`tests/test_topopt.py`). `topology.py` turns a design
 (a region, bodies to keep and to avoid, faces held and loaded) into the arrays
 this takes, and the surface it returns into a solid.
@@ -30,14 +30,21 @@ kept ones, which is the design the person sees.
 """
 from __future__ import annotations
 
+import ctypes
 import math
 import os
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as sla
+
+try:
+    from . import native
+except ImportError:             # `topopt_host.py` runs this file beside it, in no package
+    import native
 
 #: The modulus of an empty cell, as a fraction of a solid one (keeps K invertible).
 EMIN = 1e-9
@@ -161,6 +168,75 @@ def _numbered(nodes, dofs):
     return used, (dofs * inv[:, :, None] + np.arange(dofs)).reshape(len(nodes), -1)
 
 
+def _library():
+    """The native library with this file's functions declared, or None."""
+    lib = native.load()
+    if lib is None or getattr(lib, "topopt_declared", False):
+        return lib
+    u64, at = ctypes.c_uint64, ctypes.c_void_p
+    try:
+        for name, takes, gives in (
+                ("topopt_new", (at, u64, at, at, u64, ctypes.c_double, at, u64), at),
+                ("topopt_setup", (at, at, at, u64), ctypes.c_int32),
+                ("topopt_solve", (at, at, at, u64, ctypes.c_double, u64, at, at), ctypes.c_int32),
+                ("topopt_free", (at,), None),
+                ("topopt_matvec", (u64, u64, u64, at, at, at, at, at), ctypes.c_int32)):
+            call = getattr(lib, name)
+            call.argtypes, call.restype = takes, gives
+    except AttributeError:
+        return None
+    lib.topopt_declared = True
+    return lib
+
+
+class _NativeSolver:
+    """`Solver`'s work in the native library (`native/src/topopt.rs`). Each call answers None
+    when the library did not, and `Solver` then goes on in numpy.
+
+    The same steps; sums are made in another order and the coarsest level is factored by
+    Cholesky, so an answer differs by rounding (TOPOLOGY.md, "The native solver")."""
+
+    def __init__(self, lib, n, ke, held, dofs, top):
+        self.lib, self.size, self.cells, self.handle = lib, held.size, int(np.prod(n)), None
+        coarse = dofs * int(np.prod([k // 2 + 1 for k in n]))
+        n, ke = np.array(n, np.uint64), np.ascontiguousarray(ke, float)
+        held, start = np.ascontiguousarray(held, bool), np.random.default_rng(0).random(coarse)
+        if ke.shape != (8 * dofs, 8 * dofs) or held.shape != (dofs * int(np.prod(n + np.uint64(1))),):
+            return
+        self.handle = lib.topopt_new(n.ctypes.data, dofs, ke.ctypes.data, held.ctypes.data, held.size,
+                                     top, start.ctypes.data, start.size)
+        if self.handle:
+            weakref.finalize(self, lib.topopt_free, self.handle)
+
+    def setup(self, e, active):
+        e, active = np.ascontiguousarray(e, float), np.ascontiguousarray(active, bool)
+        if not self.handle or e.shape != (self.cells,) or active.shape != e.shape:
+            return False
+        return self.lib.topopt_setup(self.handle, e.ctypes.data, active.ctypes.data, e.size) == 0
+
+    def solve(self, f, guess, rtol, most):
+        f = np.ascontiguousarray(f, float)
+        guess = None if guess is None else np.ascontiguousarray(guess, float)
+        if f.shape != (self.size,) or (guess is not None and guess.shape != f.shape):
+            return None
+        u, count = np.empty(self.size), ctypes.c_uint64()
+        how = self.lib.topopt_solve(self.handle, f.ctypes.data, None if guess is None else guess.ctypes.data,
+                                    f.size, rtol, most, u.ctypes.data, ctypes.addressof(count))
+        return None if how < 0 else (u, count.value, how == 1)
+
+
+def _times_matrix(A, x):
+    """A @ x of a matrix by rows; the same to the last bit by the native library."""
+    lib = _library()
+    if (lib is None or A.indices.dtype != np.int32 or A.indptr.dtype != np.int32
+            or A.data.dtype != float or x.dtype != float or x.shape != (A.shape[1],)):
+        return A @ x
+    x, y = np.ascontiguousarray(x), np.empty(A.shape[0])
+    done = lib.topopt_matvec(*A.shape, A.nnz, A.indptr.ctypes.data, A.indices.ctypes.data,
+                             A.data.ctypes.data, x.ctypes.data, y.ctypes.data)
+    return y if done == 0 else A @ x
+
+
 class _Level:
     """One grid of the multigrid: its nodes, cells, matrix and the way down to the next."""
 
@@ -187,11 +263,24 @@ class Solver:
         # the finest level's largest Jacobi eigenvalue is at most one cell's own
         self.top = float(np.linalg.eigvalsh(ke / np.sqrt(d[:, None] * d[None])).max())
 
+        lib = _library()
+        self.native = lib and _NativeSolver(lib, self.n, ke, held, dofs, self.top)
+
     def setup(self, e, active):
         """Take the moduli *e* of the *active* cells (a boolean per cell)."""
+        self.given = e, active
+        self.cells = np.flatnonzero(active)
+        if self.native:
+            if self.native.setup(e, active):
+                ijk = np.stack(np.unravel_index(self.cells, self.n), 1)
+                self.corners = _cell_nodes(self.n, ijk)
+                return
+            self.native = None
+        self._setup(e, active)
+
+    def _setup(self, e, active):
         dofs, n, m = self.dofs, self.n, 8 * self.dofs
-        ijk = np.argwhere(active.reshape(n))
-        self.cells, e = np.flatnonzero(active), e[active]
+        ijk, e = np.argwhere(active.reshape(n)), e[active]
         fine = _Level()
         fine.nodes, fine.at = _numbered(_cell_nodes(n, ijk), dofs)
         self.dof = (dofs * fine.nodes[:, None] + np.arange(dofs)).ravel()
@@ -282,6 +371,12 @@ class Solver:
 
     def solve(self, f, guess=None, rtol=1e-6, most=1000):
         """(u over the whole grid, iterations, whether it converged)."""
+        if self.native:
+            got = self.native.solve(f, guess, rtol, most)
+            if got:
+                return got
+            self.native = None
+            self._setup(*self.given)
         b = f[self.dof] * self.free
         size = np.linalg.norm(b)
         x = np.zeros(len(b)) if guess is None else guess[self.dof] * self.free
@@ -311,6 +406,8 @@ class Solver:
 
     def of_cells(self, u):
         """The nodal values of each active cell, in the order of `cells`."""
+        if self.native:
+            return u.reshape(-1, self.dofs)[self.corners].reshape(len(self.corners), -1)
         return u[self.dof][self.levels[0].at]
 
 
@@ -350,8 +447,8 @@ def density_filter(n, radius: float):
 
 def project(xt, beta, eta=0.5):
     d = np.tanh(beta * eta) + np.tanh(beta * (1 - eta))
-    return ((np.tanh(beta * eta) + np.tanh(beta * (xt - eta))) / d,
-            beta * (1 - np.tanh(beta * (xt - eta)) ** 2) / d)
+    t = np.tanh(beta * (xt - eta))
+    return (np.tanh(beta * eta) + t) / d, beta * (1 - t ** 2) / d
 
 
 def _stress_rows(nu):
@@ -436,8 +533,8 @@ class _Run:
                 elif len(self.history) >= self.most:
                     self.stopped = "iterations"
                 if self.stopped:
-                    return x, xp, clamp((H @ x) / Hs), share
-                xp, dxp = project((H @ x) / Hs, beta)
+                    return x, xp, clamp(_times_matrix(H, x) / Hs), share
+                xp, dxp = project(_times_matrix(H, x) / Hs, beta)
                 xp, dxp = clamp(xp), np.where(design, dxp, 0.0)
                 e = self.least + xp ** PENALTY * (1 - self.least)
                 # what is as good as empty is left out; air conducts, so heat keeps it
@@ -464,8 +561,8 @@ class _Run:
                     # a small correction: thinner by more than this and struts part
                     step = min(1.03, max(0.985, (self.peak / size[0]) ** SHRINKS))
                     share = min(size[2], max(size[1], (kept + (share * room - kept) * step) / room))
-                gone = H.T @ (dc * dxp / Hs)
-                dv = H.T @ (dxp / Hs)
+                gone = _times_matrix(H, dc * dxp / Hs)          # H is its own transpose
+                dv = _times_matrix(H, dxp / Hs)
                 move = MOVE * (2 if beta <= 2 else 1)
                 low, high = np.maximum(0, x - move), np.minimum(1, x + move)
                 root = x * np.sqrt(np.maximum(-gone, 0) / (dv + 1e-30))
@@ -473,7 +570,7 @@ class _Run:
 
                 def filled(rate):
                     new = clamp(np.clip(root / np.sqrt(rate), low, high))
-                    return new, clamp(project((H @ new) / Hs, beta)[0]).sum() > target
+                    return new, clamp(project(_times_matrix(H, new) / Hs, beta)[0]).sum() > target
                 lo, hi = self.rate / 4, self.rate * 4
                 while lo > 1e-30 and not filled(lo)[1]:
                     lo /= 16
@@ -497,7 +594,7 @@ class _Run:
                 if len(recent) == 4 and max(recent) < (1 + SETTLED) * min(recent) and (
                         not size or beta < LAST[0][0] or turn > 12):
                     break
-        return x, xp, clamp((H @ x) / Hs), share
+        return x, xp, clamp(_times_matrix(H, x) / Hs), share
 
 
 def _grown(mask, by):

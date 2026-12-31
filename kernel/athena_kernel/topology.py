@@ -492,7 +492,8 @@ _SOLVER = [None]
 
 def _solver_version():
     """A hash of the code a SOLVE depends on (not the surface made from it, so a
-    change to the mesher keeps every solve)."""
+    change to the mesher keeps every solve). It does not say whether the native library
+    solved: the two differ by less than the digits kept (TOPOLOGY.md, "The native solver")."""
     if _SOLVER[0] is None:
         import inspect
         h = hashlib.sha1(repr((CACHE_VERSION, ABOVE_GRID, topopt.FIRST, topopt.FINER, topopt.LAST,
@@ -531,14 +532,16 @@ def _python():
     return next((n for n in names if n and os.path.isfile(n)), None)
 
 
-def _apart(arrays, how):
-    """`topopt_host.solved` in a process of its own; here when none can be started."""
+def _apart(arrays, how, beside=1):
+    """`topopt_host.solved` in a process of its own, one of *beside* at once that share the
+    cores; here when none can be started."""
     from . import topopt_host
     from .fem import NO_WINDOW
     exe = _python()
     if exe is not None:
         env = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
                "MKL_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1"}
+        env.setdefault("AI_CAD_NATIVE_THREADS", str(max(1, (os.cpu_count() or 1) // beside)))
         with tempfile.TemporaryDirectory(prefix="topology-") as folder:
             given, got = os.path.join(folder, "in.npz"), os.path.join(folder, "out.npz")
             np.savez(given, how=json.dumps(how), **arrays)
@@ -574,9 +577,10 @@ def _solve_all(problems):
         if isinstance(arrays, TopologyError):
             return arrays
         started = time.monotonic()
-        got = _apart(arrays, how)
+        got = _apart(arrays, how, workers)
         return _data(pb, got, about, time.monotonic() - started)
-    with ThreadPoolExecutor(min(WORKERS, len(ready))) as pool:
+    workers = min(WORKERS, len(ready))
+    with ThreadPoolExecutor(workers) as pool:
         return list(pool.map(one, ready))
 
 
