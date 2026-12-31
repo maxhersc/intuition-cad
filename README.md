@@ -60,6 +60,9 @@ CAD gives it an engineer's workbench.
   bearings, servos and boards, every dimension traced to a published source.
 - **You can play with it too.** The design page turns the part in 3D, lets you
   drag its joints, and reruns the build and the checks, without using a token.
+- **Point instead of describing.** On that page click faces and edges, hold
+  Shift and draw on the part, or Option-click to pin a comment. Then just say
+  "make this deeper": your agent reads what you marked.
 
 ---
 

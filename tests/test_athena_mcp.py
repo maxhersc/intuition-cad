@@ -52,7 +52,7 @@ check("the only additions are the project tools `project`, `init`, `build`, `imp
       "`electrical`, `power`, `harness`, `render`, `show`, `export` and `review`; `begin` (the run ceremony) is gone",
       set(offered) - set(agent) == {"project", "init", "build", "import", "contract", "interfaces", "envelope",
                                     "integrate", "bom", "electrical_show", "electrical", "power",
-                                    "harness", "render", "show", "export", "page", "review"}
+                                    "harness", "render", "show", "export", "page", "marks", "review"}
       and "begin" not in offered, set(offered) - set(agent))
 check("git, doc and note stay in the app's one agent", GONE - {"ask_user", "look"} <= set(agent))
 
@@ -145,7 +145,7 @@ check("tools/list serves the project tools first, then the one agent's tools in 
       [t["name"] for t in listed] == ["project", "init", "build", "import", "contract", "interfaces", "envelope",
                                       "integrate", "bom", "electrical_show", "electrical", "power",
                                       "harness"] + [n for n in agent if n not in GONE]
-      + ["render", "show", "export", "page", "review"], [t["name"] for t in listed][:12])
+      + ["render", "show", "export", "page", "marks", "review"], [t["name"] for t in listed][:12])
 
 section("Every tool says whether it only reads (annotations)")
 everything = athena_mcp.mcp_tools(dev=True)
@@ -182,7 +182,7 @@ check("the research reads are read-only and the writers are not",
       all(by_name[n]["readOnlyHint"] for n in ("briefs", "score", "runs", "run", "compare", "job"))
       and not by_name["brief"]["readOnlyHint"])
 check("kernel-free tools are the ones a server answers without a run",
-      set(athena_mcp.STATELESS) == {"part", "catalog", "search", "project", "init", "page",
+      set(athena_mcp.STATELESS) == {"part", "catalog", "search", "project", "init", "page", "marks",
                                     "contract", "interfaces", "envelope", "electrical_show",
                                     "electrical", "power"}
       and all(by_name[n]["readOnlyHint"] for n in athena_mcp.STATELESS
@@ -312,7 +312,7 @@ TODAY = {"project", "init", "build", "contract", "interfaces", "envelope", "inte
          "photo", "catalog", "recipe", "undo", "component", "program", "program_edit",
          "render", "review"}
 ESSENTIAL = {"project", "build", "state", "render", "measure",
-             "simulate", "check", "accept", "done", "part", "catalog", "bom", "review", "export", "page", "show"}
+             "simulate", "check", "accept", "done", "part", "catalog", "bom", "review", "export", "page", "marks", "show"}
 saved_env = {k: os.environ.pop(k, None) for k in ("AI_CAD_TOOLS", "ATHENA_RUN_DIR", "ATHENA_ARM")}
 os.environ["AI_CAD_AUTHORING"] = "program"
 all_list = athena_mcp.mcp_tools(dev=False, tools=ALL)
@@ -479,7 +479,7 @@ os.environ.pop("ATHENA_RUN_DIR")
 check("a runner's server (`--run-dir`, as benchmark_launch starts it) lists exactly today's tools "
       "(all, without `export`, `import` and `show`, which a run is measured without) and instructions",
       runner.tools == ALL and runner.tool_list() == [t for t in all_list
-                                                     if t["name"] not in ("export", "import", "page", "show")]
+                                                     if t["name"] not in ("export", "import", "page", "marks", "show")]
       and runner.INSTRUCTIONS == athena_mcp.instructions())
 launch_args = benchmark_launch.mcp_config(proj / "run", model_id="m")["mcpServers"]
 launch_args = next(iter(launch_args.values()))["args"]

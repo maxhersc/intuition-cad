@@ -29,6 +29,7 @@
       <div class="row">
         <button id="edges" class="on" aria-pressed="true">Edges</button>
         <button id="measure" aria-pressed="false">Measure</button>
+        <button id="drawBtn" class="live" aria-pressed="false">Draw</button>
         <button id="save" class="live">Save as a file</button>
       </div>
       <div class="row">
@@ -37,6 +38,7 @@
         <input type="range" id="secAt" min="0" max="1000" value="500" disabled aria-label="Where the cut is">
         <button id="secFlip" disabled>Flip</button>
       </div>
+      <p class="keys">Click a face or an edge; ⌘ or Ctrl-click adds another.<span class="live"> Hold Shift and move to draw. Option or Alt-click to comment. Your agent sees these when you ask it something.</span></p>
       <h2>Bodies <button id="all" class="quiet">Show all</button></h2>
       <ul id="bodies"></ul>
     </div>
@@ -46,7 +48,9 @@
       <button type="button" id="numberUndo" class="quiet" hidden>Undo</button>
     </form>
     <svg id="paths" aria-hidden="true"><path id="path" fill="none"/></svg>
+    <svg id="inks" aria-hidden="true"><path id="ink" fill="none"/></svg>
     <div id="handles"></div>
+    <div id="tags"></div>
     <div id="joint" hidden>
       <span id="jointName"></span>
       <span class="val"><input type="number" id="jointAt" class="num" step="1"><span id="jointUnit"></span></span>
@@ -55,6 +59,7 @@
     <div id="notes">
       <div id="info" hidden></div>
       <div id="readout" hidden></div>
+      <div id="drawn" hidden>Your drawing goes with your next message <button id="drawnDrop" class="quiet">Remove</button></div>
       <div id="status"><span id="hits" role="status" aria-live="polite" hidden></span><button id="reset" class="quiet" hidden>Reset joints</button></div>
     </div>
     <div id="message" hidden role="status"></div>

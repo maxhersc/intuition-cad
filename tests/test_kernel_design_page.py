@@ -65,6 +65,25 @@ try:
           [(j["name"], j["axis"], j["origin_mm"], j["min"], j["max"], j["moving"]) for j in data["joints"]]
           == [("Swing", [0, 0, 1], [0, 0, 0], -90, 90, "Gate")], data["joints"])
 
+    section("What the person picked")
+    bar = next(b for b in data["bodies"] if b["name"] == "Bar")
+    top = next(i for i, f in enumerate(bar["faces"]) if f.get("normal") == [0, 0, 1])
+    edge = bar["edge_runs"][0]
+    saved = page.marks(D, {"picks": [
+        {"kind": "face", "body": "Bar", "index": top, "at": bar["faces"][top]["centroid_mm"],
+         "info": bar["faces"][top]},
+        {"kind": "edge", "body": "Bar", "index": edge["index"], "at": [0, 0, 0], "info": edge}],
+        "comments": []})
+    kept = json.loads((PROJECT / "build/page/parts-gate.marks.json").read_text())
+    check("each pick is kept with a selector", saved["ok"] and [bool(m["selector"]) for m in kept["picks"]]
+          == [True, True], kept["picks"])
+    check("a face is said by what it is", kept["picks"][0]["selector"]
+          == 'faces(normal="+z", at="max z")', kept["picks"][0]["selector"])
+    stale = page.marks(D, {"picks": [{"kind": "face", "body": "Bar", "index": top, "at": [999, 0, 0]}]})
+    kept = json.loads((PROJECT / "build/page/parts-gate.marks.json").read_text())
+    check("a face that is not where it was clicked gets no selector",
+          stale["ok"] and kept["picks"][0]["selector"] is None, kept["picks"])
+
     section("A joint moved")
     first = page.pose(D, {"Swing": 20}, True)
     hit = (first.get("collisions") or [{}])[0]

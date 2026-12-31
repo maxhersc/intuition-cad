@@ -49,6 +49,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import page_marks
 import portable
 
 HERE = Path(__file__).resolve().parent
@@ -113,6 +114,14 @@ def payload(mesh: dict, state: dict, records: dict | None = None, *, design: str
         kind = info.get("kind") or "made"
         colour = list(one.get("colour") or [180, 186, 196])
         edges = _segments(one.get("edges"))
+        # which of the drawn segments are which edge, to pick one by a click
+        said, runs, first = one.get("edge_info") or [], [], 0
+        for n, line in enumerate(one.get("edges") or []):
+            count = max(len(line) // 3 - 1, 0)
+            if n < len(said) and count:
+                runs.append({**{k: said[n][k] for k in ("index", "kind", "length_mm", "radius_mm", "centre_mm")
+                                if k in said[n]}, "first": first, "count": count})
+            first += count
         bodies.append({
             "name": name,
             "kind": kind,
@@ -134,6 +143,11 @@ def payload(mesh: dict, state: dict, records: dict | None = None, *, design: str
             "normals": _b64("f", one.get("normals") or []),
             "indices": _b64("I", tris),
             "edges": _b64("f", edges),
+            "edge_runs": runs,
+            "faces": [{k: f[k] for k in ("first_triangle", "triangle_count", "kind", "area_mm2",
+                                         "centroid_mm", "bbox_mm", "normal", "axis", "radius_mm",
+                                         "concave") if k in f}
+                      for f in one.get("faces") or []],
         })
     parts = [{"name": c.get("name"), "kind": c.get("kind"), "grounded": bool(c.get("is_grounded")),
               "bodies": list(c.get("bodies") or [])}
@@ -275,6 +289,7 @@ class Designs:
             records = llm.measure("joint_records") if state.get("joints") else {}
         data = payload(mesh, state, records, design=ref.rel, generated=project_files.now_text())
         data["numbers"] = self.numbers(ref)
+        data["marks"] = page_marks.kept(self.project, ref.rel)
         self._shown[ref.rel] = data
         return {"ok": True, "text": text, "design": ref.rel, "data": data}
 
@@ -346,6 +361,24 @@ class Designs:
                 return {"ok": False, "text": str(exc)}
         return {"ok": True, **got}
 
+    def marks(self, design, sent: dict) -> dict:
+        """Keep what the person has picked, pinned and drawn (`page_marks`), each
+        face and edge with the selector the kernel checked for it."""
+        import llm
+        import project_files
+        ref = self._ref(design)
+        slot = self._slot(ref)
+        if slot.file.built is None:
+            return {"ok": False, "text": "Run the design first."}
+        text, _ = slot.file.text()
+
+        def select(picks):
+            with slot.lock.shared(), self.engine._aim(slot), \
+                    self.engine.reads.mode("balance", slot.design_id):
+                return llm.measure("picked", picks=picks).get("picked") or []
+
+        return page_marks.save(self.project, ref.rel, sent, project_files.sha(text or ""), select)
+
     def check(self, design) -> dict:
         """The agent's items, the project's requirements and `held`, measured
         here on the file as it is now."""
@@ -386,6 +419,7 @@ class Designs:
         slot = self._slot(ref)
         out = {"ok": True, "design": ref.rel, "code": has_code(self.project / ref.rel), "built": slot.file.built is not None}
         now = assembly_files.tree_of(self.project, ref)[0]
+        out["marks_read"] = page_marks.read_stamp(self.project, ref.rel)
         out["changed"] = self._tried.get(ref.rel) != now
         if out["changed"]:
             record = project_files.read_record(ref) or {}
@@ -491,7 +525,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            sent = json.loads(self.rfile.read(min(length, 1_000_000)) or b"{}")
+            sent = json.loads(self.rfile.read(min(length, 10_000_000)) or b"{}")
             if not isinstance(sent, dict):
                 raise ValueError
         except ValueError:
@@ -504,6 +538,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._answer(lambda: designs.set(design, sent.get("values"), sent.get("was")))
         elif what == "api/pose":
             self._answer(lambda: designs.pose(design, sent.get("pose"), sent.get("shapes")))
+        elif what == "api/marks":
+            self._answer(lambda: designs.marks(design, sent))
         elif what == "api/check":
             self._answer(lambda: designs.check(design))
         elif what == "api/save":
@@ -639,7 +675,7 @@ _PARTS: dict[str, list[str]] = {}
 
 def relay(project: Path, what: str, send: dict | None) -> str:
     """One question of a page shown in a conversation, asked of the project's
-    page server: `run`, `set`, `pose`, `check`, `save`, `designs`, `status`, or `part`
+    page server: `run`, `set`, `pose`, `marks`, `check`, `save`, `designs`, `status`, or `part`
     (the next piece of an answer too long for one reply). JSON text."""
     send = send if isinstance(send, dict) else {}
     if what == "part":
@@ -648,7 +684,7 @@ def relay(project: Path, what: str, send: dict | None) -> str:
         if not parts:
             _PARTS.pop(str(send.get("id")), None)
         return json.dumps({"ok": bool(text), "part": text, "left": len(parts)})
-    if what not in ("run", "set", "pose", "check", "save", "designs", "status"):
+    if what not in ("run", "set", "pose", "marks", "check", "save", "designs", "status"):
         return json.dumps({"ok": False, "text": "not here"})
     try:
         url = ensure(project)
