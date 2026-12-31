@@ -37,7 +37,7 @@ QUERIES = frozenset("""
 distance measure clearance interference wall_thickness section fit
 mass balance statics sweep beam buckle held stress print joint_records thrust
 drag modal buckling motion drive topology topology_ahead topology_last make cnc bolts thermal cooling flow
-coupled airfoil wing propeller posed
+coupled airfoil wing propeller posed picked sim_views
 cylinders part_pairs contact_area box_contact
 """.split())
 

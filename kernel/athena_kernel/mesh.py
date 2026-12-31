@@ -227,7 +227,9 @@ def edge_lines(shape, deflection, edge_infos=None, flat=None):
         if len(pts) >= 2:
             lines.append([(p.x, p.y, p.z) for p in pts])
             if edge_infos is not None:
-                edge_infos.append(edge_info(edge))
+                # `index`: its place in the shape's own edges, which selectors count
+                edge_infos.append({**edge_info(edge),
+                                   "index": shape.findSubShape(edge)[1] - 1})
     return lines
 
 

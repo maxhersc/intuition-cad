@@ -21,7 +21,7 @@ import numpy as np
 import FreeCAD as App
 
 from . import airfoil_polar, airfoil_shape, fluids, lifting_shape, mechanics, model, prop_solver, structural
-from . import wing_solver
+from . import sim_view_propeller, sim_view_wing, wing_solver
 from .lifting_build import STAMP
 from .stress_inputs import NotMeasured, estimate_words, not_measured
 
@@ -476,6 +476,7 @@ def wing(bodies=None, surfaces=None, speed_m_s=None, alpha_deg=None, cl=None, li
     speed = _number(speed_m_s, "speed_m_s", positive=True)
     frame, notes = lifting_shape._frame(flow, up), []
     place = turned = None
+    drawn = []
     all_, turning = [], dict(controls or {})
     if surfaces:
         if bodies:
@@ -489,6 +490,7 @@ def wing(bodies=None, surfaces=None, speed_m_s=None, alpha_deg=None, cl=None, li
         for row in _bodies_asked(bodies):
             name = str(row["body"])
             shape = place.posed(name)
+            drawn.append(name)
             turned[name] = t = _Turned(name, place, frame)
             got = lifting_shape.stations(name, kind="wing", flow=flow, up=up, span=row.get("span"), n=row.get("n"),
                                          source=row.get("source") or "auto", posed=shape, opened=t.split)
@@ -581,6 +583,11 @@ def wing(bodies=None, surfaces=None, speed_m_s=None, alpha_deg=None, cl=None, li
                          f", induced drag {out['drag_induced_n']:.4g} N")
                       + (f"; the first section stalls by {out['stall_onset']['alpha_deg']:.3g} deg at the latest, by "
                          f"these sections" if out.get("stall_onset") else ""))
+    a = 0.0 if ground_mm is not None else math.radians(out["alpha_deg"])
+    b = math.radians(out["beta_deg"])
+    sim_view_wing.keep(out, strips, frame,
+                       frame.T @ np.array([math.cos(a) * math.cos(b), -math.sin(b), math.sin(a) * math.cos(b)]),
+                       place, turned, drawn)
     return _finish(out, f, said, notes, WING_ERRORS, began)
 
 
@@ -662,7 +669,10 @@ def propeller(body=None, blade=None, rpm=None, speed_m_s=None, mode=None, drive=
     more = _boils(f, pressure)
     if design is not None:
         out = _designed(design, rpms, speeds, body, blade, drive, mode, medium, ncrit, trip, deadline, more)
+        made, check = out.pop("drawn")
         out["not_held"] = _rotor_not_held(out["check"])
+        sim_view_propeller.remember(made, {**check, "not_held": _rotor_not_held(check)}, check["stations"], check["loads"],
+                                    check["mode"])
         out["assumptions"].append(layer)
         return _finish(out, f, said, [], ROTOR_ERRORS, began)
     notes, place, hand, where = [], None, "right", None
@@ -719,6 +729,8 @@ def propeller(body=None, blade=None, rpm=None, speed_m_s=None, mode=None, drive=
                                   "in them, nor can `stress` take it: at speed it is often the larger")
     stations = out.pop("stations")
     ring = out.pop("loads") if place is None else got["loads"]
+    sim_view_propeller.remember(b, out, stations, ring, mode, hand, where, body if place is not None else None,
+                                None if place is None else place.moved(body))
     if detail:
         keep = ["r_mm", "chord_mm", "pitch_deg", "inflow_deg", "alpha_deg", "re", "mach", "cl", "cd", "inside"]
         rows = [[s[k] for k in keep] + [q["axial_n"], q["in_plane_n"], q["twist_nmm"]] for s, q in zip(stations, ring)]
@@ -750,10 +762,12 @@ def _designed(spec, rpms, speeds, body, blade, drive, mode, medium, ncrit, trip,
                              int(_number(spec["count"], "design.count", positive=True)), *medium, prop_solver._reader(table),
                              thrust_n=spec.get("thrust_n"), power_w=spec.get("power_w"), cl=spec.get("cl"), mode=mode or "propeller",
                              coords=shape.coords, stations=int(spec.get("stations") or 11), **more)
+    drawn = got.pop("drawn")
     rows = [{k: s[k] for k in ("r_mm", "chord_mm", "pitch_deg")} for s in got.pop("stations")]
     out = {"measured": True, **got, "rpm": rpms[0], "speed_m_s": speeds[0], "polars_solved": len(table.made()),
            "blade": {"stations": rows, "hub_mm": got["hub_mm"], "tip_mm": got["tip_mm"], "count": got["count"],
                      "section": spec["section"], "mode": got["mode"]}}
+    out["drawn"] = drawn
     out["assumptions"].append("`blade` is what `propeller`'s `blade` takes, and its stations what the program's blade(...) "
                               "takes; hub_mm and tip_mm are RADII. Strength is not weighed: `stress` is asked for that")
     out["summary"] = (f"a {got['count']}-blade {got['mode']} of {2 * got['tip_mm']:g} mm across: thrust {got['thrust_n']:.4g} N, power "

@@ -1337,7 +1337,7 @@ def measure_answer(args) -> tuple[str, bool]:
     return json.dumps(answer, default=str), False
 
 
-def simulate_answer(args) -> tuple[str, bool]:
+def simulate_answer(args, ran=None) -> tuple[str, bool]:
     """`simulate`'s answer, likewise."""
     query = str(args.get("query") or "").strip()
     if query == "script":
@@ -1358,6 +1358,8 @@ def simulate_answer(args) -> tuple[str, bool]:
     except llm.PipelineError as exc:
         faults.note(exc)
         return f"Could not simulate: {exc}", True
+    if ran is not None and query == "sweep" and answer.get("sequences"):
+        ran.swept = [{"joints": q["joints"], "range": q["range"]} for q in answer["sequences"]]
     return Sized(simulate_text(answer), lambda n: simulate_text(answer, n)), False
 
 
@@ -1445,7 +1447,7 @@ class _Run:
         given = args.get("args")
         if query in SIMULATE_QUERIES and isinstance(given, dict) and ranges.has(given):
             return self._simulate_ranged(query, given)
-        return simulate_answer(args)
+        return simulate_answer(args, self)
 
     def _simulate_ranged(self, query, given):
         """`simulate` at every end of the ranges in its arguments (`ranges.py`)."""
