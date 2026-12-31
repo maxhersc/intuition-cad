@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "intuition-cad": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory", "${CLAUDE_PLUGIN_ROOT}",
+        "--project", "${CLAUDE_PLUGIN_ROOT}",
+        "--frozen", "--isolated", "--no-dev", "--no-build", "--no-config",
+        "--no-python-downloads",
+        "${CLAUDE_PLUGIN_ROOT}/server.py"
+      ],
+      "env": {
+        "AI_CAD_AUTO_UPDATE": "0"
+      }
+    }
+  }
+}

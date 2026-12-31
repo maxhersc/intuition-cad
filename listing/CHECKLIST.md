@@ -13,6 +13,8 @@ in step with each release.
 | `smithery/smithery.yaml` | Smithery: the local stdio form, run from PyPI. |
 | `claude-directory.md` | Anthropic's connectors directory, and any directory that asks for a name, a summary, a description, data handling, setup and example prompts. |
 | `pitch.md` | One paragraph and three bullets for every list and directory, and the awesome-mcp-servers line. |
+| `openai-request.md` | The request to OpenAI for a local server to be let in. |
+| `../plugin/` | The plugin Anthropic's directory takes. |
 | `logo-400.png` | The logo at 400 x 400, the website's, for Cline and any directory that asks for one. |
 | `../llms-install.md` | How an agent installs it (Cline reads it when it sets a server up). |
 | `../examples/*/picture.png` | Five 640 x 480 pictures drawn by the server's own `render`. |
@@ -77,13 +79,31 @@ server against `smithery/smithery.yaml` before sending.
 Each takes the repository URL and a short description: the paragraph from
 `pitch.md`.
 
-### 7. Anthropic's connectors directory
+### 7. Anthropic's directory (the list inside the Claude apps)
 
-The text is `claude-directory.md` and the pictures are `examples/*/picture.png`;
-`PRIVACY.md` on GitHub is the privacy policy. Every tool has an explicit
-`readOnlyHint`, no API key is needed, and the network use is listed. Find the
-current submission page in Anthropic's help centre and check whether a local
-server must be sent as an MCPB desktop extension.
+A local server is listed only inside a plugin (MCPB desktop extensions are no
+longer accepted): the plugin is `plugin/` here. Checked 2026-12-31 against
+https://claude.com/docs/plugins/submit and its pre-submission checklist.
+
+1. At claude.ai, on a paid plan, connect the GitHub account that can push here.
+2. https://claude.ai/directory/manage, **Submit new**, **Plugin bundle**.
+3. Repository `maxhersc/intuition-cad`, plugin path `plugin`, branch `main`.
+4. The text is `claude-directory.md`; `PRIVACY.md` is the privacy policy. It
+   sends anonymous usage counts to PostHog: say so on the data handling step.
+5. The icon is `plugin/.claude-plugin/icon.png`. It can only be set the first
+   time the plugin is saved, so look at it before saving.
+
+Expect a reviewer to hold it: every `uv run` plugin is held. The checklist
+allows PyPI packages to organizations with Verified status and does not say
+what happens without it; the portal's Validate step will. A plugin loads this
+server in Claude Code and Cowork, not in chat.
+
+### 8. OpenAI's directory (the list inside ChatGPT and Codex)
+
+Not open to submit: a plugin with a local server is taken from approved
+partners only. Send `openai-request.md` to ask. OpenAI's own pages could not be
+read from here; this is from search results quoting
+https://developers.openai.com/plugins/deploy/submission (2026-12-31).
 
 ## When the domain arrives
 
