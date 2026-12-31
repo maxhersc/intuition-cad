@@ -14,9 +14,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 #: Streamlines drawn, candidates they are chosen from, and points kept of each.
-LINES, CANDIDATES, POINTS = 60, 1600, 160
-#: Across and up, the places a stream's lines start from.
-RAKE = (5, 11)
+LINES, CANDIDATES, POINTS = 220, 1600, 150
 MOST_STEPS = 700
 #: Triangles of all the skins together.
 MOST_TRIANGLES = 30_000
@@ -134,26 +132,50 @@ def _wind(box):
     return axis, 1 if mean[axis] > 0 else -1
 
 
-def _rake(box, boxes, wind):
-    """Starts in a few upright sheets ahead of the bodies, as smoke in a wind
-    tunnel: evenly spaced, so each line can be followed."""
+def _spread(at, many):
+    """*many* of the points, each the farthest from those already taken."""
+    if len(at) <= many:
+        return at
+    taken = [0]
+    far = np.linalg.norm(at - at[0], axis=1)
+    while len(taken) < many:
+        taken.append(int(far.argmax()))
+        far = np.minimum(far, np.linalg.norm(at - at[taken[-1]], axis=1))
+    return at[taken]
+
+
+#: Lines tried ahead of the bodies, for the `LINES` that are drawn.
+TRIED = 1400
+
+
+def _ahead(box, surfaces, wind):
+    """Places scattered ahead of the bodies, more of them low down, and only
+    those whose line comes by a body: nothing is laid out in rows."""
     axis, way = wind
-    low, high = np.min([b[0] for b in boxes], 0), np.max([b[1] for b in boxes], 0)
+    points = np.concatenate([t for _, t in surfaces]).reshape(-1, 3)
+    low, high = points.min(0), points.max(0)
     size = high - low
     across, up = [a for a in range(3) if a != axis] if axis != 2 else (1, 0)
-    start = low[axis] - 0.5 * size.max() if way > 0 else high[axis] + 0.5 * size.max()
-    # from the middle away from where the page looks (the stream going left to
-    # right), so few lines cross in front of the part
-    far = float(np.cross([0, 0, 1], way * np.eye(3)[axis])[across]) or 1.0
-    middle = (low[across] + high[across]) / 2
-    seeds = []
-    for a in np.linspace(middle, middle + np.sign(far) * 0.75 * size[across], RAKE[0]):
-        for b in np.linspace(low[up] - 0.45 * size[up], high[up] + 0.45 * size[up], RAKE[1]):
-            at = np.zeros(3)
-            at[axis], at[across], at[up] = start, a, b
-            seeds.append(at)
-    seeds = np.clip(np.array(seeds), box.lo + 0.5 * box.cell, box.hi - 0.5 * box.cell)
-    return seeds[box.open(seeds)]
+    rng = np.random.default_rng(3)
+    at = np.zeros((TRIED, 3))
+    at[:, axis] = (low[axis] - 0.3 * size[axis] if way > 0 else high[axis] + 0.3 * size[axis])
+    at[:, across] = (low[across] + high[across]) / 2 + (rng.random(TRIED) - 0.5) * 1.15 * size[across]
+    at[:, up] = low[up] + rng.random(TRIED) ** 1.8 * 1.1 * size[up]
+    at = np.clip(at, box.lo + 0.5 * box.cell, box.hi - 0.5 * box.cell)
+    at = at[box.open(at)]
+    if len(at) <= LINES:
+        return at
+    # how much of each line runs close by a skin
+    places, _, _, count = _march(box, at, 1, 2.5 * box.cell, float(np.abs(box.u[axis].v).max()))
+    tris = np.concatenate([t for _, t in surfaces])
+    tree = cKDTree(np.concatenate([_split(tris, 2 * box.cell, 40000).mean(1), tris.reshape(-1, 3)]))
+    far, _ = tree.query(places.reshape(-1, 3))
+    near = (far.reshape(places.shape[:2]) < 0.07 * size.max()) & (np.arange(len(places))[:, None] < count)
+    score = near.sum(0).astype(float)
+    some = np.flatnonzero(score > 0)
+    if len(some) > LINES:
+        some = rng.choice(some, LINES, replace=False, p=(score[some] + 2) / (score[some] + 2).sum())
+    return at[some]
 
 
 def _smooth(places):
@@ -163,11 +185,12 @@ def _smooth(places):
     return places
 
 
-def streamlines(box, boxes, fastest):
+def streamlines(box, surfaces, fastest):
     """[(places, speeds, seconds from the line's start)], one per line, each in
     the order the fluid runs along it."""
-    wind = _wind(box) if boxes else None
-    seeds = _rake(box, boxes, wind) if wind else _seeds(box, boxes, fastest)
+    wind = _wind(box) if surfaces else None
+    boxes = [(t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)) for _, t in surfaces]
+    seeds = _ahead(box, surfaces, wind) if wind else _seeds(box, boxes, fastest)
     if not len(seeds):
         return []
     step = max(0.6 * box.cell, float(np.linalg.norm(box.hi - box.lo)) / MOST_STEPS)
@@ -179,10 +202,11 @@ def streamlines(box, boxes, fastest):
         places = np.concatenate([up[0][:m, i][::-1], down[0][1:n, i]])
         speeds = np.concatenate([up[1][:m, i][::-1], down[1][1:n, i]])
         times = np.concatenate([-up[2][:m, i][::-1], down[2][1:n, i]])
-        if wind:      # a line is cut where it turns back into the wake's eddies
-            back = np.flatnonzero(np.diff(places[:, wind[0]]) * wind[1] < 0)
-            end = back[0] + 1 if len(back) else len(places)
-            places, speeds, times = places[:end], speeds[:end], times[:end]
+        if wind:      # a swirl is kept; a line lost circling in an eddy is cut
+            along = places[:, wind[0]] * wind[1]
+            lost = np.flatnonzero(np.maximum.accumulate(along) - along > 6 * box.cell)
+            if len(lost):
+                places, speeds, times = places[:lost[0]], speeds[:lost[0]], times[:lost[0]]
         if len(places) < 6:
             continue
         places = _smooth(places)
@@ -274,7 +298,7 @@ def view(got):
     low, top = (float(v) for v in np.percentile(all_values, [1, 99]))
     wind = _wind(box) if boxes else None
 
-    lines = streamlines(box, boxes, fastest) if fastest > 1e-9 else []
+    lines = streamlines(box, surfaces, fastest) if fastest > 1e-9 else []
     # how close each point of a path runs to a skin: the page draws the far ones faint
     close = np.zeros(0)
     if lines:
@@ -287,7 +311,8 @@ def view(got):
             close = np.exp(-(far / max(0.15 * size, box.cell)) ** 2)
     speeds = np.concatenate([s for _, s, _ in lines]) if lines else np.zeros(1)
     return {"fluid": str(got.get("fluid") or "air"), "settled": bool(got.get("settled", True)),
-            "fastest_m_s": fastest, "speed_top": float(max(np.percentile(speeds, 98.5), 1e-9)),
+            "fastest_m_s": fastest, "speed_top": float(max(np.percentile(speeds, 97), 1e-9)),
+            "speed_low": float(np.percentile(speeds, 3)),
             "pressure": {"low": low, "top": max(top, low + 1e-9)}, "skins": skins,
             "wind": None if wind is None else {
                 "way": [float(wind[1] * (a == wind[0])) for a in range(3)],

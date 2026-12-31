@@ -826,7 +826,12 @@
       var item = el("div", "item"), swatch = el("span", "swatch");
       if (r.colours) swatch.style.background = r.colours.length > 1 ? "linear-gradient(90deg," + r.colours.join(",") + ")" : r.colours[0];
       else swatch.hidden = true;
-      item.append(swatch, el("span", "", r.label));
+      if (r.ends) {                     // a colour bar with its numbers, under its name
+        item.className = "item bar";
+        var row = el("div", "scale");
+        row.append(el("span", "", r.ends[0]), swatch, el("span", "", r.ends[1]));
+        item.append(el("span", "", r.label), row);
+      } else item.append(swatch, el("span", "", r.label));
       box.append(item);
     });
     box.hidden = !rows.length;
@@ -835,12 +840,15 @@
   /* A player from `sim_<kind>.js`: `intuitionSims[kind](sim, c)` adds what it
      draws to `c.scene` and returns {words, frame(p, seconds), dispose(),
      solid: the bodies to leave solid (none: all), hide: those it draws instead of,
-     seconds: how long it plays, keys: for `key`, view: {az, el, scale} to see it
-     from}. */
+     seconds: how long it plays, keys: for `key`, view: {az, el, scale} to see it from}. `c.dark`: the page is in its dark theme. */
+  function dark() {                  // the computer's theme, or the host's
+    var theme = document.documentElement.dataset.theme;
+    return theme ? theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
   function air(sim) {
     var make = (window.intuitionSims || {})[sim.kind];
     return make && make(sim, { T: T, scene: scene, reach: reach, bodies: bodies, byName: byName, clip: clip,
-                               bytes: bytes, tint: tint, fmt: fmt });
+                               bytes: bytes, tint: tint, fmt: fmt, dark: dark() });
   }
   /* The bodies a simulation is about: the ones stress or heat was solved on,
      else the ones it moves. The rest are faded while it plays. */
