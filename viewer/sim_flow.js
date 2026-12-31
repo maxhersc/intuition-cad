@@ -36,7 +36,7 @@
   // each path as a thin three-sided tube, so it has a width on every screen
   var points = floats(sim.points), speeds = floats(sim.speeds), times = floats(sim.times);
   var close = new Uint8Array(c.bytes(sim.close));
-  var count = speeds.length, radius = c.reach * 0.0018;
+  var count = speeds.length, radius = c.reach * 0.0048;
   var at = new Float32Array(count * 9), colours = new Float32Array(count * 12), faces = [], rgb = [0, 0, 0];
   var when = new Float32Array(count), offset = new Float32Array(count), totals = [], strength = new Float32Array(count);
   var along = new T.Vector3(), side = new T.Vector3(), over = new T.Vector3();

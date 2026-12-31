@@ -146,7 +146,7 @@ def _spread(at, many):
 
 #: Lines drawn round the bodies, and lines from just behind, where the wake is;
 #: and how finely the front is tried for them, across and up.
-ROUND, WAKE = 140, 45
+ROUND, WAKE = 70, 20
 ACROSS, UP = 44, 26
 
 
