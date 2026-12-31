@@ -760,7 +760,7 @@ def _project_args(which: str, args: dict) -> dict:
     return args
 
 
-def measure(query: str, design: str | None = None, **args) -> dict:
+def measure(query: str, kernel_design: str | None = None, **args) -> dict:
     """Ask the kernel one measurement of the part as it stands, and return the
     answer (`distance`, `clearance`, `interference`, `wall_thickness`,
     `section`; see `kernel/athena_kernel/measure.py` for each one's arguments).
@@ -769,7 +769,8 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     kernel's sentence when it refuses (an unknown body, a plane that is not
     one).
     """
-    fields = {"design": design} if design else {}
+    # not named `design`: that is one of `propeller`'s own arguments
+    fields = {"design": kernel_design} if kernel_design else {}
     wait = MEASURE_TIMEOUT_SECONDS
     which = str(query).strip().lower()
     if getattr(_call_hooks, "read_only", False) and runs_code(which, args):

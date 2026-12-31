@@ -144,38 +144,57 @@ def _spread(at, many):
     return at[taken]
 
 
-#: Lines tried ahead of the bodies, for the `LINES` that are drawn.
-TRIED = 1400
+#: Lines drawn round the bodies, and lines from just behind, where the wake is;
+#: and how finely the front is tried for them, across and up.
+ROUND, WAKE = 140, 45
+ACROSS, UP = 44, 26
 
 
 def _ahead(box, surfaces, wind):
-    """Places scattered ahead of the bodies, more of them low down, and only
-    those whose line comes by a body: nothing is laid out in rows."""
+    """Where a stream's lines go through. Lines are tried from ahead over the
+    whole front of the bodies, and those drawn are the ones that come close by a
+    skin, taken evenly over all of it: so the flow is seen to go round the whole
+    of each body, and the lines that pass it by do not hide it."""
     axis, way = wind
     points = np.concatenate([t for _, t in surfaces]).reshape(-1, 3)
     low, high = points.min(0), points.max(0)
     size = high - low
     across, up = [a for a in range(3) if a != axis] if axis != 2 else (1, 0)
+    front, back = (low[axis], high[axis]) if way > 0 else (high[axis], low[axis])
+    middle = (low[across] + high[across]) / 2
     rng = np.random.default_rng(3)
-    at = np.zeros((TRIED, 3))
-    at[:, axis] = (low[axis] - 0.3 * size[axis] if way > 0 else high[axis] + 0.3 * size[axis])
-    at[:, across] = (low[across] + high[across]) / 2 + (rng.random(TRIED) - 0.5) * 1.15 * size[across]
-    at[:, up] = low[up] + rng.random(TRIED) ** 1.8 * 1.1 * size[up]
-    at = np.clip(at, box.lo + 0.5 * box.cell, box.hi - 0.5 * box.cell)
-    at = at[box.open(at)]
-    if len(at) <= LINES:
-        return at
-    # how much of each line runs close by a skin
-    places, _, _, count = _march(box, at, 1, 2.5 * box.cell, float(np.abs(box.u[axis].v).max()))
+
+    def group(along, side, height):
+        at = np.zeros((len(side), 3))
+        at[:, axis] = along
+        at[:, across] = middle + side * size[across]
+        at[:, up] = low[up] + height * size[up]
+        at = np.clip(at, box.lo + 0.5 * box.cell, box.hi - 0.5 * box.cell)
+        return at[box.open(at)]
+
+    i, j = np.meshgrid(np.arange(ACROSS), np.arange(UP))
+    tried = group(front - way * 0.22 * size[axis],
+                  ((i.ravel() + rng.random(i.size)) / ACROSS - 0.5) * 1.2,
+                  0.02 + 1.2 * (j.ravel() + rng.random(j.size)) / UP)
+    wake = group(back - way * 0.06 * size[axis], rng.random(WAKE) - 0.5, 0.1 + 0.95 * rng.random(WAKE))
+    if len(tried) <= ROUND:
+        return np.concatenate([tried, wake])
+    # where each tried line comes closest to a skin
+    places, _, _, count = _march(box, tried, 1, 2.5 * box.cell, float(np.abs(box.u[axis].v).max()))
     tris = np.concatenate([t for _, t in surfaces])
     tree = cKDTree(np.concatenate([_split(tris, 2 * box.cell, 40000).mean(1), tris.reshape(-1, 3)]))
-    far, _ = tree.query(places.reshape(-1, 3))
-    near = (far.reshape(places.shape[:2]) < 0.07 * size.max()) & (np.arange(len(places))[:, None] < count)
-    score = near.sum(0).astype(float)
-    some = np.flatnonzero(score > 0)
-    if len(some) > LINES:
-        some = rng.choice(some, LINES, replace=False, p=(score[some] + 2) / (score[some] + 2).sum())
-    return at[some]
+    far = tree.query(places.reshape(-1, 3))[0].reshape(places.shape[:2])
+    far = np.where(np.arange(len(places))[:, None] < count, far, np.inf)
+    closest = places[far.argmin(0), np.arange(len(tried))]
+    some = np.flatnonzero(far.min(0) < max(2.0 * box.cell, 0.06 * size.max()))
+    if len(some) > ROUND:
+        taken = [0]
+        apart = np.linalg.norm(closest[some] - closest[some[0]], axis=1)
+        while len(taken) < ROUND:
+            taken.append(int(apart.argmax()))
+            apart = np.minimum(apart, np.linalg.norm(closest[some] - closest[some[taken[-1]]], axis=1))
+        some = some[taken]
+    return np.concatenate([tried[some], wake])
 
 
 def _smooth(places):

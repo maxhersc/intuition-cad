@@ -11,7 +11,7 @@
   }
 
   // the colours CFD pictures are read in: dark blue least, red most
-  var TURBO = [0x30327a, 0x4145ab, 0x4675ed, 0x39a2fc, 0x1bcfd4, 0x24eca6, 0x61fc6c, 0xa4fc3b, 0xd1e834, 0xf3c63a, 0xfe9b2d, 0xf36315, 0xd93806]
+  var TURBO = [0x0b1fd6, 0x0068ff, 0x00c8ff, 0x00e6a0, 0x14e014, 0x8cf000, 0xf2f200, 0xffb400, 0xff6a00, 0xf01400]
     .map(function (h) { return [(h >> 16) / 255, (h >> 8 & 255) / 255, (h & 255) / 255]; });
   var css = TURBO.map(function (k) { return "rgb(" + k.map(function (v) { return Math.round(v * 255); }).join(",") + ")"; });
   var lin = new T.Color();
@@ -36,7 +36,7 @@
   // each path as a thin three-sided tube, so it has a width on every screen
   var points = floats(sim.points), speeds = floats(sim.speeds), times = floats(sim.times);
   var close = new Uint8Array(c.bytes(sim.close));
-  var count = speeds.length, radius = c.reach * 0.0019;
+  var count = speeds.length, radius = c.reach * 0.0018;
   var at = new Float32Array(count * 9), colours = new Float32Array(count * 12), faces = [], rgb = [0, 0, 0];
   var when = new Float32Array(count), offset = new Float32Array(count), totals = [], strength = new Float32Array(count);
   var along = new T.Vector3(), side = new T.Vector3(), over = new T.Vector3();
@@ -63,7 +63,7 @@
       offset[i] = (line * 0.618034) % 1;
       // whole where the path runs by a body, thinner out in the stream
       var along_ = (i - first) / Math.max(1, n - 1);          // and ends that melt away
-      strength[i] = Math.max(0, Math.min(1, along_ / 0.12, (1 - along_) / 0.2));
+      strength[i] = Math.max(0, Math.min(1, along_ / 0.25, (1 - along_) / 0.2)) * (0.45 + 0.55 * close[i] / 255);
     }
     first += n;
   });
@@ -77,18 +77,21 @@
     g.setAttribute("position", new T.BufferAttribute(at, 3));
     g.setAttribute("color", new T.BufferAttribute(colours, 4));
     g.setIndex(new T.BufferAttribute(new Uint32Array(faces), 1));
-    tubes = add(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false,
+    tubes = add(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: true,
                                              side: T.DoubleSide, clippingPlanes: c.clip }));
     tubes.frustumCulled = false; tubes.renderOrder = 2;
   }
-  var PERIOD = 0.9, TAIL = 0.7, FAINT = 0.3;
+  // the lines stay whole, and brighter stretches run along them
+  var PERIOD = 0.9, TAIL = 0.7, DIM = 0.55, plain = colours.slice();
+  for (var j = 0; j < count; j++)
+    for (var k = 0; k < 3; k++) colours[12 * j + 4 * k + 3] = strength[j];
   function flow(seconds) {
     if (!tubes) return;
     for (var i = 0; i < count; i++) {
       var since = (seconds - when[i]) / PERIOD + offset[i];       // how long ago a parcel's head passed
       since -= Math.floor(since);
-      var left = Math.max(0, 1 - since / TAIL), a = strength[i] * (FAINT + (1 - FAINT) * Math.sqrt(left));
-      colours[12 * i + 3] = colours[12 * i + 7] = colours[12 * i + 11] = a;
+      var lit = DIM + (1 - DIM) * Math.sqrt(Math.max(0, 1 - since / TAIL));
+      for (var k = 12 * i; k < 12 * i + 12; k++) if (k % 4 !== 3) colours[k] = plain[k] * lit;
     }
     tubes.geometry.attributes.color.needsUpdate = true;
   }
