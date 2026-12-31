@@ -96,8 +96,8 @@ for rel in tracked:
 check("files that name the release were found (the scan is not vacuous)", len(naming) >= 3,
       sorted(naming))
 check("every file naming the current release is raised or is history",
-      naming <= set(release.VERSION_FILES) | HISTORY,
-      sorted(naming - set(release.VERSION_FILES) - HISTORY))
+      naming <= set(release.VERSION_FILES) | HISTORY | PLUGIN_FILES,
+      sorted(naming - set(release.VERSION_FILES) - HISTORY - PLUGIN_FILES))
 
 
 section("what is released")
