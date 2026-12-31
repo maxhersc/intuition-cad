@@ -1,4 +1,4 @@
-"""The design page on the real kernel: Run, a joint moved, Check (`design_page.py`,
+"""The design page on the real kernel: a build, a joint moved, what was simulated (`design_page.py`,
 `kernel/athena_kernel/posing.py`).
 
 A bar on a hinge swings into a post: it first touches at 12.0071 degrees, by
@@ -15,6 +15,7 @@ What the tests exist to keep true:
 
 SKIPS when no kernel is installed.
 """
+import base64
 import json
 import math
 import os
@@ -51,11 +52,17 @@ joint("Swing", moving="Gate", fixed="Frame", kind="revolute", axis="z", origin=(
 '''
 FILE = PROJECT / "parts" / "gate.py"
 FILE.write_text(GATE)
+
+
+def floats(text):
+    return memoryview(base64.b64decode(text)).cast("f")
+
+
 page = design_page.Designs(PROJECT)
 D = "parts/gate.py"
 
 try:
-    section("Run")
+    section("Built")
     check("a pose before the design is run says to run it", page.pose(D, {})["ok"] is False)
     ran = page.run(D)
     data = ran.get("data") or {}
@@ -64,6 +71,25 @@ try:
     check("the joint comes with its axis, origin and limits",
           [(j["name"], j["axis"], j["origin_mm"], j["min"], j["max"], j["moving"]) for j in data["joints"]]
           == [("Swing", [0, 0, 1], [0, 0, 0], -90, 90, "Gate")], data["joints"])
+
+    section("What the person picked")
+    bar = next(b for b in data["bodies"] if b["name"] == "Bar")
+    top = next(i for i, f in enumerate(bar["faces"]) if f.get("normal") == [0, 0, 1])
+    edge = bar["edge_runs"][0]
+    saved = page.marks(D, {"picks": [
+        {"kind": "face", "body": "Bar", "index": top, "at": bar["faces"][top]["centroid_mm"],
+         "info": bar["faces"][top]},
+        {"kind": "edge", "body": "Bar", "index": edge["index"], "at": [0, 0, 0], "info": edge}],
+        "comments": []})
+    kept = json.loads((PROJECT / "build/page/parts-gate.marks.json").read_text())
+    check("each pick is kept with a selector", saved["ok"] and [bool(m["selector"]) for m in kept["picks"]]
+          == [True, True], kept["picks"])
+    check("a face is said by what it is", kept["picks"][0]["selector"]
+          == 'faces(normal="+z", at="max z")', kept["picks"][0]["selector"])
+    stale = page.marks(D, {"picks": [{"kind": "face", "body": "Bar", "index": top, "at": [999, 0, 0]}]})
+    kept = json.loads((PROJECT / "build/page/parts-gate.marks.json").read_text())
+    check("a face that is not where it was clicked gets no selector",
+          stale["ok"] and kept["picks"][0]["selector"] is None, kept["picks"])
 
     section("A joint moved")
     first = page.pose(D, {"Swing": 20}, True)
@@ -89,70 +115,40 @@ try:
     check("nothing about the design changed", page.status(D)["changed"] is False
           and FILE.read_text() == GATE)
 
-    section("Check measures the agent's list, and leaves the agent's record alone")
+    section("What the agent simulated, to be played")
     agent = athena_mcp.AthenaServer()
-    record = PROJECT / "build"
+    check("nothing simulated is nothing to play", page.sims(D)["sims"] == [] and page.status(D)["sims"] == [])
     agent.call_tool("build", {"design": D})
-    agent.call_tool("accept", {"design": D, "items": [
-        {"id": "swing", "kind": "motion", "says": "swings 10 either way",
-         "joints": [{"joint": "Swing", "from": -10, "to": 10}]}]})
-    agent.call_tool("check", {"design": D})
-    files = [p for p in record.glob("*.check.json")]
-    left = json.loads(files[0].read_text())
-    check("the agent's check leaves its outcomes and its items",
-          [i["id"] for i in left["declared"]] == ["swing"]
-          and {r["id"]: r["status"] for r in left["results"]}.get("swing") == "pass", left)
-    seen = page.status(D)["agent_check"]
-    check("the page is told them", seen["current"] and len(seen["results"]) == len(left["results"]))
-    was = files[0].read_bytes()
-    got = page.check(D)
-    check("Check measures the same items here", got["ok"] and {r["id"]: r["status"] for r in got["results"]}
-          == {r["id"]: r["status"] for r in left["results"]}, got.get("results"))
-    check("the agent's record is as it was", files[0].read_bytes() == was)
+    agent.call_tool("simulate", {"design": D, "query": "sweep",
+                                 "args": {"joints": [{"joint": "Swing", "from": -10, "to": 10}]}})
+    block, bad = agent.call_tool("simulate", {"design": D, "query": "stress", "args": {
+        "body": "Bar", "fixed": ['faces(normal="-x")'], "loads": [{"faces": 'faces(normal="+x")', "force_n": [0, 0, -50]}],
+        "E_gpa": 3, "poisson": 0.35, "source": "brief"}})
+    got = {s["kind"]: s for s in page.sims(D)["sims"]}
+    check("the sweep's joints and range are kept",
+          got.get("sweep", {}).get("sequences") == [{"joints": ["Swing"], "range": {"Swing": [-10, 10]}}], got.get("sweep"))
+    if not block[0]["text"].startswith("NOT MEASURED"):
+        heard = got.get("stress") or {}
+        check("the stress field is kept: the surface, a value at every point and how it moved",
+              heard.get("names") == ["Bar"] and heard["peak"] > 0 and len(floats(heard["positions"])) == 3 * len(floats(heard["values"]))
+              and len(floats(heard["moved"])) == len(floats(heard["positions"])), block[0]["text"][:300])
+    else:
+        print("SKIP  the stress solver is not installed")
+    check("the page is told there is something to play", "sweep" in page.status(D)["sims"])
 
     section("Following the file")
     FILE.write_text(GATE.replace("80.0", "90.0"))
     now = page.status(D)
-    check("a file that changed is said to have changed, and not to be built",
-          now["changed"] and not now["agent_built"], now)
+    check("a file that changed is said to have changed", now["changed"], now)
+    check("  ...and what was simulated on the old one is not played", now["sims"] == [], now["sims"])
     FILE.write_text(GATE.replace("add_body(\"Pin\"", "add_bodi(\"Pin\""))
     bad = page.run(D)
     check("a file that does not build says why", not bad["ok"] and "add_bodi" in bad["text"])
     check("  ...and is not tried again until it changes", page.status(D)["changed"] is False)
 
     FILE.write_text("# nothing yet\n")
-    check("a file with no code is said to have none, so Run is greyed out",
+    check("a file with no code is said to have none",
           page.status(D)["code"] is False and D in page.listing()["empty"])
-
-    section("A number typed on the page")
-    TWO = GATE.replace('P = {"arm": 80.0}', '''P = {
-    "arm": 80.0,   # how far the gate reaches
-    "w": 10, "h": 10,   # both of these
-}''')
-    FILE.write_text(TWO)
-    page.run(D)
-    ns = page.run(D)["data"]["numbers"]
-    check("the page is given every number in `P`, with the comment beside it",
-          [(n["name"], n["value"], n["note"]) for n in ns]
-          == [("arm", 80, "how far the gate reaches"), ("w", 10, ""), ("h", 10, "")], ns)
-    got = page.set(D, {"arm": 95}, {"arm": 80})
-    bar = next(b for b in got["data"]["bodies"] if b["name"] == "Bar")
-    check("a new value is built", got["ok"] and bar["size_mm"] == [95, 10, 10], bar["size_mm"])
-    check("  ...and is in the file, the rest of it untouched",
-          FILE.read_text() == TWO.replace("80.0", "95"))
-    check("  ...so nothing is left to run", page.status(D)["changed"] is False)
-    got = page.set(D, {"arm": 60}, {"arm": 80})
-    check("a number changed elsewhere since is not written over", not got["ok"] and got["moved"]
-          and "arm" in got["text"] and "95" in FILE.read_text(), got)
-    kept = FILE.read_text()
-    got = page.set(D, {"arm": -1}, {"arm": 95})
-    check("a value that does not build puts the file back, and says why", not got["ok"]
-          and got["put_back"] and FILE.read_text() == kept and got["text"], got)
-    check("  ...and the design that did build is the one held", page.pose(D, {"Swing": 0})["ok"]
-          and page.status(D)["changed"] is False)
-    check("a name `P` lacks, and no number, are sentences",
-          "arn" in page.set(D, {"arn": 3})["text"] and not page.set(D, {"arm": "9"})["ok"]
-          and not page.set(D, {"arm": float("nan")})["ok"] and FILE.read_text() == kept)
 
     section("One file")
     FILE.write_text(GATE)
@@ -177,4 +173,4 @@ try:
 finally:
     page.engine.close()
 
-raise SystemExit(report(min_checks=29))
+raise SystemExit(report(min_checks=22))

@@ -200,14 +200,13 @@ its subagents, its own file tools and git) decides the order.
   `paint(["Lid"], "orange", finish="matte")`.
 - **The design page** is for you, beside the agent: turn the design, drag
   a part or its handle to move its joint (click the handle to type a value or play
-  it; what runs into what turns red, with how much), press Run to rebuild
-  from the file and Check to measure the agent's own list again. **Sizes** lists the
-  numbers at the top of the design's file (`P = {...}`, with the comment beside
-  each): type a new one and it is written to the file and rebuilt. A value that
-  does not build is put back, and Undo steps back. Ask your agent
+  it; what runs into what turns red, with how much), click a face or an edge (an
+  edge shows its length), hold Shift to draw and Option-click to comment, and
+  press Run to watch what your agent simulated (joint sweeps, motion, stress and
+  heat). The page rebuilds when the file changes. Ask your agent
   for it and it gives you a link that Claude Code can show in its side panel, or
   run `uvx intuition-cad open` in the project folder. It opens only when you
-  open it, works in a CAD engine of its own, and Run and Check use no tokens.
+  open it, works in a CAD engine of its own, and it uses no tokens.
   Two fingers turn the part, a pinch zooms, Shift and two fingers slide it; with
   a mouse, the right button turns it and the wheel zooms. "Save as a file" writes
   the view (it turns, its joints move) to one HTML file you can send to someone.

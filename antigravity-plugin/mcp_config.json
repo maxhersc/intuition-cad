@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "intuition-cad": {
+      "command": "uvx",
+      "args": [
+        "intuition-cad@0.8.7",
+        "serve"
+      ],
+      "env": {
+        "AI_CAD_AUTO_UPDATE": "0"
+      }
+    }
+  }
+}

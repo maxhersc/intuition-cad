@@ -76,6 +76,10 @@ check("the raised version line reads back",
       release.current_version(release.bump_text(release.INIT.read_text(), cur, new)) == new)
 
 HISTORY = {"listing/CHECKLIST.md"}
+# Raised after PyPI has the release, by the workflow's `plugin` job
+# (tools/plugin_bump.py), so not with the other version files.
+PLUGIN_FILES = {"plugin/pyproject.toml", "plugin/.claude-plugin/plugin.json", "plugin/uv.lock",
+                "antigravity-plugin/plugin.json", "antigravity-plugin/mcp_config.json"}
 tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True,
                          text=True).stdout.split()
 naming = set()
@@ -93,8 +97,8 @@ for rel in tracked:
 check("files that name the release were found (the scan is not vacuous)", len(naming) >= 3,
       sorted(naming))
 check("every file naming the current release is raised or is history",
-      naming <= set(release.VERSION_FILES) | HISTORY,
-      sorted(naming - set(release.VERSION_FILES) - HISTORY))
+      naming <= set(release.VERSION_FILES) | HISTORY | PLUGIN_FILES,
+      sorted(naming - set(release.VERSION_FILES) - HISTORY - PLUGIN_FILES))
 
 
 section("what is released")

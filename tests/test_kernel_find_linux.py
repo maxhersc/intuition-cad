@@ -98,6 +98,8 @@ try:
         check("none found in an empty home", found is None, found)
     check("the hint names the setup script and the folder",
           "tools/cloud_setup.sh" in hint and str(support) in hint, hint)
+    check("the hint names `uvx intuition-cad kernel` first, for an installed copy",
+          hint.index("uvx intuition-cad kernel") < hint.index("tools/cloud_setup.sh"), hint)
     check("the hint names AI_CAD_KERNEL and docs/LINUX.md",
           "AI_CAD_KERNEL" in hint and "docs/LINUX.md" in hint, hint)
 
@@ -170,10 +172,9 @@ try:
             check("an AI_CAD_KERNEL folder is read only as FreeCAD.app's layout",
                   kernel_client.find_kernel() == work / "img")
         hint = kernel_client.install_hint()
-    check("the macOS hint is the one it always was",
-          hint == ("Intuition CAD's CAD kernel was not found. Set AI_CAD_KERNEL to a "
-                   "FreeCAD 1.1 `freecadcmd`, or unpack FreeCAD.app under "
-                   f"{kernel_client._SEARCH[0]}."), hint)
+    check("the macOS hint names `uvx intuition-cad kernel`, AI_CAD_KERNEL and the folder",
+          "uvx intuition-cad kernel" in hint and "AI_CAD_KERNEL" in hint
+          and str(kernel_client._SEARCH[0]) in hint, hint)
     mac_app = _exe(kernel_client._SEARCH[0] / "FreeCAD.app" / "Contents" / "Resources"
                    / "bin" / "freecadcmd")
     with E():

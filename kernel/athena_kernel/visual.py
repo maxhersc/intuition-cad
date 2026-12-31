@@ -343,6 +343,34 @@ def _motion(kit, opts, count, said):
     return shots, list(range(n)), total
 
 
+def moves_at(got, when):
+    """Where each body of a kept motion is at time `when`, as 4x4 matrices."""
+    t = np.array(got["t_s"], dtype=float)
+    joints = {j["name"]: j for j in model.meta()["joints"]}
+    values = {}
+    for dof, series in got["joints"].items():
+        name = dof.split(":")[0]
+        if name in joints and (":" not in dof or dof.endswith(":turn") or joints[name]["motion"] == "slider"):
+            values.setdefault(name, float(np.interp(when, t, np.array(series, dtype=float))))
+    moves = {b: _matrix(m) for b, m in posing.posed(values, collisions=False)["moves"].items()}
+    members = {}
+    for o in model.bodies():
+        part = model.part_of(o)
+        members[o.Label] = part.Label if part is not None else f"loose:{o.Label}"
+    k = int(np.argmin(np.abs(t - when)))
+    for base, track in got["bases"].items():
+        x, y, z, w, i, j, q = track[k]
+        turn = np.eye(4)
+        turn[:3, :3] = [[1 - 2 * (j * j + q * q), 2 * (i * j - w * q), 2 * (i * q + w * j)],
+                        [2 * (i * j + w * q), 1 - 2 * (i * i + q * q), 2 * (j * q - w * i)],
+                        [2 * (i * q - w * j), 2 * (j * q + w * i), 1 - 2 * (i * i + j * j)]]
+        turn[:3, 3] = x, y, z
+        for body in moves:
+            if members.get(body) in got["subtree"].get(base, ()):
+                moves[body] = turn @ moves[body]
+    return moves
+
+
 def _replay(kit, opts, count, said):
     got, changed = kept_results.last("motion")
     if got is None:
@@ -351,35 +379,13 @@ def _replay(kit, opts, count, said):
         raise _err("the design has changed since its last `simulate` `motion`, so that motion is not "
                    "this design's: run it again, then replay it")
     t = np.array(got["t_s"], dtype=float)
-    joints = {j["name"]: j for j in model.meta()["joints"]}
     slow = float(opts.get("slow") or 1.0)
     real = float(t[-1] - t[0])
     total = min(MAX_VIDEO_S, max(real * slow, 0.2))
     n = count(total)
-    members = {}
-    for o in model.bodies():
-        part = model.part_of(o)
-        members[o.Label] = part.Label if part is not None else f"loose:{o.Label}"
     shots = []
     for when in np.linspace(t[0], t[0] + total / slow, n):
-        values = {}
-        for dof, series in got["joints"].items():
-            name = dof.split(":")[0]
-            if name in joints and (":" not in dof or dof.endswith(":turn")
-                                   or joints[name]["motion"] == "slider"):
-                values.setdefault(name, float(np.interp(when, t, np.array(series, dtype=float))))
-        moves = {b: _matrix(m) for b, m in posing.posed(values, collisions=False)["moves"].items()}
-        k = int(np.argmin(np.abs(t - when)))
-        for base, track in got["bases"].items():
-            x, y, z, w, i, j, q = track[k]
-            turn = np.eye(4)
-            turn[:3, :3] = [[1 - 2 * (j * j + q * q), 2 * (i * j - w * q), 2 * (i * q + w * j)],
-                            [2 * (i * j + w * q), 1 - 2 * (i * i + q * q), 2 * (j * q - w * i)],
-                            [2 * (i * q - w * j), 2 * (j * q + w * i), 1 - 2 * (i * i + j * j)]]
-            turn[:3, 3] = x, y, z
-            for body in moves:
-                if members.get(body) in got["subtree"].get(base, ()):
-                    moves[body] = turn @ moves[body]
+        moves = moves_at(got, when)
         shots.append(_Shot([_moved(m, moves[b]) for m, b in zip(kit.meshes, kit.names)], kit.looks,
                            f"t = {when - t[0]:.2f} s" + (f"   {slow:g}x slower" if slow != 1 else "")))
     said.append(f"the last `simulate` `motion`, {total / slow:.3g} s of its {real:.3g} s, "

@@ -165,6 +165,34 @@ jobs:
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
 
+  plugin:
+    # The Claude plugin (plugin/) locks the package from PyPI, so it is raised
+    # after PyPI has it. plugin/ is not in the wheel: this releases nothing.
+    needs: [tag, pypi]
+    if: needs.pypi.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v6
+      - name: Raise the plugin to the new version
+        env:
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: |
+          for wait in 0 30 60 120 240; do
+            sleep "$wait"
+            python3 tools/plugin_bump.py "$VERSION" && break
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Plugin $VERSION" plugin antigravity-plugin
+          git pull --rebase origin main
+          git push origin HEAD:main
+
   registry:
     # The official MCP Registry (registry.modelcontextprotocol.io) lists the
     # server by its PyPI package; each release publishes the new version there,

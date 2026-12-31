@@ -1,0 +1,22 @@
+{
+  "name": "intuition-cad",
+  "displayName": "Intuition CAD",
+  "version": "0.8.7",
+  "description": "Real CAD for coding agents: parametric solids, measured, simulated (FEA, motion) and checked.",
+  "author": {
+    "name": "maxhersc",
+    "url": "https://github.com/maxhersc"
+  },
+  "homepage": "https://ai-cad-website.vercel.app",
+  "repository": "https://github.com/maxhersc/intuition-cad",
+  "license": "LicenseRef-PolyForm-Shield-1.0.0",
+  "network": {
+    "hosts": [
+      "pypi.org",
+      "files.pythonhosted.org",
+      "github.com",
+      "release-assets.githubusercontent.com",
+      "us.i.posthog.com"
+    ]
+  }
+}

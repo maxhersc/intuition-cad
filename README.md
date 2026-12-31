@@ -59,7 +59,11 @@ CAD gives it an engineer's workbench.
 - **Real parts, real dimensions.** A library of standard screws, nuts, washers,
   bearings, servos and boards, every dimension traced to a published source.
 - **You can play with it too.** The design page turns the part in 3D, lets you
-  drag its joints, and reruns the build and the checks, without using a token.
+  drag its joints, and plays back the simulations your agent ran, without using a
+  token.
+- **Point instead of describing.** On that page click faces and edges, hold
+  Shift and draw on the part, or Option-click to pin a comment. Then just say
+  "make this deeper": your agent reads what you marked.
 
 ---
 
@@ -120,7 +124,7 @@ every example passes.
 | **Check** | An acceptance list measured on every build; project-wide requirements in `project.toml`; whether the assembly holds together and comes apart; interfaces and envelopes between parts. |
 | **Source** | A parts library with cited dimensions; web search and fetch, with facts checked against the page they came from. |
 | **Show you** | Studio-lit photos and videos of the design turning, moving, coming apart, or bending under load, with collisions in red and stress and heat in colour. |
-| **Adjust by hand** | A design page beside your agent: turn the part, move its joints, and type a new size to rebuild it, with no tokens used. |
+| **Adjust by hand** | A design page beside your agent: turn the part, move its joints, point at faces and edges, and watch the simulations, with no tokens used. |
 | **Deliver** | STEP, STL and 3MF export; print-ready plates, laid out and opened in your slicer; a bill of materials split into make, buy and cut; an electrical record checked for power budget and wiring; a review packet for a second agent to read cold. |
 | **Bring your own** | Import a STEP from any CAD and check, measure or simulate it, or design around it. |
 

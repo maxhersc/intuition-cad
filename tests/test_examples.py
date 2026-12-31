@@ -122,4 +122,29 @@ check("the README has Examples and Where to find it, linking examples/ and the G
 check("  ...and shows every example's picture",
       all(f"examples/{n}/picture.png" in readme for n in NAMES))
 
-raise SystemExit(report(min_checks=81))
+section("the Claude plugin")
+plugin = ROOT / "plugin"
+manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
+locked = (plugin / "uv.lock").read_text()
+v = manifest["version"]
+check("the manifest, the pin and the lockfile name one version",
+      f'"intuition-cad=={v}"' in (plugin / "pyproject.toml").read_text()
+      and f'name = "intuition-cad"\nversion = "{v}"' in locked, v)
+server_cfg = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["intuition-cad"]
+check("the server runs from the frozen lockfile, the file in the plugin",
+      server_cfg["command"] == "uv" and "--frozen" in server_cfg["args"]
+      and server_cfg["args"][-1] == "${CLAUDE_PLUGIN_ROOT}/server.py")
+check("  ...and may fetch Python 3.14, which few machines have yet",
+      "--no-python-downloads" not in server_cfg["args"], server_cfg["args"])
+check("the server goes back to the person's project folder",
+      "CLAUDE_PROJECT_DIR" in (plugin / "server.py").read_text())
+
+anti = ROOT / "antigravity-plugin"
+ag = json.loads((anti / "plugin.json").read_text())
+ag_run = json.loads((anti / "mcp_config.json").read_text())["mcpServers"]["intuition-cad"]
+check("the Antigravity plugin runs the version it names",
+      ag_run["args"] == [f"intuition-cad@{ag['version']}", "serve"], ag_run["args"])
+check("  ...and carries its logo and three prompts",
+      (anti / ag["logo"]).is_file() and len(ag["suggestedPrompts"]) == 3)
+
+raise SystemExit(report(min_checks=87))

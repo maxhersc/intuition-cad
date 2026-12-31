@@ -2,7 +2,7 @@
 
 Written for Anthropic's connectors directory and any directory that asks for
 the same things (a name, a one-line summary, a description, what it does with
-data, how to set it up, example prompts). Written for version 0.8.6.
+data, how to set it up, example prompts). Written for version 0.8.7.
 
 ## Name
 
@@ -68,12 +68,13 @@ What it can do:
 
 ## Setup
 
-Requires `uv` (https://docs.astral.sh/uv/) on macOS (Apple silicon or Intel) or
-Linux (x86_64 or aarch64). Without uv, `curl -fsSL https://ai-cad-website.vercel.app/install.sh | sh`
-installs both.
+Requires `uv` (https://docs.astral.sh/uv/) on macOS (Apple silicon or Intel),
+Linux (x86_64 or aarch64) or Windows (x86_64). Without uv,
+`curl -fsSL https://ai-cad-website.vercel.app/install.sh | sh` installs both
+(on Windows, in PowerShell: `irm https://ai-cad-website.vercel.app/install.ps1 | iex`).
 
 ```bash
-uvx intuition-cad@0.8.6 install
+uvx intuition-cad@0.8.7 install
 ```
 
 `install` downloads the CAD kernel once and registers the server with Claude

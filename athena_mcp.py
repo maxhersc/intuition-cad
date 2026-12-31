@@ -561,6 +561,20 @@ PAGE = {
     "inputSchema": {"type": "object", "properties": {}},
 }
 
+MARKS = {
+    "name": "marks",
+    "description": (
+        "What the PERSON marked on the design page: the faces and edges they clicked, "
+        "each with a selector a program can use on it (`faces(normal=\"+z\", at=\"max z\")`), the "
+        "comments they pinned on the part, and their drawing over it, as a picture with the "
+        "faces under the strokes. CALL IT FIRST when their message says this, that, here, "
+        "these, the edge, the face, or speaks of what they selected, drew or commented, or when "
+        "they have the design page open and ask for a change: nothing sends it to you by itself. "
+        "Positions are millimetres in the design's own axes. `design` is that file; with none, "
+        "the one marked last. It changes nothing in the design; the page then shows them as sent."),
+    "inputSchema": {"type": "object", "properties": {}},
+}
+
 #: MCP Apps (SEP-1865): a client that declares this shows `page` in the conversation.
 VIEWS = "io.modelcontextprotocol/ui"
 VIEW_TYPE = "text/html;profile=mcp-app"
@@ -1008,7 +1022,7 @@ MAIN = "main"
 
 #: Tools that read nothing of a design and need no kernel: answered without
 #: opening a run, and never queued behind a design's calls.
-STATELESS = ("part", "catalog", "search", "project", "init", "page",
+STATELESS = ("part", "catalog", "search", "project", "init", "page", "marks",
              "contract", "interfaces", "envelope", "electrical_show", "electrical", "power")
 
 #: Every tool's MCP `annotations`, decided from what its handler does, and
@@ -1094,6 +1108,7 @@ ANNOTATIONS = {
     # `render` writes its picture
     "export": {"readOnlyHint": True},
     "page": {"readOnlyHint": True},     # starts the page's own process; the design is left alone
+    "marks": {"readOnlyHint": True},    # notes under build/page/ that they were read
     "part": {"readOnlyHint": True},
     "catalog": {"readOnlyHint": True},
     "recipe": {"readOnlyHint": True},
@@ -1172,6 +1187,7 @@ TOOL_TIER = {
     "catalog": "core",          # gears, hinges, threads as `ops.<id>()` in a program
     "bom": "core",              # what to make and buy, and the mass
     "page": "core",             # the link a person moves the joints and runs the checks at
+    "marks": "core",            # what they clicked, drew and commented on there
     "export": "core",           # the part as STEP, STL or 3MF: how it leaves for a slicer or CAD
     "review": "core",           # a packet for a reader that did not build it
     "intent": "core",           # AI_CAD_DESIGN_REVIEW=1 only: listed when asked for
@@ -1289,7 +1305,7 @@ def _all_tools(dev: bool) -> list[dict]:
                       "inputSchema": schema})
     tools.append(RENDER)
     if not arm:
-        tools += [visuals.SHOW, EXPORT, PAGE]
+        tools += [visuals.SHOW, EXPORT, PAGE, MARKS]
     if review_listed():
         tools.append(REVIEW)
     if arm:
@@ -1783,7 +1799,7 @@ class AthenaServer(StdioServer):
             # a benchmark run (`--run-dir`) is measured as it was, with no
             # tool that writes a part file: the run folder's own `part.step`
             # is written when the run ends, through no tool
-            tools = [t for t in tools if t["name"] not in ("export", "import", "page", "show")]
+            tools = [t for t in tools if t["name"] not in ("export", "import", "page", "marks", "show")]
         return tools
 
     def _known(self, name) -> bool:
@@ -1870,6 +1886,8 @@ class AthenaServer(StdioServer):
         arm = current_arm()
         if name == "page_call":
             return self._page_call(arguments)
+        if name == "marks" and not arm:
+            return self._marks(ref.rel if ref else "")
         if stateless and not arm:
             if name == "page" and ref:
                 arguments["design"] = ref.rel       # `_named` took it out
@@ -1903,6 +1921,8 @@ class AthenaServer(StdioServer):
                             if slot.state is None:
                                 self._open("(no request given; opened by a tool call)")
                     blocks, bad = self._call_on(slot, name, arguments, arm)
+                    if name in ("simulate", "check", "done") and not bad and not arm:
+                        self._keep_sim_views(slot)
                     if speedy and not shared and not bad:
                         self._precompute_after(slot, name)
             finally:
@@ -1912,6 +1932,22 @@ class AthenaServer(StdioServer):
             blocks = [text_block(slot.cancel_note + "\n" + blocks[0]["text"])] + blocks[1:]
             slot.cancel_note = ""
         return blocks, bad
+
+    def _keep_sim_views(self, slot) -> None:
+        """What was just simulated, written for the design page to play. Never
+        fails a call: what cannot be written is only not shown."""
+        built = slot.file.built if slot.file is not None else None
+        if not built or slot.state is None:
+            return
+        with contextlib.suppress(Exception):
+            folder = (project_files.build_dir(project_files.project_root(self._project_folder()))
+                      / "page" / f"{slot.file.ref.slug}.sims")
+            llm.measure("sim_views", folder=str(folder), stamp=built["tree_sha"])
+            swept = slot.state.__dict__.pop("swept", None)
+            if swept:
+                folder.mkdir(parents=True, exist_ok=True)
+                project_files.write_atomic(folder / "sweep.json", json.dumps(
+                    {"kind": "sweep", "stamp": built["tree_sha"], "sequences": swept}))
 
     # ── speed: work on copies, and work done ahead (SPEED.md) ───────────────
 
@@ -3317,6 +3353,19 @@ class AthenaServer(StdioServer):
         return [text_block(design_page.relay(root, str(arguments.get("what") or ""),
                                              arguments.get("send")))], False
 
+    def _marks(self, rel: str):
+        """What the person marked on the design page (`page_marks.py`)."""
+        import page_marks
+        root = project_files.project_root(self._project_folder())
+        if root is None:
+            return [text_block("This server has no project folder, so there is no design page.")], True
+        text, picture = page_marks.read(root, rel)
+        blocks = [text_block(text)]
+        if picture is not None:
+            blocks.append({"type": "image", "mimeType": "image/png",
+                           "data": base64.b64encode(picture.read_bytes()).decode("ascii")})
+        return blocks, False
+
     def _page(self, arguments: dict):
         """The design page's address, its server started when none is running
         (`design_page.py`)."""
@@ -3337,7 +3386,9 @@ class AthenaServer(StdioServer):
             return str(exc), True
         return (f"The design page: {url}\nGive the person this link. It opens on this machine "
                 f"only, and the address works until the page has been closed for "
-                f"{design_page.IDLE_SECONDS / 60:g} minutes; call `page` again for a new one."), False
+                f"{design_page.IDLE_SECONDS / 60:g} minutes; call `page` again for a new one. "
+                "They can click faces and edges, hold Shift to draw and Option-click to comment; "
+                "read that with `marks`."), False
 
     @staticmethod
     def _requirements_of(root, ref) -> list:

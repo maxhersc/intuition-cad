@@ -1,0 +1,7 @@
+# The Claude plugin's locked environment. The directory asks for `uv run` from
+# a committed lockfile. tools/plugin_bump.py raises the pin after each release.
+[project]
+name = "intuition-cad-plugin"
+version = "0.8.7"
+requires-python = ">=3.14"
+dependencies = ["intuition-cad==0.8.7"]
