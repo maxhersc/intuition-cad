@@ -321,7 +321,7 @@
       front.castShadow = front.receiveShadow = true;
       world.add(group);
       all.union(g.boundingBox);
-      bodies.push({ data: b, group: group, front: front, back: back, edges: lines, snap: seg, visible: true });
+      bodies.push({ data: b, group: group, front: front, back: back, edges: lines, snap: seg, colour: colour, visible: true });
       byName[b.name] = i;
     });
     if (all.isEmpty()) all.set(new T.Vector3(-10, -10, -10), new T.Vector3(10, 10, 10));
@@ -340,13 +340,22 @@
   // ── what a body looks like now ───────────────────────────────────────────
   function paint(i) {
     var b = bodies[i], hit = !!colliding[b.data.name], sel = i === selected && !chosen.length, m = b.front.material;
+    var was = m.transparent;
     m.emissive.setHex(hit ? RED : sel ? 0x2f6fde : 0);
     m.emissiveIntensity = hit ? 0.28 : sel ? 0.3 : 0;
     m.transparent = hit; m.opacity = hit ? 0.55 : 1; m.depthWrite = !hit;
     b.back.visible = !hit;
     b.edges.material.color.setHex(hit ? RED : sel ? 0x2f6fde : INK);
     b.edges.material.opacity = hit || sel ? 0.95 : 0.6;
+    // left out of the simulation being played: grey and seen through
+    m.color.copy(b.colour); front_(b, true);
+    if (b.dimmed) {
+      m.color.setHex(0x9a9a9a); m.transparent = true; m.opacity = 0.2; m.depthWrite = false;
+      b.back.visible = false; b.edges.material.opacity = 0.2; front_(b, false);
+    }
+    if (m.transparent !== was) m.needsUpdate = true;               // or it stays solid
   }
+  function front_(b, shadows) { b.front.castShadow = b.front.receiveShadow = shadows; }
   function paintAll() { bodies.forEach(function (_, i) { paint(i); }); draw(); }
 
   function listBodies() {
@@ -801,7 +810,8 @@
   /* Everything back as it was built, before the next one or at the end. */
   function unshow() {
     if (show_.skin) { scene.remove(show_.skin.mesh); show_.skin.mesh.geometry.dispose(); show_.skin.mesh.material.dispose(); show_.skin = null; }
-    bodies.forEach(function (b) { b.group.visible = b.visible; });
+    bodies.forEach(function (b) { b.group.visible = b.visible; b.dimmed = false; });
+    paintAll();
     Object.keys(values).forEach(function (k) { values[k] = show_.was[k] || 0; });
     motions();
   }
@@ -811,7 +821,11 @@
     var sim = show_.sims[show_.n], words = "";
     if (sim.kind === "stress" || sim.kind === "heat") {
       show_.skin = skin(sim); scene.add(show_.skin.mesh);
-      sim.names.forEach(function (n) { if (bodies[byName[n]]) bodies[byName[n]].group.visible = false; });
+      bodies.forEach(function (b) {
+        if (sim.names.indexOf(b.data.name) < 0) b.dimmed = true;
+        else b.group.visible = false;                              // the coloured one stands in for it
+      });
+      paintAll();
       words = sim.kind === "stress" ? "Stress, up to " + fmt(sim.peak, 1) + " MPa"
         + (show_.skin.scale > 1 ? ", bending drawn " + show_.skin.scale + "× larger" : "")
         : "Temperature, " + fmt(sim.low, 1) + " to " + fmt(sim.top, 1) + " °C";
