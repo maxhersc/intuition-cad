@@ -15,6 +15,9 @@ from .lifting_build import STAMP, place_blade
 ROWS, ALONG = 30, 24          # stations along a blade, points along each side of a section
 ROUND = 48                    # sides of a drawn hub
 PLAIN, HUB = -1.0, -2.0       # values that are no thrust: a blade not coloured, the hub
+#: The page's colours (viewer.js RAMP, and the player's grey and streaks), for the key.
+RAMP_CSS = ["#2942b8", "#1a9edb", "#4dc775", "#fad438", "#f57826", "#cc1f29"]
+PLAIN_CSS, STREAK_CSS = "#9ea8b3", "#3d8cd9"
 STACK = 0.25                  # the solver's stations are stacked on the quarter chord
 
 
@@ -129,12 +132,46 @@ def _why(not_held):
 
 
 def _words(got):
+    """The headline: what it does, in one plain line."""
     at = f"{got['rpm']:g} rpm"
     if got["not_held"]:
-        return f"{at}: thrust does not hold ({_why(got['not_held'])}), not coloured. Spin slowed"
-    main = (f"Power {got['power_w']:.3g} W at {at}" if got["mode"] == "turbine"
-            else f"Thrust {got['thrust_n']:.3g} N at {at}")
-    return main + ", red pushes most. Spin slowed"
+        return f"Propeller at {at}: {_why(got['not_held'])}, so the thrust is not shown"
+    if got["mode"] == "turbine":
+        return f"Turbine at {at}: takes {got['power_w']:.3g} W from the stream"
+    thrust = got["thrust_n"]
+    if thrust <= 0:
+        return f"Propeller at {at}: holds the stream back with {-thrust:.3g} N"
+    held = thrust / 9.81
+    weight = f"{float(f'{held:.2g}'):g} kg" if held >= 1 else f"{float(f'{1000 * held:.2g}'):g} g"
+    # "lift" is said only of a rotor that pushes upward
+    means = "enough to lift" if got["thrust_axis"][2] > 0.7 else "a push equal to the weight of"
+    return f"Thrust {thrust:.3g} N at {at}: {means} {weight}"
+
+
+def _keys(got, grey, flow):
+    """What each colour and shape means."""
+    slow = {"label": "Turning much slower than real"}
+    if got["not_held"]:
+        return [{"colours": [PLAIN_CSS], "label": "Grey blades: the thrust along them can't be trusted here"}, slow]
+    colour = "take" if got["mode"] == "turbine" else "push"
+    keys = [{"colours": RAMP_CSS, "label": f"Blade colour: blue {colour}s little, red {colour}s hardest"}]
+    if grey:
+        keys.append({"colours": [PLAIN_CSS], "label": "Grey: no figure for this part of the blade"})
+    if flow is not None:
+        air = "Blue streaks: the stream going through" if got["mode"] == "turbine" else (
+            "Blue streaks: air pushed down" if flow[2] < -0.7 else "Blue streaks: air pushed back")
+        keys.append({"colours": [STREAK_CSS], "label": air})
+    return keys + [slow]
+
+
+def _angle(axis, flow):
+    """Where to look from: down onto a flat disc, else from ahead and to one side of it."""
+    if abs(axis[2]) > 0.7:
+        return {"az": -math.pi / 4, "el": 0.7}
+    ahead = -flow if flow is not None else axis
+    level = np.array([ahead[0], ahead[1], 0.0]) / math.hypot(ahead[0], ahead[1])
+    eye = 0.6 * level + 0.8 * np.array([level[1], -level[0], 0.0])
+    return {"az": math.atan2(eye[1], eye[0]), "el": 0.45}
 
 
 def view(got):
@@ -171,8 +208,10 @@ def view(got):
         hub = mesh(at, faces, np.full(len(at), HUB))
     # the fluid goes the way the blades are not pushed; past a turbine it goes the way they are
     way = 1.0 if got["mode"] == "turbine" else -math.copysign(1.0, got["thrust_n"])
+    flow = way * thrust if not got["not_held"] else None
     return {"blade": mesh(local, tris, values), "hub": hub, "count": got["count"], "centre": centre.tolist(),
             "axis": thrust.tolist(), "turn": -1 if got["hand"] == "left" else 1,
-            "flow": (way * thrust).tolist() if not got["not_held"] else None,
+            "flow": None if flow is None else flow.tolist(),
             "tip_mm": float(got["rows"][-1]["r_mm"]), "hide": got["names"] if got["built"] else [],
-            "words": _words(got)}
+            "words": _words(got), "keys": _keys(got, bool((values == PLAIN).any()), flow),
+            "view": _angle(thrust, flow)}

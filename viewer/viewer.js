@@ -802,7 +802,8 @@
     api("sims?design=" + encodeURIComponent(data.design)).then(function (got) {
       if (!got.ok || !got.sims.length || show_) return;
       pin(null); dropPicks(); select(-1); stop(); setDrawMode(false); setMeasuring(false);
-      show_ = { sims: got.sims, n: -1, began: 0, was: Object.assign({}, values), skin: null, az: eye.az };
+      show_ = { sims: got.sims, n: -1, began: 0, was: Object.assign({}, values), skin: null,
+                eye: { az: eye.az, el: eye.el, scale: eye.scale } };
       $("run").textContent = "Stop"; $("app").classList.add("showing"); ready();
       nextSim(); requestAnimationFrame(frame);
     });
@@ -810,16 +811,32 @@
   /* Everything back as it was built, before the next one or at the end. */
   function unshow() {
     if (show_.skin) { scene.remove(show_.skin.mesh); show_.skin.mesh.geometry.dispose(); show_.skin.mesh.material.dispose(); show_.skin = null; }
+    Object.assign(eye, show_.eye); place(); showKey([]);
     bodies.forEach(function (b) { b.group.visible = b.visible; b.dimmed = false; });
     paintAll();
     Object.keys(values).forEach(function (k) { values[k] = show_.was[k] || 0; });
     if (show_.air) { show_.air.dispose(); show_.air = null; }
     motions();
   }
+  /* What the colours and shapes mean: [{label, colours: [css, ...]}]. */
+  function showKey(rows) {
+    var box = $("key");
+    box.textContent = "";
+    rows.forEach(function (r) {
+      var item = el("div", "item"), swatch = el("span", "swatch");
+      if (r.colours) swatch.style.background = r.colours.length > 1 ? "linear-gradient(90deg," + r.colours.join(",") + ")" : r.colours[0];
+      else swatch.hidden = true;
+      item.append(swatch, el("span", "", r.label));
+      box.append(item);
+    });
+    box.hidden = !rows.length;
+  }
+  var RAMP_CSS = RAMP.map(function (c) { return "rgb(" + c.map(function (v) { return Math.round(v * 255); }).join(",") + ")"; });
   /* A player from `sim_<kind>.js`: `intuitionSims[kind](sim, c)` adds what it
      draws to `c.scene` and returns {words, frame(p, seconds), dispose(),
      solid: the bodies to leave solid (none: all), hide: those it draws instead of,
-     seconds: how long it plays}. */
+     seconds: how long it plays, keys: for `key`, view: {az, el, scale} to see it
+     from}. */
   function air(sim) {
     var make = (window.intuitionSims || {})[sim.kind];
     return make && make(sim, { T: T, scene: scene, reach: reach, bodies: bodies, byName: byName, clip: clip,
@@ -850,13 +867,16 @@
     if (sim.kind === "stress" || sim.kind === "heat") {
       show_.skin = skin(sim); scene.add(show_.skin.mesh);
       sim.names.forEach(function (n) { if (bodies[byName[n]]) bodies[byName[n]].group.visible = false; });
-      words = sim.kind === "stress" ? "Stress, up to " + fmt(sim.peak, 1) + " MPa"
-        + (show_.skin.scale > 1 ? ", bending drawn " + show_.skin.scale + "× larger" : "")
-        : "Temperature, " + fmt(sim.low, 1) + " to " + fmt(sim.top, 1) + " °C";
+      var stress = sim.kind === "stress";
+      words = stress ? "Stress under load: peak " + fmt(sim.peak, 1) + " MPa" : "Temperature: up to " + fmt(sim.top, 1) + " °C";
+      showKey([{ colours: RAMP_CSS, label: stress ? "low stress to high stress" : fmt(sim.low, 1) + " °C (blue) to " + fmt(sim.top, 1) + " °C (red)" }]
+        .concat(show_.skin.scale > 1 ? [{ label: "Bending drawn " + show_.skin.scale + "× larger than real" }] : []));
     } else if (sim.kind === "motion" || sim.kind === "sweep") words = sim.kind === "motion" ? "Motion" : "Joints through their range";
     else {
       show_.air = air(sim);
       words = show_.air ? show_.air.words : sim.kind;
+      if (show_.air) showKey(show_.air.keys || []);
+      if (show_.air && show_.air.view) { Object.assign(eye, show_.air.view); place(); }
       if (show_.air) (show_.air.hide || []).forEach(function (n) { if (bodies[byName[n]]) bodies[byName[n]].group.visible = false; });
     }
     var on = show_.air ? show_.air.solid || [] : tested(sim);
@@ -891,7 +911,11 @@
       Object.keys(all_).forEach(function (k) { values[k] = all_[k]; });
       motions();
     }
-    if (!pressed && !held) { eye.az += 0.004; place(); }
+    if (!pressed && !held) {
+      var from = show_.air && show_.air.view;          // one with its own view only sways
+      if (from) eye.az = from.az + 0.2 * Math.sin(t * 0.6); else eye.az += 0.004;
+      place();
+    }
     draw();
     if (p >= 1) nextSim();
     requestAnimationFrame(frame);

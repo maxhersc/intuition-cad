@@ -91,7 +91,11 @@ for hand, at in (("right", "(0, 0, 0)"), ("left", "(20, -10, 30)")):
     check(f"{hand}: coloured only where it holds",
           (max(values) > 0.99 and min(values) >= -1) if held else set(values) == {-1.0}, (held, min(values)))
     check(f"{hand}: the air goes down from a rotor that pushes up", not held or sim["flow"][2] < -0.99, sim["flow"])
-    check(f"{hand}: a short caption with the figure", "9000 rpm" in sim["words"] and len(sim["words"]) < 90, sim["words"])
+    check(f"{hand}: a headline with the figure and what it means",
+          "9000 rpm" in sim["words"] and "enough to lift" in sim["words"] and len(sim["words"]) < 90, sim["words"])
+    check(f"{hand}: a key to the colours, and an angle to see it from",
+          "hardest" in sim["keys"][0]["label"] and any("air pushed down" in k["label"] for k in sim["keys"])
+          and set(sim["view"]) == {"az", "el"}, (sim["keys"], sim["view"]))
 
 section("a solid with no record is sliced, and drawn where it is")
 build(f"""blade('Made', {STATIONS}, count=2, hub_mm=8, te_mm=0.4, at=(5, 6, 7))
@@ -121,7 +125,7 @@ sim = written("stalled")
 check("a stalled rotor is measured, said not to hold", got.get("measured") is True and got["not_held"], got.get("not_held"))
 check("...and is drawn with no colour, no air and no thrust",
       bool(sim) and set(unpack(sim["blade"]["values"], "f")) == {-1.0} and sim["flow"] is None
-      and "N at" not in sim["words"] and "does not hold" in sim["words"], sim and sim["words"])
+      and "N at" not in sim["words"] and "not shown" in sim["words"], sim and sim["words"])
 check("...at the origin, hiding nothing", bool(sim) and sim["hide"] == [] and sim["centre"] == [0, 0, 0])
 got = ask("propeller", design={"thrust_n": 2.0, "tip_mm": 75, "hub_mm": 8, "count": 2, "section": "naca4412"},
           rpm=8000, speed_m_s=0, time_limit_s=800)
@@ -129,4 +133,4 @@ sim = written("designed")
 check("a designed blade is drawn too", got.get("measured") is True and bool(sim) and sim["tip_mm"] == 75
       and "drawn" not in got, got.get("summary"))
 
-raise SystemExit(report(min_checks=28))
+raise SystemExit(report(min_checks=34))

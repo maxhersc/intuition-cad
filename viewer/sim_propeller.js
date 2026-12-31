@@ -2,7 +2,7 @@
    coloured by the thrust along it, and streaks for the fluid it moves. */
 (window.intuitionSims = window.intuitionSims || {}).propeller = function (sim, c) {
   "use strict";
-  var T = c.T, TURNS = 0.45, STREAKS = 80, PLAIN = [0.62, 0.66, 0.70], HUB = [0.34, 0.36, 0.39];
+  var T = c.T, TURNS = 0.45, STREAKS = 48, PLAIN = [0.62, 0.66, 0.70], HUB = [0.34, 0.36, 0.39];
   var centre = new T.Vector3().fromArray(sim.centre), axis = new T.Vector3().fromArray(sim.axis);
   var made = [], root = new T.Group(), rotor = new T.Group();
   rotor.matrixAutoUpdate = false;
@@ -88,6 +88,8 @@
   var hide = sim.hide || [];
   return {
     words: sim.words,
+    keys: sim.keys,
+    view: sim.view,
     seconds: 8,
     hide: hide,
     solid: hide.length ? hide : ["(none)"],      // everything else is faded
