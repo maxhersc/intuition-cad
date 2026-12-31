@@ -32,6 +32,7 @@ from scipy import ndimage
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from . import flow_native
 from .krylov import bicgstab, pcg
 
 FLUID, WALL, OPEN, DRIVEN, SLIP = 0, 1, 2, 3, 4
@@ -192,8 +193,8 @@ class _Aggregates:
     coarsest. Uneven cells are gathered narrowest first, since the narrow ones hold on to each
     other hardest: every level's cells are nearer to cubes than the last's."""
 
-    def __init__(self, a, widths, where):
-        self.levels = []
+    def __init__(self, a, widths, where, lib=None):
+        self.levels, self.legs = [], None
         index = np.stack(np.unravel_index(where, [len(w) for w in widths]), 1)
         most = 1.5 * min(w.min() for w in widths)
         while a.shape[0] > 1500:
@@ -212,8 +213,12 @@ class _Aggregates:
             first[group] = np.arange(len(group))
             a, index = (r @ a @ r.T).tocsr(), index[first]
         self.last = sla.splu(a.tocsc())
+        if lib is not None and self.levels:
+            self.legs = flow_native.Legs(lib, self.levels)
 
     def __call__(self, b, level=0):
+        if self.legs is not None:
+            return self.legs(b, self.last.solve)
         if level == len(self.levels):
             return self.last.solve(b)
         a, d, r, back = self.levels[level]
@@ -231,6 +236,8 @@ class Solver:
         self.case = case
         self.n = n = case.solid.shape
         self.pool = None
+        self.lib = flow_native.library()        # None: numpy does it all
+        self.scratch = None                     # the library's
         #: Along each axis: the cells' widths, and how far apart are the two points either side
         #: of each face (cells' centres; at the domain's ends, a centre and the side).
         self.w = [np.full(m, float(s)) if np.ndim(s) == 0 else np.asarray(s, float)
@@ -542,7 +549,9 @@ class Solver:
             lu = sla.splu(a.tocsc())
             self.solve_p = lambda b, x0: lu.solve(b)
         else:
-            m = _Aggregates(a, self.w, self.cells)
+            m = _Aggregates(a, self.w, self.cells, self.lib)
+            if self.lib is not None:
+                a = flow_native.Matrix(self.lib, a)
 
             def solve(b, x0):
                 return pcg(a, b, x0, m, 2e-3, 60)[0]
@@ -754,7 +763,9 @@ class Solver:
         self._stresses()
         now = self._openings()
         before = getattr(self, "at_open", None) or [(np.zeros_like(x), np.zeros_like(y)) for x, y in now]
-        if self.fluid.size < SIDE_BY_SIDE or WORKERS < 2:
+        if self.lib is not None:                # which shares each one out itself
+            fresh = flow_native.momentum(self.lib, self, dt, SWEEPS)
+        elif self.fluid.size < SIDE_BY_SIDE or WORKERS < 2:
             fresh = [self._momentum(a, dt) for a in range(3)]
         else:                                   # each reads the last step alone, so in any order
             if self.pool is None:
@@ -1097,7 +1108,7 @@ class Solver:
         if not self._heat_leaves():
             raise Broken("nothing takes the heat away: no fluid leaves the domain and no side is held "
                          "at a temperature, so there is no steady state")
-        solve = self._heat_solver(mat)
+        solve = self._heat_solver(mat, np.arange(mat.shape[0]))
         temp = solve(right.ravel(), self.temp.ravel()).reshape(self.n)
         span = float(np.ptp(temp)) + 1e-12
         for i in range(tries - 1):
@@ -1108,9 +1119,8 @@ class Solver:
                 break
         return temp
 
-    @staticmethod
-    def _heat_solver(mat):
-        """x of *mat* x = b, as a function of b and a first guess."""
+    def _heat_solver(self, mat, cells):
+        """x of *mat* x = b, as a function of b and a first guess. *cells*: which each row is."""
         size = mat.shape[0]
         d = 1 / np.sqrt(np.maximum(mat.diagonal(), 1e-30))
         scaled = (sp.diags(d) @ mat @ sp.diags(d)).tocsc()
@@ -1118,11 +1128,26 @@ class Solver:
             lu = sla.splu(scaled + 1e-14 * sp.identity(size, format="csc"))
             solve = lambda b, x0: d * lu.solve(d * b)               # noqa: E731
         else:
-            ilu = sla.spilu(scaled, drop_tol=1e-4, fill_factor=12)
-            rows = scaled.tocsr()
+            made = {}
+
+            def factors():
+                if not made:
+                    made["ilu"] = sla.spilu(scaled, drop_tol=1e-4, fill_factor=12)
+                    made["rows"] = scaled.tocsr()
+                return made["rows"], made["ilu"].solve
+
+            if self.lib is not None:
+                # to the same tolerance, with the pressure's preconditioner: making and applying
+                # the factors is nearly all of the time, and none of it the library could share out
+                near = _Aggregates(mat, self.w, cells, self.lib)
+                quick = flow_native.Matrix(self.lib, scaled.tocsr()), lambda r: near(r / d) / d
 
             def solve(b, x0):
-                x, there = bicgstab(rows, d * b, x0 / d, ilu.solve, 1e-9, 600)
+                there = False
+                if self.lib is not None:
+                    x, there = bicgstab(quick[0], d * b, x0 / d, quick[1], 1e-9, 600)
+                if not there:
+                    x, there = bicgstab(factors()[0], d * b, x0 / d, factors()[1], 1e-9, 600)
                 if not there:
                     raise Broken("the heat equation did not settle")
                 return d * x
@@ -1140,7 +1165,7 @@ class Solver:
         live = self.fluid.ravel()
         rows = mat[live]
         inner, outer = rows[:, live].tocsr(), rows[:, ~live].tocsr()
-        solve = self._heat_solver(inner)
+        solve = self._heat_solver(inner, np.flatnonzero(live))
 
         def given(temps):
             """W each body gives with the bodies held at *temps*."""
@@ -1400,10 +1425,14 @@ class Solver:
         mat, right, flux = self._heat_matrix()
         m = self.case.density * self.case.cp * self.vol / dt
         a = (mat + sp.diags(m.ravel())).tocsr()
-        if fresh:
-            self.ilu = sla.spilu(a.tocsc(), drop_tol=1e-3, fill_factor=5)
+        if fresh and self.lib is not None:
+            self.near = _Aggregates(a, self.w, np.arange(a.shape[0]), self.lib)
+        elif fresh:
+            self.near = sla.spilu(a.tocsc(), drop_tol=1e-3, fill_factor=5).solve
         b = (right + self._more(self.temp, flux) + m * self.temp).ravel()
-        self.temp = bicgstab(a, b, self.temp.ravel(), self.ilu.solve, 1e-6, 60)[0].reshape(self.n)
+        if self.lib is not None:
+            a = flow_native.Matrix(self.lib, a)
+        self.temp = bicgstab(a, b, self.temp.ravel(), self.near, 1e-6, 60)[0].reshape(self.n)
 
     def heat_flows(self):
         """W: what the bodies make, what leaves with the fluid, what the held sides take."""

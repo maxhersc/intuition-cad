@@ -101,6 +101,24 @@ A block in a stream, no heat, three threads, on a 16 GB Apple-silicon Mac, 2026-
 
 A flow that settles takes some 200 to 1,000 steps; one whose wakes swing takes the most. A car-like trial (a box, two turning wheels, a moving road and one wing of `normal` detail 3 cells thick: 188,000 cells) had not settled after 12 minutes and 1,700 steps, and its answer called no part's force better than 50 %; the same at 32,000 cells settled in 1,400 steps and 111 s, both grids together, with the box's force said to be good to 21 % and the thin wing's and the wheels' not to be used. Heat is solved once at the end, past `time_limit_s`: 40 s at 195,000 cells (0.87 GB), 130 s at 432,000 (1.4 GB).
 
+### The native loops
+
+With the Rust library built (`cargo build --release` in `native/`), `flow_native.py` hands it what the time went on: the momentum balances with their sweeps, and the products and multigrid legs of the pressure equation. Every number is made by numpy's operations in numpy's order, and nothing is summed across threads, so **a flow without buoyancy is numpy's to the last bit, on any number of threads** (x86-64; where numpy's or scipy's compiler fuses a multiply and an add, as on ARM, only close).
+
+**The heat is not bit for bit the same.** Above 18,000 cells numpy's path makes incomplete LU factors, nearly all of its time; with the library the pressure's multigrid takes their place, solved to the same tolerance (and the factors are still made if it does not get there). Temperatures differed by at most 3e-8 of their span over 15 cases (conductivities 0.02 to 400 W/(m K), cells up to 400 to 1 in width). With buoyancy the difference feeds back into the flow at each step: 2e-4 °C of a 146 °C span and 1e-6 of the fastest speed once settled.
+
+A finned block, seconds, on a 4-core Linux container with other work on it, 2026-12-31. The best of six runs (four with buoyancy, two at 195,858 cells):
+
+| Case | Cells | A step, numpy | A step, native | All steady heat solves, numpy | Native | Whole run, numpy | Native |
+|---|---|---|---|---|---|---|---|
+| Fan, even cells, 200 steps | 30,450 | 0.026 | 0.013 | 5.9 | 0.9 | 11.0 | 3.5 |
+| Fan, uneven cells, 300 steps | 30,450 | 0.029 | 0.015 | 4.0 | 1.1 | 12.8 | 5.5 |
+| Buoyancy, 175 steps | 30,450 | 0.14 | 0.029 | 3.4 | 0.3 | 28.2 | 5.4 |
+| Fan, 100 steps | 107,008 | 0.10 | 0.037 | 29.9 | 2.1 | 39.9 | 5.8 |
+| Fan, 40 steps | 195,858 | 0.18 | 0.069 | 78 | 4.2 | 86 | 7.0 |
+
+`AI_CAD_NATIVE=0` runs without it, and so does a machine where it is not built; `AI_CAD_NATIVE_THREADS` states the threads (all the machine has by default). `tests/test_flow_native.py` holds the two against each other. The costs `flow` itself quotes for a large grid are numpy's. Not verified: macOS, Windows, ARM.
+
 ### When box cells are not enough
 
 A wing section, NACA 0012 at 4.04 degrees and Reynolds 6 million, 10 chords to each side of the domain, against Ladson's measurements (NASA TM 4074, 80-grit strip: lift 0.4316, drag 0.00823):
