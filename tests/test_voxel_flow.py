@@ -155,4 +155,27 @@ for broken, words in ((dict(sides=sides(n)), "no other opening"),
     except v.Broken as exc:
         said = str(exc)
     check(f"  a box with {words}: said", words in said, said)
-raise SystemExit(report(min_checks=21))
+section("heat on a large grid: the multigrid preconditioner, and the factors behind it")
+s = slit(1.0, 0.002, 0.03, 200, 100, walls=2, turbulent=False)[0]
+mat, right, _ = s._heat_matrix()
+b = right.ravel()
+want = v.sla.spsolve(mat.tocsc(), b)
+span = np.ptp(want)
+
+
+def solved():
+    solve = s._heat_solver(mat, np.arange(mat.shape[0]))
+    return float(np.abs(solve(b, np.full(b.size, 20.0)) - want).max() / span)
+
+
+check("the grid is past the direct solve", mat.shape[0] > 2 * v.DIRECT, mat.shape)
+off = solved()
+check("the temperatures are the direct solve's, to a millionth of their span", off < 1e-6, off)
+real, v._Aggregates = v._Aggregates, lambda *a: (lambda r: 0 * r)
+try:
+    off = solved()
+finally:
+    v._Aggregates = real
+check("a preconditioner that does nothing leaves them to the factors", off < 1e-6, off)
+
+raise SystemExit(report(min_checks=24))

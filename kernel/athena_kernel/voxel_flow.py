@@ -1097,7 +1097,7 @@ class Solver:
         if not self._heat_leaves():
             raise Broken("nothing takes the heat away: no fluid leaves the domain and no side is held "
                          "at a temperature, so there is no steady state")
-        solve = self._heat_solver(mat)
+        solve = self._heat_solver(mat, np.arange(mat.shape[0]))
         temp = solve(right.ravel(), self.temp.ravel()).reshape(self.n)
         span = float(np.ptp(temp)) + 1e-12
         for i in range(tries - 1):
@@ -1108,9 +1108,10 @@ class Solver:
                 break
         return temp
 
-    @staticmethod
-    def _heat_solver(mat):
-        """x of *mat* x = b, as a function of b and a first guess."""
+    def _heat_solver(self, mat, cells):
+        """x of *mat* x = b, as a function of b and a first guess. *cells*: which cell each row
+        is. Preconditioned as the pressure is; ILU factors, which cost many times more to make
+        and apply, only if that does not settle."""
         size = mat.shape[0]
         d = 1 / np.sqrt(np.maximum(mat.diagonal(), 1e-30))
         scaled = (sp.diags(d) @ mat @ sp.diags(d)).tocsc()
@@ -1118,11 +1119,16 @@ class Solver:
             lu = sla.splu(scaled + 1e-14 * sp.identity(size, format="csc"))
             solve = lambda b, x0: d * lu.solve(d * b)               # noqa: E731
         else:
-            ilu = sla.spilu(scaled, drop_tol=1e-4, fill_factor=12)
             rows = scaled.tocsr()
+            near = _Aggregates(mat, self.w, cells)
+            made = []
 
             def solve(b, x0):
-                x, there = bicgstab(rows, d * b, x0 / d, ilu.solve, 1e-9, 600)
+                x, there = bicgstab(rows, d * b, x0 / d, lambda r: near(r / d) / d, 1e-9, 600)
+                if not there:
+                    if not made:
+                        made.append(sla.spilu(scaled, drop_tol=1e-4, fill_factor=12))
+                    x, there = bicgstab(rows, d * b, x0 / d, made[0].solve, 1e-9, 600)
                 if not there:
                     raise Broken("the heat equation did not settle")
                 return d * x
@@ -1140,7 +1146,7 @@ class Solver:
         live = self.fluid.ravel()
         rows = mat[live]
         inner, outer = rows[:, live].tocsr(), rows[:, ~live].tocsr()
-        solve = self._heat_solver(inner)
+        solve = self._heat_solver(inner, np.flatnonzero(live))
 
         def given(temps):
             """W each body gives with the bodies held at *temps*."""
@@ -1401,9 +1407,13 @@ class Solver:
         m = self.case.density * self.case.cp * self.vol / dt
         a = (mat + sp.diags(m.ravel())).tocsr()
         if fresh:
-            self.ilu = sla.spilu(a.tocsc(), drop_tol=1e-3, fill_factor=5)
+            self.near = _Aggregates(a, self.w, np.arange(a.shape[0]))
         b = (right + self._more(self.temp, flux) + m * self.temp).ravel()
-        self.temp = bicgstab(a, b, self.temp.ravel(), self.ilu.solve, 1e-6, 60)[0].reshape(self.n)
+        temp, there = bicgstab(a, b, self.temp.ravel(), self.near, 1e-6, 60)
+        if not there:
+            ilu = sla.spilu(a.tocsc(), drop_tol=1e-3, fill_factor=5)
+            temp = bicgstab(a, b, self.temp.ravel(), ilu.solve, 1e-6, 60)[0]
+        self.temp = temp.reshape(self.n)
 
     def heat_flows(self):
         """W: what the bodies make, what leaves with the fluid, what the held sides take."""

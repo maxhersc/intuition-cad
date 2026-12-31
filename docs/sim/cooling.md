@@ -101,6 +101,8 @@ A block in a stream, no heat, three threads, on a 16 GB Apple-silicon Mac, 2026-
 
 A flow that settles takes some 200 to 1,000 steps; one whose wakes swing takes the most. A car-like trial (a box, two turning wheels, a moving road and one wing of `normal` detail 3 cells thick: 188,000 cells) had not settled after 12 minutes and 1,700 steps, and its answer called no part's force better than 50 %; the same at 32,000 cells settled in 1,400 steps and 111 s, both grids together, with the box's force said to be good to 21 % and the thin wing's and the wheels' not to be used. Heat is solved once at the end, past `time_limit_s`: 40 s at 195,000 cells (0.87 GB), 130 s at 432,000 (1.4 GB).
 
+**The heat solve** is preconditioned by the multigrid the pressure uses (2026-12-31), with incomplete LU factors, the old way, only if that does not settle. Whole runs cut at a set number of steps, before and after, one run each on a shared 4-core Linux machine: 30,450 cells 12.4 to 6.3 s, 107,008 cells 40 to 13–16 s, 195,858 cells 70 to 17–24 s, and 30,450 cells with buoyancy 36 to 13 s. Temperatures moved by at most 2e-8 of their span, 3e-6 with buoyancy.
+
 ### When box cells are not enough
 
 A wing section, NACA 0012 at 4.04 degrees and Reynolds 6 million, 10 chords to each side of the domain, against Ladson's measurements (NASA TM 4074, 80-grit strip: lift 0.4316, drag 0.00823):

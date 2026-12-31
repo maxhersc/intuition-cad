@@ -47,7 +47,10 @@ def bicgstab(a, b, x, precondition, rtol, most):
         p = r + (new / rho) * (alpha / omega) * (p - omega * v)
         y = precondition(p)
         v = a @ y
-        alpha = new / _dot(first, v)
+        down = _dot(first, v)
+        if down == 0:                           # nothing to step along: not there
+            break
+        alpha = new / down
         s = r - alpha * v
         z = precondition(s)
         t = a @ z
