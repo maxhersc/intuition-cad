@@ -74,7 +74,7 @@ READS = ROUTED | frozenset({"visual", "save_document", "export", "export_bodies"
 #: exactly as it did. `stress`, `thermal`, `motion` and `coupled` (which runs them) leave their result in the
 #: kernel for `show` to draw (`kept_results.py`), so it must be the design's own.
 STATEFUL_QUERIES = frozenset({"wall_thickness", "stress", "thermal", "motion", "sim_views",
-                              "coupled"})
+                              "coupled", "flow", "wing", "propeller"})
 
 CACHE_ENTRIES = 256
 #: How often a balanced read looks again for a free kernel (home or a copy)

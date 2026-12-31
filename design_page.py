@@ -183,7 +183,9 @@ def page(data: dict | None, title: str = "", design: str = "", app: bool = False
     fills = {"__TITLE__": _html(f"{title} - Intuition CAD"),
              "__STYLE__": (VIEWER / "page.css").read_text(encoding="utf-8"),
              "__THREE__": _script_safe((VIEWER / "three-viewer.min.js").read_text(encoding="utf-8")),
-             "__APP__": _script_safe((VIEWER / "viewer.js").read_text(encoding="utf-8")),
+             # each `sim_<kind>.js` adds a player to `intuitionSims`, before the app
+             "__APP__": _script_safe("\n".join(f.read_text(encoding="utf-8") for f in
+                                               [*sorted(VIEWER.glob("sim_*.js")), VIEWER / "viewer.js"])),
              "__DATA__": json.dumps({"live": data is None, "app": app, "design": design, "data": data},
                                     separators=(",", ":")).replace("<", "\\u003c")}
     # one pass, so a placeholder's name inside three.js or the data is left alone
@@ -345,7 +347,7 @@ class Designs:
         now = assembly_files.tree_of(self.project, ref)[0]
         folder = project_files.build_dir(self.project) / "page" / f"{ref.slug}.sims"
         found = []
-        for kind in ("sweep", "motion", "stress", "heat"):
+        for kind in ("sweep", "motion", "stress", "heat", "flow", "wing", "propeller"):
             with contextlib.suppress(OSError, ValueError):
                 one = json.loads((folder / f"{kind}.json").read_text(encoding="utf-8"))
                 if one.get("stamp") == now:

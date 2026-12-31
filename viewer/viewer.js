@@ -813,7 +813,17 @@
     bodies.forEach(function (b) { b.group.visible = b.visible; b.dimmed = false; });
     paintAll();
     Object.keys(values).forEach(function (k) { values[k] = show_.was[k] || 0; });
+    if (show_.air) { show_.air.dispose(); show_.air = null; }
     motions();
+  }
+  /* A player from `sim_<kind>.js`: `intuitionSims[kind](sim, c)` adds what it
+     draws to `c.scene` and returns {words, frame(p, seconds), dispose(),
+     solid: the bodies to leave solid (none: all), hide: those it draws instead of,
+     seconds: how long it plays}. */
+  function air(sim) {
+    var make = (window.intuitionSims || {})[sim.kind];
+    return make && make(sim, { T: T, scene: scene, reach: reach, bodies: bodies, byName: byName, clip: clip,
+                               bytes: bytes, tint: tint, fmt: fmt });
   }
   /* The bodies a simulation is about: the ones stress or heat was solved on,
      else the ones it moves. The rest are faded while it plays. */
@@ -843,8 +853,13 @@
       words = sim.kind === "stress" ? "Stress, up to " + fmt(sim.peak, 1) + " MPa"
         + (show_.skin.scale > 1 ? ", bending drawn " + show_.skin.scale + "× larger" : "")
         : "Temperature, " + fmt(sim.low, 1) + " to " + fmt(sim.top, 1) + " °C";
-    } else words = sim.kind === "motion" ? "Motion" : "Joints through their range";
-    var on = tested(sim);
+    } else if (sim.kind === "motion" || sim.kind === "sweep") words = sim.kind === "motion" ? "Motion" : "Joints through their range";
+    else {
+      show_.air = air(sim);
+      words = show_.air ? show_.air.words : sim.kind;
+      if (show_.air) (show_.air.hide || []).forEach(function (n) { if (bodies[byName[n]]) bodies[byName[n]].group.visible = false; });
+    }
+    var on = show_.air ? show_.air.solid || [] : tested(sim);
     if (on.length) bodies.forEach(function (b) { b.dimmed = on.indexOf(b.data.name) < 0; });
     paintAll();
     hits("wait", words);
@@ -852,9 +867,11 @@
   function frame(now) {
     if (!show_) return;
     var sim = show_.sims[show_.n], t = Math.max(0, (now - show_.began) / 1000);
-    var length = sim.kind === "motion" ? Math.max(SHOW_S / 2, sim.seconds) : SHOW_S, p = Math.min(1, t / length);
+    var length = sim.kind === "motion" ? Math.max(SHOW_S / 2, sim.seconds) : (show_.air && show_.air.seconds) || SHOW_S;
+    var p = Math.min(1, t / length);
     var swing = (1 - Math.cos(p * 4 * Math.PI)) / 2;            // there and back, twice
-    if (show_.skin && show_.skin.moved) {
+    if (show_.air) show_.air.frame(p, t);
+    else if (show_.skin && show_.skin.moved) {
       var s = show_.skin, to = s.mesh.geometry.attributes.position;
       for (var i = 0; i < s.at.length; i++) to.array[i] = s.at[i] + s.moved[i] * s.scale * swing;
       to.needsUpdate = true; s.mesh.geometry.computeVertexNormals();
