@@ -331,3 +331,39 @@ Breaking the ray test on purpose fails seven of its checks.
 Tests: `tests/test_kernel_topology.py`, `test_kernel_infill.py`,
 `test_kernel_make.py`, and additions to `test_measured_facts.py`,
 `test_acceptance_machines.py` and `test_one_agent.py`.
+
+## The native solver (2026-12-31)
+
+`topopt.Solver` runs in Rust when the native library is built (`native/src/topopt.rs`,
+`cargo build --release` in `native/`; `AI_CAD_NATIVE=0` turns it off). numpy and scipy stay
+as the reference and take over whenever the library is missing or gives no answer.
+
+**What was slow.** Of 33.1 s (under a profiler) on 64 x 32 x 40 cells (30 % filled, 52 iterations; x86-64 with 4
+cores, one BLAS thread as in `topopt_host.py`): SuperLU's factor of the coarsest level
+7.4 s, the matrix-free product 7.1 s, scipy's sparse products 4.1 s, making the coarse
+matrices about 7 s, the direct solves 1.5 s, the filter 1.6 s. The whole solver was moved;
+the coarsest level is now a Cholesky factor inside the matrix's envelope.
+
+| Problem | Cells | numpy | Rust, 1 thread | Rust, 4 threads |
+|---|---|---|---|---|
+| Arm | 12,288 | 17.1 s | 5.3 s | 4.6 s |
+| Arm | 81,920 | 30.7 s | 10.0 s | 5.9 s |
+| Arm, three load cases | 81,920 | 31.3 s | 14.6 s | 7.2 s |
+| Heat | 81,920 | 8.9 s | 4.5 s | 3.0 s |
+| Arm, sized for its strength | 81,920 | 75.7 s | 23.1 s | 15.7 s |
+| Arm | 221,184 | 99.8 s | 38.4 s | 17.0 s |
+| Three arms side by side | 3 x 81,920 | 39.3 s | 11.6 s | 10.8 s |
+
+The best of one to six runs. With other programs busy, three side by side at 4 threads each
+took 15 to 16 s against 12 s at one, so `topology._apart` gives each process its share of the
+cores; `AI_CAD_NATIVE_THREADS` states the number for each instead.
+
+**The answer.** The filter's product is numpy's to the last bit. The solver's sums are made
+in another order, so a design differs by rounding: every problem above took the same
+iterations, no cell changed side of 0.5, the densities differ by at most 5e-7 (1.1e-5 when
+sized for strength) and the compliance by 2e-10 (1e-8). numpy differs from itself as much,
+or more, on another of OpenBLAS's kernels (1.2e-3 when sized for strength). The four decimals
+the disk cache keeps were the same in every cell, so its key does not say which solver ran. No
+answer depends on the thread count. `tests/test_native_topopt.py` holds densities to 1e-5.
+
+**Not verified:** macOS, Windows and Arm; a processor without AVX2.
