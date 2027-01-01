@@ -553,7 +553,7 @@ PAGE = {
         "(http://127.0.0.1:...) where they turn the design, move its joints, see in red what "
         "runs into what, press Run to watch what you simulated, and Try it to drive the design "
         "themselves, with keys or a game controller, in a world you made for it (`worlds/*.py`, "
-        "simulate motion {\"help\": true}). When they ask to see, move or try the design, "
+        "simulate motion {\"help\": \"world\"}). When they ask to see, move or try the design, "
         "give them the address as a link, or open it in your client's panel for local pages. "
         "Nothing opens by itself. "
         "`design` is the file shown first; with none the page lists them all. It runs in a CAD "
