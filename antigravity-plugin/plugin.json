@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "intuition-cad",
   "displayName": "Intuition CAD",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "description": "Real CAD for coding agents: design parametric parts in a local kernel, then measure, simulate and check them, and export STEP.",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
