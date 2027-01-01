@@ -173,3 +173,35 @@ may not have, so a second renderer would have had to stay; numpy was fast enough
 
 Not done: the first picture of a changed body still has to triangulate it (`meshFromShape` once a
 face, and finding the edges to draw), and a section's first picture still has to cut the solids.
+
+# The renderer in Rust (2026-12-31)
+
+`show` spends its time drawing depth pictures, asking them for light point by point, and then
+in whole-canvas numpy passes on one thread (backdrop, tone curve, the mean that antialiases).
+Profiled with one thread on the example gearbox at `STILL`, 7.1 s: the light 3.4 s, the depth
+pictures 2.3 s, shading 1.9 s with its share of the light. `render._draw` was already 60 to
+90 ms a view. Those loops are now `native/src/raster.rs` (bound by `raster_native.py`):
+`render._visible` (both renderers use it), the depth decode, `Lights.at`, the backdrop and the
+end of `photo.draw`. The colour model of each pixel (`shade`) stays in numpy. The numpy code
+stays and runs with no library or `AI_CAD_NATIVE=0`; `AI_CAD_NATIVE_THREADS` sets the light's
+and the passes' threads, and no pixel depends on it.
+
+Best of 4 on 4 cores shared with other work (Linux), seconds, numpy then native:
+
+| Example | still 1600x1200 | frame 1280x800 |
+|---|---|---|
+| gearbox | 5.32, 1.56 | 2.03, 0.55 |
+| desk-robot-arm | 4.18, 1.03 | 1.20, 0.33 |
+| pi-zero-case | 6.24, 1.57 | 1.73, 0.54 |
+
+Through the kernel on the arm (two runs each): `show` photo 4.1 to 1.4 s, a 3 s turntable
+51-55 to 12-18 s, a 3 s motion video 59-60 to 20-22 s. `render`'s four views 1.2 to 1.4 times.
+
+`render`'s pictures are byte for byte the numpy ones. A photo differs in 8 to 24 pixels of the
+finished picture: 1 level where Rust's `exp` and `pow` round the last bit differently from
+numpy's, and up to 7 levels (gearbox only) where a shadow sample falls on an edge, numpy's dot
+products going through BLAS. With numpy's light written as plain sums the two are identical.
+`tests/test_native_raster.py` holds both.
+
+Not done: the release wheel does not carry the library, so an installed copy still draws in
+numpy. Not verified: macOS, Windows, arm64.
