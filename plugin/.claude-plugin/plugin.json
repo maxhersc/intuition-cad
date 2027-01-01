@@ -1,7 +1,7 @@
 {
   "name": "intuition-cad",
   "displayName": "Intuition CAD",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "description": "Real CAD for coding agents: parametric solids, measured, simulated (FEA, motion) and checked.",
   "author": {
     "name": "maxhersc",
