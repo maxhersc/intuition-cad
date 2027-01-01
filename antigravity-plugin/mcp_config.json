@@ -3,7 +3,7 @@
     "intuition-cad": {
       "command": "uvx",
       "args": [
-        "intuition-cad@0.8.9",
+        "intuition-cad@0.8.10",
         "serve"
       ],
       "env": {
