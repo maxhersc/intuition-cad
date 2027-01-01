@@ -1,0 +1,70 @@
+# The Rust library (native/) for each of the five platforms the wheel serves,
+# built and checked on that platform. Called by release.yml, which publishes
+# nothing until all five pass, and by suite-check.yml. It publishes nothing.
+name: native
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  AI_CAD_TELEMETRY: "0"
+
+jobs:
+  build:
+    name: ${{ matrix.tag }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {tag: linux-x86_64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, file: libathena_native.so}
+          - {tag: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, file: libathena_native.so}
+          - {tag: macos-x86_64, os: macos-15-intel, target: x86_64-apple-darwin, file: libathena_native.dylib}
+          - {tag: macos-aarch64, os: macos-15, target: aarch64-apple-darwin, file: libathena_native.dylib}
+          - {tag: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, file: athena_native.dll}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Packages
+        run: python -m pip install -q -r requirements.txt numpy scipy
+      - name: Build
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          rustup target add ${{ matrix.target }}
+          if [ "$RUNNER_OS" = Linux ]; then
+            # against glibc 2.17, so it loads on any Linux the kernel runs on
+            python -m pip install -q cargo-zigbuild ziglang
+            cargo zigbuild --release --locked --manifest-path native/Cargo.toml --target ${{ matrix.target }}.2.17
+          else
+            # no Visual C++ runtime to be missing on a Windows machine
+            if [ "$RUNNER_OS" = Windows ]; then export RUSTFLAGS="-C target-feature=+crt-static"; fi
+            cargo build --release --locked --manifest-path native/Cargo.toml --target ${{ matrix.target }}
+          fi
+          mkdir -p native/lib/${{ matrix.tag }}
+          cp native/target/${{ matrix.target }}/release/${{ matrix.file }} native/lib/${{ matrix.tag }}/
+      - name: It loads inside the CAD kernel users download
+        run: python tools/native_check.py
+      - name: It answers as numpy does
+        shell: bash
+        run: |
+          for t in native_loader native_raster native_topopt flow_native; do
+            python tests/test_$t.py | tee out.txt
+            # a skip here would mean nothing was compared
+            if grep -q "^SKIP" out.txt; then exit 1; fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.tag }}
+          path: native/lib/
+          if-no-files-found: error
+          overwrite: true

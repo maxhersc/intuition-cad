@@ -203,5 +203,4 @@ numpy's, and up to 7 levels (gearbox only) where a shadow sample falls on an edg
 products going through BLAS. With numpy's light written as plain sums the two are identical.
 `tests/test_native_raster.py` holds both.
 
-Not done: the release wheel does not carry the library, so an installed copy still draws in
-numpy. Not verified: macOS, Windows, arm64.
+The release wheel carries the library for its five platforms (`.github/workflows/native.yml`).

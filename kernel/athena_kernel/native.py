@@ -1,11 +1,14 @@
 """The optional native library (`native/`, Rust), loaded with ctypes.
 
 `load()` gives the library or None. Every caller has a numpy path that runs
-when it is None: no library is built, `AI_CAD_NATIVE=0`, or one built for
-another interface. `AI_CAD_NATIVE_LIB` names a library file. No FreeCAD.
+when it is None: no library, `AI_CAD_NATIVE=0`, one built for another
+interface, or one this machine will not load. `AI_CAD_NATIVE_LIB` names a
+library file; else a checkout's own build, else the one the wheel carries for
+this platform (`native/lib/<platform>/`, built by native.yml). No FreeCAD.
 """
 import ctypes
 import os
+import platform
 import sys
 from pathlib import Path
 
@@ -24,7 +27,17 @@ def path():
     stated = os.environ.get("AI_CAD_NATIVE_LIB")
     if stated:
         return Path(stated)
-    return Path(__file__).resolve().parents[2] / "native" / "target" / "release" / _name()
+    root = Path(__file__).resolve().parents[2] / "native"
+    built = root / "target" / "release" / _name()
+    return built if built.is_file() else root / "lib" / tag() / _name()
+
+
+def tag():
+    """The folder of this platform's library: one of `hatch_build.NATIVE`'s."""
+    system = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    machine = platform.machine().lower()
+    machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+    return f"{system}-{machine}"
 
 
 def load():

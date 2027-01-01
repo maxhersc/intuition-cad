@@ -130,7 +130,7 @@ for system, runner in (("windows", "windows-latest"), ("macos", "macos-15")):
           and "secrets" not in text)
 checking = code("suite-check.yml")
 check("a change to any suite is checked before it merges",
-      "needs: [test, windows, macos]" in checking and "- .github/workflows/windows.yml" in checking
+      "needs: [test, windows, macos, native]" in checking and "- .github/workflows/windows.yml" in checking
       and "- .github/workflows/macos.yml" in checking)
 check("the test-only workflow cannot publish",
       "contents: read" in checking and not re.search(r": write\b", checking)
