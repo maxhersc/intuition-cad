@@ -1,16 +1,18 @@
 """What a world file is to the rest of the harness, with no kernel and no MuJoCo: found and read for
-`motion` (`world_settings.py`), judged as an acceptance item (`acceptance`, kind `world`), kept
-against its own code (`one_agent.unit_key`), and a script's own picture checked (`script_host.shown`)."""
+`motion` (`world_settings.py`), judged as an acceptance item (`acceptance`, kind `run`), what a
+run of the project's code read (`files_read.py`), and a script's own picture checked (`script_host.shown`)."""
 import json
+import os
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import acceptance as A
-import controller_settings
+import files_read
 import llm
-import one_agent
 import script_host
 import world_settings as W
 
@@ -43,8 +45,13 @@ check("the file's MOTION is under the call's own arguments",
 check("the kernel is sent the file's path and hash", Path(got["world"]["path"]).name == "track.py"
       and len(got["world"]["sha256"]) == 64)
 check("a call with no world is as it was", W.for_call({"duration_s": 1}, TMP) == {"duration_s": 1})
-check("the worlds made for a design are those that say so",
-      W.available(TMP, "parts/car.py") == ["worlds/track.py"] and len(W.available(TMP)) == 4)
+(TMP / "worlds" / "any.py").write_text("from shared import step\n")
+(TMP / "worlds" / "two.py").write_text('DESIGN = ["parts/car.py", "parts/van.py"]\n')
+(TMP / "worlds" / "shared.py").write_text("def helper(): pass\n")
+check("the worlds for a design are those that name it, one or several, and those that name none",
+      set(W.available(TMP, "parts/car.py")) >= {"worlds/track.py", "worlds/any.py", "worlds/two.py"}
+      and "worlds/track.py" not in W.available(TMP, "parts/van.py") and "worlds/two.py" in W.available(TMP, "parts/van.py")
+      and "worlds/shared.py" not in W.available(TMP, "parts/car.py"), W.available(TMP, "parts/car.py"))
 got = W.for_call({"world": {"file": "worlds/track.py", "inputs": "build/page/car.drive.json"}}, TMP)
 check("a person's drive is read as inputs", got["world"]["inputs"] == {"throttle": [[0, 1]]}
       and "car.drive.json" in got["world"]["inputs_from"])
@@ -62,7 +69,8 @@ section("As an acceptance item")
 
 
 def judge(answer, **more):
-    item, problems = A.normalise_item({"id": "w", "says": "it gets round", "kind": "world", "world": "worlds/track.py", **more})
+    item, problems = A.normalise_item({"id": "w", "says": "it gets round", "kind": "run", "query": "motion",
+                                        "args": {"world": "worlds/track.py", **more.pop("args", {})}, **more})
     asked = []
     got = A.evaluate([item], {"bodies": []}, measure=lambda q, **a: asked.append((q, a)) or answer)
     return got[0], asked, problems
@@ -73,7 +81,7 @@ def answer(status="measured", **checks):
             "world": {"checks": [{"name": n, "verdict": v, "says": "s"} for n, v in checks.items()]}}
 
 
-r, asked, problems = judge(answer(round="PASS", upright="PASS"), duration_s=3)
+r, asked, problems = judge(answer(round="PASS", upright="PASS"), args={"duration_s": 3})
 check("it is `motion` with the item's own arguments", asked == [("motion", {"world": "worlds/track.py", "duration_s": 3})]
       and not problems, asked)
 check("all its checks pass: PASS, with what was guessed", r.status == A.PASS and "the motor" in r.measured, r.measured)
@@ -85,18 +93,59 @@ check("one not reached, one it never made, and no checks at all are NOT MEASURED
       [judge(answer(round="NOT MEASURED"))[0].status, judge(answer(round="PASS"), checks=["rund"])[0].status,
        judge(answer())[0].status] == [A.UNMEASURED] * 3)
 check("nor is a pass from a run that is not sound", judge(answer("COARSE STEP", round="PASS"))[0].status == A.UNMEASURED)
-check("an item with no world says what it needs", "needs `world`" in " ".join(
-    A.normalise_item({"id": "w", "says": "x", "kind": "world"})[1]))
+check("unless the item says why that does not bear on it, which is shown", (lambda r: r.status == A.PASS and "why not" in r.measured)(
+    judge(answer("COARSE STEP", round="PASS"), despite="why not")[0]))
+check("an item that names nothing to run, or two things, says what it needs", all(
+    "needs `query`" in " ".join(A.normalise_item({"id": "w", "says": "x", "kind": "run", **m})[1])
+    for m in ({}, {"query": "mass", "file": "a.py"})))
 
-section("A kept result is the code's that made it")
-controller_settings.project_folder = lambda: TMP
-unit = {"id": "w", "kind": "world", "sim": {"world": "worlds/track.py"}}
-was = one_agent.unit_key("d", unit)
-(TMP / "controllers/a.py").write_text("A = 2\n")
-then = one_agent.unit_key("d", unit)
-(TMP / "worlds/track.py").write_text((TMP / "worlds/track.py").read_text() + "# moved\n")
-check("an edit of the controller the world names, or of the world, is measured again",
-      len({was, then, one_agent.unit_key("d", unit)}) == 3)
+section("Any number of any query")
+
+
+def limit(got, **row):
+    return judge(got, limits=[row], limit_source="brief: p.1")[0]
+
+
+plain = {"measured": True, "deep": {"rows": [{"name": "a", "x": 4}]}, "bound": 9, "upper_bounds": ["bound"]}
+check("a limit is read wherever the number is", limit(plain, of="deep.rows.a.x", max=5).status == A.PASS
+      and limit(plain, of="deep.rows.a.x", min=5).status == A.FAIL, limit(plain, of="deep.rows.a.x", max=5).measured)
+check("a number that is not there is NOT MEASURED, and what is there is said",
+      limit(plain, of="deep.b", max=5).status == A.UNMEASURED and "upper_bounds" in limit(plain, of="deep.b", max=5).measured)
+check("an upper bound never shows an at-least, and shows an at-most",
+      (limit(plain, of="bound", min=5).status, limit(plain, of="bound", max=10).status) == (A.UNMEASURED, A.PASS))
+check("every way an answer doubts itself keeps it from passing", [
+    limit({**plain, **m}, of="bound", max=10).status for m in (
+        {"doubts": ["d"]}, {"not_held": ["n"]}, {"status": "CUT SHORT"}, {"settled": False}, {"complete": False},
+        {"cut_short": True}, {"convergence": {"ran": True, "converged": False}})] == [A.UNMEASURED] * 7)
+
+section("What a run read")
+env = {}
+with files_read.heard(env) as to:
+    (TMP / "worlds/helper.py").write_text("X = 1\n")
+    (TMP / "data").mkdir()
+    (TMP / "data/h.txt").write_text("1")
+    code = f"""
+import importlib.util, json, os, sys
+s = importlib.util.spec_from_file_location("f", {str(ROOT / "kernel/athena_kernel/files_read.py")!r})
+m = importlib.util.module_from_spec(s); s.loader.exec_module(m); m.follow()
+os.chdir({str(TMP)!r}); sys.path.insert(0, "worlds")
+import helper
+open("data/h.txt").read(); os.listdir("data")
+try: open("data/none.txt")
+except OSError: pass
+open("data_out.txt", "w").write("x"); open("data_out.txt").read()
+os._exit(3)
+"""
+    for _ in range(2):                            # the second time, `helper` comes from its compiled copy
+        subprocess.run([sys.executable, "-I", "-c", code], env={**os.environ, **env})
+    got = files_read.marks(to)
+names = {os.path.relpath(p, os.path.realpath(TMP)) for p in got}
+check("what it imported, opened, listed and looked for, by a process that was killed; not what it wrote or Python's own",
+      names == {"worlds/helper.py", "data/h.txt", "data", "data/none.txt"}, names)
+check("nothing changed is nothing said", files_read.changed(got) == [])
+(TMP / "data/none.txt").write_text("now there")
+check("a file that was missing and now is there is a change, of it and of its folder",
+      {os.path.basename(p) for p in files_read.changed(got)} == {"none.txt", "data"})
 
 section("A script's own picture")
 pose = [0, 0, 0, 1, 0, 0, 0]
@@ -119,4 +168,4 @@ check("what is wrong with one is said", all([
     "`t`" in wrong([{}]), "later" in wrong([{"t": 1}, {"t": 1}]), "frame 1" in wrong([{"t": 0, "parts": {"A": pose}}, {"t": 1}]),
     "pose" in wrong([{"t": 0, "parts": {"A": [1, 2]}}]), "'b'" in wrong([{"t": 0}], [{"name": "b", "shape": "blob"}])]))
 
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=27))

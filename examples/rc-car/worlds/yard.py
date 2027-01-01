@@ -33,7 +33,17 @@ BOX, CYL, BALL = (mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER, muj
 CONES = [(1.2, 0.35), (1.8, -0.35), (2.4, 0.35), (-1.0, 1.6), (-1.6, 1.6), (-1.0, 2.2)]
 
 
+def afternoon(way):
+    """The sky's colour in each direction; a photograph of a real yard would do as well:
+    w.sky = np.asarray(Image.open(w.file("yard.jpg")))."""
+    up, near = np.clip(way[:, 2:], 0, 1), np.exp(90 * (way @ [.6, .64, .48] - 1))[:, None]
+    hedge = .05 + .012 * np.sin(23 * np.arctan2(way[:, 1:2], way[:, :1])) ** 2
+    sky = [.80, .87, .93] + (np.array([.25, .48, .78]) - [.80, .87, .93]) * up ** .6
+    return np.clip(np.where(way[:, 2:] < hedge, [.20, .30, .18], sky + near), 0, 1)
+
+
 def build(w):
+    w.sky = afternoon
     ground = w.spec.worldbody
     w.spec.geom("table").rgba = [0.33, 0.34, 0.36, 1]
     for k, (x, y, a, b) in enumerate(((0, HALF, HALF, .04), (0, -HALF, HALF, .04),

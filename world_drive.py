@@ -22,8 +22,6 @@ from pathlib import Path
 
 import portable
 
-#: The longest a person drives in one go: the run keeps every step, so it has an end.
-LONGEST_S = 300.0
 #: A page that asked nothing for this long has gone away.
 AWAY_S = 6.0
 #: How long the engine has to write what it came to, once told to stop.
@@ -35,7 +33,8 @@ class Drive:
 
     def __init__(self, ready: dict, world: str, design: str, keep: Path | None = None):
         request = ready["request"]
-        request["run"]["duration_s"] = LONGEST_S
+        # the run keeps every step, so it has an end: the world's `drive_s`
+        request["run"]["duration_s"] = request["run"]["world"]["limits"]["drive_s"]
         self.world, self.design, self.keep = world, design, keep
         self.sent = request["run"]["world"]
         self.told = self.frame = self.done = None

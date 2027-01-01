@@ -200,7 +200,7 @@ KINDS: dict[str, str] = {
     **{k: "see GROUPED" for k in (
         "print_unprinted", "print_overhang", "print_islands", "cnc_unreached",
         "cnc_leftover", "cnc_past_flute", "make_undercut", "make_draft", "make_unreachable",
-        "make_sharp_inside", "thermal_max", "flow_max", "coupled", "world", "airfoil","wing", "propeller")},
+        "make_sharp_inside", "thermal_max", "flow_max", "coupled", "run", "airfoil","wing", "propeller")},
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
@@ -209,13 +209,14 @@ KINDS: dict[str, str] = {
 #: length a client will show: (their names, what they measure and take).
 GROUPED = (
     ("thermal_max, flow_max (max_temp_c, of: a body)",
-     "hottest point; `thermal`, `flow`."),
+     "`thermal`, `flow`."),
     ("print_unprinted (max_mm3), print_overhang (max_mm2), print_islands (max, 0)", "`print`."),
     ("cnc_unreached, cnc_leftover, cnc_past_flute (max_mm3)",
-     "`cnc`: undercut, left by the mill, past flutes."),
+     "`cnc`."),
     ("make_undercut, make_draft, make_unreachable (max_mm2), make_sharp_inside (max, 0)", "`make`."),
-    ("world (checks)", "`motion`: its own checks."),
-    ("coupled, airfoil, wing, propeller", "`limits` [{of: a number in the answer, min | max}]."),
+    ("coupled, airfoil, wing, propeller", "`limits` [{of: a number answered, min | max}]."),
+    ("run", "ANY query or file of yours, as `run_code` takes it: its checks (`checks`: some) "
+            "and `limits`."),
 )
 #: What every line of `GROUPED` has in common, said once above them.
 GROUPED_HEAD = "- With the args of the `simulate` query named, and limit_source:"
@@ -223,7 +224,7 @@ GROUPED_HEAD = "- With the args of the `simulate` query named, and limit_source:
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
-        "thermal_max", "flow_max", "coupled", "world", "print_unprinted", "print_overhang", "print_islands",
+        "thermal_max", "flow_max", "coupled", "run", "print_unprinted", "print_overhang", "print_islands",
         "make_undercut", "make_draft",
         "make_unreachable", "make_sharp_inside", "cnc_unreached", "cnc_leftover",
         "cnc_past_flute", "airfoil", "wing", "propeller")
@@ -244,9 +245,8 @@ THERMAL_ARGS = ("body", "k_w_mk", "k_source", "temperatures", "heat", "convectio
                 "bodies", "materials", "mesh_mm", "converge", "time_limit_s", "radiation",
                 "contacts", "streams", "transient", "infill", "density_g_cm3", "density_source",
                 "cp_j_kgk", "cp_source")
-#: The same for a world of the project (`motion`'s `world`, docs/sim/world.md): judged on its own checks.
-WORLD_ARGS = ("world", "checks", "controller", "drive", "duration_s", "dt_s", "friction", "damping", "springs",
-              "payload", "start", "base", "masses", "extra", "table_friction", "convex", "time_limit_s")
+#: A `run`: what `run_code` takes, and what to judge of the answer. It knows no query by name.
+RUN_ARGS = ("query", "file", "args", "seed", "time_limit_s", "checks", "limits", "despite")
 #: The same for `simulate coupled`; what it is judged on are its own `limits`.
 COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "states", "signals",
                 "limits", "source", "time_limit_s", "code", "max_steps", "max_formula_chars",
@@ -323,7 +323,7 @@ MACHINE_ARGS = {
     "thermal_max": THERMAL_ARGS,
     "flow_max": FLOW_ARGS,
     "coupled": COUPLED_ARGS,
-    "world": WORLD_ARGS,
+    "run": RUN_ARGS,
     **LIFTING_ARGS,
     "print_unprinted": PRINT_ARGS,
     "print_overhang": PRINT_ARGS,
@@ -343,7 +343,7 @@ MACHINE_LIMITS = {
     "thermal_max": ("max_temp_c", "of", "limit_source"),
     "flow_max": ("max_temp_c", "of", "limit_source"),
     "coupled": ("limit_source",),
-    "world": (),
+    "run": ("limit_source",),
     **{k: ("limit_source",) for k in LIFTING_ARGS},
     "print_unprinted": ("max_mm3", "limit_source"),
     "print_overhang": ("max_mm2", "limit_source"),
@@ -542,6 +542,14 @@ def _normalise_ranged(raw) -> tuple[dict | None, list[str]]:
     return item, []
 
 
+def _limit_rows(rows, label) -> list[str]:
+    if isinstance(rows, list) and all(
+            isinstance(r, dict) and isinstance(r.get("of"), str) and not set(r) - {"of", "min", "max"}
+            and (_num(r.get("min")) is not None or _num(r.get("max")) is not None) for r in rows):
+        return []
+    return [f"{label}: needs `limits` [{{of: a number in the answer, min and/or max}}]"]
+
+
 def _machine_item(kind, raw, item, label) -> list[str]:
     """Fill *item* for a machine-test kind; return what is wrong with it."""
     problems: list[str] = []
@@ -635,22 +643,23 @@ def _machine_item(kind, raw, item, label) -> list[str]:
             problems.append(f"{label}: `of` is one analysed body's name")
         item["of"] = limits.get("of")
         item["limit_source"] = _limit_source(limits.get("limit_source"))
-    elif kind == "world":
-        if not isinstance(sim.get("world"), (str, dict)):
-            problems.append(f"{label}: needs `world`, a file of the project (\"worlds/bench.py\") or "
-                            f"{{file, args, inputs, seed}}")
+    elif kind == "run":
+        if not isinstance(sim.get("query", sim.get("file")), str) or ("query" in sim) == ("file" in sim):
+            problems.append(f"{label}: needs `query` (any `simulate` or `measure` query) or `file` (a script of "
+                            f"the project), one of them, with its `args`")
+        if not isinstance(sim.get("args", {}), dict) and "query" in sim:
+            problems.append(f"{label}: `args` is the query's own arguments")
         if not isinstance(sim.get("checks", []), list):
             problems.append(f"{label}: `checks` is the names of those of its checks to judge")
+        problems += _limit_rows(sim.get("limits", []), label)
+        if sim.get("limits"):
+            item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind == "coupled":
         if "duration_s" not in sim or not isinstance(sim.get("limits"), list) or not sim["limits"]:
             problems.append(f"{label}: needs `duration_s`, and `limits` [{{of, max | min}}]")
         item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind in LIFTING_ARGS:
-        rows = sim.get("limits")
-        if not isinstance(rows, list) or not rows or not all(
-                isinstance(r, dict) and isinstance(r.get("of"), str) and not set(r) - {"of", "min", "max"}
-                and (_num(r.get("min")) is not None or _num(r.get("max")) is not None) for r in rows):
-            problems.append(f"{label}: needs `limits` [{{of: a number in the answer, min and/or max}}]")
+        problems += _limit_rows(sim.get("limits") or None, label)
         item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind in MAKE_KINDS:
         field = MAKE_KINDS[kind][1]
@@ -868,12 +877,14 @@ def _describe_machine(item: dict, span: str) -> str:
         return (f"hottest point of {item.get('of') or sim.get('body') or 'any body'} under its "
                 f"heat{', the flow solved' if kind == 'flow_max' else ''}: at most "
                 f"{item['hi']:g} C [limit: {item.get('limit_source', '?')}]")
-    if kind == "world":
-        world = sim.get("world")
-        file = world.get("file") if isinstance(world, dict) else world
-        more = {k: v for k, v in (world.items() if isinstance(world, dict) else ()) if k != "file"}
-        return (f"in {file}" + (f" with {json.dumps(more)}" if more else "") + ": "
-                + (", ".join(map(str, sim["checks"])) if sim.get("checks") else "every check it makes"))
+    if kind == "run":
+        said = json.dumps(sim.get("args") or {}, default=str)
+        judged = ([", ".join(map(str, sim["checks"]))] if sim.get("checks") else
+                  [] if sim.get("limits") else ["every check it makes"])
+        judged += [f"{r['of']} {' and '.join(f'at {w} {r[k]:g}' for k, w in (('min', 'least'), ('max', 'most')) if k in r)}"
+                   for r in sim.get("limits") or []]
+        return (f"{sim.get('file') or sim.get('query')}" + (f" with {said[:200]}{'...' if len(said) > 200 else ''}"
+                                                            if said != "{}" else "") + ": " + ", ".join(judged))
     if kind == "coupled":
         return (f"over {sim['duration_s']:g} s together: " + ", ".join(
             f"{r.get('of')} {'<=' if 'max' in r else '>='} {r.get('max', r.get('min'))}"
@@ -1149,8 +1160,8 @@ def _machine_result(item, state, measure) -> Result:
             return _thermal_result(item, sim, measure, out)
         if kind == "flow_max":
             return _flow_result(item, sim, measure, out)
-        if kind == "world":
-            return _world_result(sim, measure, out)
+        if kind == "run":
+            return _run_result(item, sim, measure, out)
         if kind == "coupled":
             return _coupled_result(item, sim, measure, out)
         if kind in LIFTING_ARGS:
@@ -1309,31 +1320,135 @@ def _flow_result(item, sim, measure, out) -> Result:
                       list(got.get("estimates") or []) + _limit_guessed(item))
 
 
-def _world_result(sim, measure, out) -> Result:
-    """The checks a world of the project makes (`w.check`), all of them or those named. One that
-    failed FAILS; one the run did not reach, or a name it never made, is NOT MEASURED."""
-    sim = dict(sim)
-    named = [str(n) for n in sim.pop("checks", [])]
-    got = measure("motion", **sim)
-    world = got.get("world") or {}
-    if not got.get("measured"):
-        where = world.get("error") or {}
-        return out(UNMEASURED, str(got.get("summary") or "the world was not run")
-                   + (f" ({where['stage']}, line {where['line']})" if where.get("line") else ""))
-    rows = {c["name"]: c for c in world.get("checks") or []}
-    judged = [rows.get(n) or {"name": n, "verdict": "NOT MEASURED", "says": "the world made no such check"}
-              for n in named] or list(rows.values())
-    if not judged:
-        return out(UNMEASURED, "the world makes no checks (`w.check(name, ok, says)`), so nothing was judged")
-    text = "; ".join(f"{c['verdict']} {c['name']}" + (f": {c['says']}" if c.get("says") else "") for c in judged)
-    if got.get("status") in ("COARSE STEP", "INCOMPLETE", "CUT SHORT"):
-        text += f"; the run is {got['status']}"
-    verdicts = {c["verdict"] for c in judged}
+#: Statuses of an answer that no pass rests on.
+UNSOUND = ("CUT SHORT", "INCOMPLETE", "COARSE STEP")
+
+
+def said_of_itself(answer) -> dict:
+    """What an answer of any query says against itself: {estimates, warnings, doubts, not_measured},
+    each a list of words. One place, so nothing that reads answers in general reads past one."""
+    out = {"estimates": [], "warnings": [], "doubts": [], "not_measured": []}
+    if not isinstance(answer, dict):
+        return out
+    for name, into in (("estimates", "estimates"), ("guessed", "estimates"), ("warnings", "warnings"),
+                       ("doubts", "doubts"), ("not_held", "doubts"), ("set_aside", "doubts")):
+        said = answer.get(name)
+        out[into] += [str(one) for one in said] if isinstance(said, list) else []
+    if answer.get("guessed") is True:               # one figure, its source the answer's
+        out["estimates"].append(str(answer.get("source") or "a figure it names a guess"))
+    if answer.get("measured") is False:
+        why = answer.get("summary") or "; ".join(map(str, answer.get("reasons") or [])) or "no reason"
+        out["not_measured"].append(str(why)[:600])
+    status = str(answer.get("status") or "")
+    if status in UNSOUND:
+        out["doubts"].append(f"status {status}")
+    for name, words in (("settled", "had not settled"), ("complete", "INCOMPLETE")):
+        if answer.get(name) is False:
+            out["doubts"].append(words)
+    if answer.get("cut_short"):
+        out["doubts"].append("it was cut short")
+    grids = answer.get("convergence")
+    if isinstance(grids, dict) and grids.get("converged") is False and grids.get("ran"):
+        out["doubts"].append("NOT CONVERGED between two grids")
+    return out
+
+
+def keep_check(rows: dict, row: dict) -> None:
+    """One more check *row* {name, ok, ...} among *rows*: said more than once, one False decides it,
+    and the first time it was is the one kept."""
+    last, ok = rows.get(row["name"]), row["ok"]
+    if last is None or (last["ok"] is not False and (not ok or last["ok"] is True)):
+        rows[row["name"]] = row
+
+
+def verdict_row(row: dict) -> dict:
+    return dict(row, verdict={True: "PASS", False: "FAIL", None: "NOT MEASURED"}[row["ok"]])
+
+
+def check_words(c: dict) -> str:
+    return (f"{c['verdict']} {c['name']}" + (f": {c['says']}" if c.get("says") else "")
+            + (f" ({c['why']})" if c.get("why") else "")
+            + (f" (despite the doubts: {c['despite']})" if c.get("despite") else ""))
+
+
+def checks_in(answer) -> list[dict]:
+    """The checks the project's own code made, wherever in an answer they are."""
+    out = []
+    for at in (answer, answer.get("world"), (answer.get("motion") or {}).get("world")
+               if isinstance(answer.get("motion"), dict) else None):
+        rows = at.get("checks") if isinstance(at, dict) else None
+        out += [c for c in rows if isinstance(c, dict) and "verdict" in c] if isinstance(rows, list) else []
+    return out
+
+
+def _run_result(item, sim, measure, out) -> Result:
+    """Anything `run_code`, `simulate` or `measure` can answer, judged on the checks the project's
+    code made in it, on `limits` of any number in it, or with neither on the query's own verdict.
+    What the answer says against itself keeps a limit, or the query's own verdict, from being told, and a
+    run that is UNSOUND keeps a check from passing, unless the item says `despite` why. A script's own
+    checks have weighed its queries already (`script_run.DOUBTED`)."""
+    asked = dict(sim.get("args") or {}) if "query" in sim else {
+        k: sim[k] for k in ("file", "args", "seed", "time_limit_s") if k in sim}
+    try:
+        got = measure(sim["query"] if "query" in sim else "run_code", **asked)
+    except ValueError as exc:                     # refused in words (`llm.PipelineError` is one): nothing was run
+        return out(UNMEASURED, f"could not be measured: {exc}")
+    if not isinstance(got, dict):
+        return out(UNMEASURED, "it gave no answer to judge")
+    said, named = said_of_itself(got), [str(n) for n in sim.get("checks") or []]
+    limits, every = sim.get("limits") or [], checks_in(got)
+    where = (got.get("world") or {}).get("error") if isinstance(got.get("world"), dict) else None
+    if isinstance(where, dict) and not every and not limits:
+        return out(UNMEASURED, f"the world raised {where.get('error')} in {where.get('stage')}"
+                   + (f", line {where['line']} ({where.get('code')})" if where.get("line") else ""))
+    if got.get("measured") is False and not every:
+        return out(UNMEASURED, str(got.get("summary") or "it was not run")
+                   + (f" ({where['stage']}, line {where['line']})" if isinstance(where, dict) and where.get("line") else ""))
+    rows = {c["name"]: c for c in every}
+    judged = ([rows.get(n) or {"name": n, "verdict": "NOT MEASURED", "says": "no such check was made"} for n in named]
+              or ([] if limits else every))
+    words = [check_words(c) for c in judged]
+    verdicts = [c["verdict"] for c in judged]
+    if not sim.get("despite") and str(got.get("status")) in UNSOUND:
+        verdicts = ["NOT MEASURED" if v == "PASS" else v for v in verdicts]
+    against = [] if sim.get("despite") else said["doubts"] + said["not_measured"]
+    for r in limits:
+        try:
+            value = _num(ranges.dig(got, r["of"].strip()))
+        except KeyError:
+            value = None
+        if value is None:
+            words.append(f"`{r['of']}` is not a number in the answer, which has {', '.join(sorted(map(str, got)))}")
+            verdicts.append("NOT MEASURED")
+            continue
+        bound = any(r["of"] == b or r["of"].startswith(b + ".") for b in got.get("upper_bounds") or [])
+        for which in ("min", "max"):
+            limit = _num(r.get(which))
+            if limit is None:
+                continue
+            kept = value >= limit if which == "min" else value <= limit
+            words.append(f"{r['of']} {value:.5g} against at {'least' if which == 'min' else 'most'} {limit:g}")
+            if bound and kept == (which == "min"):
+                words[-1] += " (an upper bound, which cannot show that)"
+                verdicts.append("NOT MEASURED")
+            else:
+                verdicts.append("NOT MEASURED" if against else "PASS" if kept else "FAIL")
+    if not judged and not limits:
+        own = ranges.verdict_of(str(sim.get("query") or ""), got)
+        if own is None:
+            return out(UNMEASURED, "nothing in it was judged: it makes no checks (`w.check` in a world, `check` in a "
+                                   "script), and the item states no `limits`")
+        words.append(str(got.get("summary") or "").splitlines()[0][:400])
+        verdicts.append("NOT MEASURED" if against else "PASS" if own else "FAIL")
+    text = "; ".join(words) + (f" [{item['limit_source']}]" if limits else "")
+    if said["doubts"] + said["not_measured"]:
+        text += ("; set aside, as the item says (" + str(sim["despite"]) + "): " if sim.get("despite") else
+                 "; in doubt: ") + " | ".join((said["doubts"] + said["not_measured"])[:4])
     if "FAIL" in verdicts:
-        return _estimated(out, FAIL, text, list(got.get("guessed") or []))
-    if verdicts != {"PASS"} or got.get("status") in ("COARSE STEP", "INCOMPLETE", "CUT SHORT"):
+        return _estimated(out, FAIL, text, said["estimates"] + (_limit_guessed(item) if limits else []))
+    if "NOT MEASURED" in verdicts or (got.get("measured") is False and not sim.get("despite")):
         return out(UNMEASURED, text)
-    return _estimated(out, PASS, text, list(got.get("guessed") or []))
+    return _estimated(out, PASS, text, said["estimates"] + (_limit_guessed(item) if limits else []))
 
 
 def _coupled_result(item, sim, measure, out) -> Result:

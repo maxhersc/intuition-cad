@@ -15,11 +15,14 @@ top to bottom with these names in its scope:
                                `.joints`, `.links` (masses, centres, inertias, axes, mesh files),
                                `.spec()` a MuJoCo MjSpec of it, `.poses(model, data)`
     show(frames, ...)          what you worked out, for the person to watch on the design page
+    check(name, ok, says,      what the script was for: True, False, or None when it could not be told.
+          despite)             A requirement of kind `run` is judged on these
+    file(name)                 the path of a file of the project, wherever this runs
     args                       what the call passed as `args`
     result                     what the script sets this to is the answer's `result`
 
 A call goes out as {"call": "query", "query", "args", "values"} and comes back {"answer"} or
-{"raise": words}; `log` as {"log": [name, value]} and `show` as {"show": {...}}; the end is {"done": result} or {"error", ...}.
+{"raise": words}; `log` as {"log": [name, value]}, `show` as {"show": {...}} and `check` as {"check": {...}}; the end is {"done": result} or {"error", ...}.
 
 IT IS THE PROJECT'S OWN CODE, run as `controllers/*.py` are: not fenced as a kernel script is,
 and this process is not a security boundary. Stdout belongs to the protocol, so what the script
@@ -69,6 +72,17 @@ class Model:
         """{part: [x, y, z (mm), w, x, y, z]} now, as a frame of `show` takes it."""
         return {p: [float(v) * 1e3 for v in data.body(p).xpos] + [float(v) for v in data.body(p).xquat]
                 for p in self.parts}
+
+
+def _follow():
+    """Say which files this process reads (`files_read.py`)."""
+    import importlib.util
+    at = importlib.util.spec_from_file_location("athena_files_read", os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "kernel", "athena_kernel", "files_read.py"))
+    module = importlib.util.module_from_spec(at)
+    at.loader.exec_module(module)
+    module.follow()
+    return module.note
 
 
 def _listed(v):
@@ -167,6 +181,16 @@ def main(argv):
     def show(frames, things=(), checks=(), follow=None, title="a simulation of the project's own"):
         say({"show": shown(frames, things, checks, follow, title)})
 
+    def check(name, ok, says="", despite=""):
+        say({"check": {"name": str(name), "ok": None if ok is None else bool(ok), "says": str(says),
+                       "despite": str(despite)}})
+
+    def file(name):
+        path = os.path.join(opening["project"], os.path.expanduser(str(name)))
+        if os.path.isfile(path):
+            note(path)                            # (a library's own code may be what opens it)
+        return path
+
     if os.name != "nt":
         # it is the head of a group of its own, so the end of the server does not reach it
         def watch(parent=os.getppid()):
@@ -185,8 +209,9 @@ def main(argv):
         pass
     sys.path.insert(0, os.path.dirname(path))
     os.chdir(os.path.dirname(path))
+    note = _follow()
     scope = {"__name__": "__main__", "__file__": path, "query": query, "variant": variant, "design": design, "show": show,
-             "log": log, "args": opening["args"], "result": None}
+             "check": check, "file": file, "log": log, "args": opening["args"], "result": None}
     try:
         with open(path, encoding="utf-8") as fh:
             exec(compile(fh.read(), path, "exec"), scope)

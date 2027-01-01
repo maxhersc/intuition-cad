@@ -9,7 +9,8 @@ What has to stay true:
   * `run_code {query: motion, args: {world}}` runs it, and every tool that says it only reads does not;
   * the page is given what happened, and a design that changed is not shown the old run;
   * a person drives the same world from the page, and the run made again from what was kept is theirs;
-  * an acceptance item of kind `world` is measured, and measured again when the world's code changes;
+  * an acceptance item of kind `run` is judged on a world's checks, a script's, or any number of any query,
+    and measured again when any file the run read has changed;
   * a script's `design()` is the same masses, and its `show` is played.
 
 SKIPS when no kernel is installed.
@@ -157,12 +158,45 @@ try:
     check("another world than those offered is refused", not page.drive(D, {"do": "start", "world": "worlds/x.py"})["ok"])
 
     section("As a requirement")
-    call("accept", items=[{"id": "goes", "says": "31 N takes it 400 mm", "kind": "world", "world": "worlds/ice.py"}])
+    call("accept", items=[{"id": "goes", "says": "31 N takes it 400 mm", "kind": "run", "query": "motion",
+                           "args": {"world": "worlds/ice.py"}}])
     text, _ = call("check")
     check("it passes with its number", "goes" in text and "PASS gets there" in text, text[:900])
-    W.write_text(WORLD.replace('"far", 400', '"far", 900'))
+    (PROJECT / "data").mkdir()
+    (PROJECT / "data/far.txt").write_text("400")
+    W.write_text(WORLD.replace('w.arg("far", 400)', 'float(open("../data/far.txt").read())'))
     text, _ = call("check")
-    check("a changed world is measured again", "FAIL gets there" in text, text[:900])
+    check("a changed world is measured again", "PASS gets there" in text and "1 measured now" in text, text[:900])
+    check("and not when nothing has changed", "Nothing has changed" in call("check")[0])
+    (PROJECT / "data/far.txt").write_text("900")
+    check("the project says which check is out of date, and why", "data/far.txt, changed since" in call("project")[0])
+    text, _ = call("check")
+    check("nor is a pass kept when a file the world opened, wherever it is, has changed", "FAIL gets there" in text, text[:900])
+
+    (PROJECT / "scripts/own.py").write_text('''from helper import LIMIT
+mass = query("mass")["total_mass_g"]
+check("light", mass < LIMIT, f"{mass:g} g")
+query("stress", body="Cube")
+check("later", True, "after a query that was not measured")
+check("anyway", True, "the same", despite="it used only the mass")
+result = {"deep": [{"name": "m", "g": mass}]}
+''')
+    (PROJECT / "scripts/helper.py").write_text("LIMIT = 8000\n")
+    own = {"kind": "run", "file": "scripts/own.py", "says": "s"}
+    call("accept", items=[{**own, "id": "own", "checks": ["light", "anyway"]}, {**own, "id": "all"},
+                          {**own, "id": "number", "limits": [{"of": "result.deep.m.g", "min": 7000, "max": 7900}],
+                           "limit_source": "brief: 1", "despite": "only the mass is read"},
+                          {"id": "quick", "says": "s", "kind": "run", "query": "mass",
+                           "limits": [{"of": "total_mass_g", "max": 100}], "limit_source": "brief: 1"}])
+    text, _ = call("check")
+    lines = {k: next((ln for ln in text.splitlines() if f" {k}" in ln and ("PASS" in ln or "FAIL" in ln or "NOT M" in ln)), "") for k in ("own", "all", "number", "quick")}
+    check("a script of the project is a requirement, on the checks it makes", "PASS" in lines["own"] and "7850 g" in text, text[:1500])
+    check("what it passed on a query that was not measured is NOT MEASURED", "NOT MEASURED" in lines["all"], lines)
+    check("and on any number in what it gives", "PASS" in lines["number"] and "7850" in lines["number"], lines)
+    check("any query's number can be one too", "FAIL" in lines["quick"], lines)
+    (PROJECT / "scripts/helper.py").write_text("LIMIT = 10\n")
+    text, _ = call("check")
+    check("what it imports is read again", "FAIL light" in text, text[:900])
 
     section("After an edit")
     FILE.write_text(CUBE.replace("100.0", "90.0"))
@@ -171,4 +205,4 @@ finally:
     page.close()
     agent.close()
 
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=29))

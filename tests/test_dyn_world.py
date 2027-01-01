@@ -16,6 +16,7 @@ SKIPS when mujoco is not installed.
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -196,7 +197,7 @@ check("an input the world has not is named", any("rudder" in n for n in got["wor
 got = go(STICK, inputs={"stick": 50})
 check("an input stays within its ends", far(got, lambda t: t * t), went(got))
 
-ready = {"request": request(STICK, "driven", live=True), "python": sys.executable, "engine": str(ENGINE)}
+ready = {"request": request(STICK, "driven", live=True, limits={**E._beside("dyn_world").LIMITS, "drive_s": 60}), "python": sys.executable, "engine": str(ENGINE)}
 kept = TMP / "kept" / "block.drive.json"
 drive = world_drive.Drive(ready, "worlds/driven.py", "parts/block.py", kept)
 seen, n, until = [], 0, time.monotonic() + 30
@@ -255,11 +256,153 @@ def process(text, name, **kw):
 got = process("def build(w):\n    w.body('Wheel')\n", "typo")
 check("a part that is not there is named with those that are", "Wheel" in got["error"] and "Block" in got["error"]
       and got["world_error"]["line"] == 2, got)
-got = process("def step(w):\n    while True:\n        pass\n", "hangs", call_limit_s=1)
+got = process("def step(w):\n    while True:\n        pass\n", "hangs", limits={"call_s": 1})
 check("a call that never returns is stopped, with its line", "did not return" in got["error"]
       and got["world_error"]["line"] in (2, 3), got)
 got = process("def build(w)\n    pass\n", "broken")
 check("a file that does not parse says its line", got["world_error"]["line"] == 1, got)
+
+section("A skin, and what acts on it")
+shutil.copy(Path(ROOT) / "world_example.py", TMP / "worlds" / "example.py")
+got = go('''import numpy as np
+def start(w):
+    for name, s in (("exact", w.surface("Block")), ("hull", w.surface("Block", exact=False)), ("cut", w.surface("Block", 0.02))):
+        out = ((s.points - [0, 0, .05]) * s.normals).sum(1)
+        w.check(name, abs(s.areas.sum() - .06) < 1e-7 and np.allclose(out, .05, atol=1e-4), f"{s.areas.sum()} {out.min()}")
+    w.check("finer", len(s.areas) > 100)
+    import mujoco
+    w.data.qvel[:] = [1, 0, 0, 0, 0, 2]; mujoco.mj_forward(w.model, w.data)
+    s = w.surface("Block", 0.02)
+    w.check("moves", np.allclose(s.velocities, [1, 0, 0] + np.cross([0, 0, 2], s.points - [0, 0, .05]), atol=1e-3))
+    w.data.qvel[:] = 0
+''')
+check("a part's skin has its area, outward normals and the speed of each place, exact or as it collides",
+      verdicts(got) == dict.fromkeys(["exact", "hull", "cut", "finer", "moves"], "PASS"), got["world"]["checks"])
+got = go(SLIPPERY + '''import numpy as np
+from example import blow
+def step(w):
+    w.log("n", blow(w, "Block", np.array([10.0, 0, 0])))
+''')
+n = 0.5 * 1.2 * 1.2 * 100 * 0.01
+check("a wind written with them pushes 1/2 rho C v^2 A", abs(got["series"]["world"]["logs"]["n"][0][1] / n - 1) < 1e-6
+      and far(got, lambda t: 10 * t - math.log(1 + n / 10 * t) / (n / 100)), (got["series"]["world"]["logs"]["n"][0], n, went(got)))
+got = go('''import numpy as np
+def build(w):
+    w.gravity = 0
+    w.place((0, 0, 1000)); w.settle = False
+def step(w):
+    c = w.at("Block", (0, 0, 50))
+    w.push("Block", np.array([[0, 1.0, 0], [0, -1.0, 0], [0, 2.0, 0]]), at=np.array([c + [.05, 0, 0], c - [.05, 0, 0], c]))
+def finish(w):
+    v, spin = w.velocity("Block", (0, 0, 50))
+    w.check("turns", np.allclose(spin, [0, 0, w.t * .1 / (.1 ** 2 / 6)], atol=.02 * spin[2]) and np.allclose(v, [0, 2 * w.t, 0], atol=1e-4), f"{v} {spin}")
+''', duration=0.05)
+check("many forces at once turn it about its centre of mass", verdicts(got) == {"turns": "PASS"}, got["world"]["checks"])
+LEE = SLIPPERY.replace("def build(w):", "def build(w):\n    w.spec.worldbody.add_geom(type=6, size=[.01, %s, .3], "
+                       "pos=[-.3, 0, .3])") + '''import numpy as np
+from example import blow
+def step(w):
+    w.log("n", blow(w, "Block", np.array([10.0, 0, 0])))
+'''
+half = go(LEE.replace("%s", ".3").replace("pos=[-.3, 0, .3]", "pos=[-.3, .3, .3]"))["series"]["world"]["logs"]["n"][0][1]
+whole = go(LEE.replace("%s", ".3"))["series"]["world"]["logs"]["n"][0][1]
+check("and is kept off by what stands before it: all of it, or half", whole == 0 and abs(half / n - 0.5) < 0.1, (half, whole))
+got = go('''from example import float_in
+def build(w):
+    t = w.spec.geom("table"); t.contype = t.conaffinity = 0
+def step(w):
+    float_in(w, "Block", 0.5, density=2000.0, drag=6.0)
+def start(w):
+    w.place((0, 0, 400))
+def finish(w):
+    w.check("afloat", abs(w.at("Block")[2] - 0.45) < 2e-3, str(w.at("Block")))
+''', duration=4.0)
+check("water written with them floats it by its weight, half under", verdicts(got) == {"afloat": "PASS"}, got["world"]["checks"])
+
+section("Gravity, the ground, pictures and the sky")
+got = go('''def build(w):
+    w.gravity = 1.62
+    w.place((0, 0, 2000)); w.settle = False
+def step(w):
+    if round(w.t, 6) == 0.3:
+        w.check("slow", abs(w.at("Block")[2] - (2 - 1.62 * .09 / 2)) < 1e-3, str(w.at("Block")))
+        w.gravity = (3.0, 0, 0)
+def finish(w):
+    w.check("sideways", abs(w.velocity("Block")[0][0] - 3 * (w.t - .3)) < 1e-3 and abs(w.velocity("Block")[0][2] + 1.62 * .3) < 1e-3)
+''')
+check("gravity is what the world says, and may change while it runs",
+      verdicts(got) == {"slow": "PASS", "sideways": "PASS"} and got["world"]["gravity_mps2"]["end"] == [3.0, 0, 0]
+      and abs(got["energy"]["drift_fraction"]) < 0.01, (got["world"]["checks"], got["energy"]))
+text = (TMP / "worlds" / "example.py").read_text()
+got = go(text + '''
+was = finish
+def finish(w):
+    for x, y in ((1, 0), (-2, 1.5)):
+        h = w.ray((x, y, 3), (0, 0, -1))
+        w.check(f"ground {x}", h.name == "ground" and abs(h.point[2] - height(x, y)) < 2e-3, str(h))
+    # the picture is laid six times across 12 m, its line down the middle of each: where x is even
+    lit = [w.ray((x, 2.2, 3), (0, 0, -1)).brightness for x in (-4, -2, 2, 4)]
+    dark = [w.ray((x, 2.2, 3), (0, 0, -1)).brightness for x in (-5, -3, 1, 5)]
+    w.check("line", min(lit) > .9 and max(dark) < .7, f"{lit} {dark}")
+    way = np.array([[.94, .2, .28], [0, 0, 1], [-1, .5, .3], [0, .3, 1]])
+    seen = w.rays((0, 0, 50), way, design=True)["colour"]
+    w.check("sky", np.allclose(seen, evening(way / np.linalg.norm(way, axis=1)[:, None]), atol=.05), str(seen))
+    return was(w)
+''', "toolbox", duration=1.0)
+check("the worked file runs: hills, a picture on them, a sky, a gust",
+      set(verdicts(got).values()) == {"PASS"} and len(verdicts(got)) == 5, got["world"]["checks"])
+page = got["series"]["world"]
+ground = next(t for t in page["things"] if t["name"] == "ground")
+check("the page is given the ground with the picture's place at each corner, the picture and the sky",
+      len(ground["papered"]["v"]) == 3 * 161 * 161 and len(ground["papered"]["uv"]) == 2 * 161 * 161
+      and page["pictures"][ground["papered"]["picture"]].startswith("data:image") and page["sky"].startswith("data:image"))
+still = go(text, "toolbox", args={"wind": 0, "gravity": 3.7}, duration=1.0)["world"]
+check("its conditions are the call's", still["gravity_mps2"]["start"] == [0, 0, -3.7]
+      and "wind_n" not in still["logs"] and still["args"]["wind"] == 0, still["args"])
+
+section("Nothing is lost in silence")
+every = '''def build(w):
+    w.sensor("fast", lambda: round(w.t, 6), rate_hz=1000, every=True)
+    w.sensor("lossy", lambda: w.t if w.rng.random() > .5 else w.nothing, rate_hz=1000)
+    w.sensor("jitter", lambda: w.t, rate_hz=100, delay_s=lambda: .01 * w.rng.random())
+    w.sensor("frame", lambda: [[w.t] * 20] * 20, rate_hz=50)
+def step(w):
+    w.log("big", [w.t] * 100); w.log("one", w.t); w.log("say", "text")
+    print("x" * 50)
+'''
+CTL = "RATE_HZ = 100\ndef step(t, sensors, state):\n    log('n', len(sensors['fast']))\n    return {}\n"
+got = go(every, controller=CTL, limits={"trace_numbers": 10000})
+w, kept = got["world"], got["series"]["world"]
+took = [v for _, v in kept["sensors"]["fast"]]
+check("a sensor faster than its controller can give it every sample", [x for v in took for x in v]
+      == [round(k / 1000, 6) for k in range(len([x for v in took for x in v]))] and len(took[5]) == 10, took[:3])
+check("one that returns w.nothing loses that sample, and it is counted", 150 < w["sensors"]["lossy"]["never_delivered"] < 350
+      and w["sensors"]["lossy"]["samples"] + w["sensors"]["lossy"]["never_delivered"] == 500, w["sensors"]["lossy"])
+check("a delay may be a function", isinstance(w["sensors"]["jitter"]["delay_s"], list)
+      and 0 <= w["sensors"]["jitter"]["delay_s"][0] < w["sensors"]["jitter"]["delay_s"][1] <= .01, w["sensors"]["jitter"])
+check("a large reading is kept, and said to be in the series only", len(kept["sensors"]["frame"][0][1]) == 20
+      and {"big", "frame"} <= set(got["table_samples"]["world"]["in_the_series_only"]), got["table_samples"]["world"].keys())
+big = kept["logs"]["big"]
+check("a trace past its room keeps one in so many over the whole run, with the last, and says so",
+      w["thinned"]["big"] in (4, 8) and big[0][0] == 0 and big[-1][0] == .499 and len(big) * 100 <= 10200
+      and any("big 1 in" in n for n in w["notes"]) and "one" not in w["thinned"], (w.get("thinned"), len(big)))
+check("what was printed is whole in the series, and the answer says how much", len(kept["printed"]) >= 25000
+      and str(len(kept["printed"])) in w["printed_in_all"] and len(w["printed"]) <= 4000)
+check("a limit that was changed is in the answer", w["limits"] == {"trace_numbers": 10000}, w.get("limits"))
+long = go("def step(w):\n    w.log('x', w.t)\n", limits={"frames_hz": 1000, "frames": 100000})
+check("more pictures a second are kept when asked", len(long["series"]["world"]["frames"]["t_s"]) == 501)
+got = go("def build(w):\n    w.spec.worldbody.add_geom(name='lamp', size=[.01, 0, 0], pos=[1, 0, 1], rgba=[1, 0, 0, 1])\n"
+         "def step(w):\n    if w.t > .25:\n        w.model.geom('lamp').rgba[:] = [0, 1, 0, 1]\n"
+         "def finish(w):\n    w.check('green', w.ray((0, 0, 1), (1, 0, 0)).colour[1] == 1)\n")
+tints = got["series"]["world"]["frames"]["colours"]["lamp"]
+check("a thing that changes colour is seen to, and does so on the page", verdicts(got) == {"green": "PASS"}
+      and tints[0] == [1, 0, 0] and tints[-1] == [0, 1, 0]
+      and len(tints) == len(got["series"]["world"]["frames"]["t_s"]), (tints[0], tints[-1], len(tints)))
+(TMP / "data").mkdir()
+(TMP / "data" / "gusts.txt").write_text("7")
+got = process("def start(w):\n    assert open(w.file('data/gusts.txt')).read() == '7'\n    w.file('none.txt')\n", "files", project=str(TMP))
+check("a file of the project is found, and one that is not there says where it was looked for",
+      "none.txt" in got["error"] and "worlds" in got["error"] and got["world_error"]["line"] == 3, got)
 
 section("With no world, and the collision pieces")
 plain = E.simulate(BLOCK, {"dt_s": 0.001, "duration_s": 0.2, "collisions": True, "base": "auto"})
@@ -276,4 +419,4 @@ m = spec.compile()
 check("a script gets the design as a MuJoCo model with its mass", math.isclose(m.body("Block").mass[0], 1.0, rel_tol=1e-6)
       and isinstance(spec, mujoco.MjSpec), m.body("Block").mass)
 
-raise SystemExit(report(min_checks=34))
+raise SystemExit(report(min_checks=54))

@@ -12,22 +12,25 @@ source = "brief: the printer this project is written for"
 [[requirement]]
 id = "follows-the-line"
 design = "parts/car.py"
-kind = "world"
-world = "worlds/line.py"
+kind = "run"
+query = "motion"
+args = { world = "worlds/line.py" }
 says = "on its own sensors and code it gets round the taped line once without losing it"
 
 [[requirement]]
 id = "follows-it-in-glare"
 design = "parts/car.py"
-kind = "world"
-world = { file = "worlds/line.py", args = { glare = 0.4, noise = 30 } }
+kind = "run"
+query = "motion"
+args = { world = { file = "worlds/line.py", args = { glare = 0.4, noise = 30 } } }
 says = "a lamp on the floor, and a noisier converter, must not lose it the line"
 
 [[requirement]]
 id = "drives"
 design = "parts/car.py"
-kind = "world"
-world = "worlds/yard.py"
+kind = "run"
+query = "motion"
+args = { world = "worlds/yard.py" }
 says = "it moves off, corners and brakes in the yard and stays on its wheels"
 
 [[requirement]]

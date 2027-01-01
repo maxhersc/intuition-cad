@@ -47,40 +47,19 @@ window.intuitionWorld = function (told, c) {
     x.image.src = from;
     return x;
   }
-  /* Where on its picture each corner of a thing lies: `across` in dyn_scene.py, which the design's
-     cameras read by, so both see one picture. */
-  function lay(g, s) {
-    var one = keep(g.index ? g.toNonIndexed() : g), p = one.attributes.position, uv = new Float32Array(2 * p.count), i, j;
-    one.computeBoundingBox();
-    var box = one.boundingBox, mid = box.getCenter(new T.Vector3()), all = box.getSize(new T.Vector3());
-    if (s.shape !== "mesh") mid.set(0, 0, 0);
-    var ball = s.shape === "sphere" || s.shape === "ellipsoid", flat = s.shape === "plane" || s.shape === "heights";
-    var round = s.shape === "cylinder" || s.shape === "capsule", m = s.image_mm, A = new T.Vector3(), B = new T.Vector3(), C = new T.Vector3();
-    for (i = 0; i < p.count; i += 3) {
-      A.fromBufferAttribute(p, i); B.fromBufferAttribute(p, i + 1); C.fromBufferAttribute(p, i + 2);
-      var n = B.clone().sub(A).cross(C.clone().sub(A)), a = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)];
-      var k = flat ? 2 : a[2] > a[0] && a[2] > a[1] ? 2 : a[1] > a[0] ? 1 : 0, sign = flat ? 1 : n.getComponent(k) < 0 ? -1 : 1;
-      [A, B, C].forEach(function (q, w) {
-        q.sub(mid);
-        var u, v, turned = Math.atan2(q.y, q.x);
-        if (ball) { u = 0.5 + turned / (2 * Math.PI); v = 0.5 + Math.asin(Math.max(-1, Math.min(1, 2 * q.z / all.z))) / Math.PI; }
-        else {
-          var side = round && k !== 2, x = side ? turned * s.size[0] : k === 2 ? q.x * sign : k === 0 ? q.y * sign : -q.x * sign;
-          var wide = m ? m[0] : side ? 2 * Math.PI * s.size[0] : k === 0 ? all.y : all.x, high = m ? m[1] : k === 2 ? all.y : all.z;
-          u = x / wide + 0.5; v = (k === 2 ? q.y : q.z) / high + 0.5;
-        }
-        uv[2 * (i + w)] = u; uv[2 * (i + w) + 1] = v;
-      });
-      var turn = ball ? 1 : round && k !== 2 ? 2 * Math.PI * s.size[0] / (m ? m[0] : 2 * Math.PI * s.size[0]) : 0;
-      for (j = 1; turn && j < 3; j++) uv[2 * (i + j)] += turn * Math.round((uv[2 * i] - uv[2 * (i + j)]) / turn);   // over the seam
-    }
-    one.setAttribute("uv", new T.BufferAttribute(uv, 2));
-    return one;
+  /* A shape that wears a picture, each corner with its place on it, worked out where the design's own
+     cameras ask (dyn_scene.py), so that both see the same. */
+  function papered(p) {
+    var g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(p.v, 3)); g.setAttribute("uv", new T.Float32BufferAttribute(p.uv, 2));
+    if (p.f) g.setIndex(p.f);
+    if (p.n) g.setAttribute("normal", new T.Float32BufferAttribute(p.n, 3)); else g.computeVertexNormals();
+    return g;
   }
+  var pictures = (told.pictures || []).map(picture);
   if (told.sky) {                                 // everything beyond: a ball round the eye, drawn first
-    var ball = keep(new T.SphereGeometry(1, 48, 32)); ball.rotateX(Math.PI / 2);
-    var beyond = new T.Mesh(lay(ball, { shape: "sphere" }), keep(new T.MeshBasicMaterial({ map: picture(told.sky), side: T.BackSide, depthWrite: false, depthTest: false })));
-    for (var h = 0, uvs = beyond.geometry.attributes.uv; h < uvs.count; h++) uvs.setX(h, 1 - uvs.getX(h));          // (read from inside)
+    var ball = keep(new T.SphereGeometry(1, 96, 48)); ball.scale(1, 1, -1); ball.rotateX(Math.PI / 2);    // its middle to +X, its left half to +Y
+    var beyond = new T.Mesh(ball, keep(new T.MeshBasicMaterial({ map: picture(told.sky), side: T.DoubleSide, depthWrite: false, depthTest: false })));
     beyond.renderOrder = -1000; beyond.frustumCulled = false;
     beyond.onBeforeRender = function (_r, _s, eye) { beyond.matrixWorld.makeScale(eye.near * 4, eye.near * 4, eye.near * 4).setPosition(eye.position); };
     root.add(beyond);
@@ -97,15 +76,15 @@ window.intuitionWorld = function (told, c) {
     var m = keep(new T.MeshStandardMaterial({ color: colour, roughness: 0.85, metalness: 0, transparent: s.colour[3] < 1,
       opacity: s.colour[3], side: s.shape === "heights" || s.shape === "mesh" ? T.DoubleSide : T.FrontSide,
       polygonOffset: true, polygonOffsetFactor: flat ? 2 : thin ? -2 : 1, polygonOffsetUnits: flat ? 4 : thin ? -4 : 1 }));
-    if (s.image) { m.map = picture(s.image); m.color.setRGB(1, 1, 1); }
-    var mesh = new T.Mesh(s.image ? lay(keep(geometry(s)), s) : keep(geometry(s)), m), to = new T.Group();
+    if (s.papered) m.map = pictures[s.papered.picture];
+    var mesh = new T.Mesh(keep(s.papered ? papered(s.papered) : geometry(s)), m), to = new T.Group();
     mesh.receiveShadow = true; mesh.castShadow = !flat && !thin;
     to.add(mesh); set(to, s.at);
-    if (s.shape === "capsule") [1, -1].forEach(function (side) {
+    if (s.shape === "capsule" && !s.papered) [1, -1].forEach(function (side) {
       var end = new T.Mesh(keep(new T.SphereGeometry(s.size[0], 32, 20)), m);
       end.position.z = side * s.size[1]; end.castShadow = true; to.add(end);
     });
-    if (flat && !s.image) {                      // lines a few lengths of the design apart, so that movement shows: not in the world
+    if (flat && !s.papered) {                      // lines a few lengths of the design apart, so that movement shows: not in the world
       var apart = Math.pow(10, Math.round(Math.log10(5 * c.reach))) / 2, n = Math.max(1, Math.min(60, Math.round((s.size[0] || FAR) / apart)));
       var grid = new T.GridHelper(2 * n * apart, 2 * n);
       [].concat(grid.material).forEach(function (l) { l.vertexColors = false; l.color.set(c.dark ? 0xffffff : 0x000000); l.transparent = true; l.opacity = 0.1; l.depthWrite = false; keep(l); });
@@ -185,7 +164,7 @@ window.intuitionWorld = function (told, c) {
     Object.keys(of || {}).forEach(function (n) { one[n] = of[n][k]; });
     return one;
   }
-  c.follow(true);
+  c.follow(true, !!sim.sky);
   return {
     words: sim.title || "In the world “" + sim.world.replace(/^worlds\//, "").replace(/\.py$/, "") + "”",
     keys: [],

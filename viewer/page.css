@@ -53,6 +53,8 @@ button.icon { width: 28px; padding: 0; display: inline-grid; place-items: center
 button.icon:hover { color: var(--ink); }
 button.icon svg { width: 16px; height: 16px; fill: currentColor; }
 button.quiet { color: var(--muted); padding: 0 8px; margin-left: -8px; }
+/* over a world, whose sky and ground may be any colour */
+.outside header > button, .outside header > select { background: var(--raised); opacity: 1; margin-right: 4px; }
 select.bare { font-weight: 500; min-width: 0; max-width: 50%; text-overflow: ellipsis; padding: 0 6px; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
 main canvas:focus-visible { outline: none; }

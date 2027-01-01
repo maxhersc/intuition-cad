@@ -186,6 +186,7 @@ import updates  # noqa: E402
 import telemetry  # noqa: E402
 import faults  # noqa: E402
 import exports  # noqa: E402
+import files_read  # noqa: E402
 import assembly_files  # noqa: E402
 import import_files  # noqa: E402
 import bom as bom_lines  # noqa: E402
@@ -2491,14 +2492,17 @@ class AthenaServer(StdioServer):
                        else state.results(deep=True))
         except Exception:   # noqa: BLE001 — a record is never worth the answer
             return
-        self._write_check_record(slot, tool, results)
+        self._write_check_record(slot, tool, results, state.read)
 
     @staticmethod
-    def _write_check_record(slot: _Slot, tool: str, results) -> None:
+    def _write_check_record(slot: _Slot, tool: str, results, read=None) -> None:
         file = slot.file
         record = {"at": project_files.now_text(), "tool": tool,
                   "sha256": (file.built or {}).get("sha256", ""),
                   "items": len(results),
+                  # the project's own files it was measured with (a world, a controller, a script
+                  # and what they opened): `project` says when one has changed since
+                  "read": dict(read or {}),
                   "failing": [{"id": r.id, "says": r.says, "measured": r.measured}
                               for r in results if r.status == acceptance.FAIL],
                   "unmeasured": [r.id for r in results if r.status == acceptance.UNMEASURED],
@@ -2600,6 +2604,12 @@ class AthenaServer(StdioServer):
             elif checked and checked.get("unmeasured"):
                 lines.append("    last check could not measure: "
                              + ", ".join(checked["unmeasured"]))
+            since = files_read.changed((checked or {}).get("read"))
+            if since:
+                lines.append("    the last check is out of date: it was measured with "
+                             + ", ".join(os.path.relpath(f, os.path.realpath(root)) for f in since[:6])
+                             + (f" and {len(since) - 6} more" if len(since) > 6 else "")
+                             + ", changed since")
             if record and record.get("findings"):
                 lines.append("    notes: " + "; ".join(record["findings"]))
         lines += project_contract.summary(root)
@@ -2945,6 +2955,7 @@ class AthenaServer(StdioServer):
                                    for i, w in (record.get("given_up_why") or {}).items()]
                         results = acceptance.settle(results, give_up)
                     rows += [project_check.honest(r, rel, "item") for r in results]
+                asked = one_agent.Measure(state)
                 for req in reqs:
                     kind = (req.item or {}).get("kind", "stated")
                     if req.problem or req.item is None:
@@ -2954,7 +2965,7 @@ class AthenaServer(StdioServer):
                         continue
                     try:
                         got = acceptance.evaluate([req.item], state.ctx.state,
-                                                  measure=one_agent._measure, held=False)
+                                                  measure=asked, held=False)
                     except llm.PipelineCancelled:
                         raise
                     except Exception as exc:   # noqa: BLE001 - reported, not raised
@@ -2964,7 +2975,8 @@ class AthenaServer(StdioServer):
                         continue
                     rows += [project_check.honest(r, rel, "requirement") for r in got]
                 self._write_check_record(slot, "check",
-                                         [project_check.to_result(r) for r in rows])
+                                         [project_check.to_result(r) for r in rows],
+                                         {**state.read, **asked.read})
                 return rows, built, bool(state.items)
 
     def _export(self, slot: _Slot, arguments: dict):

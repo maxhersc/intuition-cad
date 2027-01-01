@@ -397,6 +397,8 @@ def read_only_call(on: bool = True):
 
 def runs_code(which: str, args: dict) -> bool:
     """Does this query run a Python file of the project (a controller, a world, a `coupled` code link)?"""
+    if which == "run_code":
+        return True
     if which == "motion":
         return bool(args.get("controller") or args.get("world"))
     if which == "coupled":

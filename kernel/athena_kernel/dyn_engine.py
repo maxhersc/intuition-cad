@@ -764,6 +764,7 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None, give_up=No
     world = live = None
     if run.get("world"):
         dw = _beside("dyn_world")
+        _beside("files_read").follow()
         live = dw.Live(sys.stdout, sys.stdin) if run["world"].get("live") else None
         world = dw.World(run["world"], export, run, live)
         if give_up:
@@ -1206,7 +1207,8 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None, give_up=No
         mujoco.mj_forward(m, d)
     record(0)
     done, cut, crashed = 0, False, None
-    every_frame = (max(1, int(round(1 / (dw.FRAMES_HZ * dt))), -(-nsteps // dw.FRAMES_MAX)) if world else 0)
+    every_frame = (max(1, int(round(1 / (world.limits["frames_hz"] * dt))),
+                       -(-nsteps // max(1, int(world.limits["frames"])))) if world else 0)
     if world:
         world.keep_frame(0.0)
     if live:

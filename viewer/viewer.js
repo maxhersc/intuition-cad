@@ -159,11 +159,12 @@
   /* The eye in a world: a lens with perspective that stays behind what moves, or
    * stands still and looks at it. `eye` still says from which side and how far. */
   var lens = null, heading = 0, riding = true, stood = null, before = null;
-  function follow_(on) {
+  function follow_(on, far) {                    // *far*: there is a sky to see, so look less steeply down
+    document.documentElement.classList.toggle("outside", !!on);
     if (on && !lens) {
       before = { az: eye.az, el: eye.el, scale: eye.scale, at: eye.at.clone() };
       lens = new T.PerspectiveCamera(42, 1, 1, 1e5); lens.up.set(0, 0, 1);
-      eye.az = Math.PI; eye.el = 0.42; eye.scale = reach * 1.5; heading = 0; stood = null;
+      eye.az = Math.PI; eye.el = far ? 0.2 : 0.42; eye.scale = reach * 1.5; heading = 0; stood = null;
       renderer.setClearColor(dark() ? 0x20262e : 0xcfdde8, 1);
     } else if (!on && lens) {
       lens = null; eye.az = before.az; eye.el = before.el; eye.scale = before.scale; eye.at.copy(before.at);
@@ -882,7 +883,7 @@
   function air(sim) {
     var make = (window.intuitionSims || {})[sim.kind];
     return make && make(sim, { T: T, scene: scene, reach: reach, bodies: bodies, byName: byName, clip: clip,
-                               bytes: bytes, tint: tint, fmt: fmt, dark: dark(), follow: follow_, chase: chase, readout: readout, reach: reach });
+                               bytes: bytes, tint: tint, fmt: fmt, dark: dark(), follow: follow_, chase: chase, readout: readout, draw: draw });
   }
   /* The bodies a simulation is about: the ones stress or heat was solved on,
      else the ones it moves. The rest are faded while it plays. */
@@ -1566,10 +1567,11 @@
       if (driving !== mine || mine.over) return;
       if (!got.ok) { ended({ error: got.text }); return; }
       if (got.told && !mine.scene) {
-        follow_(true);
-        mine.scene = window.intuitionWorld(got.told, { T: T, scene: scene, bodies: bodies, byName: byName, dark: dark(), reach: reach });
+        follow_(true, !!got.told.sky);
+        mine.scene = window.intuitionWorld(got.told, { T: T, scene: scene, bodies: bodies, byName: byName, dark: dark(), reach: reach, draw: draw });
         show("driveInputs", true); show("again", true); verdicts(""); listInputs(got.told.inputs);
       }
+      if (got.frame && got.frame.colours && mine.scene) mine.scene.look(got.frame.colours);
       if (got.frame) { mine.n = got.n; mine.frames.push(got.frame); if (mine.frames.length > 90) mine.frames.shift(); }
       if (got.done) { ended(got.done); return; }
       setTimeout(function () { ask(mine); }, got.frame ? 0 : 20);

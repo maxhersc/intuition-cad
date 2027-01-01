@@ -31,7 +31,7 @@ import time
 import numpy as np
 
 from . import coupled_expr as ce
-from . import fem, limits as machine, links, mechanics, structural
+from . import fem, files_read, limits as machine, links, mechanics, structural
 from .coupled_heat import STATS, Heat, guard
 from .model import KernelError
 from .stress_inputs import NotMeasured, estimate_words, not_measured, stated
@@ -64,6 +64,7 @@ class _TimeUp(Exception):
     pass
 
 
+@files_read.said
 def coupled(duration_s=None, step_s=None, joints=None, motion=None, heat=None, runs=None, states=None,
             signals=None, limits=None, watch=None, check=True, source=None,
             time_limit_s=DEFAULT_SECONDS, code=None, max_steps=None, history=None,

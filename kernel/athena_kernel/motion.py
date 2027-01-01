@@ -66,7 +66,7 @@ import time
 
 import FreeCAD as App
 
-from . import assembly, controller_inputs, dyn_export, kept_results, model, springs as sprung, structural
+from . import assembly, controller_inputs, dyn_export, dyn_world, files_read, kept_results, model, springs as sprung, structural
 from .model import KernelError
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyn_engine.py")
@@ -337,6 +337,7 @@ def _not_measured(reasons, extra=None):
     return out
 
 
+@files_read.said
 def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
            friction=None, damping=None, table_friction=None, base="auto",
            masses=None, extra=None, tip=None, collisions=True,
@@ -537,7 +538,7 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
                                if p["base"]},
                       joints={n: j["value"] for n, j in series["joints"].items()}, world=bool(around))
     if around:
-        kept_results.keep("world", bodies, name=around["file"], view=series["world"],
+        kept_results.keep("world", bodies, name=around["file"], view=dyn_world.for_page(series["world"]),
                           checks=got["world"]["checks"])
     # the run at half the step is only compared, so its contacts are not looked at again
     contacts = [] if together and together.first else _recheck(got.get("contacts", []), export, scene)
@@ -791,7 +792,7 @@ def _world(raw):
     if raw == {"prepare": True}:                # a script's `design()`: no world, and nothing run
         return raw
     if not isinstance(raw, dict) or not raw.get("file"):
-        raise ValueError("`world` is {file, args, inputs, seed}")
+        raise ValueError("`world` is {file, args, inputs, seed, limits}")
     if not raw.get("path"):
         raise ValueError(f"`world.file` {raw['file']!r} is found in the project's folder by the harness")
     seed = raw.get("seed", 0)
@@ -809,7 +810,15 @@ def _world(raw):
             given = {**given, name: sorted([float(t), float(x)] for t, x in v)}
         except (TypeError, ValueError):
             raise ValueError(f"`world.inputs.{name}` is a number or [[t, value], ...]") from None
-    return {**raw, "seed": seed, "args": args, "inputs": given}
+    limits = raw.get("limits") or {}
+    stray = sorted(set(limits) - set(dyn_world.LIMITS)) if isinstance(limits, dict) else ["it"]
+    if stray:
+        raise ValueError(f"`world.limits` is {{name: a number}}, and {stray[0]} is none of them: "
+                         + ", ".join(f"{n} ({v:g})" for n, v in dyn_world.LIMITS.items()))
+    for name, v in limits.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
+            raise ValueError(f"`world.limits.{name}` is a number above 0, not {v!r}")
+    return {**raw, "seed": seed, "args": args, "inputs": given, "limits": {**dyn_world.LIMITS, **limits}}
 
 
 def _world_lines(w):
@@ -840,7 +849,9 @@ def _world_assumptions(run, w):
            f"judges how like the real place they are"]
     for name, s in w["sensors"].items():
         rate = f"{s['rate_hz']:g} Hz" if s["rate_hz"] else "every control step"
-        out.append(f"sensor {name}: taken {rate}, delivered {s['delay_s']:g} s later; "
+        late = s["delay_s"] if isinstance(s["delay_s"], list) else [s["delay_s"]]
+        out.append(f"sensor {name}: taken {rate}, delivered {' to '.join(f'{x or 0:g}' for x in late)} s later"
+                   + (f" ({s['never_delivered']} samples never)" if s.get("never_delivered") else "") + "; "
                    + (s["stands_for"] or "the world does not say what it stands for or leaves out"))
     if run.get("controller") and w["sensors"]:
         out.append("the controller is a process of its own and was sent these readings and its own encoders "

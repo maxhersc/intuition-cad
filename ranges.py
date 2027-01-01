@@ -232,7 +232,8 @@ def _clip(text, n: int | None = None) -> str:
 
 
 def dig(answer, path: str):
-    """The value at a dotted path (`joints.0.load_abs`); KeyError when absent."""
+    """The value at a dotted path: `joints.0.load_abs`, or a list's row by what it is called,
+    `joints.Elbow.load_abs`. KeyError when absent."""
     here = answer
     for part in str(path).split("."):
         if isinstance(here, list) and part.lstrip("-").isdigit() \
@@ -241,7 +242,11 @@ def dig(answer, path: str):
         elif isinstance(here, dict) and part in here:
             here = here[part]
         else:
-            raise KeyError(path)
+            rows = [r for r in here if isinstance(r, dict) and part in [
+                r.get(k) for k in ("name", "id", "joint", "body", "part")]] if isinstance(here, list) else []
+            if len(rows) != 1:
+                raise KeyError(path)
+            here = rows[0]
     return here
 
 
