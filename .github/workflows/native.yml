@@ -34,7 +34,8 @@ jobs:
         with:
           python-version: "3.14"
       - name: Packages
-        run: python -m pip install -q --only-binary=:all: python-dotenv rich certifi pillow numpy scipy
+        run: |
+          python -m pip install -q --only-binary=:all: python-dotenv rich certifi pillow numpy scipy
       - name: Build
         shell: bash
         env:
