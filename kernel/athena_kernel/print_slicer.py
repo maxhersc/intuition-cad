@@ -20,6 +20,11 @@ density, support with `supports` not stated. No number is made up.
 The slicers: PrusaSlicer (`--export-gcode`, settings as options), and BambuStudio and
 OrcaSlicer (`--slice 0`, settings as three small JSON presets), told apart by what
 `--help` says they are.
+
+THE PERSON'S OWN SETTINGS FOLDER. Every slicer is given a temporary one (`--datadir`).
+Some BambuStudio builds (2.5.0.66) do not know the option and stop while reading the
+arguments; only then is the slicer run again without it, and the answer warns that it
+was not isolated.
 """
 import json
 import math
@@ -50,6 +55,7 @@ _WINDOWS = (("Prusa3D", "PrusaSlicer", "prusa-slicer-console.exe"),
 #: Seconds all bodies' slicing may take unless the call says (`slicer_time_limit_s`).
 DEFAULT_SECONDS = 120.0
 PROBE_SECONDS = 30.0
+NO_DATADIR = "Invalid option --datadir"
 BED_MM = 1000
 
 #: What only the slicer pass reads, beside `print_inputs.SETTINGS`.
@@ -118,7 +124,7 @@ def find(environ=None, folders=APP_FOLDERS, nt=None):
 
 
 def _call(argv, cwd, limit_s):
-    """Run *argv*, its output in a file; (return code, the output's tail). The whole
+    """Run *argv*, its output in a file; (return code, the output). The whole
     process group is stopped at *limit_s*."""
     own = {"start_new_session": True} if os.name == "posix" else {}
     with tempfile.TemporaryFile() as said:
@@ -141,7 +147,7 @@ def _call(argv, cwd, limit_s):
             raise SlicerError(f"the slicer had not finished after {limit_s:.0f} s and was "
                               f"stopped", timed_out=True) from None
         said.seek(0)
-        text = said.read()[-6000:].decode("utf-8", "replace")
+        text = said.read().decode("utf-8", "replace")
     return code, text
 
 
@@ -206,17 +212,19 @@ def _num(value):
     return f"{value:g}"
 
 
-def command(dialect, path, folder, stl, gcode_dir, values):
+def command(dialect, path, folder, stl, gcode_dir, values, isolate=True):
     """The argv that slices *stl* with the stated *values* ({name: value}); for
-    BambuStudio and OrcaSlicer the presets are written into *folder*."""
+    BambuStudio and OrcaSlicer the presets are written into *folder*. Without *isolate*
+    there is no `--datadir`."""
     threshold = None
     if values.get("supports") and values.get("overhang_deg") is not None:
         # both slicers count the support angle from the horizontal
         threshold = _num(round(90.0 - values["overhang_deg"]))
     data = os.path.join(folder, "datadir")
     os.makedirs(data, exist_ok=True)
+    own = ["--datadir", data] if isolate else []
     if dialect == "prusa":
-        argv = [path, "--datadir", data, "--export-gcode",
+        argv = [path, *own, "--export-gcode",
                 "--output", os.path.join(gcode_dir, "plate_1.gcode"),
                 "--bed-shape", f"0x0,{BED_MM}x0,{BED_MM}x{BED_MM},0x{BED_MM}",
                 "--max-print-height", str(BED_MM)]
@@ -274,7 +282,7 @@ def command(dialect, path, folder, stl, gcode_dir, values):
     if values.get("filament_mm") is not None:
         filament["filament_diameter"] = [_num(values["filament_mm"])]
     files = [preset("machine", **machine), preset("process", **process)]
-    return [path, "--datadir", data, "--load-settings", ";".join(files),
+    return [path, *own, "--load-settings", ";".join(files),
             "--load-filaments", preset("filament", **filament),
             "--slice", "0", "--outputdir", gcode_dir, stl]
 
@@ -532,6 +540,7 @@ def run(bodies, settings, problems=(), limit_s=DEFAULT_SECONDS):
     values = {k: s.value for k, s in settings.items()}
     deadline = time.monotonic() + limit_s
     rows, warnings, used, cut = {}, list(problems), {}, False
+    isolate = True
     for body, write in bodies.items():
         left = deadline - time.monotonic()
         if left <= 0:
@@ -548,9 +557,19 @@ def run(bodies, settings, problems=(), limit_s=DEFAULT_SECONDS):
             except Exception as exc:  # noqa: BLE001 - said, per body
                 rows[body] = _unmeasured(f"its STL could not be written: {exc}")
                 continue
+            def slice_it():
+                return _call(command(dialect, path, folder, stl, gcode_dir, values, isolate),
+                             folder, max(0.0, deadline - time.monotonic()))
+
             try:
-                code, text = _call(command(dialect, path, folder, stl, gcode_dir, values),
-                                   folder, left)
+                code, text = slice_it()
+                if isolate and code != 0 and NO_DATADIR in text:
+                    isolate = False
+                    warnings.append(
+                        f"{name} does not accept `--datadir`, so it was run without a "
+                        f"temporary settings folder and may have read or written your own "
+                        f"slicer settings")
+                    code, text = slice_it()
             except SlicerError as exc:
                 cut = cut or exc.timed_out
                 rows[body] = _unmeasured(str(exc))

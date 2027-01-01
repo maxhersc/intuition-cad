@@ -257,6 +257,10 @@ if "--help" in sys.argv:
 stl = sys.argv[-1]
 assert os.path.getsize(stl) > 84
 open(os.environ["FAKE_SEEN"], "a").write(os.path.dirname(stl) + "\\n")
+if mode.startswith("old") and "--datadir" in sys.argv:
+    print("Invalid option --datadir")
+    print("usage line\\n" * 1000)
+    sys.exit(254)
 if mode == "fail":
     print("Objects could not fit on the bed")
     sys.exit(1)
@@ -308,6 +312,17 @@ if os.name == "posix":
               out["settings_used"]["infill_pct"]["from"] == "the slicer's own default")
         check("not cut short", "cut_short" not in out)
         check("its temporary folder is gone", not Path(seen.read_text().strip()).exists())
+
+        section("A slicer that does not know --datadir")
+        out = run("old", bodies={"Bracket": stl, "Lid": stl})
+        check("run again without it, every body measured",
+              all(r["measured"] for r in out["bodies"].values()), out)
+        warned = [w for w in out["warnings"] if "--datadir" in w]
+        check("the answer says once that it was not isolated", len(warned) == 1
+              and "your own slicer settings" in out["summary"], out["summary"])
+        check("one refused try, then none", len(seen.read_text().split()) == 3, seen.read_text())
+        out = run("ok")
+        check("a slicer that takes it is not warned about", out["warnings"] == [], out["warnings"])
 
         section("A slicer that fails")
         out = run("fail")
