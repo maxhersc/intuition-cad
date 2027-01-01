@@ -26,6 +26,7 @@ from _harness import ROOT, check, report, section
 os.environ.setdefault("AI_CAD_LOG_DIR", tempfile.mkdtemp(prefix="athena-agent-tools-log-"))
 
 import agent_tools  # noqa: E402
+import faults  # noqa: E402
 import one_agent  # noqa: E402
 import web_facts  # noqa: E402
 
@@ -117,7 +118,11 @@ check("the catalog's index fits its own result limit, and names every operation"
 full, bad = agent_tools.catalog(None, {"ids": ["spur_gear", "nonsense"]})
 check("named operations come with their slots, and an unknown id is named",
       "mesh_with" in full and "NOT IN THE CATALOG: nonsense" in full and not bad, full[-200:])
+faults.clear()
 near_miss, bad = agent_tools.catalog(None, {"ids": ["spur_gears"]})
+said = faults.taken()
+check("  ...and the usage counts are told what kind of error it was",
+      said == {"kind": "validation", "code": "UnknownOperation", "stage": "input"}, said)
 check("an id that is nearly right is told the one that is",
       "Closest: spur_gear" in near_miss and bad, near_miss[-200:])
 told, bad = agent_tools.catalog(None, {"ids": ["blade", "wing"]})
@@ -130,4 +135,4 @@ check("the materials come from the kernel's own table",
 # The one agent's context (`one_agent._context_text`, which carried the decisions
 # noted with the person) went with the app's model loop, MCP_ONLY.md: 1 check.
 # 1 check of the person's board went with the board (MCP_ONLY.md).
-raise SystemExit(report(min_checks=21))
+raise SystemExit(report(min_checks=22))
