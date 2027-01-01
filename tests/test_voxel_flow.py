@@ -155,4 +155,52 @@ for broken, words in ((dict(sides=sides(n)), "no other opening"),
     except v.Broken as exc:
         said = str(exc)
     check(f"  a box with {words}: said", words in said, said)
-raise SystemExit(report(min_checks=21))
+section("heat on a large grid: the multigrid preconditioner, and the factors behind it")
+s = slit(1.0, 0.002, 0.03, 200, 100, walls=2, turbulent=False)[0]
+mat, right, _ = s._heat_matrix()
+b = right.ravel()
+want = v.sla.spsolve(mat.tocsc(), b)
+span = np.ptp(want)
+
+
+def solved():
+    solve = s._heat_solver(mat, np.arange(mat.shape[0]))
+    return float(np.abs(solve(b, np.full(b.size, 20.0)) - want).max() / span)
+
+
+check("the grid is past the direct solve", mat.shape[0] > 2 * v.DIRECT, mat.shape)
+off = solved()
+check("the temperatures are the direct solve's, to a millionth of their span", off < 1e-6, off)
+real, v._Aggregates = v._Aggregates, lambda *a: (lambda r: 0 * r)
+try:
+    off = solved()
+finally:
+    v._Aggregates = real
+check("a preconditioner that does nothing leaves them to the factors", off < 1e-6, off)
+
+
+def marched():
+    s.temp = np.full(s.n, 20.0)
+    s._heat_march(1.0, True)
+    return s.temp.ravel().copy()
+
+
+s.temp = np.full(s.n, 20.0)
+stepped, heat, flux = s._heat_matrix()
+hold = s.case.density * s.case.cp * s.vol.ravel()                  # over a step of 1 s
+a = (stepped + v.sp.diags(hold)).tocsr()
+rhs = (heat + s._more(s.temp, flux)).ravel() + hold * 20.0
+want = v.sla.spsolve(a.tocsc(), rhs)
+off = np.abs(marched() - want).max() / np.ptp(want)
+check("a step of the heat that buoyancy takes is the direct solve's", np.ptp(want) > 0.1 and off < 1e-5, off)
+old = v.bicgstab(a, rhs, np.full(rhs.size, 20.0),
+                 v.sla.spilu(a.tocsc(), drop_tol=1e-3, fill_factor=5).solve, 1e-6, 60)[0]
+v._Aggregates = lambda *_: (lambda r: 0 * r)
+try:
+    got = marched()
+finally:
+    v._Aggregates = real
+check("...and with a preconditioner that does nothing, the factors' as before", np.array_equal(got, old),
+      float(np.abs(got - old).max()))
+
+raise SystemExit(report(min_checks=26))
