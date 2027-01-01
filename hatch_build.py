@@ -7,6 +7,7 @@ What goes in: every top-level module whose name is an importable identifier,
 benchmark, research, docs, tools, the design notes), bytecode, and files
 whose names cannot be imported (`one_agent 2.py`, a Finder copy).
 """
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -18,6 +19,11 @@ MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.py$")
 NOT_PRODUCT = {"hatch_build.py", "setup.py", "conftest.py"}
 FOLDERS = ("kernel", "parts", "agents", "viewer")
 SKIP_PARTS = {"__pycache__", ".DS_Store"}
+#: The compiled library of each platform the wheel carries, under `native/lib/`.
+#: Built by .github/workflows/native.yml and never committed.
+NATIVE = ("linux-x86_64/libathena_native.so", "linux-aarch64/libathena_native.so",
+          "macos-x86_64/libathena_native.dylib", "macos-aarch64/libathena_native.dylib",
+          "windows-x86_64/athena_native.dll")
 
 
 def product_files(root: Path):
@@ -31,6 +37,10 @@ def product_files(root: Path):
             if (path.is_file() and not SKIP_PARTS.intersection(rel.parts)
                     and path.suffix != ".pyc" and " " not in path.name):
                 yield path, rel.as_posix()
+    for name in NATIVE:
+        path = root / "native" / "lib" / name
+        if path.is_file():
+            yield path, f"native/lib/{name}"
 
 
 class CustomBuildHook(BuildHookInterface):
@@ -38,6 +48,11 @@ class CustomBuildHook(BuildHookInterface):
         if self.target_name != "wheel":
             return
         root = Path(self.root)
+        # a release must carry every platform's; any other build carries what is there
+        if os.environ.get("AI_CAD_NATIVE_REQUIRED") == "1":
+            missing = [n for n in NATIVE if not (root / "native" / "lib" / n).is_file()]
+            if missing:
+                raise RuntimeError("no native library for " + ", ".join(missing))
         include = build_data.setdefault("force_include", {})
         for src, rel in product_files(root):
             include[str(src)] = f"intuition_cad/app/{rel}"

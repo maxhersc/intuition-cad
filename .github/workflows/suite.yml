@@ -36,6 +36,8 @@ jobs:
         run: |
           bash tools/cloud_setup.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: The native library, so the suite runs what users run
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
       - name: This share of the test suite
         shell: bash
         run: |

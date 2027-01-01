@@ -167,9 +167,11 @@ check("over shares that each run one module at a time",
       "run_tests.py -j" not in suite and "--jobs" not in suite)
 check("only main triggers it", re.search(r"branches: \[main\]", wf) is not None)
 check("only main is ever tagged", "if: github.ref == 'refs/heads/main'" in wf)
-check("the tag waits for the suite on Linux, Windows AND macOS",
-      re.search(r"tag:\n    needs: \[test, windows, macos\]\n", wf) is not None)
-for system in ("windows", "macos"):
+check("the tag waits for the suite on Linux, Windows AND macOS, and for the native libraries",
+      re.search(r"tag:\n    needs: \[test, windows, macos, native\]\n", wf) is not None)
+check("a release wheel cannot be built without all five libraries",
+      'AI_CAD_NATIVE_REQUIRED: "1"' in wf)
+for system in ("windows", "macos", "native"):
     check(f"the release runs the {system} workflow, when there is something to release",
           re.search(rf"  {system}:\n    needs: plan\n    if: needs\.plan\.outputs\.release == 'true'\n"
                     rf"    uses: \./\.github/workflows/{system}\.yml\n", wf) is not None)

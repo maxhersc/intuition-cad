@@ -147,6 +147,8 @@ def shipped(path: str) -> bool:
     name = parts[-1]
     if len(parts) == 1:
         return bool(_HB.MODULE.match(name)) and name not in _HB.NOT_PRODUCT
+    if parts[0] == "native":
+        return parts[1] in ("src", "Cargo.toml", "Cargo.lock")
     if parts[0] == "intuition_cad":
         return "__pycache__" not in parts
     if parts[0] in _HB.FOLDERS:

@@ -86,8 +86,13 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/macos.yml
 
+  native:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/native.yml
+
   tag:
-    needs: [test, windows, macos]
+    needs: [test, windows, macos, native]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -134,7 +139,15 @@ jobs:
         with:
           python-version: "3.14"
       - uses: astral-sh/setup-uv@v6
+      - name: Every platform's native library, as native.yml built and checked it
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: native/lib
+          merge-multiple: true
       - name: Build the wheel
+        env:
+          AI_CAD_NATIVE_REQUIRED: "1"
         run: |
           uv build --wheel
           ls "dist/intuition_cad-$VERSION-py3-none-any.whl"

@@ -10,6 +10,8 @@ on:
       - .github/workflows/suite-check.yml
       - .github/workflows/windows.yml
       - .github/workflows/macos.yml
+      - .github/workflows/native.yml
+      - native/**
       - tests/run_tests.py
       - tests/_shards.py
       - tools/cloud_setup.sh
@@ -27,9 +29,12 @@ jobs:
   macos:
     uses: ./.github/workflows/macos.yml
 
+  native:
+    uses: ./.github/workflows/native.yml
+
   # Stands where release.yml's `tag` job stands: runs only if every suite passed.
   gate:
-    needs: [test, windows, macos]
+    needs: [test, windows, macos, native]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

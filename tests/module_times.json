@@ -178,6 +178,7 @@
  "test_measured_facts": 0,
  "test_motor_settings": 0,
  "test_motors": 0,
+ "test_native_topopt": 26,
  "test_one_agent": 1,
  "test_packaging": 18,
  "test_parts_bearings": 0,

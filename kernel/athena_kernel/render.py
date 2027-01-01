@@ -17,7 +17,7 @@ import sys
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
-from . import mesh, model, opcache
+from . import mesh, model, opcache, raster_native
 
 try:
     import numpy as np
@@ -280,6 +280,11 @@ def _visible(screen, scene, shape, depth_range):
     height, width = shape
     tris = scene.triangles
     total = len(tris)
+    bits = total.bit_length()
+    scale = float(1 << (60 - bits)) / max(depth_range[1] - depth_range[0], 1e-9)
+    buffer = raster_native.visible(screen, tris, scene.closed, shape, depth_range)
+    if buffer is not None:                       # the same pixels, in Rust
+        return buffer, bits, scale
     corner = screen[tris]
     x, y, d = (corner[:, :, i] for i in range(3))
     x0, x1, x2 = x.T
@@ -299,8 +304,6 @@ def _visible(screen, scene, shape, depth_range):
     wx = np.stack([y1 - y2, y2 - y0, y0 - y1]) * inv
     wy = np.stack([x2 - x1, x0 - x2, x1 - x0]) * inv
     wk = np.stack([x1 * y2 - x2 * y1, x2 * y0 - x0 * y2, x0 * y1 - x1 * y0]) * inv
-    bits = total.bit_length()
-    scale = float(1 << (60 - bits)) / max(depth_range[1] - depth_range[0], 1e-9)
     deep = (d[live].T - depth_range[0]) * scale + float(1 << (60 - bits))
     planes = tuple((deep * w).sum(axis=0) for w in (wx, wy, wk))
 
