@@ -1,11 +1,12 @@
 """The topology optimizer's native solver (`native/src/topopt.rs`) against its numpy one
 (`topopt.Solver`), which is the reference (docs/design/TOPOLOGY.md, "The native solver").
 
-The filter's product is the same to the last bit; a solve and a design differ by rounding,
-and no answer depends on the thread count. SKIPS without numpy and scipy (the CAD kernel's
+The filter's product is the same to the last bit on x86-64 (elsewhere scipy may fuse a multiply
+and an add); a solve and a design differ by rounding, and no answer depends on the thread count. SKIPS without numpy and scipy (the CAD kernel's
 Python has them) or without the library (`cargo build --release` in `native/`)."""
 import hashlib
 import os
+import platform
 import subprocess
 import sys
 
@@ -66,10 +67,18 @@ if "--digest" in sys.argv:              # a run of this file with another number
 
 section("the filter")
 n = (24, 16, 9)
+#: as test_flow_native's: a share of the largest value, where numpy's compiler fuses
+SAME = 0.0 if platform.machine().lower() in ("x86_64", "amd64") else 1e-12
+
+
+def same(a, b):
+    return a.shape == b.shape and np.abs(a - b).max() <= SAME * np.abs(b).max()
+
+
 H, _ = T.density_filter(n, 2.4)
 v = np.random.default_rng(3).standard_normal(H.shape[1])
-check("its product is the same to the last bit", np.array_equal(T._times_matrix(H, v), H @ v))
-check("and so is its transpose's, which is the same matrix", np.array_equal(T._times_matrix(H, v), H.T @ v))
+check("its product is the same to the last bit", same(T._times_matrix(H, v), H @ v))
+check("and so is its transpose's, which is the same matrix", same(T._times_matrix(H, v), H.T @ v))
 
 section("one solve")
 
