@@ -1426,7 +1426,9 @@ class Solver:
         temp, there = bicgstab(quick, b, self.temp.ravel(), self.near, 1e-6, 60)
         if not there:
             ilu = sla.spilu(a.tocsc(), drop_tol=1e-3, fill_factor=5)
-            temp = bicgstab(quick, b, self.temp.ravel(), ilu.solve, 1e-6, 60)[0]
+            # numpy's product, not the library's: this step stops unfinished, so even a last
+            # bit (ARM fuses a multiply and an add) would move where it stops
+            temp = bicgstab(a, b, self.temp.ravel(), ilu.solve, 1e-6, 60)[0]
         self.temp = temp.reshape(self.n)
 
     def heat_flows(self):
