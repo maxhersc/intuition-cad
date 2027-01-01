@@ -281,6 +281,7 @@ ledger row records (`providers.py`); `NVIDIA_*` settings likewise.
 |---|---|---|
 | `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high`: names Haiku / Sonnet / Opus 5.5 from `providers.ANTHROPIC_MODELS` in the ledger row. |
 | `AI_CAD_MODEL` | — | Names the model outright, over `AI_CAD_EFFORT`. |
+| `AI_CAD_NATIVE_REQUIRED` | unset | `1` in a release build: refuses a wheel without all five native libraries. |
 | `AI_CAD_PROVIDER` | `anthropic` | The host recorded. `nvidia` names NVIDIA's endpoint and the `NVIDIA_*` settings. |
 | `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The vision role of the removed model loop, recorded. |
 | `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The research-extraction role of the removed research pass, recorded. |
