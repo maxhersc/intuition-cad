@@ -13,7 +13,9 @@ tool does, in this process's kernel, with no model and no tokens, and again when
 the file changes. Moving a joint computes a pose on copies (`posed`,
 `kernel/athena_kernel/posing.py`) and changes nothing. Run plays the analyses the
 agent ran (`sim_views`, written under `build/page/`); nothing is run again and
-nothing goes back to the agent.
+nothing goes back to the agent. Try it is the one thing run here: a world of the
+project (`worlds/<name>.py`), with the person at its inputs (`world_drive.py`),
+and what they did is kept for the agent to run again.
 
 WHO MAY ASK. The address holds a random token, the server listens on 127.0.0.1
 only, and a request whose Host or Origin is another site's is refused, so a web
@@ -47,6 +49,8 @@ from pathlib import Path
 
 import page_marks
 import portable
+import world_drive
+import world_settings
 
 HERE = Path(__file__).resolve().parent
 VIEWER = HERE / "viewer"
@@ -235,6 +239,8 @@ class Designs:
         self.engine = _engine_class()(session_id=f"page-{secrets.token_hex(4)}")
         self._shown: dict[str, dict] = {}        # design -> its last payload
         self._tried: dict[str, str] = {}         # design -> the text last run, built or not
+        self._drive: world_drive.Drive | None = None
+        self._drives = threading.Lock()
 
     def _ref(self, design):
         import project_files
@@ -336,7 +342,47 @@ class Designs:
             out["agent_built"] = (record.get("pid") != os.getpid()
                                   and (record.get("tree_sha") or record.get("sha256")) == now)
         out["sims"] = [s["kind"] for s in self.sims(ref.rel)["sims"]]
+        out["worlds"] = world_settings.available(self.project, ref.rel)
         return out
+
+    def drive(self, design, sent: dict) -> dict:
+        """A person in one of the project's worlds: `do` is start (with `world`), go
+        (their `inputs`, and the newest frame past `after`) or stop."""
+        import llm
+        import project_files
+        do, now = sent.get("do"), self._drive
+        if do == "start":
+            ref = self._ref(design)
+            world, slot = sent.get("world"), self._slot(ref)
+            if world not in world_settings.available(self.project, ref.rel):
+                return {"ok": False, "text": f"{world} is not a world made for {ref.rel}."}
+            if slot.file.built is None:
+                return {"ok": False, "text": "The design is not built yet."}
+            with self._drives:
+                if self._drive is not None:
+                    self._drive.stop()
+                    self._drive = None
+                with slot.lock.shared(), self.engine._aim(slot):
+                    ready = llm.measure("motion", world={"file": world, "prepare": True})
+                if not ready.get("request"):
+                    return {"ok": False, "text": ready.get("summary") or "; ".join(ready.get("reasons") or [])}
+                self._drive = world_drive.Drive(
+                    ready, world, ref.rel,
+                    project_files.build_dir(self.project) / "page" / f"{ref.slug}.drive.json")
+            return {"ok": True}
+        if now is None:
+            return {"ok": False, "text": "Nothing is being driven."}
+        if do == "go":
+            got = now.go(sent.get("inputs"), int(sent.get("after") or 0))
+            if got["ready"] and not sent.get("told"):
+                got["told"] = now.told
+            return {"ok": True, **got}
+        return {"ok": True, "done": now.stop()}
+
+    def close(self) -> None:
+        if self._drive is not None:
+            self._drive.stop()
+        self.engine.close()
 
     def sims(self, design) -> dict:
         """What the agent has simulated on the file as it is now, to be played.
@@ -347,7 +393,7 @@ class Designs:
         now = assembly_files.tree_of(self.project, ref)[0]
         folder = project_files.build_dir(self.project) / "page" / f"{ref.slug}.sims"
         found = []
-        for kind in ("sweep", "motion", "stress", "heat", "flow", "wing", "propeller"):
+        for kind in ("world", "own", "sweep", "motion", "stress", "heat", "flow", "wing", "propeller"):
             with contextlib.suppress(OSError, ValueError):
                 one = json.loads((folder / f"{kind}.json").read_text(encoding="utf-8"))
                 if one.get("stamp") == now:
@@ -461,6 +507,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._answer(lambda: designs.pose(design, sent.get("pose"), sent.get("shapes")))
         elif what == "api/marks":
             self._answer(lambda: designs.marks(design, sent))
+        elif what == "api/drive":
+            self._answer(lambda: designs.drive(design, sent))
         elif what == "api/save":
             self._answer(lambda: designs.save(design))
         elif what == "api/quit":
@@ -551,7 +599,7 @@ def serve(project: Path, idle: float = IDLE_SECONDS) -> int:
         with contextlib.suppress(OSError, ValueError):
             if json.loads(note.read_text(encoding="utf-8")).get("pid") == os.getpid():
                 note.unlink()
-        server.designs.engine.close()
+        server.designs.close()
     return 0
 
 
@@ -594,7 +642,7 @@ _PARTS: dict[str, list[str]] = {}
 
 def relay(project: Path, what: str, send: dict | None) -> str:
     """One question of a page shown in a conversation, asked of the project's
-    page server: `run`, `pose`, `marks`, `sims`, `save`, `designs`, `status`, or `part`
+    page server: `run`, `pose`, `marks`, `sims`, `drive`, `save`, `designs`, `status`, or `part`
     (the next piece of an answer too long for one reply). JSON text."""
     send = send if isinstance(send, dict) else {}
     if what == "part":
@@ -603,7 +651,7 @@ def relay(project: Path, what: str, send: dict | None) -> str:
         if not parts:
             _PARTS.pop(str(send.get("id")), None)
         return json.dumps({"ok": bool(text), "part": text, "left": len(parts)})
-    if what not in ("run", "pose", "marks", "sims", "save", "designs", "status"):
+    if what not in ("run", "pose", "marks", "sims", "drive", "save", "designs", "status"):
         return json.dumps({"ok": False, "text": "not here"})
     try:
         url = ensure(project)

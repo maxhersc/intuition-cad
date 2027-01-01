@@ -5,6 +5,8 @@ An agent asks it of the tool `run_code` ({query: "motion", args}), not of `simul
 `CONTROLLER_SIM.md` steps 1 to 3, level 1 (the person's own Python, run
 against the simulated mechanism). Built 2026-12-09. Steps 4 to 6 of the note
 (the other sensors, the `electrical.json` pin and rail binding) are not built.
+Any other sensor, with its own noise, rate and delay, is a function in a world
+file since 2027-01-01 ([world.md](world.md)).
 
 ## What was built
 

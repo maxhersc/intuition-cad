@@ -200,7 +200,7 @@ KINDS: dict[str, str] = {
     **{k: "see GROUPED" for k in (
         "print_unprinted", "print_overhang", "print_islands", "cnc_unreached",
         "cnc_leftover", "cnc_past_flute", "make_undercut", "make_draft", "make_unreachable",
-        "make_sharp_inside", "thermal_max", "flow_max", "coupled", "airfoil","wing", "propeller")},
+        "make_sharp_inside", "thermal_max", "flow_max", "coupled", "world", "airfoil","wing", "propeller")},
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
@@ -214,6 +214,7 @@ GROUPED = (
     ("cnc_unreached, cnc_leftover, cnc_past_flute (max_mm3)",
      "`cnc`: undercut, left by the mill, past flutes."),
     ("make_undercut, make_draft, make_unreachable (max_mm2), make_sharp_inside (max, 0)", "`make`."),
+    ("world (checks)", "`motion`: its own checks."),
     ("coupled, airfoil, wing, propeller", "`limits` [{of: a number in the answer, min | max}]."),
 )
 #: What every line of `GROUPED` has in common, said once above them.
@@ -222,7 +223,7 @@ GROUPED_HEAD = "- With the args of the `simulate` query named, and limit_source:
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
         "balance", "joint_torque", "structure", "held", "fem_stress", "fem_displacement",
-        "thermal_max", "flow_max", "coupled", "print_unprinted", "print_overhang", "print_islands",
+        "thermal_max", "flow_max", "coupled", "world", "print_unprinted", "print_overhang", "print_islands",
         "make_undercut", "make_draft",
         "make_unreachable", "make_sharp_inside", "cnc_unreached", "cnc_leftover",
         "cnc_past_flute", "airfoil", "wing", "propeller")
@@ -243,6 +244,9 @@ THERMAL_ARGS = ("body", "k_w_mk", "k_source", "temperatures", "heat", "convectio
                 "bodies", "materials", "mesh_mm", "converge", "time_limit_s", "radiation",
                 "contacts", "streams", "transient", "infill", "density_g_cm3", "density_source",
                 "cp_j_kgk", "cp_source")
+#: The same for a world of the project (`motion`'s `world`, docs/sim/world.md): judged on its own checks.
+WORLD_ARGS = ("world", "checks", "controller", "drive", "duration_s", "dt_s", "friction", "damping", "springs",
+              "payload", "start", "base", "masses", "extra", "table_friction", "convex", "time_limit_s")
 #: The same for `simulate coupled`; what it is judged on are its own `limits`.
 COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "states", "signals",
                 "limits", "source", "time_limit_s", "code", "max_steps", "max_formula_chars",
@@ -319,6 +323,7 @@ MACHINE_ARGS = {
     "thermal_max": THERMAL_ARGS,
     "flow_max": FLOW_ARGS,
     "coupled": COUPLED_ARGS,
+    "world": WORLD_ARGS,
     **LIFTING_ARGS,
     "print_unprinted": PRINT_ARGS,
     "print_overhang": PRINT_ARGS,
@@ -338,6 +343,7 @@ MACHINE_LIMITS = {
     "thermal_max": ("max_temp_c", "of", "limit_source"),
     "flow_max": ("max_temp_c", "of", "limit_source"),
     "coupled": ("limit_source",),
+    "world": (),
     **{k: ("limit_source",) for k in LIFTING_ARGS},
     "print_unprinted": ("max_mm3", "limit_source"),
     "print_overhang": ("max_mm2", "limit_source"),
@@ -629,6 +635,12 @@ def _machine_item(kind, raw, item, label) -> list[str]:
             problems.append(f"{label}: `of` is one analysed body's name")
         item["of"] = limits.get("of")
         item["limit_source"] = _limit_source(limits.get("limit_source"))
+    elif kind == "world":
+        if not isinstance(sim.get("world"), (str, dict)):
+            problems.append(f"{label}: needs `world`, a file of the project (\"worlds/bench.py\") or "
+                            f"{{file, args, inputs, seed}}")
+        if not isinstance(sim.get("checks", []), list):
+            problems.append(f"{label}: `checks` is the names of those of its checks to judge")
     elif kind == "coupled":
         if "duration_s" not in sim or not isinstance(sim.get("limits"), list) or not sim["limits"]:
             problems.append(f"{label}: needs `duration_s`, and `limits` [{{of, max | min}}]")
@@ -856,6 +868,12 @@ def _describe_machine(item: dict, span: str) -> str:
         return (f"hottest point of {item.get('of') or sim.get('body') or 'any body'} under its "
                 f"heat{', the flow solved' if kind == 'flow_max' else ''}: at most "
                 f"{item['hi']:g} C [limit: {item.get('limit_source', '?')}]")
+    if kind == "world":
+        world = sim.get("world")
+        file = world.get("file") if isinstance(world, dict) else world
+        more = {k: v for k, v in (world.items() if isinstance(world, dict) else ()) if k != "file"}
+        return (f"in {file}" + (f" with {json.dumps(more)}" if more else "") + ": "
+                + (", ".join(map(str, sim["checks"])) if sim.get("checks") else "every check it makes"))
     if kind == "coupled":
         return (f"over {sim['duration_s']:g} s together: " + ", ".join(
             f"{r.get('of')} {'<=' if 'max' in r else '>='} {r.get('max', r.get('min'))}"
@@ -1131,6 +1149,8 @@ def _machine_result(item, state, measure) -> Result:
             return _thermal_result(item, sim, measure, out)
         if kind == "flow_max":
             return _flow_result(item, sim, measure, out)
+        if kind == "world":
+            return _world_result(sim, measure, out)
         if kind == "coupled":
             return _coupled_result(item, sim, measure, out)
         if kind in LIFTING_ARGS:
@@ -1287,6 +1307,33 @@ def _flow_result(item, sim, measure, out) -> Result:
         return out(UNMEASURED, text + "; NOT CONVERGED between two grids")
     return _estimated(out, PASS if value <= item["hi"] else FAIL, text,
                       list(got.get("estimates") or []) + _limit_guessed(item))
+
+
+def _world_result(sim, measure, out) -> Result:
+    """The checks a world of the project makes (`w.check`), all of them or those named. One that
+    failed FAILS; one the run did not reach, or a name it never made, is NOT MEASURED."""
+    sim = dict(sim)
+    named = [str(n) for n in sim.pop("checks", [])]
+    got = measure("motion", **sim)
+    world = got.get("world") or {}
+    if not got.get("measured"):
+        where = world.get("error") or {}
+        return out(UNMEASURED, str(got.get("summary") or "the world was not run")
+                   + (f" ({where['stage']}, line {where['line']})" if where.get("line") else ""))
+    rows = {c["name"]: c for c in world.get("checks") or []}
+    judged = [rows.get(n) or {"name": n, "verdict": "NOT MEASURED", "says": "the world made no such check"}
+              for n in named] or list(rows.values())
+    if not judged:
+        return out(UNMEASURED, "the world makes no checks (`w.check(name, ok, says)`), so nothing was judged")
+    text = "; ".join(f"{c['verdict']} {c['name']}" + (f": {c['says']}" if c.get("says") else "") for c in judged)
+    if got.get("status") in ("COARSE STEP", "INCOMPLETE", "CUT SHORT"):
+        text += f"; the run is {got['status']}"
+    verdicts = {c["verdict"] for c in judged}
+    if "FAIL" in verdicts:
+        return _estimated(out, FAIL, text, list(got.get("guessed") or []))
+    if verdicts != {"PASS"} or got.get("status") in ("COARSE STEP", "INCOMPLETE", "CUT SHORT"):
+        return out(UNMEASURED, text)
+    return _estimated(out, PASS, text, list(got.get("guessed") or []))
 
 
 def _coupled_result(item, sim, measure, out) -> Result:

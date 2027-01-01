@@ -6,6 +6,6 @@ export {
   SphereGeometry, DoubleSide, FrontSide, BackSide, EdgesGeometry, GridHelper,
   NeutralToneMapping, SRGBColorSpace, AlwaysStencilFunc,
   IncrementWrapStencilOp, DecrementWrapStencilOp, NotEqualStencilFunc, ReplaceStencilOp,
-  PlaneGeometry, Sphere, Matrix4, Quaternion, CylinderGeometry
+  PlaneGeometry, Sphere, Matrix4, Quaternion, CylinderGeometry, Texture, RepeatWrapping
 } from 'three';
 export { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';

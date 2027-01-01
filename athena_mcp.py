@@ -549,15 +549,15 @@ PAGE = {
     "name": "page",
     "description": (
         "The address of this project's DESIGN PAGE, for the PERSON: a page on this machine "
-        "(http://127.0.0.1:...) where they turn the design, move its joints and see in red what "
-        "runs into what, and press Run and Check themselves. Use it when they ask to see the "
-        "design, move it or try it, and give them the address as a link; if your client has a "
-        "panel that shows local pages and they asked to see it, open it there. Nothing opens by "
-        "itself. `design` is the file shown first; with none the page lists them all. It "
-        "works apart from you, in a CAD kernel of its own: it changes no file and does not "
-        "wait for your calls, it follows your builds, and it shows your last `check` of the "
-        "design and measures the same list again when they press Check. It is for a person's "
-        "eyes: what you need to know of a part comes from `render`, `measure` and `check`."),
+        "(http://127.0.0.1:...) where they turn the design, move its joints, see in red what "
+        "runs into what, press Run to watch what you simulated, and Try it to drive the design "
+        "themselves, with keys or a game controller, in a world you made for it (`worlds/*.py`, "
+        "simulate motion {\"help\": true}). When they ask to see, move or try the design, "
+        "give them the address as a link, or open it in your client's panel for local pages. "
+        "Nothing opens by itself. "
+        "`design` is the file shown first; with none the page lists them all. It runs in a CAD "
+        "kernel of its own, changes no design file and follows your builds. What you need to know "
+        "of a part comes from `render`, `measure` and `check`."),
     "inputSchema": {"type": "object", "properties": {}},
 }
 
@@ -1921,7 +1921,7 @@ class AthenaServer(StdioServer):
                             if slot.state is None:
                                 self._open("(no request given; opened by a tool call)")
                     blocks, bad = self._call_on(slot, name, arguments, arm)
-                    if name in ("simulate", "check", "done") and not bad and not arm:
+                    if name in ("simulate", "check", "done", "run_code") and not bad and not arm:
                         self._keep_sim_views(slot)
                     if speedy and not shared and not bad:
                         self._precompute_after(slot, name)
@@ -1948,6 +1948,11 @@ class AthenaServer(StdioServer):
                 folder.mkdir(parents=True, exist_ok=True)
                 project_files.write_atomic(folder / "sweep.json", json.dumps(
                     {"kind": "sweep", "stamp": built["tree_sha"], "sequences": swept}))
+            shown = slot.state.__dict__.pop("shown", None)
+            if shown:
+                folder.mkdir(parents=True, exist_ok=True)
+                project_files.write_atomic(folder / "own.json", json.dumps(
+                    {"kind": "own", "stamp": built["tree_sha"], **shown}))
 
     # ── speed: work on copies, and work done ahead (SPEED.md) ───────────────
 

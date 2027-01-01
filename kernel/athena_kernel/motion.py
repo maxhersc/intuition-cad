@@ -342,7 +342,7 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
            masses=None, extra=None, tip=None, collisions=True,
            frame_acceleration=None, gravity=True, samples=21,
            time_limit_s=TIME_LIMIT_S, load_case=None, controller=None,
-           settings_notes=None, springs=None):
+           settings_notes=None, springs=None, world=None, convex=None):
     """The design run forward in time (SIMULATION_DYNAMICS.md 3.4): gravity,
     the stated drives and payload; each joint's motion and load against time
     with its peak, each base's reaction and lift-off, collisions checked on
@@ -351,17 +351,20 @@ def motion(drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
     arguments for the worst instant at that joint (`dyn_loads.py`).
     `controller` {file, rate_hz, seed, sensors, actuators} runs the person's
     controller in the loop (`controller_inputs.py`). `springs` {joint:
-    {stiffness, free_at, preload, damping, stop_low, ...}} (`springs.py`)."""
+    {stiffness, free_at, preload, damping, stop_low, ...}} (`springs.py`). `world` is the
+    project's own file of what is around the design and what it senses (`dyn_world.py`).
+    `convex`: the bodies (or true for all) that collide as one convex hull however
+    hollow they are, which spares splitting them into pieces (seconds each, kept)."""
     return _motion(None, drive, payload, duration_s, dt_s, start, friction, damping,
                    table_friction, base, masses, extra, tip, collisions, frame_acceleration,
-                   gravity, samples, time_limit_s, load_case, controller, settings_notes, springs)
+                   gravity, samples, time_limit_s, load_case, controller, settings_notes, springs, world, convex)
 
 
 def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start=None,
             friction=None, damping=None, table_friction=None, base="auto", masses=None,
             extra=None, tip=None, collisions=True, frame_acceleration=None, gravity=True,
             samples=21, time_limit_s=TIME_LIMIT_S, load_case=None, controller=None,
-            settings_notes=None, springs=None):
+            settings_notes=None, springs=None, world=None, convex=None):
     """`motion`; *together* (a `Together`) runs the engine in step with other simulations."""
     from . import dyn_loads
     from . import mechanics
@@ -440,6 +443,9 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     if not isinstance(extras, list):
         raise ValueError("`extra` is a list of {name, mass_g, source, body, at}")
 
+    around = _world(world)
+    if convex not in (None, True, False) and not (isinstance(convex, list) and set(map(str, convex)) <= bodies):
+        raise ValueError(f"`convex` is true or a list of bodies; the bodies are {sorted(bodies)}")
     if problems:
         # a motor that cannot run: what to state, never a guess at it
         return _not_measured(problems + [str(n) for n in (settings_notes or [])])
@@ -455,10 +461,12 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     run = {"duration_s": duration, "dt_s": dt, "time_limit_s": limit,
            "drives": drives, "friction": fr, "damping": dm,
            "table_friction": mu or 0.0, "base": base, "start": starts,
-           "collisions": bool(collisions), "gravity": bool(gravity),
+           "collisions": bool(collisions), "gravity": _gravity(gravity),
            "samples": int(structural.number(samples, "samples", positive=True))}
     if on:
         run["springs"] = on
+    if convex:
+        run["convex"] = convex
     if acc is not None:
         run["frame_acceleration_mps2"] = list(acc)
     if tip_spec:
@@ -467,6 +475,15 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
         run["controller"] = ctl
     if together:
         run["exchange_steps"] = together.every
+    if around:
+        run["world"] = around
+        if around.pop("prepare", False):        # the design page runs it, for a person to drive
+            run["world"]["live"] = True
+            return {"measured": True, "python": python, "engine": ENGINE,
+                    "request": {"export": export, "run": run},
+                    "guessed": sorted(set(inputs.guessed) | set(export.get("guessed", []))),
+                    "complete": export["complete"], "missing": export["missing"],
+                    "summary": "the design's dynamics, nothing run", "notes": inputs.notes}
     inputs.notes += [str(n) for n in (settings_notes or [])]
     work = tempfile.mkdtemp(prefix="athena-dyn-")
     started = time.monotonic()
@@ -498,6 +515,9 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
             got = json.load(fh)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    if got.get("world_error"):
+        where = got["world_error"]
+        return _not_measured([got["error"]], {"world": {"file": around["file"], "error": where}})
     if got.get("error"):
         reason = got["error"]
         if "mujoco" in reason and "No module" in reason:
@@ -515,13 +535,20 @@ def _motion(together, drive=None, payload=None, duration_s=1.0, dt_s=None, start
     kept_results.keep("motion", bodies, t_s=series["t_s"], bases=series.get("bases") or {},
                       subtree={p["name"]: list(p.get("subtree") or []) for p in export["parts"]
                                if p["base"]},
-                      joints={n: j["value"] for n, j in series["joints"].items()})
+                      joints={n: j["value"] for n, j in series["joints"].items()}, world=bool(around))
+    if around:
+        kept_results.keep("world", bodies, name=around["file"], view=series["world"],
+                          checks=got["world"]["checks"])
     # the run at half the step is only compared, so its contacts are not looked at again
     contacts = [] if together and together.first else _recheck(got.get("contacts", []), export, scene)
     out = _answer(got, export, run, inputs, drive_words, contacts, series_path,
                   joints, time.monotonic() - started, sensor_words)
     kept_results.add("motion", status=out["status"],
                      slides=bool(series.get("bases")) and not run["table_friction"])
+    felt = (got.get("world") or {}).get("gravity_mps2") or {}
+    if isinstance(run["gravity"], list) or felt.get("start") != felt.get("end") or \
+            any(abs(a - b) > 1e-4 for a, b in zip(felt.get("start") or (), (0, 0, -9.80665))):
+        out["gravity_mps2"] = felt or run["gravity"]
     if cases:
         out["load_cases"] = [dyn_loads.load_case(out, **c) for c in cases]
         out["summary"] += "".join("\nload case: " + c["summary"] for c in out["load_cases"])
@@ -566,7 +593,10 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
     bases = got.get("bases", {})
     for b, e in bases.items():
         if e["mode"] == "table":
-            if e.get("lifts_off"):
+            if run.get("world"):
+                lines.append(f"{b} went {e['path_mm']:.4g} mm and ended {[round(x, 1) for x in e['moved_mm']]} mm "
+                             f"from where it started; it leaned at most {e['tilt_peak_deg']:.3g} deg")
+            elif e.get("lifts_off"):
                 lines.append(f"{b} LEAVES THE TABLE at t = {e['lifts_off_t_s']:g} s (a "
                              f"support point rose over {0.1:g} mm; tilt up to "
                              f"{e['tilt_peak_deg']:.3g} deg)")
@@ -624,8 +654,7 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
               "CUT SHORT" if got.get("cut_short") else
               "INCOMPLETE" if not export["complete"] else "COARSE STEP")
     assumptions = [
-        "gravity acts along -Z (Z is up); g = 9.80665 m/s2" if run["gravity"]
-        else "no gravity",
+        _gravity_words(run["gravity"], (got.get("world") or {}).get("gravity_mps2")),
         "each part is one rigid body: mass, centre and inertia from the exact solids "
         "(mass as `simulate('mass')` counts it; a stated mass spread uniformly over "
         "its solid); no part bends",
@@ -644,7 +673,8 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
         f"{got.get('contact_time_constant_s', 0):g} s): a hold sags a little under load",
         f"friction at the joints: {', '.join(f'{k} {v:g}' for k, v in run['friction'].items()) or 'none stated, so 0'}; "
         f"the table's: {run['table_friction']:g}"
-        + ("" if run["table_friction"] else " (none stated, so a base can slide freely)"),
+        + ("" if run["table_friction"] else " (none stated, so a base can slide freely"
+           + (", but for what the world grips)" if run.get("world") else ")")),
         "collision shapes are convex hulls (or convex pieces of a concave body); a "
         "contact on them is checked again on the exact solids before it is called a "
         "collision; parts joined by a joint or a link, and parts whose shapes touch at "
@@ -676,6 +706,8 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
     if export.get("loose"):
         assumptions.append("bodies in no part are held fixed with the table: "
                            + ", ".join(x["name"] for x in export["loose"]))
+    if run.get("world"):
+        assumptions += _world_assumptions(run, got["world"])
     block = None
     if ctl:
         block = dict(got.get("controller") or {})
@@ -701,18 +733,122 @@ def _answer(got, export, run, inputs, drive_words, contacts, series_path, joints
            "warnings": warnings + inputs.notes, "assumptions": assumptions}
     if got.get("springs"):
         out["springs"] = got["springs"]
+    if run.get("world"):
+        out["world"] = {"file": run["world"]["file"], **got["world"]}
+        lines = _world_lines(out["world"]) + lines
     if block is not None:
         out["controller"] = block
         out["ideal"] = block["ideal"]
     if got.get("tip"):
         lines.append(f"the tip moves at up to {got['tip']['speed_peak_mm_s']:.4g} mm/s "
                      f"(t = {got['tip']['t_s']:g} s)")
-    head = f"{status}: {run['duration_s']:g} s of motion"
+    head = f"{status}: {got['duration_s']:g} s of motion"
     if got.get("cut_short"):
         head = f"CUT SHORT after {got['duration_s']:g} s of {run['duration_s']:g}"
     out["summary"] = "\n".join([head] + lines + warnings)
     return out
 
+
+
+def _gravity(raw):
+    """`gravity`: true (9.80665 m/s2 down), false (none), a number (m/s2, down) or [x, y, z]."""
+    if raw is None or isinstance(raw, bool):
+        return raw is not False
+    try:
+        if isinstance(raw, (int, float)):
+            out = [0.0, 0.0, 0.0 - float(raw)]
+        else:
+            out = [float(x) for x in raw]
+        if len(out) == 3 and all(map(math.isfinite, out)):
+            return out
+    except (TypeError, ValueError):
+        pass
+    raise ValueError("`gravity` is true (9.80665 m/s2, down), false (none), a number (m/s2, down) or "
+                     "[x, y, z] in m/s2, Z up")
+
+
+def _gravity_words(asked, felt):
+    """What gravity the run had, as its first assumption says it."""
+    def one(g):
+        if not any(g):
+            return "no gravity"
+        if g[0] == g[1] == 0 and g[2] < 0:
+            return f"gravity acts along -Z (Z is up); g = {-g[2]:.6g} m/s2"
+        return f"gravity is [{', '.join(f'{x:.6g}' for x in g)}] m/s2 (Z is up)"
+    if felt and felt["start"] != felt["end"]:
+        return f"{one(felt['start'])} at the start, and the world changed it: {one(felt['end'])} at the end"
+    if felt:
+        return one(felt["start"])
+    return one(asked if isinstance(asked, list) else [0.0, 0.0, -9.80665 if asked else 0.0])
+
+
+# ── the project's own world (`dyn_world.py`) ────────────────────────────────
+
+def _world(raw):
+    """The engine's `world`, checked for its shape: the harness has found the file."""
+    if raw in (None, {}):
+        return None
+    if raw == {"prepare": True}:                # a script's `design()`: no world, and nothing run
+        return raw
+    if not isinstance(raw, dict) or not raw.get("file"):
+        raise ValueError("`world` is {file, args, inputs, seed}")
+    if not raw.get("path"):
+        raise ValueError(f"`world.file` {raw['file']!r} is found in the project's folder by the harness")
+    seed = raw.get("seed", 0)
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError("`world.seed` is a whole number, 0 or more")
+    args, given = raw.get("args") or {}, raw.get("inputs") or {}
+    if not isinstance(args, dict):
+        raise ValueError("`world.args` is {name: value}, what the file reads with `w.arg(name, default)`")
+    if not isinstance(given, dict):
+        raise ValueError("`world.inputs` is {name: a number or [[t, value], ...]}")
+    for name, v in given.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            continue
+        try:
+            given = {**given, name: sorted([float(t), float(x)] for t, x in v)}
+        except (TypeError, ValueError):
+            raise ValueError(f"`world.inputs.{name}` is a number or [[t, value], ...]") from None
+    return {**raw, "seed": seed, "args": args, "inputs": given}
+
+
+def _world_lines(w):
+    """What the world came to, first in the summary."""
+    checks = w["checks"]
+    count = {v: sum(c["verdict"] == v for c in checks) for v in ("PASS", "FAIL", NOT_MEASURED)}
+    out = [f"in {w['file']}: " + (", ".join(f"{n} {v}" for v, n in count.items() if n) if checks
+                                  else "it makes no checks")]
+    for c in sorted(checks, key=lambda c: c["verdict"] != "FAIL"):
+        out.append(f"{c['verdict']} {c['name']}" + (f": {c['says']}" if c["says"] else "")
+                   + (f" (t = {c['t_s']:g} s)" if c["verdict"] == "FAIL" else "")
+                   + (f" ({c['why']})" if c.get("why") else ""))
+    if w.get("ended"):
+        out.append(f"the world ended the run at t = {w['ended']['t_s']:g} s: {w['ended']['why'] or 'no reason given'}")
+    if w.get("results") is not None:
+        out.append("results " + json.dumps(w["results"])[:900])
+    for what, words in (("args_never_read", "given in world.args and never read by the file"),
+                        ("commands_never_read", "commanded by the controller, and neither an actuator nor "
+                                                "read by the world")):
+        if w.get(what):
+            out.append(f"{', '.join(w[what])}: {words}")
+    return out
+
+
+def _world_assumptions(run, w):
+    out = [f"{run['world']['file']} is the project's own code, run unfenced in the engine's process: what is "
+           f"around the design, the sensors and the checks are what that file says, and nothing here "
+           f"judges how like the real place they are"]
+    for name, s in w["sensors"].items():
+        rate = f"{s['rate_hz']:g} Hz" if s["rate_hz"] else "every control step"
+        out.append(f"sensor {name}: taken {rate}, delivered {s['delay_s']:g} s later; "
+                   + (s["stands_for"] or "the world does not say what it stands for or leaves out"))
+    if run.get("controller") and w["sensors"]:
+        out.append("the controller is a process of its own and was sent these readings and its own encoders "
+                   "and tachometers, never the world's true state")
+    out.append("the design touches the world on its collision shapes (convex), by MuJoCo's soft contact with "
+               "friction that does not depend on speed, load or heat: no tyre or ground deforms. Those "
+               "contacts (`world.touched`) are not checked again on the exact solids")
+    return out + [f"the world says: {n}" for n in w["notes"]]
 
 
 # ── in step with other simulations (`coupled.py`) ───────────────────────────
@@ -788,6 +924,11 @@ class Together:
             from .stress_inputs import NotMeasured
             raise NotMeasured("motion: " + next((w for w in got["warnings"] if "CUT SHORT" in w),
                                                 "it was cut short"))
+        ended = (got.get("world") or {}).get("ended")
+        if ended:
+            from .stress_inputs import NotMeasured
+            raise NotMeasured(f"motion: the world ended it at t = {ended['t_s']:g} s ({ended['why']}), before the "
+                              f"rest: give `duration_s` no longer than that, or leave `w.stop` out of it here")
 
     def engine(self, command, work):
         """Run the engine's process, answering each of its exchanges."""
@@ -838,5 +979,5 @@ class Together:
 
     def answer(self):
         keep = ("status", "joints", "bases", "contacts", "collisions", "controller", "energy", "guessed",
-                "series_path", "summary", "warnings", "assumptions", "dt_s", "springs")
+                "series_path", "summary", "warnings", "assumptions", "dt_s", "springs", "world")
         return {"warnings": [], **{k: self.first[k] for k in keep if k in (self.first or {})}}

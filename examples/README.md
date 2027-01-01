@@ -1,6 +1,6 @@
 # Example projects
 
-Five small projects, each a folder you can copy and open in Claude Code with
+Six small projects, each a folder you can copy and open in Claude Code with
 Intuition CAD registered. Each has its designs in `parts/` (and `assemblies/`),
 a `project.toml` whose `[[requirement]]` items `check scope=project` measures,
 an `ATHENA.md` with the printer and preferences, and a README saying what to ask.
@@ -12,6 +12,7 @@ an `ATHENA.md` with the printer and preferences, and a README saying what to ask
 | [`hinged-box/`](hinged-box/) | A box with a pin hinge and a library dowel pin: the lid swept to 110 degrees, held, taken apart, print-checked. |
 | [`desk-robot-arm/`](desk-robot-arm/) | A 3-servo arm with library SG90 servos mounted by screws: sweep, joint torque, balance, reach. |
 | [`pi-zero-case/`](pi-zero-case/) | A snap-fit case for a Raspberry Pi Zero 2 W from the parts library, print-checked layer by layer. |
+| [`rc-car/`](rc-car/) | A small RC car in two worlds of the project's own: a yard to drive it in yourself on the design page, and a taped line it follows on five noisy sensors. |
 
 Every requirement in every example passes on the kernel; `tests/test_kernel_examples.py`
 builds each one through the real server and fails if any requirement FAILS.

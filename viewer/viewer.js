@@ -152,8 +152,41 @@
     camera.left = -halfW; camera.right = halfW; camera.top = halfH; camera.bottom = -halfH;
     camera.near = 0.1; camera.far = far * 2;
     camera.updateProjectionMatrix();
+    if (lens) aim(w, h);
     putAway();
     draw();
+  }
+  /* The eye in a world: a lens with perspective that stays behind what moves, or
+   * stands still and looks at it. `eye` still says from which side and how far. */
+  var lens = null, heading = 0, riding = true, stood = null, before = null;
+  function follow_(on) {
+    if (on && !lens) {
+      before = { az: eye.az, el: eye.el, scale: eye.scale, at: eye.at.clone() };
+      lens = new T.PerspectiveCamera(42, 1, 1, 1e5); lens.up.set(0, 0, 1);
+      eye.az = Math.PI; eye.el = 0.42; eye.scale = reach * 1.5; heading = 0; stood = null;
+      renderer.setClearColor(dark() ? 0x20262e : 0xcfdde8, 1);
+    } else if (!on && lens) {
+      lens = null; eye.az = before.az; eye.el = before.el; eye.scale = before.scale; eye.at.copy(before.at);
+      shine(all.getCenter(new T.Vector3()), reach); place(); paper();
+    }
+  }
+  function chase(m) {                        // m: where the followed part is
+    if (!lens) return;
+    if (m) {
+      var e = m.elements, to = all.getCenter(new T.Vector3()).applyMatrix4(m), turned = Math.atan2(e[1], e[0]);
+      if (stood === null) { heading = turned; eye.at.copy(to); }
+      if (riding) heading += Math.atan2(Math.sin(turned - heading), Math.cos(turned - heading)) * 0.07;
+      eye.at.lerp(to, 0.35); stood = true;
+    }
+    shine(eye.at, Math.max(reach * 4, 500));
+    place();
+  }
+  function aim(w, h) {
+    var far = eye.scale * 2.9, az = eye.az + heading, el = Math.max(0.03, eye.el);
+    lens.position.set(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)).multiplyScalar(far).add(eye.at);
+    lens.lookAt(eye.at);
+    lens.aspect = w / h; lens.near = Math.max(1, far / 40); lens.far = Math.max(8e4, far * 4);
+    lens.updateProjectionMatrix();
   }
   function perPixel() { return eye.scale * 2 / Math.min(view.clientWidth || 800, view.clientHeight || 600); }
   function resize() {
@@ -221,7 +254,7 @@
   canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
   canvas.addEventListener("pointerdown", function (e) {
     canvas.focus({ preventScroll: true });
-    if (e.button === 0 && live && data && (drawMode || e.shiftKey)) {
+    if (e.button === 0 && !lens && live && data && (drawMode || e.shiftKey)) {
       canvas.setPointerCapture(e.pointerId);
       pressed = { x: e.clientX, y: e.clientY };
       endStroke(); ink(e);
@@ -229,12 +262,13 @@
     }
     held = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, touch: e.pointerType === "touch" };
     if (held.touch) fingers[e.pointerId] = [e.clientX, e.clientY];
-    else if (e.button === 0 && !measuring) held.hit = under(e);
-    if (e.button !== 0 || held.touch || held.hit) canvas.setPointerCapture(e.pointerId);
+    else if (e.button === 0 && !measuring && !lens) held.hit = under(e);
+    if (e.button !== 0 || held.touch || held.hit || lens) canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener("pointermove", function (e) {
     if (pressed) { ink(e); return; }
     if (!held) {
+      if (lens) return;
       // Shift held over the part is drawing, with no button: as in the Mac app
       if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && live && data && !measuring) { ink(e); return; }
       endStroke(); hover(e); return;
@@ -251,7 +285,7 @@
     var dx = e.clientX - held.x, dy = e.clientY - held.y;
     held.x = e.clientX; held.y = e.clientY;
     if (held.touch) fingers[e.pointerId] = [e.clientX, e.clientY];
-    if (held.button === 0 && !held.touch) {                // a plain drag moves the part it is on, or says what turns it
+    if (held.button === 0 && !held.touch && !lens) {                // a plain drag moves the part it is on, or says what turns it
       if (!held.drag && held.hit && Math.hypot(e.clientX - held.sx, e.clientY - held.sy) > 4) held.drag = grab(held.hit);
       if (held.drag) { pull(held.drag, e.clientX, e.clientY); return; }
       if (!hinted && Math.hypot(e.clientX - held.sx, e.clientY - held.sy) > 24) {
@@ -274,6 +308,7 @@
     delete fingers[e.pointerId];
     held = null;
     if (h && h.drag) { letGo(); return; }
+    if (lens) return;
     if (h && e.type === "pointerup" && h.button === 0 && Math.hypot(e.clientX - h.sx, e.clientY - h.sy) <= 4) click(e);
   }
   canvas.addEventListener("pointerup", up);
@@ -847,7 +882,7 @@
   function air(sim) {
     var make = (window.intuitionSims || {})[sim.kind];
     return make && make(sim, { T: T, scene: scene, reach: reach, bodies: bodies, byName: byName, clip: clip,
-                               bytes: bytes, tint: tint, fmt: fmt, dark: dark() });
+                               bytes: bytes, tint: tint, fmt: fmt, dark: dark(), follow: follow_, chase: chase, readout: readout, reach: reach });
   }
   /* The bodies a simulation is about: the ones stress or heat was solved on,
      else the ones it moves. The rest are faded while it plays. */
@@ -1340,6 +1375,7 @@
   function busy(on) { working = on; ready(); }
   function bare() { if (!data) say($("design").value.replace(/\.py$/, "") + " has no code yet."); }
   function take(next, home) {
+    stopDrive();
     var keep = data && data.design === next.design ? values : {}, sameView = data && data.design === next.design && !home;
     stopShow();
     // pins stay where they were put; a rebuild renumbers faces, so picks and lines go
@@ -1395,12 +1431,13 @@
   var onScreen = true;
   if (inChat && window.IntersectionObserver) new IntersectionObserver(function (seen) { onScreen = seen[seen.length - 1].isIntersecting; }).observe(view);
   function watch() {
-    if (document.hidden || !onScreen || working || !$("design").value) return;
+    if (document.hidden || !onScreen || working || (driving && !driving.over) || !$("design").value) return;
     var design = $("design").value;
     api("status?design=" + encodeURIComponent(design)).then(function (got) {
       if (gone || working || design !== $("design").value) return;
       code[design] = got.ok && got.code;       // a file that was emptied or deleted has none
       sims = (got.ok && got.sims) || [];
+      if (!driving) offerWorlds((got.ok && got.worlds) || []);
       if (!ready()) { if (!show_) bare(); return; }
       if (sentStamp && got.marks_read === sentStamp) wasRead();
       if (got.changed) run(true);
@@ -1424,7 +1461,7 @@
     api("save", { design: data ? data.design : "" }).then(function (got) { tell(got.ok ? "Saved" : "Not saved", got.ok ? got.path : got.text); });
   };
   $("design").onchange = function () {
-    stopShow(); sims = []; results(); stop();
+    stopDrive(); offerWorlds([]); stopShow(); sims = []; results(); stop();
     if (writing) writing.done(false);
     dropPicks(); dropDrawing(); sentStamp = "";
     pins.forEach(function (p) { if (p.badge) p.badge.remove(); }); pins = [];
@@ -1440,13 +1477,161 @@
     else if (e.key === "f" || e.key === "F") fit("home");
   });
 
+  // ── trying it: the person in one of the project's worlds ─────────────────
+  // The server runs the engine; here the inputs are read and its frames drawn a
+  // moment late, so that they can be drawn between.
+  var worlds = [], driving = null, LATE = 0.05;
+  function offerWorlds(list) {
+    if (String(list) !== String(worlds)) {
+      worlds = list; $("worldPick").textContent = "";
+      worlds.forEach(function (w) { var o = el("option", "", w.replace(/^worlds\//, "").replace(/\.py$/, "")); o.value = w; $("worldPick").append(o); });
+    }
+    show("try", live && (worlds.length > 0 || !!driving)); show("worldPick", live && worlds.length > 1);
+    $("worldPick").disabled = !!driving; $("try").disabled = !driving && (working || !data);
+  }
+  function readout(rows, checks) {
+    if (!rows) { if (!driving) show("drive", false); return; }
+    show("drive", true); show("driveInputs", !!driving); show("again", !!driving);
+    var list = $("driveReads"), names = Object.keys(rows);
+    if (list.dataset.names !== names.join("|")) {
+      list.dataset.names = names.join("|"); list.textContent = "";
+      names.forEach(function (n) { list.append(el("dt", "", n), el("dd", "", "")); });
+    }
+    names.forEach(function (n, i) {
+      var v = rows[n], text = typeof v === "number" ? fmt(v, 2) : v === null || v === undefined ? "" : Array.isArray(v) ? v.join(" ") : String(v);
+      if (list.children[2 * i + 1].textContent !== text) list.children[2 * i + 1].textContent = text;
+    });
+    if (checks) verdicts("", checks);
+  }
+  function verdicts(words, checks) {
+    var box = $("driveSays"), key = JSON.stringify([words, checks]);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key; box.textContent = words;
+    (checks || []).forEach(function (c) {
+      box.append(el("p", c.verdict === "PASS" ? "pass" : c.verdict === "FAIL" ? "fail" : "", c.verdict + " " + c.name + (c.says ? ": " + c.says : "")));
+    });
+  }
+  function held_(k) { return k.length === 1 ? k.toLowerCase() : k; }
+  function padOf(name) {                     // "-axis1", "axis2", "button7" of the first game controller
+    var m = /^(-?)(axis|button)(\d+)$/.exec(name || ""), pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    var pad = Array.prototype.find.call(pads || [], function (p) { return p; });
+    if (!m || !pad) return 0;
+    var v = m[2] === "axis" ? pad.axes[+m[3]] || 0 : (pad.buttons[+m[3]] || {}).value || 0;
+    return Math.abs(v) < 0.08 ? 0 : m[1] ? -v : v;
+  }
+  function inputsNow() {
+    var out = {};
+    driving.inputs.forEach(function (i) {
+      var s = i.spec, v = i.slid, keys = Object.keys(s.keys || {}).filter(function (k) { return driving.keys[held_(k)]; }), p = padOf(s.pad);
+      if (keys.length) v = keys.reduce(function (sum, k) { return sum + s.keys[k]; }, 0);
+      else if (p) v = s.rest + (p > 0 ? p * (s.high - s.rest) : p * (s.rest - s.low));
+      v = Math.max(s.low, Math.min(s.high, v));
+      if (!i.sliding && i.bar.value !== String(v)) i.bar.value = v;
+      out[s.name] = v;
+    });
+    return out;
+  }
+  var KEYS = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", " ": "Space" };
+  function listInputs(specs) {
+    var box = $("driveInputs"); box.textContent = "";
+    driving.inputs = specs.map(function (s) {
+      var i = { spec: s, slid: s.rest, sliding: false, bar: el("input") }, row = el("label", "", s.name + (s.unit ? " (" + s.unit + ")" : ""));
+      var springs = s.pad || Object.keys(s.keys || {}).length;      // let go, it goes back; one with neither stays
+      i.bar.type = "range"; i.bar.min = s.low; i.bar.max = s.high; i.bar.step = "any"; i.bar.value = s.rest;
+      i.bar.oninput = function () { i.sliding = true; i.slid = Number(i.bar.value); };
+      i.bar.onchange = i.bar.onpointerup = function () { i.sliding = false; if (springs) i.slid = s.rest; i.bar.blur(); };
+      row.prepend(el("span", "keys", Object.keys(s.keys || {}).map(function (k) { return KEYS[k] || k.toUpperCase(); }).join(" ")));
+      row.append(i.bar); box.append(row);
+      return i;
+    });
+  }
+  function startDrive() {
+    if (working || !data || driving) return;
+    stopShow(); results(); pin(null); dropPicks(); select(-1); stop(); setDrawMode(false); setMeasuring(false); menu(false);
+    var mine = driving = { world: $("worldPick").value || worlds[0], keys: {}, inputs: [], frames: [], n: 0, scene: null, t: null, over: false,
+                           was: Object.assign({}, values) };
+    $("try").textContent = "Stop"; $("app").classList.add("showing", "driving"); show("run", false); offerWorlds(worlds);
+    collisions({ ok: true, collisions: [], untested: [] });
+    $("driveReads").textContent = ""; $("driveReads").dataset.names = ""; $("driveInputs").textContent = "";
+    show("drive", true); verdicts("Getting the world ready…"); canvas.focus({ preventScroll: true });
+    api("drive", { design: data.design, do: "start", world: mine.world }).then(function (got) {
+      if (driving !== mine) return;
+      if (!got.ok) { ended({ error: got.text }); return; }
+      ask(mine);
+    });
+  }
+  function ask(mine) {
+    if (driving !== mine || mine.over) return;
+    api("drive", { design: data.design, do: "go", inputs: inputsNow(), after: mine.n, told: !!mine.scene }).then(function (got) {
+      if (driving !== mine || mine.over) return;
+      if (!got.ok) { ended({ error: got.text }); return; }
+      if (got.told && !mine.scene) {
+        follow_(true);
+        mine.scene = window.intuitionWorld(got.told, { T: T, scene: scene, bodies: bodies, byName: byName, dark: dark(), reach: reach });
+        show("driveInputs", true); show("again", true); verdicts(""); listInputs(got.told.inputs);
+      }
+      if (got.frame) { mine.n = got.n; mine.frames.push(got.frame); if (mine.frames.length > 90) mine.frames.shift(); }
+      if (got.done) { ended(got.done); return; }
+      setTimeout(function () { ask(mine); }, got.frame ? 0 : 20);
+    });
+  }
+  function drawDrive(now) {
+    var d = driving, f = d && d.frames;
+    if (!d || !d.scene || !f.length) return;
+    var newest = f[f.length - 1].t, pace = f[f.length - 1].speed || 1;
+    d.t = d.t === null ? newest - LATE : d.t + Math.min(now - d.at, 100) / 1000 * Math.min(1, pace);
+    d.at = now;
+    d.t += (newest - LATE - d.t) * 0.05;       // drawn a little behind the newest, smoothly
+    while (f.length > 2 && f[1].t <= d.t) f.shift();
+    var a = f[0], b = f[1] || a, u = b === a ? 0 : Math.max(0, Math.min(1, (d.t - a.t) / (b.t - a.t)));
+    chase(d.scene.pose(a, b, u));
+    if (d.over) return;
+    var rows = { "time (s)": b.t };
+    Object.keys(b.logs).forEach(function (k) { rows[k] = b.logs[k]; });
+    readout(rows);
+    if (pace < 0.9) verdicts("Running at " + fmt(pace, 2) + "× real time: this computer cannot keep up");
+  }
+  function ended(done) {                       // what it came to, until the person starts again or stops
+    driving.over = true;
+    var words = done.error ? "It stopped: " + done.error + (done.where && done.where.line ? " (line " + done.where.line + ")" : "")
+      : (done.ended ? done.ended.why : "Ended") + ".";
+    verdicts(words, done.checks);
+    $("driveInputs").textContent = ""; $("driveInputs").append(el("span", "sub", done.kept ? "Your agent can run this drive again." : ""));
+    show("again", true);
+  }
+  function stopDrive() {
+    var was = driving;
+    if (!was) return Promise.resolve();
+    driving = null;
+    if (was.scene) was.scene.dispose();
+    follow_(false); show("drive", false); show("run", true); verdicts("");
+    $("try").textContent = "Try it"; $("app").classList.remove("showing", "driving"); offerWorlds(worlds);
+    motions(); askPose(); ready();
+    return was.over ? Promise.resolve() : api("drive", { do: "stop" });
+  }
+  $("try").onclick = function () { if (!driving) startDrive(); else if (driving.over || !driving.scene) stopDrive(); else api("drive", { do: "stop" }); };
+  $("again").onclick = function () { stopDrive().then(startDrive); };
+  $("driveView").onclick = function () {
+    riding = !riding; this.textContent = riding ? "Hold the view" : "Turn with it"; this.setAttribute("aria-pressed", String(!riding));
+    canvas.focus({ preventScroll: true });
+  };
+  window.addEventListener("keydown", function (e) {
+    if (!driving || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "Escape") { stopDrive(); e.preventDefault(); return; }
+    if (!driving.inputs.some(function (i) { return Object.keys(i.spec.keys || {}).some(function (k) { return held_(k) === held_(e.key); }); })) return;
+    e.preventDefault(); e.stopImmediatePropagation(); driving.keys[held_(e.key)] = true;
+  }, true);
+  window.addEventListener("keyup", function (e) { if (driving) delete driving.keys[held_(e.key)]; }, true);
+  window.addEventListener("blur", function () { if (driving) driving.keys = {}; });
+
   (function loop(now) {
     requestAnimationFrame(loop);
+    if (driving) drawDrive(now);
     if (data) step(now);
     if (!wanted) return;
     wanted = false;
-    renderer.render(scene, camera);
-    if (data) { follow(); tags(); }
+    renderer.render(scene, lens || camera);
+    if (data && !lens) { follow(); tags(); }
   })(performance.now());
 
   paper(); resize();
@@ -1500,6 +1685,7 @@
     picks: function () { return chosen.map(function (c) { return { body: bodies[c.b].data.name, kind: c.kind, index: c.index, says: said(c) }; }); },
     pins: function () { return pins.map(function (p) { return { text: p.text, sent: p.sent }; }); },
     drawing: function () { return drawing; }, sent: function () { return sentStamp; },
+    driving: function () { return driving && { scene: !!driving.scene, frames: driving.n, t: driving.t, over: driving.over, world: driving.world }; },
     where: function (name, at) { return onScreen_(name, at); }
   };
 })();

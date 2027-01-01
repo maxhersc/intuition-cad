@@ -37,6 +37,8 @@ Controllers (`controllers/*.py`) and `coupled`'s `code` links run the project's 
 | `query(name, **args)` | the whole answer of a `measure` or `simulate` query, as data, asked as a call would ask it (project settings and all). `measured` is always there; NOT MEASURED comes back as `measured: false` with why, and the script goes on |
 | `variant({P name: value}).query(...)` | the same on a copy of the design rebuilt with those numbers in the study's kernel; the design and its file are untouched. A value the program cannot build is NOT MEASURED; a name `P` does not state raises |
 | `log(name, value)` | kept by the server the moment it is said, so a stop or an error does not lose it |
+| `design(**motion args)` | the design to build a simulation of your own on: `.parts`, `.bodies`, `.joints`, `.links` (masses, centres, inertias, axes, mesh files), `.spec()` a MuJoCo `MjSpec` of it, `.poses(model, data)` |
+| `show(frames, things, checks, follow, title)` | plays what the script worked out on the design page, as its own numbers; `run_code({args: {help: true}})` has the fields |
 | `args`, `seed` | what the call passed |
 | `result` | set it; it is the answer's `result` |
 

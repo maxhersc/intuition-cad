@@ -58,9 +58,9 @@ def result(it, kernel, state=None):
 # ═════════════════════════════════════════════════════════════════════════════
 section("Declaring: the same fields as the query, and nothing else")
 
-check("the six kinds, `held`, the two finite-element, the two temperature, the three print, four make, three cnc "
-      "and three lifting kinds are listed with their fields for the agent",
-      all(k in A.KINDS and k in A.DEEP and k in A.kinds_text() for k in A.MACHINE) and len(A.MACHINE) == 25
+check("the six kinds, `held`, the two finite-element, the two temperature, the three print, four make, three cnc, "
+      "the world and three lifting kinds are listed with their fields for the agent",
+      all(k in A.KINDS and k in A.DEEP and k in A.kinds_text() for k in A.MACHINE) and len(A.MACHINE) == 26 and "world" in A.MACHINE
       and set(A.LIFTING_ARGS) <= set(A.MACHINE)
       and "held" in A.MACHINE and {"fem_stress", "fem_displacement", "thermal_max", "flow_max"} <= set(A.MACHINE)
       and set(A.PRINT_KINDS) <= set(A.MACHINE) and set(A.MAKE_KINDS) <= set(A.MACHINE)

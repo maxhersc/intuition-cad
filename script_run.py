@@ -157,6 +157,15 @@ def _one(design, msg):
         return {"raise": f"{query}: {exc}"}
 
 
+def _watchable(run_, view):
+    """What the script's `show` gave, kept for the design page (`athena_mcp._keep_sim_views`)."""
+    listed = ((llm.get_fusion_state() or {}).get("state") or {}).get("bodies") or []
+    moved = view["frames"]["parts"]
+    view["bodies"] = {b["name"]: b["name"] if b["name"] in moved else b.get("component")
+                      for b in listed if b["name"] in moved or b.get("component") in moved}
+    run_.shown = view
+
+
 def _end_group(proc):
     """Stop whatever the script started and left running. Before *proc* is reaped, so that its
     number is still its own."""
@@ -173,6 +182,7 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
     deadline = began + limit
     carried, log, calls, counts = Carried(), [], [], {}
     status, result, error, running = "DONE", None, None, None
+    showed = False
     before_poll = getattr(llm._call_hooks, "poll", None)
     progress = getattr(llm._call_hooks, "progress", None)
 
@@ -220,6 +230,10 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
                 if "log" in msg:
                     log.append(msg["log"])
                     llm.note_progress(f"script: {msg['log'][0]} = {str(msg['log'][1])[:200]}")
+                elif "show" in msg:
+                    if design.run is not None:
+                        _watchable(design.run, msg["show"])
+                        showed = True
                 elif "call" in msg:
                     n = sum(counts.values()) + 1
                     query = str(msg.get("query"))
@@ -283,6 +297,10 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
     for name, words in (("not_measured", "NOT MEASURED in a call"), ("doubts", "DOUBT from a call")):
         if out[name]:
             head.append(f"{len(out[name])} {words}: " + " | ".join(out[name][:3]))
+    if showed:
+        out["shown"] = ("what it gave `show` can be watched on the design page (`page`, Run): a picture of the "
+                        "script's own numbers, not a simulation of this harness")
+        head.append(out["shown"])
     if out["estimates"]:
         head.append(f"rests on {len(out['estimates'])} estimate(s), see `estimates`")
     out["summary"] = ". ".join(head)

@@ -983,6 +983,9 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
                  f"{'kept' if v['ok'] else 'BROKEN'}, worst {v['worst']:g} at {v['at_s']:g} s")
               + (" (IN DOUBT, see `doubts`)" if v.get("doubts") else "")
               for v in verdicts]
+    if engine and engine.get("world"):
+        from .motion import _world_lines
+        words += _world_lines(engine["world"])
     if changed:
         words.append("judged with " + ", ".join(f"{k} {v:g}" for k, v in changed.items())
                      + ", not the default")

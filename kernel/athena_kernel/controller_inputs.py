@@ -127,16 +127,16 @@ def _sensors(raw, joints, inputs, together=False):
             words[name] = f"the signal {s.get('of')}, exact, as of the last exchange"
             continue
         if kind in LATER_SENSORS:
-            raise ValueError(f"`{what}`: a {kind} sensor is not built yet "
-                             f"(CONTROLLER_SIM.md step 4); this build reads "
-                             f"{' and '.join(SENSOR_KINDS)}")
+            raise ValueError(f"`{what}`: a {kind} sensor is not built in here, where the kinds are "
+                             f"{' and '.join(SENSOR_KINDS)}: a `world` file gives the controller any "
+                             f"sensor it can work out, with `w.sensor(name, read, rate_hz=, delay_s=)`")
         if kind not in SENSOR_KINDS:
             raise ValueError(f"`{what}.kind` is one of {', '.join(SENSOR_KINDS)}")
         later = sorted(set(s) & set(LATER_SENSOR_FIELDS))
         if later:
-            raise ValueError(f"`{what}`: {later[0]!r} is not built yet (CONTROLLER_SIM.md "
-                             f"step 4): this build's sensors are ideal, quantised only by a "
-                             f"stated count")
+            raise ValueError(f"`{what}`: {later[0]!r} is not built in here: these two sensors are "
+                             f"ideal, quantised only by a stated count. A `world` file's "
+                             f"`w.sensor(...)` has a rate, a delay and whatever noise it is written with")
         joint, motion = _joint(s, what, joints)
         count_field = "counts_per_mm" if motion == "slider" else "counts_per_rev"
         stray = sorted(set(s) - {"kind", "joint", "source", count_field})

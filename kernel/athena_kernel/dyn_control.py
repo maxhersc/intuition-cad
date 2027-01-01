@@ -253,8 +253,9 @@ class Actuator:
 class Loop:
     """The controller process and the actuators and sensors it is wired to."""
 
-    def __init__(self, spec, dt, jinfo, workdir="."):
+    def __init__(self, spec, dt, jinfo, workdir=".", world=None):
         self.spec, self.dt = spec, dt
+        self.world = world                 # its sensors, and who takes commands that are no actuator's
         self.by_joint = {}
         for j in jinfo:
             self.by_joint.setdefault(j["joint"], j)        # the first dof of each joint
@@ -316,7 +317,9 @@ class Loop:
         self.rate = 1.0 / (self.period * self.dt)
         self.rate_wanted = float(rate)
         io = {"sensors": {n: {"kind": s["kind"], "joint": s.get("joint"),
-                              "unit": self._unit(s)} for n, s in sorted(self.sensors.items())},
+                              "unit": self._unit(s)} for n, s in sorted(self.sensors.items())}
+              | {n: {"kind": "world", "joint": None, "unit": s.unit}
+                 for n, s in (self.world._sensors.items() if self.world else ())},
               "actuators": {n: {"kind": a.kind, "joint": a.joint,
                                 "command": list(COMMANDS[a.kind])}
                             for n, a in self.actuators.items()},
@@ -418,6 +421,8 @@ class Loop:
                 last = self._last_quantised.get(name)
                 self._last_quantised[name] = now
                 out[name] = 0.0 if last is None else (now - last) / (self.period * self.dt)
+        if self.world:
+            out.update(self.world.readings())
         return out
 
     def control(self, t, d):
@@ -446,6 +451,8 @@ class Loop:
                     else:
                         self.said("ignored", name, f"a command for the output {name} is "
                                   f"{{'value': a number}}", t)
+                elif a is None and self.world:
+                    self.world.take(name, cmd)
                 elif a is None:
                     self.said("ignored", name, f"{name!r} is not an actuator (the actuators "
                               f"are {', '.join(self.actuators) or 'none'})", t)
@@ -453,7 +460,8 @@ class Loop:
                     a.take(cmd, self.said, t)
         self.times.append(t)
         for name, v in readings.items():
-            self.readings.setdefault(name, []).append(v)
+            if name in self.sensors:            # (the world keeps its own)
+                self.readings.setdefault(name, []).append(v)
         for name, a in self.actuators.items():
             self.commands.setdefault(name, []).append(a.commanded())
 
