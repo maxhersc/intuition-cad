@@ -152,6 +152,10 @@ try:
     check("the builders are not", not ({"program", "program_edit", "rewind", "undo",
                                          "accept", "done", "photo"} & ro))
 
+    # The two together, against one alone: one after the other reads 2. GitHub's
+    # shared Windows runners overlap less (1.56 and 1.60 in the release runs of
+    # 2026-12-31), so the limit is looser there.
+    OVERLAP = 1.75 if sys.platform == "win32" else 1.55
     section("two designs built at the same moment run in two kernels, at once")
     # Warm both sessions (each starts its own kernel) so the timing is the
     # work and not the process start.
@@ -172,7 +176,7 @@ try:
           ra and rb and not ra["result"]["isError"] and not rb["result"]["isError"],
           (c.text(ra) or "")[:150])
     check(f"together they took {both:.1f} s: well under the {2 * alone:.1f} s two in a row would",
-          both < 1.55 * alone, (round(both, 2), round(alone, 2)))
+          both < OVERLAP * alone, (round(both, 2), round(alone, 2)))
     check("each design has its own part",
           "PlateA" in c.call("state", session="a")[1] and "PlateB" in c.call("state", session="b")[1]
           and "PlateB" not in c.call("state", session="a")[1])
