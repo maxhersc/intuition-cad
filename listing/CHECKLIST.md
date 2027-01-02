@@ -71,7 +71,11 @@ scores 100, and `.github/workflows/hol-plugin-scanner.yml` runs it on every pull
 request (HOL takes 10% off the trust score of a repository that does not). It
 scans `plugin/` and `mcp-registry/` as packages of their own, which is why each
 has its own `SECURITY.md` and licence, and `plugin/` a Dependabot file. To run
-it here: `pipx run plugin-scanner scan .`. HOL's other route, its agent registry
+it here: `pipx run plugin-scanner scan .`. Its public security score also runs
+Cisco's `mcp-scanner` over `plugin/`, which the workflow does not: one high
+finding there (an `os.environ` in `server.py` was one) caps the score at 69. With
+`cisco-ai-mcp-scanner` installed beside the scanner:
+`plugin-scanner scan . --ecosystem mcp --cisco-mcp-scan on`. HOL's other route, its agent registry
 (`/api/v1/register`), is for hosted agents and is not used.
 
 ### 5. Smithery (smithery.ai)

@@ -32,7 +32,8 @@ plugin in another repository. It takes our `plugin/` folder, which has the
 Keywords are brand-scoped because xAI's contributing guide pushes back on
 generic ones (they trigger Grok Build's plugin suggestion on unrelated asks).
 
-Not verified: that Grok Build fills in `${CLAUDE_PLUGIN_ROOT}` and passes the
-project folder as Claude Code does. Install it there once and `build` a part
+Not verified: that Grok Build fills in `${CLAUDE_PLUGIN_ROOT}` and
+`${CLAUDE_PROJECT_DIR}` as Claude Code does. Without the second the server stops
+and says the project folder was not passed. Install it there once and `build` a part
 before opening the pull request. Their notes say to submit from an official
 organization rather than a personal account.
