@@ -36,11 +36,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
       # MuJoCo has no Python 3.14 build for Intel Macs (pyproject.toml leaves it out there)
       - run: |
           if [ "${{ matrix.name }}" = macos-x86_64 ]; then sed -i '' '/^mujoco/d; /^coacd/d' requirements.txt; fi
@@ -54,7 +54,7 @@ jobs:
           python -c "import kernel_fetch; kernel_fetch.remove()"
           git checkout -q requirements.txt
           sha256sum *.tar.xz 2>/dev/null || shasum -a 256 *.tar.xz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: kernel-${{ matrix.name }}
           path: "*.tar.xz"
@@ -66,7 +66,7 @@ jobs:
           exe=$(find unpacked -path "*bin/freecadcmd*" -type f | head -1)
           export AI_CAD_KERNEL="$PWD/$exe"
           python tests/run_tests.py kernel examples 2>&1 | tee suite.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-${{ matrix.name }}

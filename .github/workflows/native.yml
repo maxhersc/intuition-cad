@@ -29,8 +29,8 @@ jobs:
           - {tag: macos-aarch64, os: macos-15, target: aarch64-apple-darwin, file: libathena_native.dylib}
           - {tag: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, file: athena_native.dll}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Packages
@@ -63,7 +63,7 @@ jobs:
             # a skip here would mean nothing was compared
             if grep -q "^SKIP" out.txt; then exit 1; fi
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.tag }}
           path: native/lib/
