@@ -246,11 +246,11 @@ THERMAL_ARGS = ("body", "k_w_mk", "k_source", "temperatures", "heat", "convectio
                 "contacts", "streams", "transient", "infill", "density_g_cm3", "density_source",
                 "cp_j_kgk", "cp_source")
 #: A `run`: what `run_code` takes, and what to judge of the answer. It knows no query by name.
-RUN_ARGS = ("query", "file", "args", "seed", "time_limit_s", "checks", "limits", "despite")
+RUN_ARGS = ("query", "file", "command", "python", "args", "seed", "time_limit_s", "checks", "limits", "despite")
 #: The same for `simulate coupled`; what it is judged on are its own `limits`.
 COUPLED_ARGS = ("duration_s", "step_s", "joints", "motion", "heat", "runs", "states", "signals",
                 "limits", "source", "time_limit_s", "code", "max_steps", "max_formula_chars",
-                "step_tolerance", "grid_tolerance", "check")
+                "step_tolerance", "grid_tolerance", "check", "world")
 #: The same for `simulate flow`.
 FLOW_ARGS = ("bodies", "heat", "fans", "openings", "sides", "domain", "fluid", "inlet_c", "k_w_mk",
              "k_source", "materials", "contacts", "resistances", "buoyancy", "turbulence", "cell_mm",
@@ -644,9 +644,12 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         item["of"] = limits.get("of")
         item["limit_source"] = _limit_source(limits.get("limit_source"))
     elif kind == "run":
-        if not isinstance(sim.get("query", sim.get("file")), str) or ("query" in sim) == ("file" in sim):
-            problems.append(f"{label}: needs `query` (any `simulate` or `measure` query) or `file` (a script of "
-                            f"the project), one of them, with its `args`")
+        if sim.get("query") == "run_code" and ("file" in sim or "command" in sim):
+            del sim["query"]                    # the tool's name, and not a query: what it runs is beside it
+        named = [k for k in ("query", "file", "command") if k in sim]
+        if len(named) != 1 or not isinstance(sim[named[0]], (str, list)):
+            problems.append(f"{label}: needs `query` (any `simulate` or `measure` query), `file` (a script of "
+                            f"the project) or `command` (a program), one of them, with its `args`")
         if not isinstance(sim.get("args", {}), dict) and "query" in sim:
             problems.append(f"{label}: `args` is the query's own arguments")
         if not isinstance(sim.get("checks", []), list):
@@ -1388,7 +1391,7 @@ def _run_result(item, sim, measure, out) -> Result:
     run that is UNSOUND keeps a check from passing, unless the item says `despite` why. A script's own
     checks have weighed its queries already (`script_run.DOUBTED`)."""
     asked = dict(sim.get("args") or {}) if "query" in sim else {
-        k: sim[k] for k in ("file", "args", "seed", "time_limit_s") if k in sim}
+        k: sim[k] for k in ("file", "command", "python", "args", "seed", "time_limit_s") if k in sim}
     try:
         got = measure(sim["query"] if "query" in sim else "run_code", **asked)
     except ValueError as exc:                     # refused in words (`llm.PipelineError` is one): nothing was run

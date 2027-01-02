@@ -1,12 +1,12 @@
 # Worlds: what is around a design, what it senses there, and a person at the controls
 
-A **world** is a Python file of the project, `worlds/<name>.py`, that the dynamics engine runs beside `motion`. It builds the surroundings in MuJoCo, gives the controller its sensors, pushes on things, and says what counts as working. The same file is a test the agent runs, a requirement `check` measures, and a place a person drives the design on the design page.
+A **world** is code of the project, usually `worlds/<name>.py`, that the dynamics engine runs beside `motion`, on one clock with any other simulation. It builds the surroundings in MuJoCo, gives the controller its sensors, pushes on things, and says what counts as working. The same file is a test the agent runs, a requirement `check` measures, and a place a person drives the design on the design page.
 
 ```json
 {"design": "parts/arm.py", "query": "motion", "args": {"world": "worlds/bench.py"}}
 ```
 
-`run_code` is what runs it, because it runs the project's own code; `simulate` only reads, and says where to ask. Nothing in it is about a kind of machine: the tests fly a block, float one, and aim an arm with a camera (**Measured**, below). `examples/rc-car` is one whole project: an RC car to drive in a yard, and the same car following a taped line on its own sensors.
+`run_code` is what runs it, because it runs the project's own code; `simulate` only reads, and says where to ask. Nothing in it is about a kind of machine: the tests fly a block, float one, and aim an arm with a camera (**Measured**, below). Two whole projects use it: `examples/rc-car`, a car to drive in a yard and the same car following a taped line; and `examples/dock-robot`, two designs, a robot and its charging dock, each with its own code, in a furnished room somebody walks through, where the robot finds the dock by camera with a small trained network and is charged.
 
 ## Why a file and not a list of settings
 
@@ -42,7 +42,9 @@ def finish(w):                                  # the checks, and any results
     return {"x_m": x}
 ```
 
-`build`, `start`, `step` and `finish` are each optional. `DESIGN` and `MOTION` are read from the text without running it, so they are plain values. `DESIGN` is one design or a list; with none, the page offers the world to every design. `MOTION` may hold `world: {args, inputs, seed, limits}` too, so the file alone is a whole test. The call is `world: "worlds/hill.py"` or `{file, args, inputs, seed, limits}`, and what it states wins.
+`build`, `start`, `step` and `finish` are each optional. `DESIGN` is one design or a list; with none, the page offers the world to every design. `MOTION` holds `motion`'s arguments, `world: {args, inputs, seed, limits, designs, values}` among them, and `COUPLED` those of `coupled`, so the file alone is a whole test. Plain values are read from the text; ones worked out (a loop, an import) are found by importing the file in a process of its own before the run.
+
+**It need not be one Python file.** It can import anything beside it, be a folder (`worlds/yard/world.py`), a scene another program made (`.xml`, `.urdf`), or a program in any language (`command`, below). `python: ".venv/bin/python"` runs it with an interpreter of the project's, which needs `mujoco` in it and can hold anything else: PyTorch, OpenCV, a simulator. Weights and data are files (`w.file`). The call is `world: "worlds/hill.py"` or `{file, args, inputs, seed, limits}`, and what it states wins.
 
 Units are MuJoCo's (m, kg, s, rad, N) and world axes, except arguments ending in `_mm`, which are the design's own as-built coordinates.
 
@@ -51,18 +53,77 @@ Units are MuJoCo's (m, kg, s, rad, N) and world axes, except arguments ending in
 | `spec`, then `model`, `data` | MuJoCo's own objects. The design's parts are bodies by name; the floor is the geom `table`. A body the world adds takes its mass from its shapes and waits where it was put while the design settles |
 | `place(at_mm, yaw_deg, turn)`, `geoms(part)`, `body(part)`, `grip(a, b, mu, ...)` | where the design starts, its shapes, and the friction of one pair |
 | `t`, `dt`, `at(part, point_mm)`, `way(part, direction)`, `velocity(part, point_mm)`, `touching(part, thing)` | the truth, for the world's file only |
+| `add(source, name, at, yaw_deg, turn, scale, up, moves, solid, mass, density, colour)`, `move(name, at, yaw_deg, turn)` | a thing from a file or from arrays (**Things**, below), and where one moved by hand is now |
+| `camera(name, on, at_mm, forward, up, fov_deg, width, height)` | what one would see (**Cameras**, below) |
+| `value(name, default)`, `ask(query, **args)` | the other simulations (**With the other simulations**, below) |
 | `gravity` | a number (down) or a vector, read or set in any hook, also while it runs. The answer gives it at the start and the end, and the energy balance counts the change |
 | `surface(thing, size_m, exact)` | the skin of a part or a thing now, in world axes: `.points`, `.normals`, `.areas`, `.velocities`, no piece larger than `size_m`. `exact` is the design's own solid, else the shapes it collides as |
 | `push(part, force, point_mm \| at, torque)` | a force for this step; arrays `[n, 3]` of force and place put a pressure on a surface |
 | `ray`, `rays(origins, directions)`, `look(origin, forward, up, fov_deg, width, height)`, each with `reach`, `design`, `but` | what could be seen or reached: distance, normal, the thing, its colour with the picture on it, and the sky where nothing is |
 | `read(sensor)` | one of MuJoCo's own sensors |
 | `sky` | an array (a 360 by 180 degree picture), a colour, or a function of directions; or MuJoCo's own skybox |
-| `sensor(name, read, rate_hz, delay_s, unit, about, every)`, `nothing` | a reading the controller gets; `delay_s` may be a function, `every=True` hands over all that arrived since the last control step, and returning `w.nothing` loses a sample |
+| `sensor(name, read, rate_hz, delay_s, unit, about, every, to)`, `nothing` | a reading the controller gets, a number, a structure or an array; `to` is another design's controller; `delay_s` may be a function, `every=True` hands over all that arrived since the last control step, and returning `w.nothing` loses a sample |
 | `file(name)` | the path of a file beside the world or in the project: a picture, a height map, a log |
 | `input(name, rest, low, high, keys, pad, script, unit)` | something a person moves, and a script otherwise |
-| `command(name, default)` | what the controller returned under a name that is no actuator's |
+| `command(name, default, of)` | what the controller (*of* another design) returned under a name that is no actuator's |
 | `check(name, ok, says)`, `log(name, value)`, `note(text)`, `stop(why)` | the verdicts, traces, what is approximated, the end |
 | `arg(name, default)`, `rng`, `seed`, `live` | the call's conditions, seeded noise, whether a person is driving |
+
+## Things
+
+`w.add` puts in anything that is a shape: a `.glb`, `.gltf`, `.obj`, `.stl` or `.ply` with its pictures, downloaded or made by any program; arrays `{v, f, uv, picture, colour}` made in Python; or a whole MuJoCo scene or URDF robot. Trees, houses, furniture, people and vehicles are all this one call, and there is no list of them. It stands, falls and is pushed (`moves=True`), or goes where the file puts it each step (`moves="by hand"`: somebody walking). Each separate piece collides as itself, split where it is hollow. Anything else MuJoCo holds (height fields, cloth, tendons, motors) goes in through `w.spec`.
+
+A moved-by-hand thing is not stopped by what it meets: a person walks through the robot's path as written. Write what they would do, if that matters. A glTF's animation and skin are not played (it stands as drawn), and Draco or meshopt compression is not read; both are said.
+
+## Several designs
+
+```python
+MOTION = {..., "world": {"designs": {
+    "dock": {"design": "parts/dock.py", "at_mm": [0, 0, 0], "motion": {"base": "fixed", "controller": {...}}},
+    "left": "parts/chair.py", "right": {"design": "parts/chair.py", "at_mm": [0, 900, 0], "yaw_deg": 90}}}}
+```
+
+Each is a design of the project, built in a kernel of its own, with its own masses, joints, motors, springs and controller. Its parts, bodies and joints are `dock/Base` everywhere, in the world's file and in the answer, and `w.place(..., design="dock")` moves it. One design may be there many times. No controller sees another's readings or commands: what they say to each other is a sensor of one that reads a `command` of the other, with the delay and loss written in it. `controllers: {name: ...}` gives one design several. A design that changed is built again for the next run, and a kept pass is measured again.
+
+## Cameras
+
+```python
+eye = w.camera("eye", on="Rover", at_mm=(91, 0, 55), fov_deg=70, width=64, height=48)     # in build
+w.sensor("eye", lambda: blur(eye()), rate_hz=30, delay_s=0.05)                            # a numpy picture
+```
+
+It is drawn by MuJoCo's own renderer from the model that is being simulated, so that what is seen is what is touched: light, shadow, pictures, the sky, the designs as they look. `eye.distances()` is a depth camera, `eye.things()` which thing is at each pixel (labels to train on), `eye.pixel(point)` where a point lands. Where it looks and its lens can change as it runs. What each camera saw is played on the page beside the run, and live under **Try it**. It has a perfect lens and no exposure of its own: grain, blur, distortion and glare are functions round it. Where the computer has no OpenGL the same picture is made by rays, shaded and with no shadow, slowly, and the answer says so.
+
+three.js draws the page and not the cameras, because it runs in a browser: a requirement would need one open, and its scene would be a copy of the one that is simulated.
+
+## With the other simulations
+
+Run as `coupled`, the world is one of the simulations on that clock ([coupled.md](coupled.md)), and numbers go both ways at every step of it:
+
+```python
+MOTION = {..., "world": {"values": {"volts": "=volts", "hot": "=heat.Motor"}}}
+COUPLED = {"step_s": 0.05, "heat": {...},
+           "states": {"volts": {"start": 3.6, "rate": "=(4*world.charging - abs(motion.left.current))/10"}}}
+```
+
+`w.value("hot")` is the formula's number now. `world.charging` is the last `w.log("charging", ...)`, in any formula: a state's rate, a heat source, a run's argument, a limit. So heat, airflow, wings, propellers, stress, a battery and code of the project's own act on the world, and it on them, and nobody listed which.
+
+`w.ask("propeller", ...)` asks any simulation or measurement outright and waits. What is needed every step is asked once in `build`, over a grid, and read between. And `motion`'s `load_case` takes the worst instant of a run in a world to `stress`.
+
+## In any language
+
+`world: {command: ["node", "worlds/yard.js"]}` starts a program of the project and speaks to it over its stdin and stdout, a JSON object a line. It has the same four hooks and the same `w`:
+
+```
+-> {"hello": {"parts": ["Body"], "args": {}, "dt_s": 0.001, "duration_s": 2, "seed": 0}}
+<- {"hooks": ["build", "step"]}                             those it has
+-> {"hook": "step", "t": 0.01}
+<- {"do": "at", "args": ["Body"]}                           a method of w; -> {"got": [x, y, z]} or {"error": "..."}
+<- {"set": "gravity", "to": [0, 0, -1.62]}                  an attribute; {"get": "data.qpos"} reads one
+<- {"done": null}                                           the hook returns
+```
+
+Where a method takes a function, give `{"call": "name"}`: the engine then says `{"call": "name"}` when it wants it. A camera comes back as `{"ref": n}`, and `{"do": "", "on": n}` calls it. Large arrays are `{"array": base64, "dtype", "shape"}` both ways. A controller ([controller.md](controller.md)) and a script ([script.md](script.md)) can be such a program too. A line that is not JSON is taken as something it printed.
 
 ## Sensing, not knowing
 
@@ -96,7 +157,8 @@ They are defaults, `limits: {...}` changes them, and the answer lists those that
 |---|---|---|
 | `call_s`, `build_s` | 20, 120 | one call into the file; `build` and making the model |
 | `drive_s` | 300 | how long a person may drive |
-| `frames_hz`, `frames` | 30, 1800 | pictures kept for the page |
+| `frames_hz`, `frames` | 30, 1800 | where everything is, kept for the page |
+| `film_hz`, `film`, `film_px` | 10, 600, 320 | pictures kept of what each camera saw |
 | `trace_numbers` | 200,000 | numbers kept of each log and sensor; past it one sample in 2, 4, 8 ... over the whole run |
 | `shape_numbers`, `picture_px` | 1,000,000, 2048 | the largest shape and picture sent to the page |
 
@@ -121,7 +183,7 @@ It is judged on the checks the code makes (`checks` names some of them) and on `
 | | |
 |---|---|
 | **Simulated** | rigid-body motion, joints, contact and friction in MuJoCo at the stated step, with the design's own masses and inertias; motors by their torque-speed line, current and voltage; the controller's real code at its real rate, its commands held between steps; sampling and delay of every sensor |
-| **Approximated** | contact is soft and friction a cone: a tyre is a cylinder with a coefficient, with no carcass, slip curve or tread. Bodies collide as convex pieces. Gears are ratios. `ray` and `look` see colour and pictures, not light, shadow, blur or lens. Wind and water are the forces the file writes: the worked file's wind is a stated coefficient on each facet with no wake or suction, and its water has no waves or added mass |
+| **Approximated** | contact is soft and friction a cone: a tyre is a cylinder with a coefficient, with no carcass, slip curve or tread. Bodies collide as convex pieces. Gears are ratios. A camera has light and shadow and a perfect lens; `ray` and `look` see colour and pictures only. The other simulations take turns with this one at `step_s`, each held still for the others between, and the answer says how far half the step moved it unless that check is turned off. Wind and water are the forces the file writes: the worked file's wind is a stated coefficient on each facet with no wake or suction, and its water has no waves or added mass |
 | **Not measured** | anything the file does not state. The harness cannot tell that a wrong coefficient is wrong: figures with no source are named as the caller's own estimates. The time `step()` takes says nothing about a microcontroller |
 
 `convex: [bodies]` (or `true`) collides hollow bodies as one hull each. Splitting one into pieces can take seconds; the pieces are kept by shape, so four equal wheels are split once.
@@ -164,19 +226,34 @@ The answer says that these are the script's own numbers, checked by nobody.
 
 `tests/test_kernel_world.py` does the same through the server and the page. On `examples/rc-car`, in this repository's Linux container: a lap of the line, 7.4 s, takes about 4 s to run, and the energy balance closes to 0.07 %. With `args: {"grip": 0.3}` the car leaves the line after 0.35 of a lap and the answer says where.
 
-Inside `coupled` a world's `duration_s` is not used: the clock is `coupled`'s, and a world that ends itself sooner (`w.stop`) makes the answer NOT MEASURED.
+`tests/test_kernel_world_open.py` joins the pieces, through the real server and the page:
+
+| Case | Result |
+|---|---|
+| a cart that follows somebody walking by what its camera sees, through a gate that is another design with a controller written in JavaScript | close behind and facing them at the end; the gate opened by its own motor |
+| a charge that a world drains and that weakens what the world does | exp(-0.2 t) to 0.4 % |
+| a world that asks the kernel for the design's mass before it starts | the mass |
+| the worst instant of a run in a world, given to `stress` | solved |
+| a world and a script in JavaScript | the closed form of a fall to 1 %, and a requirement that passes |
+| a world that is a folder, and one in JavaScript, run live on the page | with the camera's pictures |
+
+`tests/test_dyn_assets.py` holds every file format to shapes of known volume and place. On `examples/dock-robot`, with a camera at 10 Hz, a second camera for the person, four designs and the charge on the same clock, 18 s take about 25 s here. From five of six starting places the robot gets home and is charged; from the sixth it runs into the person, and the answer says so.
+
+Inside `coupled`, `w.stop` ends every simulation on the clock.
 
 ## Not verified
 
 * Nothing was compared with a real machine, sensor or floor. Every motor, tyre and sensor figure in the example is an estimate and says so.
 * No agent has written a world unprompted: the example was written with this feature.
+* Cameras were drawn with software OpenGL on Linux only; macOS, Windows and a graphics card were not tried, nor a real photograph beside one.
+* One machine-learning library was run, once and by hand: the example's network as an ONNX file in ONNX Runtime 1.32, installed only in a `.venv` of the project and named with `python`; the robot got home as it does with numpy. PyTorch, a large model and a graphics card were not tried.
+* No downloaded model file was tried: those in the tests are written by the tests.
 * The page was driven in headless Chromium on Linux, by keyboard. A real game controller, Safari, Firefox and Windows were not tried, nor the view inside a chat client.
 
 ## Left for later
 
-* **What a script's `show` can show** is rigid movement, colour and size; **a person's controls** are keys, sliders and a game controller; **the camera** follows one thing. All three are to be opened to the file.
-* **One controller a run.** Several, each with its own sensors and rate, are not built.
+* **What a script's `show` can show** is rigid movement, colour and size; **a person's controls** are keys, sliders and a game controller; **the person's own view** follows one thing. All three are to be opened to the file.
 * A person driving is on one computer, with no sound or force.
-* Light and shadow in `look` (MuJoCo's own `Renderer` can be used from a world where the computer has OpenGL); a tyre model; deformable ground. MuJoCo's own flexes, height fields and tendons can be added in `build`, but the page does not draw a flex or a tendon.
+* Animated model files (a walking figure is moved by hand); sound; a tyre model; deformable ground. MuJoCo's own flexes, height fields and tendons can be added in `build`, but the page does not draw a flex or a tendon.
 * Sweeps of a world over many seeds or conditions are a loop in a script (`query("motion", world=...)`), one after another, not side by side.
 * Running the same controller on a real board, and replacing estimates with a log from the real thing.

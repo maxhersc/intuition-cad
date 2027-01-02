@@ -60,6 +60,9 @@ LIMITS = {
     "trace_numbers": 200000,    # numbers kept of each log and each sensor: past it, every 2nd, 4th, ...
     "shape_numbers": 1000000,   # numbers of one shape sent to the page
     "picture_px": 2048,         # a side of a picture sent to the page
+    "film_hz": 10.0,            # pictures a second kept of what each camera saw, for the page,
+    "film": 600,                # the most kept of each,
+    "film_px": 320,             # and how wide
 }
 #: How many numbers of a reading are shown beside the run, and how much of what was printed is in the
 #: answer itself. All of both are in the series.
@@ -85,17 +88,29 @@ class Hit:
         return f"Hit({self.name!r}, {self.distance:.4g} m)"
 
 
-def _plain(v):
-    """*v* as JSON can carry it (numpy arrays and numbers as lists and numbers)."""
+def _plain(v, arrays=False):
+    """*v* as JSON can carry it (numpy arrays and numbers as lists and numbers). *arrays*: a large one
+    stays an array, to be sent packed (`dyn_control.packed`)."""
+    if arrays and getattr(v, "size", 0) > 64 and hasattr(v, "tobytes"):
+        return v.copy()
     if hasattr(v, "tolist"):
         v = v.tolist()
     if isinstance(v, (bool, int, float, str)) or v is None:
         return v
     if isinstance(v, dict):
-        return {str(k): _plain(x) for k, x in v.items()}
+        return {str(k): _plain(x, arrays) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
-        return [_plain(x) for x in v]
+        return [_plain(x, arrays) for x in v]
     raise TypeError(f"a {type(v).__name__} is not a number, a text, or a list or dict of them")
+
+
+def _kept(v):
+    """A reading as the run keeps it: a large array as what it was, not its numbers."""
+    if hasattr(v, "tobytes"):
+        return f"array {'x'.join(map(str, v.shape))} {v.dtype.name}, mean {float(v.mean()):.4g}"
+    if isinstance(v, dict):
+        return {k: _kept(x) for k, x in v.items()}
+    return [_kept(x) for x in v] if isinstance(v, list) else v
 
 
 def _number(v):
@@ -202,7 +217,12 @@ class World:
         self.parts = [p["name"] for p in export["parts"]]
         self._args, self._arg_read = dict(given.get("args") or {}), {}
         self._sensors, self._inputs, self._commands, self._read_commands = {}, {}, {}, set()
-        self._logs, self._checks, self._notes, self._placed = {}, {}, [], None
+        self._cameras, self._films, self._seeing, self._skybox = {}, {}, None, None
+        self._design_of = run.get("design_of") or {}
+        self.designs = sorted({d for d in self._design_of.values() if d})    # the others, by name
+        self._where_placed = run.get("placed") or {}
+        self._values, self._talk = {}, None    # what other simulations say, and who to ask (`ask`)
+        self._logs, self._checks, self._notes, self._placed = {}, {}, [], {}
         self.limits = {**LIMITS, **(given.get("limits") or {})}
         self.nothing = _NOTHING
         self._entered = None
@@ -219,8 +239,7 @@ class World:
     # ── running the file ────────────────────────────────────────────────────
 
     def load(self):
-        path = self._given["path"]
-        here = os.path.dirname(path)
+        path, here = self._given.get("path"), self._here
         if here not in sys.path:
             sys.path.append(here)              # a world may share code with the one beside it
         import random
@@ -228,6 +247,14 @@ class World:
         self._np.random.seed(self.seed % 2 ** 32)
 
         def bring():
+            if self._given.get("command"):      # a program of its own, in whatever language
+                control, host = _beside("dyn_control"), _beside("controller_host")
+                return _beside("dyn_remote").Remote(self, self._given["command"], here, control.packed,
+                                                    host.unpacked, control._Pipe, WorldStop)
+            if not path:                        # only the project's designs, each where it was put
+                return types.SimpleNamespace()
+            if not path.endswith(".py"):        # a scene some program made: all of it is what is around
+                return types.SimpleNamespace(build=lambda w: w.add(path, name="world"))
             with open(path, encoding="utf-8") as fh:
                 code = compile(fh.read(), path, "exec")
             spec = importlib.util.spec_from_loader("world_file", loader=None)
@@ -262,8 +289,8 @@ class World:
 
     def _where(self, frames):
         """The deepest line of the world's own file (or one beside it) in a stack."""
-        here = os.path.dirname(os.path.abspath(self._given["path"]))
-        mine = [f for f in frames if os.path.dirname(os.path.abspath(f.filename)) == here]
+        here = os.path.join(os.path.abspath(self._here), "")
+        mine = [f for f in frames if os.path.abspath(f.filename).startswith(here) and "site-packages" not in f.filename]
         return (mine or [None])[-1]
 
     def _said(self, what, exc):
@@ -275,7 +302,7 @@ class World:
         elif at:
             error.update(line=at.lineno, code=at.line)
             name = os.path.basename(at.filename)
-            if name != os.path.basename(self._given["path"]):
+            if name != os.path.basename(self._given.get("path") or ""):
                 error["in_file"] = name
         where = f" at line {error['line']} ({error.get('code')})" if error.get("line") else ""
         return f"the world raised {error['error']}{where} in {what}", error
@@ -353,12 +380,14 @@ class World:
                 self.spec.add_pair(geomname1=ga.name, geomname2=gb.name,
                                    friction=[mu, mu, spin, roll, roll], **given)
 
-    def place(self, at_mm=(0, 0, 0), yaw_deg=0.0, turn=None):
-        """Start the design moved by *at_mm* and turned by *yaw_deg* about Z through the as-built
-        origin (or by *turn*, a quaternion w, x, y, z). Said in `build`, it settles there; later, it is
-        moved from where it is now, with its speed. A design standing free only (`base: "table"`)."""
+    def place(self, at_mm=(0, 0, 0), yaw_deg=0.0, turn=None, design=""):
+        """Move the design by *at_mm* and turn it by *yaw_deg* about Z through the origin it was built
+        round (or by *turn*, a quaternion w, x, y, z), from where it is. Said in `build`, it settles
+        there; later, it goes on from there with its speed. *design*: another of the world's designs."""
+        if design and design not in self.designs:
+            raise ValueError(f"there is no other design {design!r} here; there are {self.designs}")
         h = math.radians(yaw_deg) / 2
-        self._placed = ([float(x) * 1e-3 for x in at_mm],
+        self._placed[design] = ([float(x) * 1e-3 for x in at_mm],
                         [float(x) for x in ((math.cos(h), 0.0, 0.0, math.sin(h)) if turn is None else turn)])
         if self._bases is not None:
             import mujoco
@@ -453,7 +482,203 @@ class World:
 
     @property
     def _here(self):
+        if not self._given.get("path"):
+            return self._given.get("project") or os.getcwd()
         return os.path.dirname(os.path.abspath(self._given["path"]))
+
+    def add(self, source, name=None, at=(0, 0, 0), yaw_deg=0.0, turn=None, scale=1.0, up=None, moves=False,
+            solid=True, mass=None, density=None, colour=None):
+        """Put a thing in the world from a file (found as `file` finds one): a shape, `.glb`, `.gltf`, `.obj`,
+        `.stl`, `.ply`, with its pictures; or a whole MuJoCo scene or a robot, `.xml` or `.urdf`, or such XML
+        as text, whose names are then behind *name* and a slash. Or from arrays: {"v": [n, 3], "f": [m, 3],
+        "uv", "picture", "colour"}, or a list of those. Gives the name of its body.
+
+        *at* (m), *yaw_deg* or *turn* (w, x, y, z), *scale* (a number or three: the file's unit to m), *up*
+        ("z", or "y" as glTF has it). *moves*: False, it stands; True, it falls and is pushed; "by hand", it
+        goes where `move` puts it. *solid*: True, each separate piece of it collides as itself, split into
+        convex parts where it is hollow; "hull", each as its hull; False, it is only seen. *mass* (kg) or
+        *density* (kg/m3; water's if neither is said). Anything MuJoCo has can also be added to `spec`."""
+        mj, np, da = _mj(), self._np, _beside("dyn_assets")
+        if self.model is not None:
+            raise RuntimeError("`add` is for `build`: afterwards, `move` a thing that was added \"by hand\"")
+        name = name or (os.path.splitext(os.path.basename(source))[0] if isinstance(source, str)
+                        and not source.lstrip().startswith("<") else f"thing{len(self.spec.bodies)}")
+        q = turn if turn is not None else (math.cos(math.radians(yaw_deg) / 2), 0, 0, math.sin(math.radians(yaw_deg) / 2))
+        world = self.spec.worldbody
+        text = isinstance(source, str) and source.lstrip().startswith("<")
+        path = None if text or not isinstance(source, str) else self.file(source)
+        if text or (path and path.lower().endswith((".xml", ".mjcf", ".urdf"))):
+            child = mj.MjSpec.from_string(source) if text else mj.MjSpec.from_file(path)
+            for key in list(child.keys):
+                child.delete(key)
+            if moves is True:
+                for b in child.worldbody.bodies:
+                    if not b.joints:
+                        b.add_freejoint()
+            self.spec.attach(child, prefix=f"{name}/", frame=world.add_frame(pos=list(at), quat=list(q)))
+            return name
+        if path:
+            pieces = da.read(np, path, self.note)
+            up = up or ("y" if path.lower().endswith((".glb", ".gltf")) else "z")
+        else:
+            pieces = [da.piece(np, p["v"], p["f"], p.get("uv"), None if p.get("picture") is None else
+                               ds.pixels(np, p["picture"]), p.get("colour"))
+                      for p in (source if isinstance(source, (list, tuple)) else [source])]
+        body = world.add_body(name=name, pos=list(at), quat=list(q), mocap=moves == "by hand")
+        if moves is True:
+            body.add_freejoint()
+        every_v, every_f = [], []
+        for n, p in enumerate(pieces):
+            v = p["v"] * np.asarray(scale, dtype=float)
+            if up == "y":
+                v = np.column_stack([v[:, 0], -v[:, 2], v[:, 1]])
+            every_f.append(p["f"] + sum(map(len, every_v)))
+            every_v.append(v)
+            part = f"{name}|{n}|drawn"
+            tint = [float(x) for x in [*(p["colour"] if colour is None else colour), 1.0][:4]]
+            look = {"rgba": tint}
+            if p["picture"] is not None and p["uv"] is not None:
+                h, w = p["picture"].shape[:2]
+                self.spec.add_texture(name=part, type=mj.mjtTexture.mjTEXTURE_2D, width=w, height=h,
+                                      nchannel=3).data = p["picture"].tobytes()
+                paper = self.spec.add_material(name=part, rgba=tint)
+                paper.textures[mj.mjtTextureRole.mjTEXROLE_RGB] = part
+                look["material"] = part
+            self._mesh(part, v, p["f"], _beside("dyn_camera").creased(np, v, p["f"]), p["uv"] if "material" in look else None)
+            body.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=part, contype=0, conaffinity=0,
+                          **({"mass": 0} if solid or moves is not True else {"density": density or 1000.0}), **look)
+        if solid:
+            hulls = self._hulls(name, np.concatenate(every_v), np.concatenate(every_f), solid == "hull")
+            heavy = density or 1000.0
+            if mass is not None:
+                heavy = mass / max(sum(h[1] for h in hulls), 1e-12)
+            elif moves is True and density is None:
+                self.note(f"{name} states no mass or density: it was taken to be as dense as water")
+            for n, (points, _) in enumerate(hulls):
+                part = f"{name}|{n}|hull"
+                self.spec.add_mesh(name=part, inertia=mj.mjtMeshInertia.mjMESH_INERTIA_CONVEX).uservert = \
+                    points.astype(np.float32).reshape(-1)
+                body.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=part, rgba=[0, 0, 0, 0], density=heavy)
+        return name
+
+    def _hulls(self, name, v, f, hull_only):
+        """[(points, volume)] a shape collides as, each piece of it apart."""
+        import tempfile
+        np, da, engine, out = self._np, _beside("dyn_assets"), _beside("dyn_engine"), []
+        every = da.lumps(np, v, f)
+        every.sort(key=lambda p: -float(np.prod(np.maximum(np.ptp(p[0], axis=0), 1e-4))))
+        if len(every) > 400:
+            self.note(f"{name} is {len(every)} separate pieces: the 400 largest collide, the rest are only seen")
+            every = every[:400]
+        for points, faces in every:
+            middle = points.mean(axis=0)
+            _, size, axes = np.linalg.svd(points - middle, full_matrices=False)
+            flat = np.ptp((points - middle) @ axes[2])
+            if flat < 1e-4:                     # a sheet has no inside: it is given a little, behind its face
+                t = points[faces]
+                n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]).sum(axis=0)
+                n = axes[2] * (1 if n @ axes[2] >= 0 else -1)
+                out.append((np.concatenate([points, points - 0.005 * n]), 0.0))
+                continue
+            volume = max(da.volume(np, points, faces), 1e-12)
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+                json.dump({"v": (points * 1e3).reshape(-1).tolist(), "f": faces.reshape(-1).tolist()}, fh)
+            try:
+                got, how = engine.collision_pieces(name, {"mesh": fh.name, "volume_mm3": volume * 1e9},
+                                                   self._export["folder"], hull_only=hull_only)
+            finally:
+                os.unlink(fh.name)
+            if how.get("note") and not hull_only:
+                self.note(f"{name}: {how['note']}")
+            for p in got:
+                p = np.array(p, dtype=float).reshape(-1, 3) * 1e-3
+                out.append((p, engine._hull_volume_mm3((p * 1e3).reshape(-1)) * 1e-9))
+        return out
+
+    def move(self, name, at=None, yaw_deg=None, turn=None):
+        """Put a thing added with `moves="by hand"` (or any mocap body of `spec`) somewhere, in `start` or
+        `step`: what it touches is pushed, and nothing pushes it."""
+        i = int(self.model.body_mocapid[self._id(name)])
+        if i < 0:
+            raise ValueError(f"{name!r} is not moved by hand: add it with moves=\"by hand\"")
+        if at is not None:
+            self.data.mocap_pos[i] = at
+        if turn is not None or yaw_deg is not None:
+            h = math.radians(yaw_deg or 0.0) / 2
+            self.data.mocap_quat[i] = turn if turn is not None else (math.cos(h), 0, 0, math.sin(h))
+
+    def camera(self, name, on=None, at_mm=(0, 0, 0), forward=(1, 0, 0), up=(0, 0, 1), fov_deg=60.0, width=320,
+               height=240, film=True):
+        """A camera (`dyn_camera.Camera`) fixed to a part or a body *on* at *at_mm* (its own as-built
+        coordinates), looking *forward*, or with no *on* to the world. Call it for a picture, uint8 [height,
+        width, 3]; `.distances()` (m along forward), `.things()` (into `.names`), `.pixel(point)`. *fov_deg*
+        is across. All of it can be changed as it runs, so that it zooms, and `.hide` names what it does not
+        see. A reading is `w.sensor("eye", cam, rate_hz=30, delay_s=0.05)`; blur, noise and a lens are a function round
+        it. *film*: what it saw is shown on the page. In `build`."""
+        if self.model is not None:
+            raise RuntimeError("a camera is made in `build`; what it looks at can be changed at any time")
+        if name in self._cameras:
+            raise ValueError(f"there is already a camera called {name!r}")
+        made = _beside("dyn_camera").Camera(self, name, on, at_mm, forward, up, fov_deg, width, height, film)
+        self._cameras[name] = made
+        return made
+
+    def _eyes(self):
+        if self._seeing is None:
+            self._seeing = _beside("dyn_camera").Eyes(self)
+        return self._seeing
+
+    def _geoms_of(self, name):
+        got = [g for g in range(self.model.ngeom) if name in (self.owners[g], self._names[g]) or self.of[g] == name != ""]
+        if not got:
+            raise ValueError(f"a camera hides {name!r}, and nothing is called that")
+        return got
+
+    def _filmed(self, cam, rgb):
+        if not cam.film:
+            return
+        film = self._films.setdefault(cam.name, {"t_s": [], "pictures": [], "every": 1, "seen": 0, "next": -1.0})
+        if self.t + 1e-9 < film["next"]:
+            return
+        film["next"] = self.t + 1.0 / self.limits["film_hz"]
+        film["seen"] += 1
+        if (film["seen"] - 1) % film["every"]:
+            return
+        film["t_s"].append(round(self.t, 4))
+        film["pictures"].append(ds.data_uri(rgb, int(self.limits["film_px"])))
+        if len(film["t_s"]) > self.limits["film"] or self.live and len(film["t_s"]) > 2:
+            if self.live:
+                film["t_s"], film["pictures"] = film["t_s"][-1:], film["pictures"][-1:]
+            else:
+                film["t_s"], film["pictures"], film["every"] = film["t_s"][::2], film["pictures"][::2], 2 * film["every"]
+
+    # ── what the file is given: the other simulations ───────────────────────
+
+    def value(self, name, default=None):
+        """What other simulations say now of *name*, a formula of `world: {values: {name: "=heat.Motor"}}`
+        in `simulate("coupled")`; *default* when this run is not coupled. And what is logged here is theirs:
+        `world.<name>` in any formula is the last that `log` was given."""
+        if name in self._values:
+            return self._values[name]
+        if default is None:
+            raise ValueError(f"nothing gives the value {name!r}: say `values: {{{name!r}: \"=...\"}}` in the world and "
+                             f"run it with `coupled`, or give `value` a default")
+        return default
+
+    def ask(self, query, **args):
+        """Any of the other simulations and measurements, now, of the design the call is about: its answer as
+        `simulate` and `measure` give it (`w.ask("propeller", ...)`, `w.ask("mass")`). The run waits
+        meanwhile, so what is needed often is asked once, in `build`, over a grid, and read between."""
+        if self._talk is None:
+            raise RuntimeError("there is no kernel here to ask")
+        began = time.monotonic()
+        got = self._talk({"ask": str(query), "args": _plain(args)})
+        if self._entered:                       # (that time was not the file's)
+            self._entered = (self._entered[0], self._entered[1] + time.monotonic() - began, self._entered[2])
+        self.asked = getattr(self, "asked", 0.0) + time.monotonic() - began
+        if "error" in got:
+            raise ValueError(f"{query}: {got['error']}")
+        return got["got"]
 
     # ── what the file is given: where things are ────────────────────────────
 
@@ -503,7 +728,8 @@ class World:
 
     def ray(self, origin, direction, reach=100.0, design=False, but=None):
         """What a ray from *origin* (world, m) meets first within *reach* m: a `Hit`, or None.
-        The design itself is not seen unless *design*; *but* names one part or body to look past.
+        The design itself is not seen unless *design* is True; the name of another design there looks past
+        that one and sees this; *but* names one part or body to look past.
         Colours are the things' own, pictures on them included: no light, no shadow."""
         got = self.rays(origin, [direction], reach, design, but)
         if got["geom"][0] < 0:
@@ -527,6 +753,9 @@ class World:
         v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
         geom, dist, normal = np.full(n, -1, dtype=np.int32), np.full(n, -1.0), np.zeros((n, 3))
         groups, past = None if design else self._ray_groups, -1 if but is None else self._id(but)
+        aside = ([g for g, of in enumerate(self.of) if of == design] if isinstance(design, str) and design else [])
+        was = m.geom_rgba[aside, 3].copy()
+        m.geom_rgba[aside, 3] = 0.0             # (MuJoCo's rays pass through what is not there to see)
         if n and (o == o[0]).all():
             flat = np.zeros(3 * n)
             mujoco.mj_multiRay(m, d, o[0].copy(), v.reshape(-1), groups, 1, past, geom, dist, flat, n, float(reach))
@@ -547,6 +776,7 @@ class World:
                     far = mujoco.mj_ray(m, d, o[i] + [3.1e-6, 1.7e-6, 0], v[i], groups, 1, past, hit, again)
                     if 0 <= far < dist[i] - 1e-5:
                         dist[i], geom[i], normal[i] = far, hit[0], again
+        m.geom_rgba[aside, 3] = was
         geom = np.where((dist < 0) | (dist > reach), -1, geom)
         point = o + v * np.where(geom < 0, 0.0, dist)[:, None]
         colour = np.zeros((n, 3))
@@ -593,15 +823,17 @@ class World:
 
     # ── what the file is given: sensing, driving, judging ───────────────────
 
-    def sensor(self, name, read, rate_hz=None, delay_s=0.0, unit="", about="", every=False):
+    def sensor(self, name, read, rate_hz=None, delay_s=0.0, unit="", about="", every=False, to=""):
         """Give the controller a reading called *name*: whatever *read*() returns (a number, a text, a
         list, an array, a dict), taken *rate_hz* times a second (every control step if not given) and
         delivered *delay_s* later (a number, or a function that gives one for each sample). It reads the
         last one delivered, and until the first has arrived that first one; with *every*, the list of
         all that arrived since the last control step. *read* returns `w.nothing` for a sample that is
         never delivered. Noise, bias, saturation and failure are the function's own (`w.rng`). *about*
-        says, for the answer, what it stands for. In `build`; *read* is called later, when `w.data` is
-        there."""
+        says, for the answer, what it stands for. *to*: another controller than the call's own, by name (a
+        design's is called as it is). A large array (a camera's picture) reaches a Python controller as
+        a numpy array. In `build`; *read* is called later, when `w.data` is there."""
+        name = f"{to}/{name}" if to else name
         if name in self._sensors:
             raise ValueError(f"there is already a sensor called {name!r}")
         if not callable(read):
@@ -622,9 +854,10 @@ class World:
         self._inputs[name] = made
         return made
 
-    def command(self, name, default=None):
-        """What the controller last commanded under *name* that is no actuator of a joint: a
-        number, or whatever it sent. So a world can model a drive of its own."""
+    def command(self, name, default=None, of=""):
+        """What the controller (*of*: another than the call's own) last commanded under *name* that is no
+        actuator of a joint: a number, or whatever it sent. So a world can model a drive of its own."""
+        name = f"{of}/{name}" if of else name
         self._read_commands.add(name)
         return self._commands.get(name, default)
 
@@ -668,6 +901,8 @@ class World:
         self._design_bodies = set(self.parts) | {b.name for b in self.spec.bodies
                                                  if b.name.startswith("loose:")}
         self._hook("build", self.limits["build_s"])
+        if self._cameras:
+            self._drawable()
         try:
             with contextlib.chdir(self._here):
                 model = self.spec.compile()
@@ -687,7 +922,63 @@ class World:
         if model.ntendon > had:
             self._left.append("tendons")
         self.model = model
+        if self._cameras:
+            self._skybox = next((t for t in range(model.ntex) if mujoco.mj_id2name(
+                model, mujoco.mjtObj.mjOBJ_TEXTURE, t) == "the sky|seen"), None)
         return model
+
+    def _drawable(self):
+        """What cameras see of the designs: each body as it is drawn, in its colour, which touches
+        nothing and weighs nothing; and room for a sky."""
+        import mujoco
+        np, dc = self._np, _beside("dyn_camera")
+        off = [g.name for g in self.spec.geoms if g.name.endswith("|seen")]
+        for body, rec in self._export["bodies"].items():
+            owner = rec.get("part") or f"loose:{body}"
+            on, name = self.spec.body(owner), f"{owner}|{body}|seen"
+            if on is None or name in off:
+                continue
+            with open(os.path.join(self._export["folder"], rec["mesh"]), encoding="utf-8") as fh:
+                got = json.load(fh)
+            v, f = np.array(got["v"], dtype=float).reshape(-1, 3) * 1e-3, np.array(got["f"], dtype=int).reshape(-1, 3)
+            self._mesh(name, v, f, dc.creased(np, v, f))
+            on.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_MESH, meshname=name, contype=0, conaffinity=0, mass=0,
+                        group=1 if not self._design_of.get(owner) else 2,
+                        rgba=[*(rec.get("colour") or [0.7, 0.72, 0.75]), 0.0])
+        every = [*self.spec.lights]
+        if not every:                           # nothing said of light: a sun, and a sky's worth of light all round
+            self.spec.worldbody.add_light(name="the sun|seen", type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+                                          pos=[0, 0, 50], dir=[-0.35, 0.25, -0.9], diffuse=[0.55, 0.54, 0.5],
+                                          specular=[0.1, 0.1, 0.1], castshadow=True)
+            self.spec.visual.headlight.ambient = [0.38, 0.39, 0.42]
+            self.spec.visual.headlight.diffuse = [0.12, 0.12, 0.12]
+            self.spec.visual.headlight.specular = [0, 0, 0]
+        if not any(int(t.type) == int(mujoco.mjtTexture.mjTEXTURE_SKYBOX) for t in self.spec.textures):
+            n = 512
+            self.spec.add_texture(name="the sky|seen", type=mujoco.mjtTexture.mjTEXTURE_SKYBOX, width=n, height=6 * n,
+                                  nchannel=3).data = bytes(18 * n * n)
+
+    def _mesh(self, name, v, f, normals=None, uv=None):
+        np = self._np
+        made = self.spec.add_mesh(name=name, inertia=_mj().mjtMeshInertia.mjMESH_INERTIA_SHELL)
+        made.uservert, made.userface = v.astype(np.float32).reshape(-1), f.astype(np.int32).reshape(-1)
+        if normals is not None:
+            made.usernormal = normals.astype(np.float32).reshape(-1)
+            made.userfacenormal = np.arange(3 * len(f), dtype=np.int32)
+        if uv is not None:
+            made.usertexcoord, made.userfacetexcoord = uv.astype(np.float32).reshape(-1), f.astype(np.int32).reshape(-1)
+        return made
+
+    def _on_cube(self, sky, n):
+        """A picture of everything round as a skybox's six, one under the other (`dyn_scene.cube`)."""
+        np = self._np
+        s = (np.arange(n) + 0.5) / n * 2 - 1
+        t, s = np.meshgrid(s, s, indexing="ij")
+        one = np.ones_like(s)
+        faces = [(one, -t, -s), (-one, -t, s), (s, one, t), (s, -one, -t), (s, -t, one), (-s, -t, -one)]
+        c = np.concatenate([np.stack(x, axis=2).reshape(-1, 3) for x in faces])
+        way = np.column_stack([c[:, 0], -c[:, 2], c[:, 1]])
+        return (ds.sample(np, sky, *ds.panorama(np, way)) * 255).round().astype(np.uint8).reshape(6 * n, n, 3)
 
     def ready(self, data):
         """The model is made and stands as built: what rays need of it."""
@@ -698,7 +989,13 @@ class World:
         import mujoco
         self.owners = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, int(b)) or f"body{b}"
                        for b in m.geom_bodyid]
-        self.mine = [o in self._design_bodies for o in self.owners]      # a geom of the design
+        # whose each geom is: "" this design's, another's name, None the world's
+        self.of = [self._design_of.get(o, "") if o in self._design_bodies else None for o in self.owners]
+        self.mine = [o is not None for o in self.of]
+        geoms = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or "" for g in range(m.ngeom)]
+        seen = [g for g, n in enumerate(geoms) if n.endswith("|seen")]
+        drawn = {geoms[g].rsplit("|", 1)[0] for g in seen}
+        self._drawn = [g for g, n in enumerate(geoms) if n.rsplit("|", 1)[0] in drawn and g not in set(seen)], seen
         self._names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g)
                        or (self.owners[g] if m.geom_bodyid[g] and not self.mine[g] else f"{self.owners[g]}#{g}")
                        for g in range(m.ngeom)]
@@ -721,24 +1018,24 @@ class World:
     def put(self, bases):
         """Move the free bases to where `w.place` said."""
         self._bases = bases
-        self._free = next((b for b, mode in bases.items() if mode == "table"), None)
-        if self._placed is None:
-            return
+        mine = [b for b, mode in bases.items() if mode == "table"]
+        self._free = next((b for b in mine if not self._design_of.get(b)), None)
+        placed, self._placed = self._placed, {}
         import mujoco
-        np, (p, q) = self._np, self._placed
-        q = np.asarray(q) / np.linalg.norm(q)
-        free = [b for b, mode in bases.items() if mode == "table"]
-        if not free:
-            raise WorldStop("the world placed the design, and it is fixed in space: run `motion` with "
-                            "`base: \"table\"` for a design that stands free",
-                            {"error": "a fixed base cannot be placed", "stage": "build()"})
-        for b in free:
-            a = self.model.jnt_qposadr[mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, f"{b}:free")]
-            turned, both = np.zeros(3), np.zeros(4)
-            mujoco.mju_rotVecQuat(turned, self.data.qpos[a:a + 3].copy(), q)
-            mujoco.mju_mulQuat(both, q, self.data.qpos[a + 3:a + 7].copy())
-            self.data.qpos[a:a + 3] = turned + p
-            self.data.qpos[a + 3:a + 7] = both
+        np, m = self._np, self.model
+        roots = [*bases, *(b for b in self._design_bodies if b.startswith("loose:"))]
+        for design, (p, q) in placed.items():
+            q = np.asarray(q) / np.linalg.norm(q)
+            for b in [b for b in roots if self._design_of.get(b, "") == design]:
+                turned, both, i = np.zeros(3), np.zeros(4), self._id(b)
+                if bases.get(b) == "table":
+                    a = m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{b}:free")]
+                    at, way = self.data.qpos[a:a + 3], self.data.qpos[a + 3:a + 7]
+                else:                           # (one that is fixed in space is fixed there instead)
+                    at, way = m.body_pos[i], m.body_quat[i]
+                mujoco.mju_rotVecQuat(turned, at.copy(), q)
+                mujoco.mju_mulQuat(both, q, way.copy())
+                at[:], way[:] = turned + p, both
 
     def hold(self):
         """What the world added, back where `build` put it and at rest, while the design settles."""
@@ -786,10 +1083,15 @@ class World:
                 self._sample(s)
         return forces
 
+    def sensors_of(self, who):
+        """{the name its controller knows: the sensor} of one controller."""
+        names = {n: n.rpartition("/") for n in self._sensors}
+        return {(n if not who else tail): self._sensors[n] for n, (head, _, tail) in names.items() if head == who}
+
     def _sample(self, s):
         def one():
             got = s.read()
-            return got if got is _NOTHING else _plain(got), float(s.delay() if callable(s.delay) else s.delay)
+            return got if got is _NOTHING else _plain(got, True), float(s.delay() if callable(s.delay) else s.delay)
         value, late = self._enter(f"the sensor {s.name!r}", one)
         if value is _NOTHING:
             s.missed += 1
@@ -799,14 +1101,14 @@ class World:
         s.taken += 1
         bisect.insort(s.waiting, (self.t + late, s.taken, value), key=lambda w: w[:2])     # by when it arrives
         if s.taken == 1:
-            s.first = value
+            s.first = _kept(value)
             if not s.every:
                 s.value = value                # (nothing has arrived yet)
 
-    def readings(self):
-        """What the controller is sent now."""
+    def readings(self, who=""):
+        """What a controller is sent now."""
         out = {}
-        for name, s in self._sensors.items():
+        for name, s in self.sensors_of(who).items():
             if s.period is None:
                 self._sample(s)
             come = []
@@ -821,7 +1123,7 @@ class World:
                 if _number(x):
                     s.low = x if s.low is None else min(s.low, x)
                     s.high = x if s.high is None else max(s.high, x)
-            s.trace.add(self.t, v)
+            s.trace.add(self.t, _kept(v))
             out[name] = v
         return out
 
@@ -857,9 +1159,10 @@ class World:
             g1, g2 = int(d.contact.geom1[i]), int(d.contact.geom2[i])
             if g1 < 0 or g2 < 0 or d.contact.efc_address[i] < 0:
                 continue
-            if self.mine[g1] == self.mine[g2]:
+            a, b = self.of[g1], self.of[g2]     # (two of this one design's own are `contacts`)
+            if a == b and (not a or self.owners[g1] == self.owners[g2]):
                 continue
-            own, its = (g1, g2) if self.mine[g1] else (g2, g1)
+            own, its = (g1, g2) if a == "" or (b != "" and a is not None) else (g2, g1)
             part, thing = self.owners[own], self._names[its]
             mujoco.mj_contactForce(self.model, d, i, f)
             row = self._contacts.get((part, thing))
@@ -871,15 +1174,17 @@ class World:
                 row["peak_n"], row["peak_t_s"] = float(f[0]), round(d.time, 5)
 
     def touching(self, part, thing=None):
-        """Whether a part touches *thing* (a geom's name), or anything of the world, now."""
+        """Whether a part touches *thing* (the name of a geom, of a body, or of another design's part), or
+        anything that is not of its design, now."""
         d = self.data
         for i in range(d.ncon):
             g1, g2 = int(d.contact.geom1[i]), int(d.contact.geom2[i])
             if g1 < 0 or g2 < 0:
                 continue
-            own, its = (g1, g2) if self.mine[g1] else (g2, g1)
-            if not self.mine[its] and self.owners[own] == part and thing in (None, self._names[its]):
-                return True
+            for own, its in ((g1, g2), (g2, g1)):
+                if self.owners[own] == part and self.of[its] != self.of[own] \
+                        and thing in (None, self._names[its], self.owners[its]):
+                    return True
         return False
 
     def poses(self):
@@ -917,7 +1222,7 @@ class World:
         for g in range(m.ngeom):
             b, rgba, name = int(m.geom_bodyid[g]), self._look.rgba[g], self._names[g]
             owner, mine, shape = self.owners[g], self.mine[g], self._look.shape[g]
-            if rgba[3] <= 0 or (mine and int(m.geom_group[g]) == 1):
+            if rgba[3] <= 0 or (mine and "|" in name):        # (a design is drawn as it is, below)
                 continue
             row = {"name": name, "shape": shape, "colour": [round(float(x), 3) for x in rgba],
                    "size": flat(m.geom_size[g], 4)}
@@ -952,6 +1257,23 @@ class World:
                 mujoco.mju_mat2Quat(q, d.geom_xmat[g])
                 row["at"] = flat(d.geom_xpos[g], 4) + flat(q, 7, 1)
             out.append(row)
+        for body, rec in self._export["bodies"].items():
+            owner = rec.get("part") or f"loose:{body}"
+            if not self._design_of.get(owner):
+                continue                        # the page has this one
+            with open(os.path.join(self._export["folder"], rec["mesh"]), encoding="utf-8") as fh:
+                got = json.load(fh)
+            if len(got["v"]) + len(got["f"]) > room:
+                self._left.append(f"{body} ({len(got['v']) + len(got['f'])} numbers, over `shape_numbers`)")
+                continue
+            b = self._id(owner)
+            row = {"name": body, "shape": "mesh", "colour": [*(rec.get("colour") or [0.7, 0.72, 0.75]), 1.0],
+                   "crisp": True, "size": [0, 0, 0], "v": [round(x, 3) for x in got["v"]], "f": got["f"]}
+            if rec.get("part"):
+                row.update(on={"part": owner}, at=[0, 0, 0, 1, 0, 0, 0])
+            else:
+                row["at"] = flat(d.xpos[b], 4) + flat(d.xquat[b], 7, 1)
+            out.append(row)
         if self._left:
             self.note(f"in the simulation and not drawn on the page: {', '.join(dict.fromkeys(self._left))}")
         return out
@@ -962,12 +1284,14 @@ class World:
             return self._told
         px, self._sent = int(self.limits["picture_px"]), {}
         things = self.things()
-        self._told = {"things": things, "follow": self._free,
+        self._told = {"things": things, "follow": self._free or next(iter(self._bases or {}), None),
+                "cameras": [c.name for c in self._cameras.values() if c.film],
                 "pictures": [ds.data_uri(self._look.texture(t), px) for t in self._sent],
                 **({"sky": ds.data_uri(self._sky, px)} if self._sky is not None else {}),
                 "inputs": [{"name": i.name, "rest": i.rest, "low": i.low, "high": i.high, "keys": i.keys,
                             "pad": i.pad, "unit": i.unit} for i in self._inputs.values()],
-                "bodies": {b: p["name"] for p in self._export["parts"] for b in p["bodies"]}}
+                "bodies": {b: p["name"] for p in self._export["parts"] for b in p["bodies"]
+                           if not self._design_of.get(p["name"])}}
         return self._told
 
     def finished(self, cut, t, crashed=None):
@@ -1012,6 +1336,16 @@ class World:
                                      f"the series file (`world.printed`)")
         thin = {n: t.every for n, t in [*self._logs.items(), *((n, s.trace) for n, s in self._sensors.items())]
                 if t.every > 1}
+        if self._cameras:
+            out["cameras"] = {c.name: {"on": c.on, "pictures": c.taken, "width": c.width, "height": c.height,
+                                       "fov_deg": _r(float(c.fov_deg)), "drawn_by": "rays" if self._seeing and
+                                       self._seeing.why else "MuJoCo's renderer (OpenGL)"}
+                              for c in self._cameras.values()}
+            self.note("a camera is a perfect one, with no blur, grain, distortion or exposure but what the file adds; light is "
+                      "MuJoCo's: lamps and their shadows, no light from one thing on another")
+        if self.designs:
+            out["designs"] = self.designs
+        out["notes"] = list(self._notes)
         if thin:
             out["thinned"] = thin
             self.note("kept in the series as one in so many, to hold each to `trace_numbers` ("
@@ -1033,8 +1367,14 @@ class World:
             return [[round(t, 6), _r(v)] for t, v in trace.rows()]
         return {"logs": {n: plain(t) for n, t in self._logs.items()},
                 "sensors": {n: plain(s.trace) for n, s in self._sensors.items() if s.trace.kept},
+                "films": {n: {k: f[k] for k in ("t_s", "pictures")} for n, f in self._films.items()},
                 "printed": self._printed.getvalue(), "frames": self._frames, **self.told(),
                 "traces": {i.name: i.trace for i in self._inputs.values()}}
+
+    def numbers(self):
+        """The last number logged under each name, for the other simulations."""
+        return {n: float(t.last[1]) for n, t in self._logs.items()
+                if t.last and _number(t.last[1]) and math.isfinite(t.last[1])}
 
     def samples(self, times):
         """The numbers logged and sensed, at the answer's sample times (the last value by then)."""
@@ -1059,6 +1399,11 @@ class World:
         return out
 
 
+def called(world):
+    """What a world goes by in words: its file, its program, or the designs in it."""
+    return world.get("file") or " ".join(map(str, world.get("command") or ())) or "a bare floor"
+
+
 def for_page(series):
     """A world's series as the page shows it: the readings small enough to be read beside a run."""
     out = {k: v for k, v in series.items() if k != "printed"}
@@ -1078,9 +1423,25 @@ def _plain_or_text(d):
     return out
 
 
+def _mj():
+    import mujoco
+    return mujoco
+
+
 class Live:
-    """A person driving: the engine keeps to the wall clock, says each pose on stdout as one JSON
-    line, and reads the person's inputs from stdin (`world_drive.py` is the other end)."""
+    """A person driving: the engine keeps to the wall clock, says each pose as one JSON
+    line, and reads the person's inputs the same way (`world_drive.py` is the other end)."""
+
+    @classmethod
+    def reached(cls, at):
+        """To the page's server, which waits at *at* {port, token} on this computer."""
+        import socket
+        to = socket.create_connection(("127.0.0.1", int(at["port"])), timeout=10)
+        to.settimeout(None)
+        to.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        made = cls(to.makefile("w", encoding="utf-8"), to.makefile("r", encoding="utf-8"))
+        made.say({"token": at["token"]})
+        return made
 
     def __init__(self, out, source):
         self.out, self.source = out, source
@@ -1109,6 +1470,12 @@ class Live:
         except (BrokenPipeError, ValueError, OSError):
             self.over = True
 
+    def _new(self, world):
+        """Whether a camera saw something since the last time it was asked."""
+        now = [f["t_s"][-1] for f in world._films.values()]
+        new, self.filmed = now != getattr(self, "filmed", []), now
+        return new
+
     def keep_time(self, t, world):
         """Say where everything is, as often as a screen shows it, and wait for the clock. Time
         lost when the computer cannot keep up is not made up for: the run is slower then."""
@@ -1127,6 +1494,7 @@ class Live:
                       "sensors": {n: s.value for n, s in world._sensors.items() if _small(s.value)},
                       **({"colours": tints} if tints else {}),
                       "inputs": {i.name: i.value for i in world._inputs.values()},
+                      **({"pictures": {n: f["pictures"][-1] for n, f in world._films.items()}} if self._new(world) else {}),
                       "speed": round(t / max(now - self.first, 1e-6), 3) if t > 1 else None})
             self.next = t + 1.0 / 60
         ahead = self.began + t - time.perf_counter()

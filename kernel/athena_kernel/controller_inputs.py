@@ -335,23 +335,38 @@ def read(raw, joints, drives, inputs, problems=None, together=False):
     if not isinstance(raw, dict):
         raise ValueError("`controller` is {file, rate_hz, seed, sensors, actuators}")
     stray = sorted(set(raw) - {"file", "path", "rate_hz", "seed", "step_limit_s",
-                               "sensors", "actuators", "outputs", "python"})
+                               "sensors", "actuators", "outputs", "python", "command", "cwd",
+                               "start_limit_s", "read"})
     if stray:
-        raise ValueError(f"`controller` has no field {stray[0]!r} (it takes file, rate_hz, "
-                         f"seed, step_limit_s, sensors, actuators, outputs)")
-    file = raw.get("file")
+        raise ValueError(f"`controller` has no field {stray[0]!r} (it takes file or command, rate_hz, "
+                         f"seed, step_limit_s, start_limit_s, sensors, actuators, outputs, python)")
+    command = raw.get("command")
+    if command is not None:
+        if not isinstance(command, list) or not command or not all(isinstance(c, str) for c in command):
+            raise ValueError("`controller.command` is the program and its arguments, a list of texts, e.g. "
+                             "[\"node\", \"controllers/arm.js\"]")
+        if raw.get("file"):
+            raise ValueError("`controller` states a `file`, or a `command`, not both")
+        if raw.get("rate_hz") is None:
+            raise ValueError("`controller.rate_hz` is needed with a `command`: how often it is asked")
+    file = " ".join(command) if command else raw.get("file")
     if not isinstance(file, str) or not file.strip():
         raise ValueError("`controller.file` names the controller, e.g. "
                          "\"controllers/arm.py\" in the project")
-    path = raw.get("path") or (file if os.path.isabs(file) else None)
-    if not path:
+    path = None if command else raw.get("path") or (file if os.path.isabs(file) else None)
+    if not path and not command:
         raise ValueError(f"`controller.file` {file!r} is found in the project's folder by "
                          f"the harness; called on the kernel directly, give an absolute "
                          f"path")
-    if not os.path.isfile(path):
+    if path and not os.path.isfile(path):
         raise ValueError(f"`controller.file` {file!r} is not a file ({path}); "
                          f"{_controllers_beside(path)}")
-    spec = {"path": os.path.abspath(path), "file": file}
+    spec = {"command": command, "cwd": raw.get("cwd"), "file": file} if command else {
+        "path": os.path.abspath(path), "file": file}
+    if raw.get("read"):
+        spec["read"] = list(raw["read"])
+    if raw.get("start_limit_s") is not None:
+        spec["start_limit_s"] = _number(raw["start_limit_s"], "`controller.start_limit_s`", positive=True)
     if raw.get("rate_hz") is not None:
         spec["rate_hz"] = _number(raw["rate_hz"], "`controller.rate_hz`", positive=True)
     seed = raw.get("seed", 0)
@@ -398,13 +413,16 @@ def ideal(spec):
 
 def assumptions(spec, block):
     rate = block.get("rate_hz")
-    out = [f"the controller {spec['file']} runs in a process of its own (`python -I`), "
+    how = "a program of the project's own" if spec.get("command") else "`python -I`"
+    out = [f"the controller {spec['file']} runs in a process of its own ({how}), "
            f"unfenced, as the person's own code; step() is called "
            + (f"at {rate:g} Hz of simulated time (every {block['period_steps']} steps, "
               f"from {block['rate_hz_from']})" if rate else "at no rate (it never started)")
            + "; its commands are held between calls (zero-order hold)",
            "an actuator never commanded gives no torque; one not named in a step keeps "
            "its last command",
+           f"its program was given the seed {spec['seed']}, and whether a run repeats is its own doing"
+           if spec.get("command") else
            f"random is seeded with {spec['seed']} (numpy's global generator too, when "
            f"numpy is there), so a run repeats"]
     kinds = {a["kind"] for a in spec["actuators"].values()}
@@ -440,9 +458,14 @@ def lines(spec, block):
                    f"{stopped['why']}")
     host = block.get("host_step_us") or {}
     if block.get("rate_hz"):
-        out.append(f"the controller ran {block['steps']} steps at {block['rate_hz']:g} Hz; "
-                   f"step() took {host.get('mean', 0):.3g} µs on average, "
-                   f"{host.get('max', 0):.3g} µs at most, on this computer ({TIMING})")
+        ran = f"the controller ran {block['steps']} steps at {block['rate_hz']:g} Hz; "
+        if host.get("max"):
+            out.append(ran + f"step() took {host.get('mean', 0):.3g} µs on average, "
+                             f"{host['max']:.3g} µs at most, on this computer ({TIMING})")
+        else:                                   # a program of its own says what it commands and not how long it took
+            trip = block.get("round_trip_us") or {}
+            out.append(ran + f"an answer took {trip.get('mean', 0):.3g} µs on average, {trip.get('max', 0):.3g} µs at "
+                             f"most, there and back on this computer (not what a microcontroller would take)")
     for name, a in block.get("actuators", {}).items():
         unit = a["torque_unit"]
         words = (f"actuator {name} ({a['kind']} on {a['joint']}): torque up to "

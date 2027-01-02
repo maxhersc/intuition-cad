@@ -197,9 +197,19 @@ check("an input the world has not is named", any("rudder" in n for n in got["wor
 got = go(STICK, inputs={"stick": 50})
 check("an input stays within its ends", far(got, lambda t: t * t), went(got))
 
-ready = {"request": request(STICK, "driven", live=True, limits={**E._beside("dyn_world").LIMITS, "drive_s": 60}), "python": sys.executable, "engine": str(ENGINE)}
+
+
+def engine(at):
+    """What the kernel does with a run that a person drives."""
+    (TMP / "driven").mkdir(exist_ok=True)
+    req, ans = TMP / "driven" / "req", TMP / "driven" / "ans"
+    req.write_text(json.dumps(request(STICK, "driven", duration=60, live=at)))
+    return {"summary": subprocess.run([sys.executable, "-I", str(ENGINE), str(req), str(ans)],
+                                      capture_output=True, text=True, cwd=TMP / "driven").stderr[-400:]}
+
+
 kept = TMP / "kept" / "block.drive.json"
-drive = world_drive.Drive(ready, "worlds/driven.py", "parts/block.py", kept)
+drive = world_drive.Drive(engine, "worlds/driven.py", "parts/block.py", kept)
 seen, n, until = [], 0, time.monotonic() + 30
 while time.monotonic() < until and (not seen or seen[-1]["t"] < 0.8):
     t = seen[-1]["t"] if seen else 0

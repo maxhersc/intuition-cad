@@ -56,6 +56,30 @@ def _plain(x):
     return str(x)
 
 
+def unpacked(x):
+    """A reading with every packed array (`dyn_control.packed`) as a numpy array, or as nested lists
+    where this Python has no numpy."""
+    if isinstance(x, list):
+        return [unpacked(v) for v in x] if any(isinstance(v, (dict, list)) for v in x) else x
+    if not isinstance(x, dict):
+        return x
+    if set(x) != {"array", "dtype", "shape"}:
+        return {k: unpacked(v) for k, v in x.items()}
+    import base64
+    raw = base64.b64decode(x["array"])
+    try:
+        import numpy
+        return numpy.frombuffer(raw, dtype=numpy.dtype(x["dtype"]).newbyteorder("<")).reshape(x["shape"]).copy()
+    except ImportError:
+        import struct
+        code = {"uint8": "B", "int8": "b", "uint16": "H", "int16": "h", "uint32": "I", "int32": "i", "int64": "q",
+                "uint64": "Q", "float16": "e", "float32": "f", "float64": "d", "bool": "?"}[x["dtype"]]
+        flat = list(struct.unpack(f"<{len(raw) // struct.calcsize(code)}{code}", raw))
+        for n in reversed(x["shape"][1:]):
+            flat = [flat[i:i + n] for i in range(0, len(flat), n)]
+        return flat
+
+
 def _where(exc, path):
     """(line, code) of the deepest frame of *exc* in the controller's file."""
     line, code = None, ""
@@ -148,7 +172,7 @@ def main(argv):
         now[0] = msg["t"]
         started = time.perf_counter()
         try:
-            commands = step(msg["t"], msg["s"], state)
+            commands = step(msg["t"], unpacked(msg["s"]), state)
         except BaseException as exc:
             failed(exc, "step")
             return 0

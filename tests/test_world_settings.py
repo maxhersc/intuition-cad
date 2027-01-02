@@ -25,6 +25,7 @@ for d in ("worlds", "controllers", "build/page"):
     '          "controller": {"file": "controllers/a.py", "rate_hz": 50}}\n')
 (TMP / "worlds/other.py").write_text("def build(w):\n    pass\n")
 (TMP / "worlds/sums.py").write_text("N = 2\nMOTION = {'duration_s': N * 2}\n")
+(TMP / "worlds/raises.py").write_text("N = 2\nMOTION = {'duration_s': N / 0}\n")
 (TMP / "worlds/broken.py").write_text("def build(w)\n")
 (TMP / "build/page/car.drive.json").write_text(json.dumps({"inputs": {"throttle": [[0, 1]]}}))
 
@@ -57,7 +58,11 @@ check("a person's drive is read as inputs", got["world"]["inputs"] == {"throttle
       and "car.drive.json" in got["world"]["inputs_from"])
 check("a file that is not there is named, with those that are", "worlds/track.py" in refused({"world": "worlds/trak.py"}))
 check("a stray field is named", "'arg'" in refused({"world": {"file": "worlds/track.py", "arg": {}}}))
-check("MOTION written with names in it says its line", "line 2" in refused({"world": "worlds/sums.py"}))
+check("MOTION worked out by the file's own Python is what it comes to",
+      W.for_call({"world": "worlds/sums.py"}, TMP).get("duration_s") == 4, W.for_call({"world": "worlds/sums.py"}, TMP))
+check("  ...and one that raises says so, with its line",
+      "ZeroDivisionError" in refused({"world": "worlds/raises.py"}) and "line 2" in refused({"world": "worlds/raises.py"}),
+      refused({"world": "worlds/raises.py"}))
 check("a file that does not parse is left for the run to say where",
       W.for_call({"world": "worlds/broken.py"}, TMP)["world"]["file"] == "worlds/broken.py")
 

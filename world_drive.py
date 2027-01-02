@@ -3,7 +3,7 @@
 The engine is `motion`'s own (`dyn_engine.py`), with the same world file, controller and
 figures; here it keeps to the wall clock, takes the person's inputs from a pipe and says
 where everything is about sixty times a second. The page's server starts it itself, so a
-drive of minutes holds up no kernel and no agent.
+drive of minutes holds up no agent.
 
 When it ends, what the person did is kept in `build/page/<design>.drive.json`, and the same
 run can be made again, by the agent or a test, with `world: {"file": ..., "inputs":
@@ -12,10 +12,8 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
-import shutil
-import subprocess
-import tempfile
+import secrets
+import socket
 import threading
 import time
 from pathlib import Path
@@ -31,49 +29,81 @@ END_S = 15.0
 class Drive:
     """One drive: the engine's process, the newest frame it said and what it came to."""
 
-    def __init__(self, ready: dict, world: str, design: str, keep: Path | None = None):
-        request = ready["request"]
-        # the run keeps every step, so it has an end: the world's `drive_s`
-        request["run"]["duration_s"] = request["run"]["world"]["limits"]["drive_s"]
-        self.world, self.design, self.keep = world, design, keep
-        self.sent = request["run"]["world"]
-        self.told = self.frame = self.done = None
-        self.count = 0
+    def __init__(self, run, world: str, design: str, keep: Path | None = None, args=None):
+        """*run*({port, token}) asks the kernel for the run and gives its answer when it has ended; the
+        engine comes to that port and is spoken with there."""
+        self.world, self.design, self.keep, self.sent = world, design, keep, args or {}
+        self.told = self.frame = self.done = self._to = None
+        self.count = self._taken = 0
         self._news = threading.Condition()
         self._asked = time.monotonic()
-        self._work = tempfile.mkdtemp(prefix="athena-drive-")
-        req, self._answer = (os.path.join(self._work, n) for n in ("request.json", "answer.json"))
-        with open(req, "w", encoding="utf-8") as fh:
-            json.dump(request, fh)
-        self._errors = open(os.path.join(self._work, "errors.txt"), "w+b")
-        self._proc = subprocess.Popen(
-            [ready["python"], "-I", ready["engine"], req, self._answer], cwd=self._work,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._errors, text=True, encoding="utf-8",
-            **portable.popen_flags())
+        self._answer, self._given_up = None, False
+        self._door = socket.create_server(("127.0.0.1", 0))
+        self._door.settimeout(0.5)
+        self._at = {"port": self._door.getsockname()[1], "token": secrets.token_hex(16)}
+        threading.Thread(target=self._run, args=(run,), daemon=True).start()
         threading.Thread(target=self._listen, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
 
-    def _listen(self):
-        for line in self._proc.stdout:
+    def _run(self, run):
+        try:
+            got = run(self._at)
+        except Exception as exc:                # said on the page
+            got = {"summary": str(exc)}
+        with self._news:
+            if self._answer is None:            # it ended before the engine had anything to say
+                self._answer = {"error": got.get("summary") or "the engine stopped without an answer"}
+            self._given_up = True
+            self._news.notify_all()
+
+    def _meet(self):
+        """The engine, once it has come and said the token; None when it never will."""
+        while not self._given_up:
             try:
-                got = json.loads(line)
-            except ValueError:
+                to, _ = self._door.accept()
+            except TimeoutError:
                 continue
-            with self._news:
-                if "told" in got:
-                    self.told = got["told"]
-                elif "t" in got:
-                    self.frame, self.count = got, self.count + 1
-                self._news.notify_all()
-        self._proc.wait()
-        done = self._came_to()
+            to.settimeout(10)
+            source = to.makefile("r", encoding="utf-8")
+            with contextlib.suppress(OSError, ValueError):
+                if secrets.compare_digest(str(json.loads(source.readline()).get("token")), self._at["token"]):
+                    to.settimeout(None)
+                    self._to = to
+                    return source
+            to.close()
+        return None
+
+    def _listen(self):
+        source = self._meet()
+        self._door.close()
+        with contextlib.suppress(OSError):
+            for line in source or ():
+                try:
+                    got = json.loads(line)
+                except ValueError:
+                    continue
+                with self._news:
+                    if "told" in got:
+                        self.told = got["told"]
+                    elif "answer" in got:
+                        self._answer = got["answer"]
+                    elif "t" in got:
+                        # (a picture a slow page has not asked for yet goes with the next)
+                        late = (self.frame or {}).get("pictures") if self.count > self._taken else None
+                        if late:
+                            got["pictures"] = {**late, **(got.get("pictures") or {})}
+                        self.frame, self.count = got, self.count + 1
+                    self._news.notify_all()
+        with self._news:                        # the kernel's own answer, or what stopped it
+            self._news.wait_for(lambda: self._answer is not None, 60)
+            answer = self._answer or {"error": "the engine stopped without an answer"}
+        done = self._came_to(answer)
         with self._news:
             self.done = done
             self._news.notify_all()
-        self._errors.close()
-        with contextlib.suppress(OSError):
-            self._proc.stdin.close()
-        shutil.rmtree(self._work, ignore_errors=True)
+        if self._to is not None:
+            with contextlib.suppress(OSError):
+                self._to.close()
 
     def _watch(self):
         while self.done is None:
@@ -82,15 +112,8 @@ class Drive:
                 return
             time.sleep(0.5)
 
-    def _came_to(self) -> dict:
-        """What the engine wrote, kept for the agent and told to the page."""
-        try:
-            with open(self._answer, encoding="utf-8") as fh:
-                got = json.load(fh)
-        except (OSError, ValueError):
-            self._errors.seek(0)
-            last = self._errors.read().decode("utf-8", "replace").strip().splitlines()[-1:]
-            return {"error": "the engine stopped without an answer" + (f": {last[0]}" if last else "")}
+    def _came_to(self, got) -> dict:
+        """What the engine answered, kept for the agent and told to the page."""
         if got.get("error"):
             where = got.get("world_error") or {}
             return {"error": got["error"], **({"where": where} if where else {})}
@@ -112,9 +135,8 @@ class Drive:
 
     def _tell(self, row):
         try:
-            self._proc.stdin.write(json.dumps(row) + "\n")
-            self._proc.stdin.flush()
-        except (OSError, ValueError):
+            self._to.sendall((json.dumps(row) + "\n").encode("utf-8"))
+        except (OSError, AttributeError):
             pass                                 # it has ended; `done` says how
 
     def go(self, inputs=None, after=0, wait_s=0.05) -> dict:
@@ -124,7 +146,8 @@ class Drive:
             self._tell({"inputs": inputs})
         with self._news:
             self._news.wait_for(lambda: self.count > after or self.done is not None, wait_s)
-            return {"n": self.count, "frame": self.frame if self.count > after else None, "done": self.done,
+            new, self._taken = self.count > after, self.count
+            return {"n": self.count, "frame": self.frame if new else None, "done": self.done,
                     "ready": self.told is not None}
 
     def stop(self) -> dict | None:
@@ -132,8 +155,11 @@ class Drive:
         self._tell({"stop": True})
         with self._news:
             self._news.wait_for(lambda: self.done is not None, END_S if self.told is not None else 0.1)
-        if self.done is None:
-            self._proc.kill()
-            with self._news:
+            if self.done is None:               # one that does not stop: hung up on, it ends by itself
+                self._given_up = True
+                self._answer = self._answer or {"error": "it was stopped before it had begun"}
+                with contextlib.suppress(OSError, AttributeError):
+                    self._to.shutdown(socket.SHUT_RDWR)
+                self._news.notify_all()
                 self._news.wait_for(lambda: self.done is not None, 5)
         return self.done

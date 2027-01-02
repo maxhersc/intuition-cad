@@ -203,6 +203,7 @@ import review_packet  # noqa: E402
 import run_output  # noqa: E402
 import server_icon  # noqa: E402
 import visuals  # noqa: E402
+import world_settings  # noqa: E402
 from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  # noqa: E402,F401
                          drawn_words, render_request)
 
@@ -1914,6 +1915,7 @@ class AthenaServer(StdioServer):
                         self._aim(slot), program_recipe.using_designs(
                         self._resolve_use, importer=self._resolve_import,
                         sections=self._resolve_section), \
+                        world_settings.preparing(self._prepare_design), \
                         self.reads.mode("balance" if shared else "home", slot.design_id):
                     if speedy:
                         self._here.carry = self._carry()
@@ -2433,6 +2435,40 @@ class AthenaServer(StdioServer):
                                 "seconds": round(time.monotonic() - started, 2)})
         return {**manifest, "design": ref.rel, "tree_sha": tree}
 
+    def _prepare_design(self, path: str, args: dict):
+        """Another design of the project made ready to stand in a world with the call's own
+        (`world_settings.preparing`): built in a slot and kernel of its own, which nothing else waits for."""
+        root = project_files.project_root(self._project_folder())
+        if root is None:
+            raise ValueError("there is no project folder, so no other design of it")
+        try:
+            ref = project_files.resolve(root, path)
+        except project_files.DesignError as exc:
+            raise ValueError(f"world.designs: {exc}") from None
+        if not ref.exists:
+            raise ValueError(f"world.designs: {ref.rel} does not exist")
+        _, graph = assembly_files.tree_of(root, ref)
+        slot = self._slot(f"world:{ref.rel}", ref)
+        outer = self.cur, self._here.used, self._here.stack, self._here.imported
+        self._here.used, self._here.stack, self._here.imported = [], [ref.rel], []
+        try:
+            with slot.lock:
+                self.cur = slot
+                with self._aim(slot), self.reads.mode("home", slot.design_id):
+                    if slot.state is None:
+                        self._open("(no request given; opened by a tool call)", slot=slot)
+                    text, bad = self._build(slot, slot.state)
+                    if bad:
+                        raise ValueError(f"world.designs: {ref.rel} did not build: {text}")
+                    try:
+                        ready = llm.measure("motion", **{**args, "world": {"prepare": True}})
+                    except llm.PipelineError as exc:
+                        raise ValueError(f"world.designs: {ref.rel}: {exc}") from None
+        finally:
+            self.cur, self._here.used, self._here.stack, self._here.imported = outer
+        files = [root / rel for n in graph.nodes.values() for rel in (n.ref.rel, *n.imports)]
+        return ready, [str(f) for f in files]
+
     def _build_and_export(self, root: Path, ref, tree: str):
         """Build *ref* in its own slot (free if its kernel already holds this
         build) and have that kernel write its bodies out; keep them by hash.
@@ -2917,7 +2953,8 @@ class AthenaServer(StdioServer):
         with slot.lock:
             with self._aim(slot), program_recipe.using_designs(
                     self._resolve_use, importer=self._resolve_import,
-                    sections=self._resolve_section):
+                    sections=self._resolve_section), \
+                    world_settings.preparing(self._prepare_design):
                 if slot.state is None:
                     self._open("(no request given; opened by a tool call)")
                 state = slot.state

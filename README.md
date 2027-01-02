@@ -101,7 +101,7 @@ auto-update off` turns that off. `uvx intuition-cad doctor` checks the setup.
 
 ## Examples
 
-Six ready-made projects in [`examples/`](examples/): copy a folder, open your
+Seven ready-made projects in [`examples/`](examples/): copy a folder, open your
 agent in it and ask it to build and check everything. Every requirement in
 every example passes.
 
@@ -110,6 +110,7 @@ every example passes.
 | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/wall-bracket/picture.png) **[Wall shelf bracket](examples/wall-bracket/)**: a 100 N load checked by finite elements, two brackets under a plank | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/gearbox/picture.png) **[Two-stage gearbox](examples/gearbox/)**: 9:1, swept a full input turn with no collision |
 | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/hinged-box/picture.png) **[Hinged box](examples/hinged-box/)**: lid swept to 110 degrees, held together, taken apart, print-checked | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/desk-robot-arm/picture.png) **[Desk robot arm](examples/desk-robot-arm/)**: three SG90 servos, joint torque, balance, reach |
 | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/pi-zero-case/picture.png) **[Raspberry Pi Zero 2 W case](examples/pi-zero-case/)**: a snap-fit lid, sliced layer by layer | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/rc-car/picture.png) **[RC car](examples/rc-car/)**: drive it yourself in a yard, or watch it follow a line on its own sensors |
+| ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/dock-robot/picture.png) **[Robot and charging dock](examples/dock-robot/)**: two designs in a furnished room; it finds the dock by camera, drives in and charges | |
 
 ---
 

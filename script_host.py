@@ -173,7 +173,8 @@ def main(argv):
         say({"log": [str(name), value]})
 
     def design(**kwargs):
-        got = query("motion", **kwargs, world={"prepare": True})
+        beside = {k: kwargs.pop(k) for k in ("designs",) if k in kwargs}    # others of the project, placed
+        got = query("motion", **kwargs, world={"prepare": True, **beside})
         if not got.get("request"):
             raise RuntimeError(got.get("summary") or "the design has no dynamics to give")
         return Model(got)

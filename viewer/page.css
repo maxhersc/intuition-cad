@@ -132,6 +132,11 @@ input.compose { width: 240px; height: 28px; padding: 0 8px; font: inherit; color
 /* in a world: what is read there, and the person's inputs */
 #drive { position: absolute; right: 12px; bottom: 12px; width: 232px; max-width: calc(100% - 24px); max-height: calc(100% - 64px); overflow-y: auto; padding: 10px 12px; border-radius: 12px; z-index: 2;
   background: color-mix(in srgb, var(--raised) 90%, transparent); border: .5px solid var(--line); box-shadow: var(--lift); }
+#eyes { position: absolute; left: 12px; top: 52px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; max-width: calc(100% - 268px); pointer-events: none; z-index: 1; }
+#eyes[hidden] { display: none; }
+#eyes figure { margin: 0; border-radius: 10px; overflow: hidden; position: relative; background: #000; line-height: 0; box-shadow: 0 1px 6px rgba(0,0,0,.25); }
+#eyes img { width: clamp(120px, 20vw, 240px); height: auto; }
+#eyes figcaption { position: absolute; left: 8px; bottom: 6px; line-height: 1.2; font-size: 12px; color: #fff; text-shadow: 0 0 3px #000; }
 #driveSays { font-weight: 500; overflow-wrap: anywhere; }
 #driveSays p { margin: 0 0 4px; font-weight: 400; }
 #driveSays .pass { color: var(--green); } #driveSays .fail { color: var(--red); }

@@ -87,6 +87,14 @@ def follow():
         sys.addaudithook(_hear)
 
 
+def say(path, environ=None):
+    """Say that a run rests on *path*, from the process that started it (`heard`)."""
+    to = (os.environ if environ is None else environ).get(VAR)
+    if to:
+        with open(to, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(["read", os.path.realpath(path), _when(path)]) + "\n")
+
+
 def now(paths) -> dict:
     """The marks of files the harness itself reads for a run."""
     return {str(p): _mark(str(p), "read") for p in paths}

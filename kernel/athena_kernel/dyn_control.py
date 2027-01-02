@@ -86,6 +86,16 @@ class Stop(Exception):
         self.why, self.error = why, error or {}
 
 
+def packed(a):
+    """A large array (a picture, a point cloud) as one text: {"array": base64 of its little-endian bytes,
+    row by row, "dtype", "shape"}. `controller_host.unpacked` is its other half."""
+    import base64
+    if not hasattr(a, "tobytes"):
+        raise TypeError(f"a {type(a).__name__} cannot be sent")
+    a = a.astype(a.dtype.newbyteorder("<"))
+    return {"array": base64.b64encode(a.tobytes()).decode("ascii"), "dtype": a.dtype.name, "shape": list(a.shape)}
+
+
 # ── the pipe ────────────────────────────────────────────────────────────────
 
 class _Pipe:
@@ -95,8 +105,9 @@ class _Pipe:
     (`threaded`, docs/WINDOWS.md; the repository's `portable.py` holds the rest
     of what differs on Windows)."""
 
-    def __init__(self, proc, threaded: bool | None = None):
+    def __init__(self, proc, threaded: bool | None = None, loose=False):
         self.proc, self.fd, self.buf = proc, proc.stdout.fileno(), b""
+        self.loose = loose                  # a line that is no JSON object is something it printed
         self.threaded = (os.name == "nt") if threaded is None else threaded
         self.chunks = None
         if self.threaded:
@@ -131,7 +142,7 @@ class _Pipe:
 
     def send(self, obj):
         try:
-            self.proc.stdin.write((json.dumps(obj) + "\n").encode())
+            self.proc.stdin.write((json.dumps(obj, default=packed) + "\n").encode())
             self.proc.stdin.flush()
         except (BrokenPipeError, OSError):
             raise EOFError from None
@@ -147,6 +158,16 @@ class _Pipe:
                 raise EOFError
             self.buf += chunk
         line, self.buf = self.buf.split(b"\n", 1)
+        if self.loose:
+            try:
+                got = json.loads(line)
+            except ValueError:
+                got = None
+            if isinstance(got, dict):
+                return got
+            if callable(self.loose):
+                self.loose(line.decode("utf-8", "replace") + "\n")
+            return self.recv(deadline - time.monotonic())
         return json.loads(line)
 
 
@@ -255,6 +276,7 @@ class Loop:
 
     def __init__(self, spec, dt, jinfo, workdir=".", world=None):
         self.spec, self.dt = spec, dt
+        self.who = spec.get("who", "")     # which of the run's controllers it is: "" is the call's own
         self.world = world                 # its sensors, and who takes commands that are no actuator's
         self.by_joint = {}
         for j in jinfo:
@@ -277,6 +299,7 @@ class Loop:
         self.error = None
         self.stderr_path = os.path.join(workdir, "controller_stderr.txt")
         self._last_quantised = {}
+        self.own = bool(spec.get("command"))            # a program, not a file `controller_host` runs
 
     # events
 
@@ -291,25 +314,29 @@ class Loop:
 
     # the process
 
-    def start(self, python=None):
+    def start(self):
         """Start the controller and run `setup()`. Raises Stop."""
-        path = self.spec["path"]
+        path, command = self.spec.get("path"), self.spec.get("command")
+        wait = float(self.spec.get("start_limit_s") or START_LIMIT_S)
         err = open(self.stderr_path, "w+b")
         try:
             self.proc = subprocess.Popen(
-                [python or sys.executable, "-I", HOST, path], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=err, cwd=os.path.dirname(path) or None,
+                command or [self.spec.get("python") or sys.executable, "-I", HOST, path], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=err,
+                cwd=self.spec.get("cwd") if command else os.path.dirname(path) or None,
                 # no console window on Windows (portable.py)
                 **({"creationflags": 0x08000000} if os.name == "nt" else {}))
         except OSError as exc:
-            raise Stop(f"the controller's Python could not be started ({exc})") from None
+            raise Stop(f"the controller's {'program' if command else 'Python'} could not be started ({exc})") from None
         finally:
             err.close()
-        self.pipe = _Pipe(self.proc)
-        hello = self._recv(START_LIMIT_S, "its import")
+        self.pipe = _Pipe(self.proc, loose=self.own)
+        # (a program of its own says nothing until it is spoken to)
+        hello = {} if self.own else self._recv(wait, "its import")
         file_rate = hello.get("rate_hz")
         rate = self.rate_asked if self.rate_asked is not None else file_rate
         if rate is None or not rate > 0:
+            self.close()
             raise Stop("the controller states no RATE_HZ (a number above 0) and the "
                        "call no `rate_hz`", {"stage": "setup"})
         self.file_rate = file_rate
@@ -319,14 +346,14 @@ class Loop:
         io = {"sensors": {n: {"kind": s["kind"], "joint": s.get("joint"),
                               "unit": self._unit(s)} for n, s in sorted(self.sensors.items())}
               | {n: {"kind": "world", "joint": None, "unit": s.unit}
-                 for n, s in (self.world._sensors.items() if self.world else ())},
+                 for n, s in (self.world.sensors_of(self.who).items() if self.world else ())},
               "actuators": {n: {"kind": a.kind, "joint": a.joint,
                                 "command": list(COMMANDS[a.kind])}
                             for n, a in self.actuators.items()},
               "outputs": {n: {"command": ["value"]} for n in self.outputs},
               "rate_hz": self.rate, "dt_s": self.dt, "seed": self.spec.get("seed", 0)}
         self._send({"setup": io})
-        got = self._recv(START_LIMIT_S, "setup()")
+        got = self._recv(wait, "setup()")
         self._logs(got.get("log"))
 
     def _unit(self, s):
@@ -422,18 +449,26 @@ class Loop:
                 self._last_quantised[name] = now
                 out[name] = 0.0 if last is None else (now - last) / (self.period * self.dt)
         if self.world:
-            out.update(self.world.readings())
+            out.update(self.world.readings(self.who))
         return out
+
+    def due(self, k, t, d):
+        """`control` at physics step *k*, if its rate says so."""
+        if k % self.period == 0:
+            self.control(t, d)
 
     def control(self, t, d):
         """Read the sensors, call `step()`, hold what it commands. Raises Stop."""
         readings = self.read_sensors(d)
         started = time.perf_counter()
-        self._send({"t": t, "s": readings})
+        self._send({"t": t, "sensors" if self.own else "s": readings})
         got = self._recv(self.limit, f"step() at t = {t:g} s")
         self.trip_us.append((time.perf_counter() - started) * 1e6)
         self.calls += 1
         self.host_us.append(float(got.get("us") or 0.0))
+        if self.own:                        # {name: command}, or {commands, log} when it logs
+            got = got if "commands" in got else {"commands": got}
+            got = {"c": got["commands"], "log": [[n, t, v] for n, v in (got.get("log") or {}).items()]}
         self._logs(got.get("log"))
         if got.get("bad"):
             self.said("ignored", "(all)", got["bad"], t)
@@ -452,7 +487,7 @@ class Loop:
                         self.said("ignored", name, f"a command for the output {name} is "
                                   f"{{'value': a number}}", t)
                 elif a is None and self.world:
-                    self.world.take(name, cmd)
+                    self.world.take(f"{self.who}/{name}" if self.who else name, cmd)
                 elif a is None:
                     self.said("ignored", name, f"{name!r} is not an actuator (the actuators "
                               f"are {', '.join(self.actuators) or 'none'})", t)
@@ -569,3 +604,76 @@ class Loop:
                 "commands": {n: [_f(v, 9) for v in thin(vs)]
                              for n, vs in self.commands.items()},
                 "logs": logs}
+
+
+class Loops:
+    """Several controllers in one run (`dyn_fleet.controllers_of`), each a process of its own at a rate
+    of its own, which knows only its own sensors, actuators and commands. To the engine it is one
+    `Loop`: an actuator of the controller `dock` is `dock/<its name>` here."""
+
+    def __init__(self, specs, dt, jinfo, workdir=".", world=None):
+        self.loops = {}
+        for n, (who, spec) in enumerate(specs.items()):
+            one = Loop({**spec, "who": who}, dt, jinfo, workdir, world)
+            one.stderr_path = os.path.join(workdir, f"controller_{n}_stderr.txt")
+            self.loops[who] = one
+        self.actuators, self.columns = {}, {}
+        for who, one in sorted(self.loops.items()):
+            for name, a in one.actuators.items():
+                self.columns.setdefault(who, []).append(len(self.actuators))
+                self.actuators[f"{who}/{name}" if who else name] = a
+
+    def start(self):
+        for who, one in self.loops.items():
+            try:
+                one.start()
+            except Stop as exc:
+                self.close()
+                raise self._whose(who, exc) from None
+
+    @staticmethod
+    def _whose(who, exc):
+        return Stop(f"{exc.why} [the controller {who!r}]" if who else exc.why, {**exc.error, "controller": who})
+
+    def due(self, k, t, d):
+        for who, one in self.loops.items():
+            try:
+                one.due(k, t, d)
+            except Stop as exc:
+                raise self._whose(who, exc) from None
+
+    @property
+    def outputs(self):
+        return {f"{who}/{n}" if who else n: v for who, one in self.loops.items() for n, v in one.outputs.items()}
+
+    @property
+    def signals(self):
+        return self.loops[""].signals if "" in self.loops else {}
+
+    @signals.setter
+    def signals(self, given):
+        for who, one in self.loops.items():
+            one.signals = ({n[len(who) + 1:]: v for n, v in given.items() if n.startswith(who + "/")} if who
+                           else given)
+
+    def apply(self, d, act_ids):
+        got = {}
+        for who, one in self.loops.items():
+            ids = {n: act_ids[f"{who}/{n}" if who else n] for n in one.actuators}
+            got.update({f"{who}/{n}" if who else n: v for n, v in one.apply(d, ids).items()})
+        return {n: got[n] for n in self.actuators}
+
+    def close(self, kill=False):
+        for one in self.loops.values():
+            one.close(kill)
+
+    def report(self, times, tau, sat, cur, n):
+        out = {}
+        for who, one in self.loops.items():
+            at = self.columns.get(who, [])
+            out[who] = one.report(times, tau[:, at], sat[:, at], cur[:, at], n)
+        return {**out.pop("", {}), "others": out}
+
+    def series(self, step):
+        out = {who: one.series(step) for who, one in self.loops.items()}
+        return {**out.pop("", {}), "others": out}

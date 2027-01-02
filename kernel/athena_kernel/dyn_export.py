@@ -44,6 +44,7 @@ import os
 import tempfile
 
 from . import model, solid_props
+from .mesh import colours
 
 #: Chord deflection of the collision meshes, mm. A hull built on it lies on
 #: or inside the true surface by at most this much.
@@ -52,7 +53,7 @@ DEFLECTION_MM = 0.1
 #: stands on the table, as `held` reads it.
 TABLE_MM = 0.05
 #: Folder format; a change here makes every kept export stale.
-FORMAT = 1
+FORMAT = 2
 
 
 def cache_root():
@@ -78,7 +79,7 @@ def design_hash(scene):
     for obj in sorted(scene.bodies, key=lambda o: o.Label):
         h.update(obj.Label.encode())
         h.update(str(scene.part[obj.Label]).encode())
-        for key in ("material", "library", "kind"):
+        for key in ("material", "library", "kind", "look"):
             h.update(_stamp(obj, key).encode())
         shape = scene.work[obj.Label]
         h.update(shape.exportBrepToString().encode())
@@ -194,6 +195,7 @@ def export(masses=None, extra=None, folder=None):
     tree, loops, mover, bases = _tree(meta)
 
     bodies, by_part, guessed, uniform = {}, {}, [], []
+    tints = dict(zip((o.Label for o in scene.bodies), colours(scene.bodies)))
     for index, obj in enumerate(sorted(scene.bodies, key=lambda o: o.Label)):
         name = obj.Label
         mesh_path = os.path.join(folder, "bodies", f"{index:03d}.json")
@@ -206,6 +208,7 @@ def export(masses=None, extra=None, folder=None):
         bodies[name] = {"part": scene.part[name], "mesh": mesh_path,
                         "volume_mm3": shape.Volume,
                         "box_mm": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
+        bodies[name]["colour"] = [round(float(x) / 255, 3) for x in tints[name]]
         if nv is not None:
             bodies[name]["vertices"], bodies[name]["triangles"] = nv, nt
     floating = []
@@ -255,9 +258,9 @@ def export(masses=None, extra=None, folder=None):
     loose = []
     for b, rec in bodies.items():
         if rec["part"] is None:
-            loose.append({"name": b, "bodies": [b],
-                          "mass_g": combine([(e["mass_g"], e["com_mm"], e["inertia"])
-                                             for e in by_part.get(f"body:{b}", [])])[0]})
+            mass, com, inertia = combine([(e["mass_g"], e["com_mm"], e["inertia"])
+                                          for e in by_part.get(f"body:{b}", [])])
+            loose.append({"name": b, "bodies": [b], "mass_g": mass, "com_mm": com, "inertia_g_mm2": inertia})
     joints = []
     for j in tree + loops:
         joints.append({"name": j["name"], "motion": j["motion"],

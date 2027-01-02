@@ -46,6 +46,10 @@ Controllers (`controllers/*.py`) and `coupled`'s `code` links run the project's 
 
 The file runs top to bottom in a process of its own (`script_host.py`), with the file's folder as its working directory and on its import path, and `random` (and numpy) seeded with `seed`. It has the server's Python (`AI_CAD_DYN_PYTHON` names another). No dependency is added and no model is called.
 
+## In another language or another Python
+
+`command: ["node", "sim.js"]` in place of `file` starts a program of the project. It reads one line, `{args, seed, project}`, and writes lines: `{"call": "query", "query", "args", "values"}`, answered with `{"answer"}` or `{"raise"}`; `{"log": [name, value]}`; `{"check": {name, ok, says}}`; `{"show": {...}}`; and last `{"done": result}`. `python: ".venv/bin/python"` runs `file` with an interpreter of the project's, with the same names in its scope.
+
 ## The answer
 
 `status` `DONE` | `STOPPED` | `ERROR`, `result`, `log`, `calls` (the last 40, each with its values, seconds, summary) and `queries` (all of them, counted), `printed` (the end of what it printed), and `error {error, line, code, traceback}`. `measured` is true only for `DONE`.

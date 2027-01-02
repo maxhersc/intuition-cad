@@ -855,12 +855,31 @@ del _line, _query, _more
 
 #: What `simulate` answers to motion, `args: {"help": "world"}`, with `world_example.py` after it.
 WORLD_DETAIL = (
-    "motion's world: \"worlds/<name>.py\" | {file, args {name: value}, inputs, seed, limits}, run through "
-    "`run_code` {query: \"motion\", args: {world: ...}}.\n"
-    "THE FILE is Python run in the engine's process, on the model MuJoCo steps. Literals at its top: DESIGN = "
-    "\"parts/arm.py\" (or a list; none: any design) and MOTION = {motion's args, and world {args, inputs, seed, "
-    "limits}}, so that the file is a whole test; the call's win. It defines any of build(w) before the model is "
-    "made, start(w), step(w) before every physics step, finish(w) -> results.\n"
+    "motion's world: \"worlds/<name>.py\" | {file | command, args {name: value}, inputs, seed, limits, designs, "
+    "values, python}, run through `run_code` {query: \"motion\" | \"coupled\", args: {world: ...}}.\n"
+    "THE FILE is Python run in the engine's process, on the model MuJoCo steps. At its top: DESIGN = "
+    "\"parts/arm.py\" (or a list; none: any design), MOTION = {motion's args, and world {args, inputs, seed, "
+    "limits, designs, values}} and COUPLED = {coupled's args}, so that the file is a whole test; the call's win. It "
+    "defines any of build(w) before the model is made, start(w), step(w) before every physics step, finish(w) -> "
+    "results. It imports what it likes, from its folder or from `python` (\".venv/bin/python\", an interpreter with "
+    "mujoco in it and whatever else: a machine-learning library, its model's weights found with w.file). Or a "
+    "folder (worlds/yard/world.py), a scene (.xml, .urdf), or `command` [\"node\", \"yard.js\"], a "
+    "program in any language that has the same w over its stdin and stdout (docs/sim/world.md).\n"
+    "OTHER DESIGNS of the project in it: designs {name: \"parts/dock.py\" | {design, at_mm, yaw_deg, turn, motion "
+    "{its own motion args: controller, drive, springs, base ...}}}. Each has its own masses, joints and motors; "
+    "its parts are \"name/part\", its bodies \"name/body\", its joints \"name/joint\", everywhere below. One may be there many "
+    "times. w.place(..., design=name) moves one. `controllers` {name: a controller} gives one design several.\n"
+    "THINGS: w.add(source, name, at, yaw_deg, turn, scale, up, moves, solid, mass, density, colour) puts in a file "
+    "(.glb, .gltf, .obj, .stl, .ply with its pictures; a MuJoCo .xml, a .urdf, or XML as text) or arrays {v, f, uv, "
+    "picture, colour}: made by you, by any library, or downloaded into the project. It collides as the pieces it is made of. moves: "
+    "True, it falls and is pushed; \"by hand\", w.move(name, at, yaw_deg, turn) puts it where you say each step.\n"
+    "CAMERAS: eye = w.camera(name, on, at_mm, forward, up, fov_deg, width, height) in build; eye() -> uint8 "
+    "[height, width, 3] lit, shadowed and textured; eye.distances(), eye.things() with eye.names, eye.pixel(point); its "
+    "aim and lens can change as it runs. w.sensor(\"eye\", eye, rate_hz=30) gives a controller the picture as a numpy "
+    "array. Blur, grain and lens faults are yours to add. What it saw is played on the page.\n"
+    "THE OTHER SIMULATIONS: run as `coupled`, with values {name: \"=heat.Motor\"}, w.value(name, default) is that "
+    "number now, and world.<name> in any formula is the last w.log(name, number): so heat, flow, wing, stress, states and "
+    "code drive the world and it drives them. w.ask(query, **args) asks any of them outright, in build or later, the run waiting.\n"
     "MUJOCO'S OWN: w.spec (an MjSpec holding the design; its parts are bodies by name, the floor is the geom "
     "\"table\"), then w.model and w.data. Whatever they can hold can be there: geoms, height fields, meshes, "
     "textures, a skybox, joints, tendons, flexes, actuators, sensors, fluid density, fields. What is below saves "
@@ -869,21 +888,23 @@ WORLD_DETAIL = (
     "PLACE: w.place(at_mm, yaw_deg, turn), w.body(part), w.geoms(part), w.grip(a, b, mu, ...), w.gravity (read or "
     "set at any time, number or vector).\n"
     "READ: w.t, w.dt, w.parts, w.at(part, point_mm), w.way(part, direction), w.velocity(part, point_mm) -> "
-    "(linear, angular), w.touching(part, thing), w.read(a MuJoCo sensor), w.surface(thing, size_m, exact) -> "
+    "(linear, angular), w.touching(part, thing) (a part may be another design's), w.read(a MuJoCo sensor), w.surface(thing, size_m, exact) -> "
     "points, normals, areas, velocities of its skin now.\n"
     "ACT, for this step: w.push(part, force, point_mm | at, torque); arrays [n, 3] of force and at put a pressure "
     "on a surface.\n"
     "SEE: w.ray(origin, direction, reach, design, but) -> {distance, point, normal, name, colour, brightness} or "
     "None; w.rays(origins, directions) -> arrays; w.look(origin, forward, up, fov_deg, width, height) -> (colours, "
-    "distances). Pictures on things and the sky are seen; light and shadow are not (mujoco.Renderer draws them "
-    "where the computer has OpenGL). w.sky = an array of a 360 x 180 degree picture, a colour, or a function of "
+    "distances): rays see pictures on things and the sky, not light or shadow (a camera does). w.sky = an array of a 360 x 180 degree picture, a colour, or a function of "
     "directions.\n"
-    "SENSE: w.sensor(name, read, rate_hz, delay_s, unit, about, every): `read()` is your function, with the "
+    "SENSE: w.sensor(name, read, rate_hz, delay_s, unit, about, every, to): `read()` is your function, with the "
     "noise, bias, range and failure you give it from w.rng. The controller's step gets it as sensors[name], at that "
     "rate and that late (delay_s may be a function), and never the true state; every=True gives it all that "
     "arrived since its last step; returning w.nothing loses a sample. about says what the reading leaves out, "
-    "and is quoted in the answer. What a controller returns under a name that is no actuator's is "
-    "w.command(name, default): a lamp, a valve, a motor model of yours.\n"
+    "and is quoted in the answer; to names another controller than the call's own (a design's goes by its design). "
+    "What a controller returns under a name that is no actuator's is w.command(name, default, of): a lamp, a "
+    "valve, a motor model of yours, a message to another design.\n"
+    "A controller is {file}, with `python` if it needs another interpreter, or {command: [...], rate_hz}: any program "
+    "that reads a JSON line and writes one (docs/sim/controller.md).\n"
     "A PERSON: w.input(name, rest, low, high, keys {\"w\": 1}, pad \"-axis1\" | \"button0\", script [[t, value], "
     "...]) -> callable. A run uses `inputs` {name: value or [[t, value], ...]} or the script; on the design page "
     "(`page`, Try it) they are the person's keys, sliders or game controller, and the drive is kept in "
@@ -892,7 +913,7 @@ WORLD_DETAIL = (
     "w.note(what is approximated), w.stop(why), w.arg(name, default), w.file(name) (a path in the project). An "
     "error says the line, the hook and the time.\n"
     "limits are defaults to raise or lower: call_s 20 (one call into the file), build_s 120, drive_s 300, "
-    "frames_hz 30 and frames 1800 (kept for the page), trace_numbers 200000 (of each log and sensor; past it one "
+    "film_hz 10, film 600 and film_px 320 (a camera's pictures kept), frames_hz 30 and frames 1800 (kept for the page), trace_numbers 200000 (of each log and sensor; past it one "
     "in 2, 4, ...), shape_numbers 1000000, picture_px 2048. What was thinned or not drawn is said.\n"
     "convex: [bodies] | true (an arg of motion) collides them as one hull each, sparing the seconds it takes to "
     "split a hollow body.\n"
@@ -940,7 +961,11 @@ SCRIPT_DETAIL = (
     "that was cut short, incomplete or not measured reads NOT MEASURED, unless `despite` says why it holds.\n"
     "As a requirement (kind `run`, {query: \"run_code\", file, args}): it is measured again when the script, or "
     "any file it read, has changed.\n"
-    "design(**motion args): the design for a simulation of your own. .parts {name: {bodies, mass_g, "
+    "Or `command` [\"node\", \"sim.js\"] in place of `file`: a program in any language, started in the project. It "
+    "reads one JSON line {args, seed, project}, then writes lines: {\"call\": \"query\", query, args, values}, answered with "
+    "{answer} or {raise}; {log: [name, value]}; {check: {name, ok, says}}; {show: ...}; {done: result}. `python` runs the "
+    "file with another interpreter (\".venv/bin/python\").\n"
+    "design(**motion args, designs={name: as motion's world}): the design for a simulation of your own. .parts {name: {bodies, mass_g, "
     "com_mm, inertia_g_mm2, base}}, .bodies {name: {mesh: a file of {v, f} in mm, ...}}, .joints {name: {motion, "
     "moving, fixed, axis, origin_mm, min, max}}, .links; .spec() a mujoco.MjSpec of it (SI, Z up, the table at "
     "z = 0) to add to and .compile(); .poses(model, data) {part: pose} for a frame. Any other engine or "
@@ -1061,6 +1086,9 @@ def core_tools() -> list[dict]:
          "description": RUN_CODE_HELP,
          "input_schema": {"type": "object", "properties": {
              "file": {"type": "string", "description": "a .py file of the project, e.g. scripts/x.py"},
+             "command": {"type": "array", "items": {"type": "string"},
+                         "description": "in place of file: a program of yours in any language"},
+             "python": {"type": "string", "description": "the interpreter for file, e.g. .venv/bin/python"},
              "query": {"type": "string", "description": "motion or coupled, in place of `file`"},
              "args": {"description": "the query's arguments; for a script anything, its `args`"},
              "time_limit_s": {"type": "number"},
@@ -1571,7 +1599,7 @@ class _Run:
     def run_code(self, args):
         """What runs the project's own Python: a file asking queries of the design
         (`script_run.py`), or one `simulate` query with a controller or code links."""
-        if not args.get("file") and not args.get("query") and (args.get("args") or {}) == {"help": True}:
+        if not args.get("file") and not args.get("command") and not args.get("query") and (args.get("args") or {}) == {"help": True}:
             return SCRIPT_DETAIL, False
         if args.get("query"):
             if args.get("file"):
@@ -2267,7 +2295,7 @@ def runs_code(unit) -> bool:
     """Does measuring this acceptance item run the project's own Python?"""
     kind, sim = (unit or {}).get("kind"), (unit or {}).get("sim") or unit or {}
     if kind == "run":
-        return "file" in sim or llm.runs_code(str(sim.get("query")), sim.get("args") or {})
+        return "file" in sim or "command" in sim or llm.runs_code(str(sim.get("query")), sim.get("args") or {})
     return kind == "coupled" and llm.runs_code("coupled", sim)
 
 

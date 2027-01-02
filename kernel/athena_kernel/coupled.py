@@ -68,10 +68,12 @@ class _TimeUp(Exception):
 def coupled(duration_s=None, step_s=None, joints=None, motion=None, heat=None, runs=None, states=None,
             signals=None, limits=None, watch=None, check=True, source=None,
             time_limit_s=DEFAULT_SECONDS, code=None, max_steps=None, history=None,
-            max_formula_chars=None, step_tolerance=None, grid_tolerance=None):
+            max_formula_chars=None, step_tolerance=None, grid_tolerance=None, world=None):
     """See the module's own words and docs/sim/coupled.md."""
     started = time.monotonic()
     longest = None
+    if world is not None:               # `motion: {world}`, said shortly
+        motion = {**(motion or {}), "world": world}
     try:
         longest = ce.LENGTH.set(_count(max_formula_chars, "max_formula_chars", ce.MAX_LENGTH))
         how = {"max_steps": _count(max_steps, "max_steps", MAX_TICKS),
@@ -93,6 +95,11 @@ def coupled(duration_s=None, step_s=None, joints=None, motion=None, heat=None, r
         out["assumptions"] = list(ASSUMPTIONS)
     out["seconds"] = round(time.monotonic() - started, 2)
     return out
+
+
+def world_live(motion):
+    """Whether a person is driving (`world_drive.py`)."""
+    return isinstance(motion, dict) and isinstance(motion.get("world"), dict) and bool(motion["world"].get("live"))
 
 
 def _count(value, label, default):
@@ -400,10 +407,12 @@ class World:
             which = rest[1] if len(rest) == 2 else "max" if len(rest) == 1 else ""
             if which in STATS:
                 return now["heat"][rest[0]][which]
-        if head in ("motion", "output") and self.motion:
+        if head in ("motion", "output", "world") and self.motion:
             got = now["motion"].get(path)
             if got is not None:
                 return got
+            if head == "world" and not now["t"]:
+                return 0.0                      # before its first step a world has said nothing but in `start`
         if head in self.links and len(rest) == 1:
             got = self._link(head)
             if rest[0] in got:
@@ -470,7 +479,7 @@ class World:
                 seen.update(("heat", b) for b in self.heat.names)
                 reads(*self.heat.formulas())
                 todo.extend((r, "exchange") for r, _, _ in self.heat.air)
-            elif head in ("motion", "output") and self.motion and "motion" not in seen:
+            elif head in ("motion", "output", "world") and self.motion and "motion" not in seen:
                 seen.add("motion")
                 seen.update(("joint", j) for j in self.records)
                 reads(*(f for fs in self.motion.formulas.values() for f in fs.values()))
@@ -646,6 +655,9 @@ class World:
                 proc.close()
         if not self.frames:
             raise NotMeasured(f"no instant was reached: {self.cut}")
+        while self.motion and self.motion.ended is not None and len(self.frames) > 1 \
+                and self.frames[-1]["t"] > self.motion.ended + step:
+            self.frames.pop()
         return self.frames
 
     def at(self, k):
@@ -745,7 +757,7 @@ def _memory(instants, names, nodes):
 
 def _bears(scope, deps):
     """Whether a doubt whose *scope* (None: the whole run) bears on what rests on *deps*."""
-    return scope is None or any(s in deps or (s[0] in ("motion", "output") and "motion" in deps)
+    return scope is None or any(s in deps or (s[0] in ("motion", "output", "world") and "motion" in deps)
                                 for s in scope)
 
 
@@ -754,6 +766,8 @@ def _coupled(started, duration_s, step_s, joints, motion, heat, runs, states, si
     limit = structural.number(limit_s, "time_limit_s", positive=True)
     # the runs asked once the clock has stopped, and the half step, need some of it
     whole = started + limit * 0.95
+    if world_live(motion):              # (a person decides how long; its world says at most how long)
+        check, how["max_steps"] = False, 10 ** 9
     if duration_s is None:
         raise NotMeasured("`duration_s` is needed: how long the clock runs, s")
     duration = structural.number(duration_s, "duration_s", positive=True)

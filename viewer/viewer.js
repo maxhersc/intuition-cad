@@ -1571,6 +1571,7 @@
         mine.scene = window.intuitionWorld(got.told, { T: T, scene: scene, bodies: bodies, byName: byName, dark: dark(), reach: reach, draw: draw });
         show("driveInputs", true); show("again", true); verdicts(""); listInputs(got.told.inputs);
       }
+      if (got.frame && got.frame.pictures) window.intuitionEyes(got.frame.pictures);
       if (got.frame && got.frame.colours && mine.scene) mine.scene.look(got.frame.colours);
       if (got.frame) { mine.n = got.n; mine.frames.push(got.frame); if (mine.frames.length > 90) mine.frames.shift(); }
       if (got.done) { ended(got.done); return; }
@@ -1606,6 +1607,7 @@
     if (!was) return Promise.resolve();
     driving = null;
     if (was.scene) was.scene.dispose();
+    window.intuitionEyes(null);
     follow_(false); show("drive", false); show("run", true); verdicts("");
     $("try").textContent = "Try it"; $("app").classList.remove("showing", "driving"); offerWorlds(worlds);
     motions(); askPose(); ready();

@@ -136,6 +136,22 @@ window.intuitionWorld = function (told, c) {
   };
 };
 
+/* What the design's own cameras see, beside it: {name: a picture}, the last of each. */
+window.intuitionEyes = function (now) {
+  var box = document.getElementById("eyes"), names = Object.keys(now || {});
+  if (!now) { box.textContent = ""; box.hidden = true; return; }
+  names.forEach(function (n) {
+    var one = Array.prototype.find.call(box.children, function (f) { return f.dataset.name === n; });
+    if (!one) {
+      one = document.createElement("figure"); one.dataset.name = n;
+      var name = document.createElement("figcaption"), img = new Image();
+      name.textContent = n; img.alt = "What the camera " + n + " sees"; one.append(img, name); box.append(one);
+    }
+    if (one.firstChild.dataset.from !== now[n]) { one.firstChild.dataset.from = now[n]; one.firstChild.src = now[n]; }
+  });
+  if (names.length) box.hidden = false;
+};
+
 /* The world the agent last ran, played back at the speed it ran. */
 (window.intuitionSims = window.intuitionSims || {}).world = function (sim, c) {
   var T = c.T, world = window.intuitionWorld(sim, c), t = sim.frames.t_s, last = t[t.length - 1];
@@ -178,6 +194,13 @@ window.intuitionWorld = function (told, c) {
       c.chase(world.pose(at(k), at(n), u));
       world.look(moment(sim.frames.colours, k), moment(sim.frames.scales, k));
       if (line) line.geometry.setDrawRange(0, k + 1);
+      var seen = {};
+      Object.keys(sim.films || {}).forEach(function (n) {
+        var f = sim.films[n], i = f.t_s.length - 1;
+        while (i > 0 && f.t_s[i] > now) i--;
+        if (i >= 0) seen[n] = f.pictures[i];
+      });
+      window.intuitionEyes(seen);
       var rows = { "time (s)": now };
       [sim.traces, sim.logs].forEach(function (from) {
         Object.keys(from).forEach(function (x) { rows[x] = value(from[x], now); });
@@ -185,7 +208,7 @@ window.intuitionWorld = function (told, c) {
       c.readout(rows, now >= last ? sim.checks : []);
     },
     dispose: function () {
-      world.dispose(); c.follow(false); c.readout(null);
+      world.dispose(); c.follow(false); c.readout(null); window.intuitionEyes(null);
       if (line) { c.scene.remove(line); line.geometry.dispose(); line.material.dispose(); }
     }
   };

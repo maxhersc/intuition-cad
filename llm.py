@@ -400,10 +400,10 @@ def runs_code(which: str, args: dict) -> bool:
     if which == "run_code":
         return True
     if which == "motion":
-        return bool(args.get("controller") or args.get("world"))
+        return bool(args.get("controller") or args.get("controllers") or args.get("world"))
     if which == "coupled":
         motion = args.get("motion")
-        return bool(args.get("code")) or (isinstance(motion, dict)
+        return bool(args.get("code") or args.get("world")) or (isinstance(motion, dict)
                                             and runs_code("motion", motion))
     return False
 
@@ -724,7 +724,7 @@ def _project_args(which: str, args: dict) -> dict:
             args = world_settings.for_call(args)
         except ValueError as exc:
             raise PipelineError(str(exc)) from None
-    if which == "motion" and args.get("controller") is not None:
+    if which == "motion" and (args.get("controller") is not None or args.get("controllers") is not None):
         # the person's controller file, found in the project (`controller_settings.py`)
         import controller_settings
         try:
@@ -733,11 +733,16 @@ def _project_args(which: str, args: dict) -> dict:
             raise PipelineError(str(exc)) from None
         # an actuator's motor named by its component takes its sourced ratings
         # from `electrical.json`, as `drive`'s do (`motor_settings.py`)
-        acts = (args.get("controller") or {}).get("actuators")
-        if isinstance(acts, dict) and any(isinstance(a, dict) and a.get("motor") is not None
-                                          for a in acts.values()):
-            import motor_settings
-            args = motor_settings.for_call(args)
+        def wired(a):
+            acts = (a.get("controller") or {}).get("actuators") if isinstance(a.get("controller"), dict) else None
+            if isinstance(acts, dict) and any(isinstance(a, dict) and a.get("motor") is not None
+                                              for a in acts.values()):
+                import motor_settings
+                return motor_settings.for_call(a)
+            return a
+        args = wired(args)
+        if isinstance(args.get("controllers"), dict):
+            args["controllers"] = {n: wired({"controller": c})["controller"] for n, c in args["controllers"].items()}
     if which in ("airfoil", "wing", "propeller"):
         # a section named by its file of the project, as the text in it
         import controller_settings
@@ -753,6 +758,11 @@ def _project_args(which: str, args: dict) -> dict:
             args = dict(args, drive=got["motors"]["drive"])
     if which == "coupled":
         # each query inside it takes from the project what it would take alone
+        import world_settings
+        try:
+            args = world_settings.for_coupled(args)
+        except ValueError as exc:
+            raise PipelineError(str(exc)) from None
         if isinstance(args.get("code"), dict):
             import controller_settings
             try:

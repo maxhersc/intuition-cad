@@ -47,6 +47,7 @@ PICTURE = {
     "desk-robot-arm": ("parts/arm.py", {"view": "iso", "pose": {"yaw": 30, "shoulder": 30, "elbow": -45}}),
     "pi-zero-case": ("parts/case.py", {"view": "iso", "section": {"axis": "y", "at": 18.5, "keep": "+"}}),
     "rc-car": ("parts/car.py", {"view": "iso", "pose": {"steerL": 20}}),
+    "dock-robot": ("assemblies/charging.py", {"view": "iso"}),
 }
 
 
@@ -110,8 +111,8 @@ def shrink(src: Path, dst: Path) -> None:
 
 
 names = sorted(p.name for p in EXAMPLES.iterdir() if (p / "project.toml").is_file())
-check("there are six example projects, each with a picture chosen",
-      len(names) == 6 and set(names) == set(PICTURE), names)
+check("there are seven example projects, each with a picture chosen",
+      len(names) == 7 and set(names) == set(PICTURE), names)
 
 for name in names:
     section(name)

@@ -170,8 +170,9 @@ def _end_group(proc):
             pass
 
 
-def run(design, path: str, args, limit: float, seed: int) -> dict:
-    """The script at *path*, to its end or its time limit."""
+def run(design, path: str, args, limit: float, seed: int, command=None, own_python=None, read=()) -> dict:
+    """The script at *path* (or the program *command*, which speaks the lines `script_host` does, on its own
+    stdin and stdout), to its end or its time limit."""
     began = time.monotonic()
     deadline = began + limit
     carried, log, calls, counts = Carried(), [], [], {}
@@ -189,7 +190,10 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
 
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as printed, \
             files_read.heard(environ) as heard:
-        proc = subprocess.Popen([python(), "-I", HOST, path], stdin=subprocess.PIPE, env=environ,
+        for one in read:
+            files_read.say(one, environ)
+        proc = subprocess.Popen(command or [own_python or python(), "-I", HOST, path], stdin=subprocess.PIPE, env=environ,
+                                cwd=(controller_settings.project_folder() or None) if command else None,
                                 stdout=subprocess.PIPE, stderr=printed, text=True, encoding="utf-8",
                                 **({"creationflags": 0x08000000} if os.name == "nt" else
                                    {"start_new_session": True}))
@@ -220,9 +224,17 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
                     continue
                 if line is None:
                     _end_group(proc)
-                    status, error = "ERROR", {"error": f"the script's process ended (code {proc.wait()})"}
+                    code = proc.wait()
+                    if not command or code:       # (a program that says nothing more has simply ended)
+                        status, error = "ERROR", {"error": f"the script's process ended (code {code})"}
                     break
-                msg = json.loads(line)
+                try:
+                    msg = json.loads(line)
+                    if not isinstance(msg, dict):
+                        raise ValueError
+                except ValueError:                # a program's own output
+                    printed.write(line)
+                    continue
                 if "log" in msg:
                     log.append(msg["log"])
                     llm.note_progress(f"script: {msg['log'][0]} = {str(msg['log'][1])[:200]}")
@@ -232,7 +244,7 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
                         showed = msg["show"]
                 elif "check" in msg:
                     row = dict(msg["check"], t_s=round(time.monotonic() - began, 2))
-                    if row["ok"] and not row["despite"] and carried.in_doubt():
+                    if row["ok"] and not row.get("despite") and carried.in_doubt():
                         row.update(ok=None, why=DOUBTED.format(" | ".join(carried.in_doubt()[:3])))
                     acceptance.keep_check(checks, row)
                 elif "call" in msg:
@@ -327,17 +339,28 @@ def run(design, path: str, args, limit: float, seed: int) -> dict:
 def answer(run_, given: dict) -> dict:
     """The answer as data for `run_code`'s arguments. Raises ValueError for a call
     that cannot be run as written."""
-    stray = sorted(set(given) - {"file", "args", "time_limit_s", "seed"})
+    stray = sorted(set(given) - {"file", "command", "python", "args", "time_limit_s", "seed"})
     if stray:
-        raise ValueError(f"`run_code` has no argument {stray[0]!r}; it takes file, args, time_limit_s, seed")
-    path = controller_settings.project_file(given.get("file"), "file")
+        raise ValueError(f"`run_code` has no argument {stray[0]!r}; it takes file or command, python, args, "
+                         f"time_limit_s, seed")
+    command, read, folder = given.get("command"), (), controller_settings.project_folder()
+    if command is not None:
+        if given.get("file") or not isinstance(command, list) or not command \
+                or not all(isinstance(c, str) for c in command):
+            raise ValueError('`command` is a program and its arguments, in place of `file`, e.g. ["node", "sim.js"]')
+        command, read = controller_settings.program(command, folder)
+        path = ""
+    else:
+        path = controller_settings.project_file(given.get("file"), "file")
+    own = controller_settings.interpreter(given["python"], folder) if given.get("python") else None
     limit = given.get("time_limit_s")
     limit = TIME_LIMIT if limit is None else float(limit)
     if not limit > 0:
         raise ValueError("`time_limit_s` is more than 0")
     design = Design(run_)
     try:
-        out = run(design, path, given.get("args"), limit, int(given.get("seed") or 0))
+        out = run(design, path, given.get("args"), limit, int(given.get("seed") or 0),
+                  command, own, read)
     finally:
         design.close()
     if design._source and design._source[3]:

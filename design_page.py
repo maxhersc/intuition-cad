@@ -231,6 +231,10 @@ def has_code(path: Path) -> bool:
                     or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)) for s in body)
 
 
+#: The longest one drive runs, unless the world's `limits` say (`drive_s`, dyn_world.LIMITS).
+DRIVE_S = 300.0
+
+
 class Designs:
     """What the page asks for, answered from one `Engine`."""
 
@@ -269,6 +273,9 @@ class Designs:
         import llm
         import project_files
         ref = self._ref(design)
+        with self._drives:                  # (the kernel is a drive's until it ends)
+            if self._drive is not None:
+                self._drive.stop()
         self._tried[ref.rel] = assembly_files.tree_of(self.project, ref)[0]
         blocks, bad = self.engine.call_tool("build", {"design": ref.rel})
         text = "\n".join(b.get("text", "") for b in blocks)
@@ -362,13 +369,24 @@ class Designs:
                 if self._drive is not None:
                     self._drive.stop()
                     self._drive = None
-                with slot.lock.shared(), self.engine._aim(slot):
-                    ready = llm.measure("motion", world={"file": world, "prepare": True})
-                if not ready.get("request"):
-                    return {"ok": False, "text": ready.get("summary") or "; ".join(ready.get("reasons") or [])}
+                # with its own COUPLED, it runs with the other simulations; either way it is the
+                # kernel's run, as an agent's is, and the kernel is its until it ends
+                said = world_settings.stated(self.project / world)
+                query = "coupled" if said.get("COUPLED") is not None else "motion"
+                own = (said.get("MOTION") or {}).get("world") or {}
+                most = float((own.get("limits") or {}).get("drive_s") or DRIVE_S)
+                args = {**({"time_limit_s": 20 * most, "check": False} if query == "coupled" else
+                           {"time_limit_s": most}), "duration_s": most}
+
+                def run(at):
+                    with slot.lock.shared(), self.engine._aim(slot), \
+                            self.engine.reads.mode("home", slot.design_id), \
+                            world_settings.preparing(self.engine._prepare_design):
+                        return llm.measure(query, world={"file": world, "live": at}, **args)
+
                 self._drive = world_drive.Drive(
-                    ready, world, ref.rel,
-                    project_files.build_dir(self.project) / "page" / f"{ref.slug}.drive.json")
+                    run, world, ref.rel,
+                    project_files.build_dir(self.project) / "page" / f"{ref.slug}.drive.json", own)
             return {"ok": True}
         if now is None:
             return {"ok": False, "text": "Nothing is being driven."}
