@@ -2248,7 +2248,7 @@ class Measure:
                                         "this tool only reads: `check` and `run_code` measure it")
             got = script_run.answer(self.run, args)
         else:
-            got = llm.measure(query, **args)
+            got = _measure(query, **args)
         if isinstance(got, dict) and got.get("files_read"):
             self.read.update(got["files_read"])
             folder = controller_settings.project_folder()
@@ -2259,8 +2259,8 @@ class Measure:
 
 
 def _measure(query: str, **args):
-    """One measurement for the acceptance list (`Measure`)."""
-    return Measure()(query, **args)
+    """One measurement for the acceptance list, a script of the project among them."""
+    return Measure()(query, **args) if query == "run_code" else llm.measure(query, **args)
 
 
 def runs_code(unit) -> bool:
