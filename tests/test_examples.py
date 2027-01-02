@@ -133,11 +133,14 @@ check("the manifest, the pin and the lockfile name one version",
 server_cfg = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["intuition-cad"]
 check("the server runs from the frozen lockfile, the file in the plugin",
       server_cfg["command"] == "uv" and "--frozen" in server_cfg["args"]
-      and server_cfg["args"][-1] == "${CLAUDE_PLUGIN_ROOT}/server.py")
+      and server_cfg["args"][-2] == "${CLAUDE_PLUGIN_ROOT}/server.py")
 check("  ...and may fetch Python 3.14, which few machines have yet",
       "--no-python-downloads" not in server_cfg["args"], server_cfg["args"])
-check("the server goes back to the person's project folder",
-      "CLAUDE_PROJECT_DIR" in (plugin / "server.py").read_text())
+check("the server is passed the person's project folder, and goes there",
+      server_cfg["args"][-1] == "${CLAUDE_PROJECT_DIR}"
+      and "os.chdir(project)" in (plugin / "server.py").read_text())
+check("  ...and reads no environment variable, which HOL's scan rates high risk",
+      "os.environ" not in (plugin / "server.py").read_text())
 
 anti = ROOT / "antigravity-plugin"
 ag = json.loads((anti / "plugin.json").read_text())

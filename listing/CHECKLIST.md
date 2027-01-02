@@ -10,6 +10,7 @@ in step with each release.
 | File | For |
 |---|---|
 | `mcp-registry/server.json` | The official MCP Registry, as the PyPI package `intuition-cad`, run with `uvx intuition-cad serve`. |
+| `mcp-registry/SECURITY.md`, `mcp-registry/LICENSE.md` | HOL's scan, which reads that folder as a package of its own. |
 | `smithery/smithery.yaml` | Smithery: the local stdio form, run from PyPI. |
 | `claude-directory.md` | Anthropic's connectors directory, and any directory that asks for a name, a summary, a description, data handling, setup and example prompts. |
 | `pitch.md` | One paragraph and three bullets for every list and directory, and the awesome-mcp-servers line. |
@@ -65,9 +66,16 @@ that in Cline first.
 
 ### HOL (github.com/hashgraph-online/awesome-ai-plugins, shown at hol.org/registry/plugins)
 
-A pull request adding the line from `pitch.md` under **Tools & Integrations**,
-alphabetically. Its author must have starred that repository, and HOL's own
-scan of ours must score 75 or more. HOL's other route, its agent registry
+Listed (seen in its catalog 2027-01-02). Its scan must score 75 or more; ours
+scores 100, and `.github/workflows/hol-plugin-scanner.yml` runs it on every pull
+request (HOL takes 10% off the trust score of a repository that does not). It
+scans `plugin/` and `mcp-registry/` as packages of their own, which is why each
+has its own `SECURITY.md` and licence, and `plugin/` a Dependabot file. To run
+it here: `pipx run plugin-scanner scan .`. Its public security score also runs
+Cisco's `mcp-scanner` over `plugin/`, which the workflow does not: one high
+finding there (an `os.environ` in `server.py` was one) caps the score at 69. With
+`cisco-ai-mcp-scanner` installed beside the scanner:
+`plugin-scanner scan . --ecosystem mcp --cisco-mcp-scan on`. HOL's other route, its agent registry
 (`/api/v1/register`), is for hosted agents and is not used.
 
 ### 5. Smithery (smithery.ai)

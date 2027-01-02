@@ -1,0 +1,14 @@
+# GitHub reads only the repository's own .github/dependabot.yml, which covers
+# this folder. This copy of that entry is for scanners that look at the plugin
+# by itself (HOL's does).
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: intuition-cad
+    groups:
+      plugin:
+        patterns: ["*"]

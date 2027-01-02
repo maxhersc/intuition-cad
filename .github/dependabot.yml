@@ -1,0 +1,21 @@
+# One pull request a month for the workflows' actions and one for the Claude
+# plugin's locked packages. The plugin's own pin on intuition-cad is raised by
+# tools/plugin_bump.py after each release, so Dependabot leaves it alone.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /plugin
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: intuition-cad
+    groups:
+      plugin:
+        patterns: ["*"]
