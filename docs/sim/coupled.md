@@ -26,6 +26,7 @@ A text that starts with `=`, wherever a number would go: `"=60*hyst(heat.Board, 
 | `heat.Board`, `.mean` `.min` `.spread` | °C; on its own, the hottest point |
 | `air.joints.Hinge.load`, `air.bodies.Fin.force_n[0]` | any number in a run's answer; a row is found by its body's, joint's or part's name |
 | `motion.Elbow.torque`, `.torque_rms`, `.load` | over the last step |
+| `world.<name>` | what the world's file last gave `w.log` (0 before it has); and it reads any formula here with `w.value` ([world.md](world.md)) |
 | `motion.m1.current`, `.heat_w` | a controller's motor: mean current, and I²R |
 | `motion.BasePart.x`, `.speed` | a base free on the table: mm, m/s |
 | `motion.Strut.spring`, `.spring_travel` | a joint in `motion.springs` at this instant: the spring's and stop's push toward +axis (N or N*m, damper not in it), and its value from `free_at` |

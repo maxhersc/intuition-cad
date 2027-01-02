@@ -20,7 +20,7 @@ in step with each release.
 | `../plugin/` | The plugin Anthropic's directory takes. |
 | `logo-400.png` | The logo at 400 x 400, the website's, for Cline and any directory that asks for one. |
 | `../llms-install.md` | How an agent installs it (Cline reads it when it sets a server up). |
-| `../examples/*/picture.png` | Five 640 x 480 pictures drawn by the server's own `render`. |
+| `../examples/*/picture.png` | Six 640 x 480 pictures drawn by the server's own `render`. |
 
 ## In this order
 

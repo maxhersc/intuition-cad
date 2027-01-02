@@ -44,10 +44,16 @@ in charge of named actuators instead: it runs in a process of its own
 the sensors' readings and its commands are held between calls. A joint an
 actuator drives has no `drive` of its own.
 
+A WORLD (`run["world"]`, `dyn_world.py`, docs/sim/world.md) is the project's own
+file that adds what is around the design to this model before it is compiled, acts
+on it step by step and reads it as sensors for the controller. It runs in this
+process; with `live` in it a person drives and the run keeps to the wall clock.
+
 The integrator is MuJoCo's semi-implicit Euler at `dt_s` (RK4 on request:
 it is wrong with soft constraints, see `INTEGRATOR`); contacts are MuJoCo's soft contacts with a
 time constant of `CONTACT_STEPS` steps.
 """
+import hashlib
 import json
 import math
 import os
@@ -125,16 +131,27 @@ def _hull_volume_mm3(vertices_mm):
     return float(m.body_mass[1]) * 1e9
 
 
-def collision_pieces(name, record, folder, budget_s=60.0):
+def collision_pieces(name, record, folder, budget_s=60.0, hull_only=False):
     """The convex pieces (each a flat list of vertices in mm) a body collides
-    as, kept in `<folder>/hulls/`. Returns (pieces, how)."""
+    as, kept by the mesh itself in `hulls/` beside the exports, so an edit of the
+    design works out again only the bodies it changed, and the same body at two
+    places (four wheels) is worked out once. *hull_only*: its one convex
+    hull whatever its shape (`convex`). Returns (pieces, how)."""
     mesh = record["mesh"]
-    keep = os.path.join(folder, "hulls", os.path.basename(mesh))
+    if hull_only:
+        return [_read_mesh(mesh)[0]], {"method": "hull", "note": "taken as its convex hull, as asked (`convex`)"}
+    v, f = _read_mesh(mesh)
+    corner = [min(v[i::3]) for i in range(3)]
+
+    def moved(points, sign):
+        return [x + sign * corner[i % 3] for i, x in enumerate(points)]
+
+    key = hashlib.sha256(json.dumps([[round(x, 3) + 0.0 for x in moved(v, -1)], list(f)]).encode()).hexdigest()[:24]
+    keep = os.path.join(os.path.dirname(os.path.abspath(folder)), "hulls", key + ".json")
     if os.path.exists(keep):
         with open(keep, encoding="utf-8") as fh:
             got = json.load(fh)
-        return got["pieces"], got["how"]
-    v, f = _read_mesh(mesh)
+        return [moved(p, 1) for p in got["pieces"]], got["how"]
     how = {"method": "hull", "volume_mm3": _f(record["volume_mm3"], 3)}
     pieces = [v]
     try:
@@ -165,8 +182,10 @@ def collision_pieces(name, record, folder, budget_s=60.0):
             how["note"] = ("concave, but coacd is not installed, so it collides "
                            "as its single convex hull, which is bigger than it")
     os.makedirs(os.path.dirname(keep), exist_ok=True)
-    with open(keep, "w", encoding="utf-8") as fh:
-        json.dump({"pieces": pieces, "how": how}, fh)
+    part = f"{keep}.{os.getpid()}"
+    with open(part, "w", encoding="utf-8") as fh:
+        json.dump({"pieces": [moved(p, -1) for p in pieces], "how": how}, fh)
+    os.replace(part, keep)              # (two runs may be at it at once)
     return pieces, how
 
 
@@ -215,11 +234,11 @@ def plan(export, run):
     children = {}
     for child, par in parent.items():
         children.setdefault(par, []).append(child)
-    base_mode = run.get("base", "auto")
     bases = {}
     for p in export["parts"]:
         if p["name"] in parent:
             continue
+        base_mode = (run.get("base_of") or {}).get(p["name"], run.get("base", "auto"))
         if base_mode == "fixed":
             bases[p["name"]] = "fixed"
         elif base_mode == "table":
@@ -243,24 +262,33 @@ def build_xml(export, run, exclude=(), hulls=None):
     mu = float(run.get("table_friction") or 0.0)
     # no friction is a contact with no friction directions: a friction of 0 in a cone that has
     # them is ill-conditioned, and threw a machine on four sprung legs off the table
-    slip = f'friction="{mu} 0.005 0.0001"' if mu > 0 else 'condim="1"'
+    def grip(mu):
+        return f'friction="{mu} 0.005 0.0001"' if mu > 0 else 'condim="1"'
+
+    def put(part):
+        """Where the frame of a part's design is, in the world (`dyn_fleet.py`)."""
+        at = (run.get("placed") or {}).get((run.get("design_of") or {}).get(part, ""))
+        return (f'pos="{_vec(at[:3])}" quat="{" ".join(f"{x:.12g}" for x in at[3:])}"' if at else 'pos="0 0 0"')
+
+    slip = grip(mu)
     # An accelerating frame (a machine on a moving vehicle) is the same as
     # gravity minus that acceleration (d'Alembert): g_eff = g - a.
     acc = run.get("frame_acceleration_mps2") or [0.0, 0.0, 0.0]
-    gz = -G if run.get("gravity", True) else 0.0
-    gravity = f"{-acc[0]:.9g} {-acc[1]:.9g} {gz - acc[2]:.9g}"
+    down = run.get("gravity", True)
+    down = down if isinstance(down, list) else [0.0, 0.0, -G if down else 0.0]
+    gravity = " ".join(f"{g - a:.9g}" for g, a in zip(down, acc))
     collide = run.get("collisions", True)
     # a controlled motor's rotor, reflected through its transmission (N^2 J),
     # is inertia the joint carries: MuJoCo's `armature`
-    armature = {a["joint"]: a["armature_kgm2"]
-                for a in ((run.get("controller") or {}).get("actuators") or {}).values()
-                if a.get("armature_kgm2")}
+    acting = _beside("dyn_fleet").controllers_of(run)
+    armature = {a["joint"]: a["armature_kgm2"] for c in acting.values()
+                for a in (c.get("actuators") or {}).values() if a.get("armature_kgm2")}
     assets, worldbody, actuators, equalities = [], [], [], []
     mesh_ids = {}
     standing = _standing(export, bases)
 
     def geoms(body_names, owner):
-        out = []
+        out, its = [], grip((run.get("slip_of") or {}).get(owner, mu))
         for b in body_names:
             pieces = (hulls or {}).get(b)
             if pieces is None:
@@ -274,8 +302,8 @@ def build_xml(export, run, exclude=(), hulls=None):
                 flags = ('contype="1" conaffinity="1"' if collide else
                          f'contype="0" conaffinity="{int(owner in standing)}"')
                 out.append(f'<geom name="{owner}|{b}|{k}" type="mesh" mesh="{mname}" '
-                           f'{flags} {slip} '
-                           f'solref="{tc:.6g} 1" group="1"/>')
+                           f'{flags} {its} '
+                           f'solref="{tc:.6g} 1" group="{2 if (run.get("design_of") or {}).get(owner) else 1}"/>')
         return out
 
     # a spring between two points with a rigid stop: a site at each end, and a
@@ -355,7 +383,7 @@ def build_xml(export, run, exclude=(), hulls=None):
 
     def body(name, depth):
         p = parts[name]
-        lines = [f'<body name="{name}" pos="0 0 0">']
+        lines = [f'<body name="{name}" {put(name) if name in bases else 'pos="0 0 0"'}>']
         if name in bases:
             if bases[name] == "table":
                 lines.append(f'<freejoint name="{name}:free"/>')
@@ -378,7 +406,7 @@ def build_xml(export, run, exclude=(), hulls=None):
                      f'contype="1" conaffinity="1"/>')
     worldbody += sites.get("world", [])
     for loose in export.get("loose", []):
-        worldbody.append(f'<body name="loose:{loose["name"]}" pos="0 0 0">')
+        worldbody.append(f'<body name="loose:{loose["name"]}" {put("loose:" + loose["name"])}>')
         worldbody += geoms(loose["bodies"], f'loose:{loose["name"]}')
         worldbody += sites.get(f'loose:{loose["name"]}', [])
         worldbody.append("</body>")
@@ -433,7 +461,8 @@ def build_xml(export, run, exclude=(), hulls=None):
                              f'ctrllimited="false" {lim}/>')
     # a controller's actuators: a plain force on the joint, set every step from
     # the actuator's model and the command it holds (`dyn_control.Actuator`)
-    for name, a in sorted(((run.get("controller") or {}).get("actuators") or {}).items()):
+    for name, a in sorted((f"{who}/{n}" if who else n, a) for who, c in acting.items()
+                          for n, a in (c.get("actuators") or {}).items()):
         mj = dofs(joints[a["joint"]])[0][0]
         actuators.append(f'<motor name="act:{name}" joint="{mj}" gear="1" '
                          f'ctrllimited="false"/>')
@@ -678,18 +707,9 @@ def _contacts(d):
     return list(zip(g1.tolist(), g2.tolist(), dist.tolist()))
 
 
-def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
-    """Run *export* under *run*. Returns the answer dict (mm, deg, N, N*m, J).
-
-    *exchange*(what this run is at) -> what others hold on it until the next, called every
-    `run["exchange_steps"]` steps and at the end: `simulate("coupled")`."""
+def assembled(export, run, hulls=None):
+    """(MuJoCo XML, {base: mode}, model, data at the start, {pair of parts not tested: gap})."""
     import mujoco
-    import numpy as np
-
-    started = time.monotonic()
-    dt = float(run["dt_s"])
-    duration = float(run["duration_s"])
-    limit_s = float(run.get("time_limit_s", 30.0))
     xml, bases = build_xml(export, run, hulls=hulls)
     m = _compile(xml)
     d = mujoco.MjData(m)
@@ -701,8 +721,9 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
         # with the table is never excluded, nor that of a leg or a wheel of its
         # machine that touches the table (one drawn below it still is)
         standing = _standing(export, bases)
+        of = run.get("design_of") or {}         # (two designs that touch are two things that touch)
         excluded = {k: v for k, v in start_contacts(m, d).items()
-                    if not ("table" in k and any(bases.get(p) == "table" or (p in standing and v > -START_CLEAR_MM)
+                    if len({of.get(p, "") for p in k if p != "table"}) == 1 and not ("table" in k and any(bases.get(p) == "table" or (p in standing and v > -START_CLEAR_MM)
                                                  for p in k))}
         # parts a joint or a gear link ties together are never tested
         for j in export["joints"]:
@@ -720,6 +741,52 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
         d = mujoco.MjData(m)
         _set_start(m, d, export, run)
         mujoco.mj_forward(m, d)
+    return xml, bases, m, d, excluded
+
+
+def spec_of(request):
+    """The design of a request (`motion`'s, prepared and not run) as a MuJoCo `MjSpec`, for a
+    simulation of the project's own: its parts with the masses and inertias of their exact solids,
+    its joints, links and motors, and its collision shapes."""
+    import mujoco
+    export, run = request["export"], request["run"]
+    spec = mujoco.MjSpec.from_string(assembled(export, run, hulls_of(export, run)[0])[0])
+    spec.compiler.inertiafromgeom = mujoco.mjtInertiaFromGeom.mjINERTIAFROMGEOM_AUTO
+    return spec
+
+
+def simulate(export, run, hulls=None, hull_notes=None, exchange=None, give_up=None, talk=None):
+    """Run *export* under *run*. Returns the answer dict (mm, deg, N, N*m, J).
+
+    *exchange*(what this run is at) -> what others hold on it until the next, called every
+    `run["exchange_steps"]` steps and at the end: `simulate("coupled")`. *give_up*(why, error):
+    what ends the process when a call into the world's file never returns."""
+    import mujoco
+    import numpy as np
+
+    started = time.monotonic()
+    dt = float(run["dt_s"])
+    duration = float(run["duration_s"])
+    limit_s = float(run.get("time_limit_s", 30.0))
+    xml, bases, m, d, excluded = assembled(export, run, hulls)
+
+    # what the project says is around it (docs/sim/world.md)
+    world = live = None
+    if run.get("world"):
+        dw = _beside("dyn_world")
+        _beside("files_read").follow()
+        live = dw.Live.reached(run["world"]["live"]) if run["world"].get("live") else None
+        if live:
+            run["world"]["live"]["said"] = live
+        world = dw.World(run["world"], export, run, live)
+        world._talk = talk
+        if give_up:
+            world.watch(give_up)
+        m = world.compiled(xml)
+        d = mujoco.MjData(m)
+        _set_start(m, d, export, run)
+        mujoco.mj_forward(m, d)
+        world.ready(d)
 
     joints = [j for j in export["joints"] if not j.get("loop") and dofs(j)
               and dofs(j)[0][1] != "ball"]
@@ -744,30 +811,32 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
     site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "tip") if run.get("tip") else -1
     # the person's controller (CONTROLLER_SIM.md): started before t = 0
     loop, stop, act_ids = None, None, {}
-    if run.get("controller"):
+    acting = _beside("dyn_fleet").controllers_of(run)
+    if acting:
         ctl = _beside("dyn_control")
-        loop = ctl.Loop(run["controller"], dt, jinfo, workdir=os.getcwd())
+        loop = (ctl.Loop(acting[""], dt, jinfo, workdir=os.getcwd(), world=world) if list(acting) == [""]
+                else ctl.Loops(acting, dt, jinfo, workdir=os.getcwd(), world=world))
         act_ids = {n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act:{n}")
                    for n in loop.actuators}
         try:
-            loop.start(run["controller"].get("python"))
+            loop.start()
         except ctl.Stop as exc:
             stop = exc
     free_bases = [b for b, mode in bases.items() if mode == "table"]
     base_ids = {b: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, b) for b in bases}
     # the support points of each free base: hull vertices on the table at start
-    supports = {}
+    supports, drawn = {}, set(world._drawn[1]) if world else set()
     for b in free_bases:
         bid = base_ids[b]
         pts = []
         for g in range(m.ngeom):
-            if m.geom_bodyid[g] != bid or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+            if m.geom_bodyid[g] != bid or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH or g in drawn:
                 continue
             mid = m.geom_dataid[g]
             va, vn = m.mesh_vertadr[mid], m.mesh_vertnum[mid]
             local = m.mesh_vert[va:va + vn]
-            world = d.geom_xpos[g] + local @ d.geom_xmat[g].reshape(3, 3).T
-            pts.append(world[world[:, 2] < 0.05e-3])
+            placed = d.geom_xpos[g] + local @ d.geom_xmat[g].reshape(3, 3).T
+            pts.append(placed[placed[:, 2] < 0.05e-3])
         allp = np.vstack(pts) if pts else np.zeros((0, 3))
         # in the base body's own frame (identity at the start)
         supports[b] = allp - d.xpos[bid]
@@ -778,7 +847,7 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
              for p, b in _standing(export, bases).items() if p != b}
     for bid, b in owner.items():
         for g in range(m.ngeom):
-            if m.geom_bodyid[g] == bid and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
+            if m.geom_bodyid[g] == bid and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and g not in drawn:
                 mid = m.geom_dataid[g]
                 local = m.mesh_vert[m.mesh_vertadr[mid]:m.mesh_vertadr[mid] + m.mesh_vertnum[mid]]
                 low = float((d.geom_xpos[g] + local @ d.geom_xmat[g].reshape(3, 3).T)[:, 2].min())
@@ -894,14 +963,21 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
     held = {"loads": {}, "targets": {}, "torques": {}, "springs": {}}    # what `exchange` last gave
     waited = 0.0
 
+    stepped = []                                 # in a world, the work of each step (J)
+    outside = [np.zeros((m.nbody, 6)), np.zeros(m.nv)]       # the world's own forces, this step
+
     def apply_controls(t):
+        if world:
+            d.qfrc_applied[:] = 0
         if sprung:
             spring_forces()
         if points:                              # where the ends are now, not a step ago
             mujoco.mj_kinematics(m, d)
             mujoco.mj_comPos(m, d)
-        if points or held["loads"]:
-            d.xfrc_applied[:] = 0
+        if world:
+            d.qfrc_applied[:] += outside[1]
+        if points or held["loads"] or world:
+            d.xfrc_applied[:] = outside[0]
             # a load from outside the machine (the air's, say): on the moving part alone
             for j in jinfo:
                 v = held["loads"].get(j["joint"])
@@ -1011,16 +1087,22 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
         for b, bid in base_ids.items():
             if bases[b] == "table":
                 # what the table pushes: a spring on the base is not the table's
-                BASEF[b][k] = d.cfrc_ext[bid][3:] - (springs_on[bid, :3] if points else 0.0)
+                BASEF[b][k] = d.cfrc_ext[bid][3:] - (springs_on[bid, :3] if points else
+                                                     d.xfrc_applied[bid, :3] if world else 0.0)
             else:
                 BASEF[b][k] = d.cfrc_int[bid][3:]
         for i in range(d.ncon if owner else 0):         # and what it pushes on the legs
             pair = int(d.contact.geom1[i]), int(d.contact.geom2[i])
-            other = pair[1] if pair[0] == table_geom else pair[0]
-            if table_geom in pair and int(m.geom_bodyid[other]) in owner:
-                mujoco.mj_contactForce(m, d, i, res6)
-                push = d.contact.frame[i].reshape(3, 3).T @ res6[:3]        # on geom2
-                BASEF[owner[int(m.geom_bodyid[other])]][k] += push if other == pair[1] else -push
+            if min(pair) < 0:
+                continue
+            # (in a world, any thing that is not of its own design, and not the table alone)
+            if world.of[pair[0]] == world.of[pair[1]] if world else table_geom not in pair:
+                continue
+            for other in pair:
+                if int(m.geom_bodyid[other]) in owner:
+                    mujoco.mj_contactForce(m, d, i, res6)
+                    push = d.contact.frame[i].reshape(3, 3).T @ res6[:3]        # on geom2
+                    BASEF[owner[int(m.geom_bodyid[other])]][k] += push if other == pair[1] else -push
         for b in free_bases:
             bid = base_ids[b]
             R = d.xmat[bid].reshape(3, 3)
@@ -1035,8 +1117,9 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             spring_record(k)
         PE[k], KE[k] = d.energy[0] + STORED[k], d.energy[1]
         # the work of what does not store: a spring's is in PE, a damper's is lost
-        POWER[k] = float((d.qfrc_actuator + d.qfrc_constraint + d.qfrc_passive
-                          - d.qfrc_spring) @ d.qvel)
+        # (in a world that is counted step by step, `stepped`)
+        POWER[k] = 0.0 if world else float((d.qfrc_actuator + d.qfrc_constraint + d.qfrc_passive
+                                            - d.qfrc_spring) @ d.qvel)
         for n, (key, s, c, _, _) in enumerate(sprung):
             if s.get("force"):                  # a law's work is work: nothing stores it
                 POWER[k] += float((SPRING[k, n] - s["preload"]) * d.qvel[jinfo[c]["vadr"]])
@@ -1059,8 +1142,11 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                 row["peak"] = row["last"]
         if points:
             PE[k] = d.energy[0] + STORED[k]
-        if held["loads"]:
-            for b in {j["body"] for j in jinfo}:
+        if world:
+            POWER[k] += float(outside[1] @ d.qvel)
+            world.touched(d)
+        if held["loads"] or world:
+            for b in (np.nonzero(LOADF.any(axis=1))[0].tolist() if world else {j["body"] for j in jinfo}):
                 # its turning and its centre's speed, in the world's axes
                 mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, b, res6, 0)
                 POWER[k] += float(LOADF[b, 3:] @ res6[:3] + LOADF[b, :3] @ res6[3:])
@@ -1068,7 +1154,12 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             for g1, g2, dist in _contacts(d):
                 if dist * 1e3 > -DEPTH_MM:
                     continue
-                a, b = _part_of_geom(m, g1), _part_of_geom(m, g2)
+                if world:
+                    if g1 < 0 or g2 < 0 or world.of[g1] != "" or world.of[g2] != "":
+                        continue                # with the world's things and other designs: `World.touched`
+                    a, b = world.owners[g1], world.owners[g2]
+                else:
+                    a, b = _part_of_geom(m, g1), _part_of_geom(m, g2)
                 if a == b:
                     continue
                 key = tuple(sorted((a, b)))
@@ -1107,10 +1198,15 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
     # settle from rest, then start the clock (`build_xml`, SETTLING)
     settle = [i for i in range(m.neq)
               if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_EQUALITY, i) or "").startswith("settle:")]
+    if world:
+        world.put(bases)
+        mujoco.mj_forward(m, d)
     apply_controls(0.0)
-    for _ in range(SETTLE_STEPS):
+    for _ in range(SETTLE_STEPS if world is None or world.settle else 0):
         mujoco.mj_step(m, d)
         d.time = 0.0
+        if world:
+            world.hold()                # (what the world added waits where it was put)
         apply_controls(0.0)
     d.qvel[:] = 0.0
     for i in settle:
@@ -1121,8 +1217,17 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
         d.qpos[m.jnt_qposadr[jid]] = m.eq_data[i, 0]
     d.time = 0.0
     mujoco.mj_forward(m, d)
+    if world:
+        world.began()
+        mujoco.mj_forward(m, d)
     record(0)
-    done, cut = 0, False
+    done, cut, crashed = 0, False, None
+    every_frame = (max(1, int(round(1 / (world.limits["frames_hz"] * dt))),
+                       -(-nsteps // max(1, int(world.limits["frames"])))) if world else 0)
+    if world:
+        world.keep_frame(0.0)
+    if live:
+        live.say({"told": world.told()})
 
     def actuate(k):
         for c, (_, got) in enumerate(loop.apply(d, act_ids).items()):
@@ -1149,6 +1254,9 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             tq, amps = (TAU[ran, c], CUR[ran, c]) if k else (np.zeros(1), np.zeros(1))
             row = {"name": name, "torque": float(tq.mean()),
                    "torque_rms": float(np.sqrt((tq ** 2).mean()))}
+            if not np.all(np.isfinite(amps)):       # the world ended the run inside this exchange: what was last
+                known = CUR[:k, c][np.isfinite(CUR[:k, c])]
+                amps = known[-1:] if len(known) else amps
             if a.motor is not None and np.all(np.isfinite(amps)):
                 row["current"] = float(amps.mean())
                 if a.motor.resistance is not None:
@@ -1168,7 +1276,8 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                               "spring_travel": float(PLEN[k, i] - row["s"]["free_at"]),
                               "spring_length": float(PLEN[k, i]), "spring_speed": float(PSPEED[k, i])}
         return exchange({"k": k, "t": float(times[k]), "joints": joints_, "actuators": rows,
-                         "bases": where, "springs": on, "outputs": dict(loop.outputs) if loop else {}}) or {}
+                         "bases": where, "springs": on, "outputs": dict(loop.outputs) if loop else {},
+                         "world": world.numbers() if world else {}}) or {}
 
     for k in range(1, nsteps + 1):
         if every and (k - 1) % every == 0:
@@ -1183,24 +1292,53 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                 points.u = given_u
             if loop is not None:
                 loop.signals = got.get("signals") or {}
+            if world:
+                world._values = got.get("values") or {}
+        if world:
+            try:
+                outside[:] = world.before(k - 1, round((k - 1) * dt, 12))
+            except dw.WorldStop as exc:
+                crashed = exc
+                cut = f"{exc.why} (t = {(k - 1) * dt:.6g} s): nothing after it is known"
+                break
+            if live:
+                live.keep_time((k - 1) * dt, world)
+                if live.over:
+                    world.stop("the person stopped driving")
+            if world.ended:
+                break
         if loop is not None:
-            if stop is None and (k - 1) % loop.period == 0:
+            if stop is None:
                 try:
                     # the time from the step count: d.time sums dt and drifts
                     # (0.3 s read as 0.29999...)
-                    loop.control(round((k - 1) * dt, 12), d)
+                    loop.due(k - 1, round((k - 1) * dt, 12), d)
                 except ctl.Stop as exc:
                     stop = exc
+                except Exception as exc:
+                    if world is None or not isinstance(exc, dw.WorldStop):
+                        raise
+                    crashed = exc               # (a sensor of the world raised)
+                    cut = f"{exc.why} (t = {(k - 1) * dt:.6g} s): nothing after it is known"
+                    break
             if stop is not None:
                 cut = f"{stop.why} (t = {(k - 1) * dt:.6g} s): nothing after it is known"
                 break
             actuate(k - 1)
         apply_controls(d.time)
+        before_v = d.qvel.copy() if world else None
         mujoco.mj_step(m, d)
+        if world:
+            # a tyre's friction jumps from step to step, so its work is the force the step
+            # used on the mean of its speeds, which is what the step did; a trapezoid is not
+            stepped.append(float((d.qfrc_actuator + d.qfrc_constraint + d.qfrc_passive - d.qfrc_spring)
+                                 @ (before_v + d.qvel)) * 0.5 * dt + world._jump)
         apply_controls(d.time)
         mujoco.mj_forward(m, d)
         record(k)
         done = k
+        if world and k % every_frame == 0:
+            world.keep_frame(k * dt)
         if not np.all(np.isfinite(d.qpos)) or \
                 d.warning[mujoco.mjtWarning.mjWARN_BADQACC].number > 0:
             # MuJoCo resets an unstable model and carries on: nothing after
@@ -1208,7 +1346,8 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
             cut = ("the model went unstable (an acceleration was not finite): "
                    "the step is too coarse for it, try a smaller dt_s")
             break
-        if k % 200 == 0 and time.monotonic() - started - waited > limit_s:
+        if k % 200 == 0 and not live and \
+                time.monotonic() - started - waited - getattr(world, "asked", 0.0) > limit_s:
             cut = f"the run took longer than its {limit_s:g} s limit"
             break
     if every and not cut:
@@ -1225,14 +1364,16 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
 
     # energy: dE = the work of every non-conservative force (trapezoid)
     step_j = 0.5 * (POWER[1:n] + POWER[:n - 1]) * dt
+    if world:
+        step_j += np.array(stepped[:n - 1])
     for i, (_, s, c, _, _) in enumerate(sprung):
-        if not s["stop_stiffness"]:
+        if not s["stop_stiffness"] and not world:
             # a rigid stop's impact is an impulse of the semi-implicit step: the force at the
             # step's start on the mean of the speeds is its work, which the trapezoid is not
             f, v = STOP[:n, i], QD[:n, c] * jinfo[c]["scale"]
             step_j += 0.5 * v[1:] * (f[:-1] - f[1:]) * dt
     for i, row in enumerate(points.rows if points else ()):
-        if row["tendon"] >= 0:
+        if row["tendon"] >= 0 and not world:
             f, v = PSTOP[:n, i], PSPEED[:n, i] * 1e-3
             step_j += 0.5 * v[1:] * (f[:-1] - f[1:]) * dt
     W =np.concatenate(([0.0], np.cumsum(step_j)))
@@ -1289,7 +1430,13 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                  "reaction_start_n": [_f(x) for x in F[0]],
                  "reaction_end_n": [_f(x) for x in F[-1]],
                  "vertical_min_n": _f(F[:, 2].min()), "vertical_max_n": _f(F[:, 2].max())}
-        if b in RISE:
+        if b in RISE and world:
+            at = WHERE[b][:n]
+            entry.update(tilt_peak_deg=_f(TILT[b][:n].max(), 4),
+                         moved_mm=[_f(x, 3) for x in at[-1, :3] - at[0, :3]],
+                         path_mm=_f(np.linalg.norm(np.diff(at[:, :3], axis=0), axis=1).sum(), 3),
+                         lifts_off=None, stands_on=len(legs[b]))
+        elif b in RISE:
             rise = RISE[b][:n]
             lifted = np.nonzero(rise > LIFT_MM)[0]
             entry.update(rise_peak_mm=_f(rise.max(), 4) if np.isfinite(rise.max()) else None,
@@ -1321,6 +1468,15 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                    **({"current_a": [_f(x, 6) for x in CUR[:n:step, c]]}
                       if a.motor is not None else {})}
             for c, (name, a) in enumerate(loop.actuators.items())}
+    told = None
+    if world:
+        told, late = world.finished(cut or None, (n - 1) * dt, crashed)
+        if late:
+            crashed = late
+            cut = cut or f"{late.why}: its checks are not complete"
+        if crashed:
+            told["error"] = crashed.error
+        series["world"] = world.series()
     spring_out = []
     for i, (key, s, c, _, _) in enumerate(sprung):
         u = sp.units(s["slide"])
@@ -1393,6 +1549,11 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
                         for k, v in sorted(excluded.items())],
            "table_samples": table, "series": series,
            "hulls": hull_notes or {}, "mujoco": mujoco.__version__}
+    if world:
+        out["world"] = told
+        table["world"] = world.samples(table["t_s"])
+        if live:
+            out["world"]["slow"] = _f(live.behind, 3)
     if sprung or points:
         out["springs"], out["spring_notes"] = spring_out, notes
     if site >= 0:
@@ -1411,23 +1572,31 @@ def simulate(export, run, hulls=None, hull_notes=None, exchange=None):
     return out
 
 
-def run_request(request):
-    export, run = request["export"], request["run"]
+def hulls_of(export, run):
     hulls, notes = None, {}
     if run.get("collisions", True):
         hulls = {}
         for name, record in export["bodies"].items():
-            pieces, how = collision_pieces(name, record, export["folder"])
+            convex = run.get("convex") or []
+            pieces, how = collision_pieces(name, record, export["folder"],
+                                           hull_only=convex is True or name in convex)
             hulls[name], notes[name] = pieces, how
+    return hulls, notes
+
+
+def run_request(request, give_up=None):
+    export, run = request["export"], request["run"]
+    hulls, notes = hulls_of(export, run)
     return simulate(export, run, hulls=hulls, hull_notes=notes,
-                    exchange=_exchange if run.get("exchange_steps") else None)
+                    exchange=_exchange if run.get("exchange_steps") else None, give_up=give_up,
+                    talk=_exchange if run.get("wired") else None)
 
 
 def _exchange(state):
     """One line each way with the kernel, on this process's own pipes."""
-    sys.stdout.write(json.dumps(state) + "\n")
-    sys.stdout.flush()
-    line = sys.stdin.readline()
+    sys.__stdout__.write(json.dumps(state) + "\n")
+    sys.__stdout__.flush()
+    line = sys.__stdin__.readline()
     if not line:
         raise SystemExit(1)             # the kernel has gone, or stopped the run
     return json.loads(line)
@@ -1436,14 +1605,35 @@ def _exchange(state):
 def main(argv):
     with open(argv[1], encoding="utf-8") as fh:
         request = json.load(fh)
+
+    def write(answer):
+        with open(argv[2], "w", encoding="utf-8") as fh:
+            json.dump(answer, fh)
+
+    def give_up(why, error):
+        answer = {"ok": None, "error": why, "world_error": error}
+        write(answer)
+        said = ((request["run"].get("world") or {}).get("live") or {}).get("said")
+        if said:
+            said.say({"answer": answer})
+        os._exit(0)                   # the thread that hangs cannot be asked to stop
+
     try:
-        answer = run_request(request)
+        answer = run_request(request, give_up)
     except Exception as exc:          # said to the kernel, which says it on
         import traceback
         answer = {"ok": None, "error": f"{type(exc).__name__}: {exc}",
                   "traceback": traceback.format_exc()[-2000:]}
-    with open(argv[2], "w", encoding="utf-8") as fh:
-        json.dump(answer, fh)
+        if type(exc).__name__ == "WorldStop":
+            answer.update(error=exc.why, world_error=exc.error)
+    write(answer)
+    live = (request["run"].get("world") or {}).get("live")
+    if live:
+        said = live.get("said")       # (none when it never got to the page's server)
+        if said:
+            said.say({"answer": answer})
+        sys.__stdout__.flush()
+        os._exit(0)                   # a thread of it is still reading
     return 0
 
 

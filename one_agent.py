@@ -57,11 +57,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from pathlib import Path
 
 import acceptance
 import agent_tools
 import design_checks
 import faults
+import files_read
 import fusion_actions
 import guarded_script
 import llm
@@ -423,7 +425,7 @@ SIMULATE_DETAIL = {
         "kd, max_torque}} | \"free\"}, payload {body, mass_g, source, at}, duration_s "
         "(1), dt_s (0.0002), start {joint: value}, friction / damping {joint: {value, "
         "source}}, table_friction, base (auto | fixed | table), masses, extra, tip "
-        "{body, at}, collisions, frame_acceleration, gravity, samples, time_limit_s "
+        "{body, at}, collisions, frame_acceleration, gravity (true | false | m/s2 down | [x, y, z]), samples, time_limit_s "
         "(default 30), load_case {joint, side, instant, faces, body, fixed}. "
         "springs {joint (a cylindrical one: \"J:turn\" | \"J:slide\"): {stiffness, free_at, "
         "preload, damping, damping_compression / damping_extension (while the value rises / "
@@ -464,7 +466,12 @@ SIMULATE_DETAIL = {
         "every clipped or ignored command with its first time; the step count and "
         "step()'s time on this computer (not a microcontroller's); what was ideal. "
         "A controller that raises or hangs ends the run there, with the line or "
-        "the limit; the sensors, commands and log() traces are in the series file."),
+        "the limit; the sensors, commands and log() traces are in the series file.\n"
+        "world: \"worlds/<name>.py\" | {file, args, inputs, seed, limits}: YOUR OWN FILE of what is around "
+        "the design (ground, things, gravity, wind, water, sky, whatever you write), what it senses and "
+        "what counts as working, run unfenced in the engine on the real MuJoCo model (so through "
+        "`run_code`), and driven by a person on the design page. args {\"help\": \"world\"} says all of it, "
+        "with a worked file."),
     "drive": (
         "drive: whether each joint's motor holds and lifts its load, static (no "
         "time). motors {joint: {type: servo | dc, stall_torque_nm | "
@@ -749,7 +756,7 @@ SIMULATE_HELP = (
     "(forces at points, spread over a face). beam, buckle, stress, modal and buckling take print_frame "
     "(layers weaker across) and orientations; the last three pose and joints ({name: free | held}; "
     "unsaid, bodies that touch are welded). For these, args {\"help\": true} gives the full "
-    "arguments. A `motion` with a controller and a `coupled` with code run the project's own "
+    "arguments. A `motion` with a controller or a `world` (your own surroundings, sensors and checks) and a `coupled` with code run the project's own "
     "Python files, so they go through `run_code` with the same query and args.")
 
 
@@ -846,30 +853,139 @@ for _query, _more in (
     SIMULATE_DETAIL[_query] = SIMULATE_DETAIL[_query].rstrip(".") + LAYERS_DETAIL + _more
 del _line, _query, _more
 
+#: What `simulate` answers to motion, `args: {"help": "world"}`, with `world_example.py` after it.
+WORLD_DETAIL = (
+    "motion's world: \"worlds/<name>.py\" | {file | command, args {name: value}, inputs, seed, limits, designs, "
+    "values, python}, run through `run_code` {query: \"motion\" | \"coupled\", args: {world: ...}}.\n"
+    "THE FILE is Python run in the engine's process, on the model MuJoCo steps. At its top: DESIGN = "
+    "\"parts/arm.py\" (or a list; none: any design), MOTION = {motion's args, and world {args, inputs, seed, "
+    "limits, designs, values}} and COUPLED = {coupled's args}, so that the file is a whole test; the call's win. It "
+    "defines any of build(w) before the model is made, start(w), step(w) before every physics step, finish(w) -> "
+    "results. It imports what it likes, from its folder or from `python` (\".venv/bin/python\", an interpreter with "
+    "mujoco in it and whatever else: a machine-learning library, its model's weights found with w.file). Or a "
+    "folder (worlds/yard/world.py), a scene (.xml, .urdf), or `command` [\"node\", \"yard.js\"], a "
+    "program in any language that has the same w over its stdin and stdout (docs/sim/world.md).\n"
+    "OTHER DESIGNS of the project in it: designs {name: \"parts/dock.py\" | {design, at_mm, yaw_deg, turn, motion "
+    "{its own motion args: controller, drive, springs, base ...}}}. Each has its own masses, joints and motors; "
+    "its parts are \"name/part\", its bodies \"name/body\", its joints \"name/joint\", everywhere below. One may be there many "
+    "times. w.place(..., design=name) moves one. `controllers` {name: a controller} gives one design several.\n"
+    "THINGS: w.add(source, name, at, yaw_deg, turn, scale, up, moves, solid, mass, density, colour) puts in a file "
+    "(.glb, .gltf, .obj, .stl, .ply with its pictures; a MuJoCo .xml, a .urdf, or XML as text) or arrays {v, f, uv, "
+    "picture, colour}: made by you, by any library, or downloaded into the project. It collides as the pieces it is made of. moves: "
+    "True, it falls and is pushed; \"by hand\", w.move(name, at, yaw_deg, turn) puts it where you say each step.\n"
+    "CAMERAS: eye = w.camera(name, on, at_mm, forward, up, fov_deg, width, height) in build; eye() -> uint8 "
+    "[height, width, 3] lit, shadowed and textured; eye.distances(), eye.things() with eye.names, eye.pixel(point); its "
+    "aim and lens can change as it runs. w.sensor(\"eye\", eye, rate_hz=30) gives a controller the picture as a numpy "
+    "array. Blur, grain and lens faults are yours to add. What it saw is played on the page.\n"
+    "THE OTHER SIMULATIONS: run as `coupled`, with values {name: \"=heat.Motor\"}, w.value(name, default) is that "
+    "number now, and world.<name> in any formula is the last w.log(name, number): so heat, flow, wing, stress, states and "
+    "code drive the world and it drives them. w.ask(query, **args) asks any of them outright, in build or later, the run waiting.\n"
+    "MUJOCO'S OWN: w.spec (an MjSpec holding the design; its parts are bodies by name, the floor is the geom "
+    "\"table\"), then w.model and w.data. Whatever they can hold can be there: geoms, height fields, meshes, "
+    "textures, a skybox, joints, tendons, flexes, actuators, sensors, fluid density, fields. What is below saves "
+    "typing and does nothing they cannot. SI units and world axes, but for arguments in _mm, which are the "
+    "design's as-built coordinates.\n"
+    "PLACE: w.place(at_mm, yaw_deg, turn), w.body(part), w.geoms(part), w.grip(a, b, mu, ...), w.gravity (read or "
+    "set at any time, number or vector).\n"
+    "READ: w.t, w.dt, w.parts, w.at(part, point_mm), w.way(part, direction), w.velocity(part, point_mm) -> "
+    "(linear, angular), w.touching(part, thing) (a part may be another design's), w.read(a MuJoCo sensor), w.surface(thing, size_m, exact) -> "
+    "points, normals, areas, velocities of its skin now.\n"
+    "ACT, for this step: w.push(part, force, point_mm | at, torque); arrays [n, 3] of force and at put a pressure "
+    "on a surface.\n"
+    "SEE: w.ray(origin, direction, reach, design, but) -> {distance, point, normal, name, colour, brightness} or "
+    "None; w.rays(origins, directions) -> arrays; w.look(origin, forward, up, fov_deg, width, height) -> (colours, "
+    "distances): rays see pictures on things and the sky, not light or shadow (a camera does). w.sky = an array of a 360 x 180 degree picture, a colour, or a function of "
+    "directions.\n"
+    "SENSE: w.sensor(name, read, rate_hz, delay_s, unit, about, every, to): `read()` is your function, with the "
+    "noise, bias, range and failure you give it from w.rng. The controller's step gets it as sensors[name], at that "
+    "rate and that late (delay_s may be a function), and never the true state; every=True gives it all that "
+    "arrived since its last step; returning w.nothing loses a sample. about says what the reading leaves out, "
+    "and is quoted in the answer; to names another controller than the call's own (a design's goes by its design). "
+    "What a controller returns under a name that is no actuator's is w.command(name, default, of): a lamp, a "
+    "valve, a motor model of yours, a message to another design.\n"
+    "A controller is {file}, with `python` if it needs another interpreter, or {command: [...], rate_hz}: any program "
+    "that reads a JSON line and writes one (docs/sim/controller.md).\n"
+    "A PERSON: w.input(name, rest, low, high, keys {\"w\": 1}, pad \"-axis1\" | \"button0\", script [[t, value], "
+    "...]) -> callable. A run uses `inputs` {name: value or [[t, value], ...]} or the script; on the design page "
+    "(`page`, Try it) they are the person's keys, sliders or game controller, and the drive is kept in "
+    "build/page/<design>.drive.json: that path as `inputs` runs it again.\n"
+    "JUDGE: w.check(name, ok, says) (a FAIL stays; a PASS in a run cut short is NOT MEASURED), w.log(name, value), "
+    "w.note(what is approximated), w.stop(why), w.arg(name, default), w.file(name) (a path in the project). An "
+    "error says the line, the hook and the time.\n"
+    "limits are defaults to raise or lower: call_s 20 (one call into the file), build_s 120, drive_s 300, "
+    "film_hz 10, film 600 and film_px 320 (a camera's pictures kept), frames_hz 30 and frames 1800 (kept for the page), trace_numbers 200000 (of each log and sensor; past it one "
+    "in 2, 4, ...), shape_numbers 1000000, picture_px 2048. What was thinned or not drawn is said.\n"
+    "convex: [bodies] | true (an arg of motion) collides them as one hull each, sparing the seconds it takes to "
+    "split a hollow body.\n"
+    "As a requirement: acceptance kind `run`, {query: \"motion\", args: {world: ...}}. When rigid bodies in MuJoCo "
+    "are the wrong model, a script of your own (`run_code` {file}) computes anything and `show` plays it.")
+
+
+def world_help():
+    """`WORLD_DETAIL` and a file that works (`world_example.py`)."""
+    return (WORLD_DETAIL + "\n\nA WORKED FILE:\n\n"
+            + (Path(__file__).parent / "world_example.py").read_text(encoding="utf-8"))
+
+
 #: A tool of its own and not a `simulate` query, since it is not read-only: it runs a program.
 RUN_CODE = "run_code"
 RUN_CODE_HELP = (
     "RUNS A PYTHON FILE OF THE PROJECT ON THIS COMPUTER, WITH NO FENCE: it can read, write and "
     "delete files, use the network and start programs, as any program you start yourself can. So "
     "read a file you did not write before you run it.\n"
-    "Two uses. (1) {query, args}: a `simulate` query, with the same args, that runs code of the "
-    "project: `motion` with a controller, `coupled` with `code` or a controller. `simulate` only "
-    "reads, so it sends these here.\n"
-    "(2) {file, args}: a file that calls any `simulate` or `measure` query and passes results "
-    "between them: your own coupling, search, correction or model with memory. In its scope: "
-    "query(name, **args) -> the whole answer as data, with `measured` false and why when it is "
-    "NOT MEASURED (the script goes on); variant({P name: value}).query(...) -> the same on a copy "
-    "of the design rebuilt with those numbers, the design itself untouched; log(name, value), "
-    "kept even if the script stops; `args` and `seed` as given; set `result`. It runs top to "
-    "bottom in a process of its own (numpy if this Python has it; the file's folder is "
-    "importable), stopped with everything it started after time_limit_s (default 300; no most).\n"
+    "(1) {query, args}: a `simulate` query, with the same args, that runs the project's code: "
+    "`motion` with a controller, or with a `world`: YOUR file of whatever is around the design, "
+    "what disturbs it, what its controller senses, and the checks, on the real "
+    "MuJoCo model; a person drives the same file on the design page (simulate motion {\"help\": \"world\"} "
+    "says how); `coupled` with `code` or a controller.\n"
+    "(2) {file, args}: your own script, for a coupling, a search, or a test or simulation that no query "
+    "does. In scope: query(name, **args) -> the whole answer as data, with `measured` false and why "
+    "when it is NOT MEASURED (the script goes on); variant({P name: value}).query(...) -> the same on a copy "
+    "of the design rebuilt with those numbers, the design itself untouched; design() -> its parts, "
+    "masses, joints, meshes and a MuJoCo model of it to build on; show(frames, ...) -> what you worked out, "
+    "played on the design page; log(name, value), kept even if the script stops; `args` and `seed`; set "
+    "`result`. A process of its own (numpy if this Python has it; the file's folder is "
+    "importable), stopped with everything it started after time_limit_s (default 300; no most). "
+    "args {\"help\": true} with neither says each in full, with an example.\n"
     "The answer: status DONE | STOPPED | ERROR (with the line), result, log, calls, and the "
     "estimates, warnings, doubts and not_measured of the queries it called; `measured` is true "
-    "only when it is DONE. What the script computes itself is not checked. Example:\n"
+    "only when it is DONE. What the script computes itself is not checked.")
+
+#: What `run_code` answers to `args: {"help": true}` with neither a file nor a query.
+SCRIPT_DETAIL = (
+    "A script of the project (`file`) runs top to bottom with these in its scope:\n"
+    "query(name, **args): any `simulate` or `measure` query; its whole answer.\n"
+    "variant({P name: value}).query(name, **args): the same on a copy rebuilt with those numbers.\n"
+    "log(name, value); args; seed; result (set it); file(name), the path of a file of the project.\n"
+    "check(name, ok, says, despite): a verdict of your own, ok true, false or None. A PASS that leans on a query "
+    "that was cut short, incomplete or not measured reads NOT MEASURED, unless `despite` says why it holds.\n"
+    "As a requirement (kind `run`, {query: \"run_code\", file, args}): it is measured again when the script, or "
+    "any file it read, has changed.\n"
+    "Or `command` [\"node\", \"sim.js\"] in place of `file`: a program in any language, started in the project. It "
+    "reads one JSON line {args, seed, project}, then writes lines: {\"call\": \"query\", query, args, values}, answered with "
+    "{answer} or {raise}; {log: [name, value]}; {check: {name, ok, says}}; {show: ...}; {done: result}. `python` runs the "
+    "file with another interpreter (\".venv/bin/python\").\n"
+    "design(**motion args, designs={name: as motion's world}): the design for a simulation of your own. .parts {name: {bodies, mass_g, "
+    "com_mm, inertia_g_mm2, base}}, .bodies {name: {mesh: a file of {v, f} in mm, ...}}, .joints {name: {motion, "
+    "moving, fixed, axis, origin_mm, min, max}}, .links; .spec() a mujoco.MjSpec of it (SI, Z up, the table at "
+    "z = 0) to add to and .compile(); .poses(model, data) {part: pose} for a frame. Any other engine or "
+    "arithmetic of yours does as well: these are its numbers.\n"
+    "show(frames, things=(), checks=(), follow=None, title=\"\"): a picture of YOUR numbers on the design "
+    "page (`page`, Run). frames [{t (s, rising), parts {part or body: [x, y, z (mm), w, x, y, z]}, things {name: "
+    "pose}, values {name: number}, colours {part, body or thing: [r, g, b]}, scales {thing: k or [x, y, "
+    "z]}}], each optional: heat, wear, growth or level as well as motion. A pose is where the as-built origin went and how it turned; things "
+    "[{name, shape: plane | box | sphere | cylinder | capsule | ellipsoid (size in mm, half-lengths and "
+    "radii) | mesh (v, f), colour [r, g, b, a], at: pose}]; checks [{name, ok: true | false | None, says}]; "
+    "follow: the part the eye goes with.\n"
+    "Example, the thinnest bar that bends 1 mm:\n"
     "  low, high = 1.0, 8.0\n  for i in range(12):\n      t = (low + high) / 2\n      "
     "a = variant({'t': t}).query('beam', case='cantilever_tip', section={'body': 'Bar', "
     "'axis': 'x', 'load_along': 'z'}, load_n=10, E_gpa=200, source='brief: steel')\n      low, "
-    "high = (t, high) if a['deflection_mm'] > 1 else (low, t)\n  result = high")
+    "high = (t, high) if a['deflection_mm'] > 1 else (low, t)\n  result = high\n"
+    "Example, a drop:\n"
+    "  import mujoco\n  d = design(base='table'); m = d.spec().compile(); data = mujoco.MjData(m)\n"
+    "  frames = []\n  for k in range(500):\n      mujoco.mj_step(m, data)\n      if k % 16 == 0:\n"
+    "          frames.append({'t': data.time, 'parts': d.poses(m, data)})\n  show(frames)")
 
 GENERATE_HELP = (
     "Generative design: make the part from what it must do. Build the design with only what "
@@ -970,6 +1086,9 @@ def core_tools() -> list[dict]:
          "description": RUN_CODE_HELP,
          "input_schema": {"type": "object", "properties": {
              "file": {"type": "string", "description": "a .py file of the project, e.g. scripts/x.py"},
+             "command": {"type": "array", "items": {"type": "string"},
+                         "description": "in place of file: a program of yours in any language"},
+             "python": {"type": "string", "description": "the interpreter for file, e.g. .venv/bin/python"},
              "query": {"type": "string", "description": "motion or coupled, in place of `file`"},
              "args": {"description": "the query's arguments; for a script anything, its `args`"},
              "time_limit_s": {"type": "number"},
@@ -1347,6 +1466,8 @@ def simulate_answer(args, ran=None) -> tuple[str, bool]:
     given = args.get("args") or {}
     if not isinstance(given, dict):
         return "`args` is an object of the query's arguments.", True
+    if query == "motion" and given.get("help") == "world":
+        return world_help(), False
     if given.get("help") is True:
         return SIMULATE_DETAIL.get(
             query, f"{query}: its arguments are in this tool's description."), False
@@ -1393,6 +1514,9 @@ class _Run:
         #: Each acceptance item's deep result, kept by the design it was
         #: measured on and the item (`results`); the last call's counts.
         self._kept: dict = {}
+        #: The files each of those was measured with besides the design, and the last check's together.
+        self._read: dict = {}
+        self.read: dict = {}
         #: Answers measured ahead, on copies, while the model thought
         #: (`precompute.py`), by the same keys as `_kept`; taken, never counted
         #: as reused.
@@ -1475,6 +1599,8 @@ class _Run:
     def run_code(self, args):
         """What runs the project's own Python: a file asking queries of the design
         (`script_run.py`), or one `simulate` query with a controller or code links."""
+        if not args.get("file") and not args.get("command") and not args.get("query") and (args.get("args") or {}) == {"help": True}:
+            return SCRIPT_DETAIL, False
         if args.get("query"):
             if args.get("file"):
                 return "Give `file` (a script) or `query` (one simulation), not both.", True
@@ -1601,6 +1727,8 @@ class _Run:
                 f"({'held and take-apart' if unit is None else unit.get('id', '?')})",
                 n - 1, len(units))
             key = unit_key(design, unit)
+            if key in self._kept and files_read.changed(self._read.get(key)):
+                del self._kept[key]              # a file it was measured with is not as it was
             if key in self._kept:
                 reused += 1
                 plan.append((key, self._kept[key], None))
@@ -1613,9 +1741,11 @@ class _Run:
                 plan.append((key, None, started[key]))
             else:
                 state = self.ctx.state
+                asked = Measure(self)
+                self._read[key] = asked.read
                 started[key] = (self.spawn or _now)(
-                    lambda unit=unit, state=state: acceptance.evaluate(
-                        [] if unit is None else [unit], state, measure=_measure,
+                    lambda unit=unit, state=state, asked=asked: acceptance.evaluate(
+                        [] if unit is None else [unit], state, measure=asked,
                         held=unit is None))
                 plan.append((key, None, started[key]))
         for key, got, join in plan:
@@ -1624,9 +1754,11 @@ class _Run:
             if key not in self._kept:
                 if len(self._kept) > 512:
                     self._kept.clear()
+                    self._read = {k: self._read[k] for k, _, _ in plan if k in self._read}
                 self._kept[key] = got
             out += got
         self.reused_items, self.measured_items = reused, len(units) - reused
+        self.read = {k: v for key, _, _ in plan for k, v in self._read.get(key, {}).items()}
         return out
 
     def _take_precomputed(self, key):
@@ -2069,6 +2201,10 @@ def simulate_text(answer, limit: int | None = None) -> str:
     if probes:
         keep.append("probes")   # read back below the cut numbers, in full
     detail = {k: v for k, v in answer.items() if k not in keep}
+    if detail.get("files_read"):                 # (what each held is for `check`, which keeps results)
+        folder = str(controller_settings.project_folder() or "")
+        detail["files_read"] = sorted(os.path.relpath(f, folder) if folder and f.startswith(
+            os.path.join(os.path.realpath(folder), "")) else f for f in detail["files_read"])
     body = json.dumps(detail, default=str, separators=(",", ":"))
     text = "\n".join(h for h in head if h)
     room = limit - len(text) - 20
@@ -2113,31 +2249,11 @@ def design_hash(state) -> str:
                                      default=str).encode()).hexdigest()
 
 
-def _code_in(tree):
-    """A hash of every project .py file named by a `file` anywhere in *tree*."""
-    if isinstance(tree, dict):
-        for key, value in tree.items():
-            if key == "file" and isinstance(value, str) and value.strip().endswith(".py"):
-                try:
-                    path = controller_settings.project_file(value, "file")
-                    with open(path, "rb") as fh:
-                        yield hashlib.sha256(fh.read()).hexdigest()
-                except (ValueError, OSError):
-                    yield "missing"
-            else:
-                yield from _code_in(value)
-    elif isinstance(tree, list):
-        for value in tree:
-            yield from _code_in(value)
-
-
 def unit_key(design: str, unit) -> tuple:
     """What an acceptance item's measurement is kept against: the design, the
-    item, for a print item the printer settings it was read with, and the
-    project's own code an item runs (`coupled`'s links and controller)."""
+    item, and for a print item the printer settings it was read with. The files a
+    measurement read are kept beside it (`_Run._read`), being known only once it was made."""
     key = (design, json.dumps(unit, sort_keys=True, default=str))
-    if unit is not None and unit.get("kind") == "coupled":
-        key += tuple(_code_in(unit))
     if unit is not None and unit.get("kind") in acceptance.PRINT_KINDS:
         key += (print_settings.signature(),)
     if unit is not None and unit.get("kind") in acceptance.CNC_KINDS:
@@ -2145,9 +2261,42 @@ def unit_key(design: str, unit) -> tuple:
     return key
 
 
+class Measure:
+    """`llm.measure` for the acceptance list, and `run_code`'s scripts by that name. `read` is what
+    the answers came from besides the design: {file: what it held}, so that a result kept from them
+    is not used once one has changed (`files_read.py`)."""
+
+    def __init__(self, run=None):
+        self.run, self.read = run, {}
+
+    def __call__(self, query: str, **args):
+        if query == "run_code":
+            if getattr(llm._call_hooks, "read_only", False):
+                raise llm.PipelineError("this item runs a script of the project, which can change files, and "
+                                        "this tool only reads: `check` and `run_code` measure it")
+            got = script_run.answer(self.run, args)
+        else:
+            got = _measure(query, **args)
+        if isinstance(got, dict) and got.get("files_read"):
+            self.read.update(got["files_read"])
+            folder = controller_settings.project_folder()
+            if folder:                            # what the harness adds to a call from the project
+                self.read.update(files_read.now(
+                    Path(folder) / n for n in ("project.toml", "electrical.json")))
+        return got
+
+
 def _measure(query: str, **args):
-    """`llm.measure` for the acceptance list."""
-    return llm.measure(query, **args)
+    """One measurement for the acceptance list, a script of the project among them."""
+    return Measure()(query, **args) if query == "run_code" else llm.measure(query, **args)
+
+
+def runs_code(unit) -> bool:
+    """Does measuring this acceptance item run the project's own Python?"""
+    kind, sim = (unit or {}).get("kind"), (unit or {}).get("sim") or unit or {}
+    if kind == "run":
+        return "file" in sim or "command" in sim or llm.runs_code(str(sim.get("query")), sim.get("args") or {})
+    return kind == "coupled" and llm.runs_code("coupled", sim)
 
 
 def begin_turn(pl, user_input: str, sess, reference_image=None):

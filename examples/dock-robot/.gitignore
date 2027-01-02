@@ -1,0 +1,4 @@
+build/
+__pycache__/
+# made by worlds/pictures.py in a minute
+training/pictures.npz

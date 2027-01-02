@@ -24,11 +24,11 @@ import project_check
 
 EXAMPLES = ROOT / "examples"
 LISTING = ROOT / "listing"
-NAMES = ("desk-robot-arm", "gearbox", "hinged-box", "pi-zero-case", "wall-bracket")
+NAMES = ("desk-robot-arm", "dock-robot", "gearbox", "hinged-box", "pi-zero-case", "rc-car", "wall-bracket")
 
 section("the examples")
 found = sorted(p.name for p in EXAMPLES.iterdir() if p.is_dir())
-check("the five example projects are there, and nothing else", tuple(found) == NAMES, found)
+check("the seven example projects are there, and nothing else", tuple(found) == NAMES, found)
 index = (EXAMPLES / "README.md").read_text()
 check("examples/README.md links each one", all(f"[`{n}/`]({n}/)" in index for n in NAMES))
 

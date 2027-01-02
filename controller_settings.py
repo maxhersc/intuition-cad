@@ -76,11 +76,49 @@ def for_code(code, folder=None):
             if isinstance(link, dict) else link for name, link in code.items()}
 
 
+def interpreter(raw, folder=None) -> str:
+    """The program *raw* names: one of the project (".venv/bin/python"), or one on the PATH."""
+    path = Path(str(raw).strip()).expanduser()
+    if len(path.parts) < 2:
+        return str(path)
+    # (not resolved: what a virtual environment holds goes by the path it is called by)
+    return str(path if path.is_absolute() else Path(folder or Path.cwd()).absolute() / path)
+
+
+def program(command, folder=None) -> tuple[list, list]:
+    """A command run in the project's folder, its program found, and those of its words that are files
+    there, which are read whatever the language."""
+    root = Path(folder or Path.cwd())
+    return ([interpreter(command[0], folder), *command[1:]],
+            [str((root / c).resolve()) for c in command if c.strip() and (root / c).is_file()])
+
+
 def for_call(args, folder=None) -> dict:
-    """*args* with `controller.path` set. Raises ValueError for a file that is
-    not there."""
-    args = dict(args or {})
+    """*args* with each controller found: its file's `path`, or its command's program and folder.
+    Raises ValueError for a file that is not there."""
+    args = _found(dict(args or {}), folder)
+    more = args.get("controllers")
+    if isinstance(more, dict):
+        every = {}
+        for name, one in more.items():
+            got = _found({"controller": one}, folder)
+            every[name] = got["controller"]
+            if got.get("settings_notes"):
+                args["settings_notes"] = list(args.get("settings_notes") or []) + got["settings_notes"]
+        args["controllers"] = every
+    return args
+
+
+def _found(args, folder):
     ctl = args.get("controller")
+    if isinstance(ctl, dict) and (ctl.get("python") or ctl.get("command")):
+        folder, ctl = folder if folder is not None else project_folder(), dict(ctl)
+        if ctl.get("python"):
+            ctl["python"] = interpreter(ctl["python"], folder)
+        if isinstance(ctl.get("command"), list) and ctl["command"] and all(isinstance(c, str) for c in ctl["command"]):
+            ctl["command"], ctl["read"] = program(ctl["command"], folder)
+            ctl["cwd"] = str(folder or Path.cwd())
+        args["controller"] = ctl
     if not isinstance(ctl, dict) or not isinstance(ctl.get("file"), str):
         return args                     # the kernel says what the shape is
     folder = folder if folder is not None else project_folder()

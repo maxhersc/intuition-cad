@@ -1,0 +1,33 @@
+name = "dock-robot"
+
+[print]
+nozzle_mm = 0.4
+layer_mm = 0.2
+line_width_mm = 0.42
+perimeters = 3
+overhang_deg = 45
+bed_mm = [256, 256]
+source = "brief: the printer this project is written for"
+
+[[requirement]]
+id = "comes-home"
+design = "parts/rover.py"
+kind = "run"
+query = "coupled"
+args = { world = "worlds/home.py" }
+says = "from across a room that somebody walks through, it finds the dock by its camera, drives in and is charged, and its voltage never falls too low"
+
+[[requirement]]
+id = "comes-home-from-the-other-side"
+design = "parts/rover.py"
+kind = "run"
+query = "coupled"
+args = { world = { file = "worlds/home.py", args = { from = [1500, -500, 20] }, seed = 3 } }
+says = "the same, facing away from it, in another light"
+
+[[requirement]]
+id = "arm-clears"
+design = "parts/dock.py"
+kind = "motion"
+joints = [{ joint = "lever", from = -75, to = 0 }]
+says = "the dock's arm swings from where it waits to where it charges without touching the dock"

@@ -149,7 +149,8 @@ def _tasks(server, state, job: Job, snap: dict, items: list) -> list:
     """What to measure ahead, in the order `check` meets it."""
     tasks = []
     dhash = job.state_hash
-    units = list(items)
+    # the project's own code may write files or start programs: it runs when somebody asks
+    units = [i for i in items if not one_agent.runs_code(i)]
     if one_agent.held_gate() and not any(i["kind"] == "held" for i in units):
         units.insert(0, None)
 

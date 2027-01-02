@@ -37,16 +37,28 @@ Controllers (`controllers/*.py`) and `coupled`'s `code` links run the project's 
 | `query(name, **args)` | the whole answer of a `measure` or `simulate` query, as data, asked as a call would ask it (project settings and all). `measured` is always there; NOT MEASURED comes back as `measured: false` with why, and the script goes on |
 | `variant({P name: value}).query(...)` | the same on a copy of the design rebuilt with those numbers in the study's kernel; the design and its file are untouched. A value the program cannot build is NOT MEASURED; a name `P` does not state raises |
 | `log(name, value)` | kept by the server the moment it is said, so a stop or an error does not lose it |
+| `design(**motion args)` | the design to build a simulation of your own on: `.parts`, `.bodies`, `.joints`, `.links` (masses, centres, inertias, axes, mesh files), `.spec()` a MuJoCo `MjSpec` of it, `.poses(model, data)` |
+| `show(frames, things, checks, follow, title)` | plays what the script worked out on the design page, as its own numbers; `run_code({args: {help: true}})` has the fields |
+| `check(name, ok, says, despite)` | a verdict of the script's own: `True`, `False` or `None`. A PASS after a query that was cut short, in doubt or not measured reads NOT MEASURED unless `despite` says why that does not bear on it |
+| `file(name)` | the path of a file beside the script or in the project |
 | `args`, `seed` | what the call passed |
 | `result` | set it; it is the answer's `result` |
 
 The file runs top to bottom in a process of its own (`script_host.py`), with the file's folder as its working directory and on its import path, and `random` (and numpy) seeded with `seed`. It has the server's Python (`AI_CAD_DYN_PYTHON` names another). No dependency is added and no model is called.
+
+## In another language or another Python
+
+`command: ["node", "sim.js"]` in place of `file` starts a program of the project. It reads one line, `{args, seed, project}`, and writes lines: `{"call": "query", "query", "args", "values"}`, answered with `{"answer"}` or `{"raise"}`; `{"log": [name, value]}`; `{"check": {name, ok, says}}`; `{"show": {...}}`; and last `{"done": result}`. `python: ".venv/bin/python"` runs `file` with an interpreter of the project's, with the same names in its scope.
 
 ## The answer
 
 `status` `DONE` | `STOPPED` | `ERROR`, `result`, `log`, `calls` (the last 40, each with its values, seconds, summary) and `queries` (all of them, counted), `printed` (the end of what it printed), and `error {error, line, code, traceback}`. `measured` is true only for `DONE`.
 
 What the queries said about their own answers is carried up whatever the script did with the numbers, each tagged with its call: `estimates`, `warnings`, `doubts` (cut short, coarse step, not settled, not converged) and `not_measured`. **Nothing checks the script's own arithmetic**, and the answer says so.
+
+## As a requirement
+
+`kind = "run"`, `file = "scripts/thinnest.py"` in `project.toml` or `accept`: judged on the script's `check`s and on `limits = [{of = "result", max = 3}]`, and measured again when the script or any file it read has changed ([world.md](world.md), **As a requirement**).
 
 ## Time, and stopping
 

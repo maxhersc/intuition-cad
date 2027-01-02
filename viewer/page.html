@@ -15,6 +15,8 @@
       <select id="design" class="bare" aria-label="Design"></select>
       <span id="name"></span>
       <span class="gap"></span>
+      <select id="worldPick" class="bare" aria-label="World" hidden></select>
+      <button id="try" class="live" hidden>Try it</button>
       <button id="run" class="live">Run</button>
       <button id="viewBtn" class="icon" aria-label="View options" title="View options" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h5m4 0h2M2.5 11h2m4 0h5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="9.5" cy="5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="6.5" cy="11" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
       <button id="big" class="icon" aria-label="Make bigger" title="Bigger or smaller" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -53,6 +55,13 @@
       <div id="readout" hidden></div>
       <div id="key" hidden></div>
       <div id="status"><span id="hits" role="status" aria-live="polite" hidden></span><button id="reset" class="quiet" hidden>Reset joints</button></div>
+    </div>
+    <div id="eyes" hidden></div>
+    <div id="drive" hidden>
+      <div id="driveSays" role="status"></div>
+      <dl id="driveReads"></dl>
+      <div id="driveInputs"></div>
+      <div id="driveButtons"><button id="again">Start again</button><button id="driveView" aria-pressed="false">Hold the view</button></div>
     </div>
     <div id="message" hidden role="status"></div>
   </main>

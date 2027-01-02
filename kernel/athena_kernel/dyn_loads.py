@@ -92,7 +92,8 @@ def load_case(motion_answer, joint, side="moving", instant="force", faces=None,
     across = [m_b[i] - along * axis[i] for i in range(3)]
     gravity = _t(R, [0.0, 0.0, -1.0])
     turned = _turned_deg(R)
-    level = turned < LEVEL_DEG
+    usual = "gravity_mps2" not in motion_answer         # (`stress` knows 9.80665 down and no other)
+    level = turned < LEVEL_DEG and usual
     missing = [what for what, v in (("faces", faces), ("body", body), ("fixed", fixed))
                if v in (None, "", [])]
     load = {"faces": faces or "<the caller's selector: the faces of the part at the "
@@ -112,7 +113,11 @@ def load_case(motion_answer, joint, side="moving", instant="force", faces=None,
     not_carried += [
         f"{part}'s own inertia at t = {snap['t_s']:g} s (the joint's force holds "
         f"everything outboard, inertia included; `stress` adds only gravity)"]
-    if not level:
+    if not usual:
+        not_carried.append(
+            f"{part}'s own weight: gravity in this run was not 9.80665 m/s2 down, which is the only one "
+            f"`stress` has, so `gravity` is left false; put the weight on as a load if it matters")
+    elif not level:
         not_carried.append(
             f"{part} is turned {turned:.3g} deg at that instant, so its weight acts "
             f"along {[_r(x, 4) for x in gravity]} in its as-built frame, not -Z: "

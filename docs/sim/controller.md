@@ -5,6 +5,8 @@ An agent asks it of the tool `run_code` ({query: "motion", args}), not of `simul
 `CONTROLLER_SIM.md` steps 1 to 3, level 1 (the person's own Python, run
 against the simulated mechanism). Built 2026-12-09. Steps 4 to 6 of the note
 (the other sensors, the `electrical.json` pin and rail binding) are not built.
+Any other sensor, with its own noise, rate and delay, is a function in a world
+file since 2027-01-01 ([world.md](world.md)).
 
 ## What was built
 
@@ -56,8 +58,12 @@ volts are clipped at the motor's voltage. `servo` takes `{target_deg}`.
 
 A joint has either a drive or one actuator. A joint with neither is free, as
 before. Units, as everywhere in `motion`, are degrees and mm. A sensor reads
-in radians and rad/s (or m and m/s on a slider), quantised to the stated
+in degrees and deg/s (or mm and mm/s on a slider), quantised to the stated
 counts.
+
+**It need not be Python, or this Python.** `python: ".venv/bin/python"` beside `file` runs it with an interpreter of the project's, with whatever is installed there, a machine-learning library for one. `command: ["node", "controllers/arm.js"]` with a `rate_hz` in place of `file` is a program in any language. It is started in the project and reads `{"setup": {sensors, actuators, outputs, rate_hz, dt_s, seed}}`, answers `{}`, and then for each `{"t": ..., "sensors": {...}}` writes its commands, or `{"commands": {...}, "log": {name: value}}`. A picture or another large array comes as `{"array": base64 of little-endian bytes, "dtype", "shape"}`. What it writes that is not JSON is something it printed.
+
+**Several.** `controllers: {name: {...}}` runs more than one on a design, each a process with its own rate and sensors, and every other design in a world has its own ([world.md](world.md)).
 
 Inside `simulate("coupled")` only ([coupled.md](coupled.md)), a sensor may also be `{kind: "signal", of: "=heat.Board"}`, any formula there, as a thermistor or a flow sensor would read it; and `outputs {fan: 0}` names what else the code sets, by returning `{"fan": {"value": 1}}`, for the other simulations to read as `output.fan`. On its own, `motion` refuses both and says where they belong.
 

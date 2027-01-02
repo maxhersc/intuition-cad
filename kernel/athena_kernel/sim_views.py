@@ -49,17 +49,20 @@ def sim_views(folder, stamp):
     """Write each analysis not yet written to `folder/<kind>.json`, stamped with
     the design's text as built, so a changed design is never shown an old one."""
     written = []
-    for kind in ("motion", "stress", "heat") + AIR:
+    for kind in ("world", "motion", "stress", "heat") + AIR:
         got, changed = kept_results.last(kind)
         if got is None or changed or got.get("written") == stamp:
             continue
+        if kind == "motion" and got.get("world"):
+            continue                 # shown in its world
         if kind in AIR:
             try:      # one that cannot be drawn does not stop the others
                 data = importlib.import_module(f".sim_view_{kind}", __package__).view(got)
             except Exception:
                 continue
         else:
-            data = _motion(got) if kind == "motion" else _field(kind, got)
+            data = (_motion(got) if kind == "motion" else _field(kind, got) if kind != "world" else
+                    {"world": got["name"], "checks": got["checks"], **got["view"]})
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, f"{kind}.json")
         with open(path + ".part", "w", encoding="utf-8") as out:

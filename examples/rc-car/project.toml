@@ -1,0 +1,48 @@
+name = "rc-car"
+
+[print]
+nozzle_mm = 0.4
+layer_mm = 0.2
+line_width_mm = 0.42
+perimeters = 3
+overhang_deg = 45
+bed_mm = [256, 256]
+source = "brief: the printer this project is written for"
+
+[[requirement]]
+id = "follows-the-line"
+design = "parts/car.py"
+kind = "run"
+query = "motion"
+args = { world = "worlds/line.py" }
+says = "on its own sensors and code it gets round the taped line once without losing it"
+
+[[requirement]]
+id = "follows-it-in-glare"
+design = "parts/car.py"
+kind = "run"
+query = "motion"
+args = { world = { file = "worlds/line.py", args = { glare = 0.4, noise = 30 } } }
+says = "a lamp on the floor, and a noisier converter, must not lose it the line"
+
+[[requirement]]
+id = "drives"
+design = "parts/car.py"
+kind = "run"
+query = "motion"
+args = { world = "worlds/yard.py" }
+says = "it moves off, corners and brakes in the yard and stays on its wheels"
+
+[[requirement]]
+id = "steers-clear"
+says = "the steering turns to both stops without a wheel touching the chassis"
+design = "parts/car.py"
+kind = "motion"
+joints = ["steerL"]
+
+[[requirement]]
+id = "holds-together"
+says = "no piece falls off, and it comes apart with the screws out"
+design = "parts/car.py"
+kind = "held"
+bonded = [["Battery", "Chassis", "foam tape"], ["Motor", "Chassis", "foam tape"], ["Electronics", "Chassis", "foam tape"], ["Servo", "Chassis", "foam tape"], ["LineBar", "Chassis", "foam tape"]]

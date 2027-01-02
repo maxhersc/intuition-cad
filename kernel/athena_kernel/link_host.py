@@ -36,8 +36,18 @@ def _plain(x):
     return str(x)
 
 
+def _follow():
+    """Say which files this process reads (`files_read.py`), to whoever asked."""
+    at = importlib.util.spec_from_file_location(
+        "athena_files_read", os.path.join(os.path.dirname(os.path.abspath(__file__)), "files_read.py"))
+    module = importlib.util.module_from_spec(at)
+    at.loader.exec_module(module)
+    module.follow()
+
+
 def main(argv):
     path, name = os.path.abspath(argv[1]), argv[2]
+    _follow()
     out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
     os.dup2(2, 1)
     sys.stdout = sys.stderr

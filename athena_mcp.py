@@ -186,6 +186,7 @@ import updates  # noqa: E402
 import telemetry  # noqa: E402
 import faults  # noqa: E402
 import exports  # noqa: E402
+import files_read  # noqa: E402
 import assembly_files  # noqa: E402
 import import_files  # noqa: E402
 import bom as bom_lines  # noqa: E402
@@ -202,6 +203,7 @@ import review_packet  # noqa: E402
 import run_output  # noqa: E402
 import server_icon  # noqa: E402
 import visuals  # noqa: E402
+import world_settings  # noqa: E402
 from render_args import (RENDER, RENDER_MAX_VIEWS, RENDER_VIEWS, SECTION_FLAT,  # noqa: E402,F401
                          drawn_words, render_request)
 
@@ -549,15 +551,15 @@ PAGE = {
     "name": "page",
     "description": (
         "The address of this project's DESIGN PAGE, for the PERSON: a page on this machine "
-        "(http://127.0.0.1:...) where they turn the design, move its joints and see in red what "
-        "runs into what, and press Run and Check themselves. Use it when they ask to see the "
-        "design, move it or try it, and give them the address as a link; if your client has a "
-        "panel that shows local pages and they asked to see it, open it there. Nothing opens by "
-        "itself. `design` is the file shown first; with none the page lists them all. It "
-        "works apart from you, in a CAD kernel of its own: it changes no file and does not "
-        "wait for your calls, it follows your builds, and it shows your last `check` of the "
-        "design and measures the same list again when they press Check. It is for a person's "
-        "eyes: what you need to know of a part comes from `render`, `measure` and `check`."),
+        "(http://127.0.0.1:...) where they turn the design, move its joints, see in red what "
+        "runs into what, press Run to watch what you simulated, and Try it to drive the design "
+        "themselves, with keys or a game controller, in a world you made for it (`worlds/*.py`, "
+        "simulate motion {\"help\": \"world\"}). When they ask to see, move or try the design, "
+        "give them the address as a link, or open it in your client's panel for local pages. "
+        "Nothing opens by itself. "
+        "`design` is the file shown first; with none the page lists them all. It runs in a CAD "
+        "kernel of its own, changes no design file and follows your builds. What you need to know "
+        "of a part comes from `render`, `measure` and `check`."),
     "inputSchema": {"type": "object", "properties": {}},
 }
 
@@ -1913,6 +1915,7 @@ class AthenaServer(StdioServer):
                         self._aim(slot), program_recipe.using_designs(
                         self._resolve_use, importer=self._resolve_import,
                         sections=self._resolve_section), \
+                        world_settings.preparing(self._prepare_design), \
                         self.reads.mode("balance" if shared else "home", slot.design_id):
                     if speedy:
                         self._here.carry = self._carry()
@@ -1921,7 +1924,7 @@ class AthenaServer(StdioServer):
                             if slot.state is None:
                                 self._open("(no request given; opened by a tool call)")
                     blocks, bad = self._call_on(slot, name, arguments, arm)
-                    if name in ("simulate", "check", "done") and not bad and not arm:
+                    if name in ("simulate", "check", "done", "run_code") and not bad and not arm:
                         self._keep_sim_views(slot)
                     if speedy and not shared and not bad:
                         self._precompute_after(slot, name)
@@ -1948,6 +1951,11 @@ class AthenaServer(StdioServer):
                 folder.mkdir(parents=True, exist_ok=True)
                 project_files.write_atomic(folder / "sweep.json", json.dumps(
                     {"kind": "sweep", "stamp": built["tree_sha"], "sequences": swept}))
+            shown = slot.state.__dict__.pop("shown", None)
+            if shown:
+                folder.mkdir(parents=True, exist_ok=True)
+                project_files.write_atomic(folder / "own.json", json.dumps(
+                    {"kind": "own", "stamp": built["tree_sha"], **shown}))
 
     # ── speed: work on copies, and work done ahead (SPEED.md) ───────────────
 
@@ -2427,6 +2435,40 @@ class AthenaServer(StdioServer):
                                 "seconds": round(time.monotonic() - started, 2)})
         return {**manifest, "design": ref.rel, "tree_sha": tree}
 
+    def _prepare_design(self, path: str, args: dict):
+        """Another design of the project made ready to stand in a world with the call's own
+        (`world_settings.preparing`): built in a slot and kernel of its own, which nothing else waits for."""
+        root = project_files.project_root(self._project_folder())
+        if root is None:
+            raise ValueError("there is no project folder, so no other design of it")
+        try:
+            ref = project_files.resolve(root, path)
+        except project_files.DesignError as exc:
+            raise ValueError(f"world.designs: {exc}") from None
+        if not ref.exists:
+            raise ValueError(f"world.designs: {ref.rel} does not exist")
+        _, graph = assembly_files.tree_of(root, ref)
+        slot = self._slot(f"world:{ref.rel}", ref)
+        outer = self.cur, self._here.used, self._here.stack, self._here.imported
+        self._here.used, self._here.stack, self._here.imported = [], [ref.rel], []
+        try:
+            with slot.lock:
+                self.cur = slot
+                with self._aim(slot), self.reads.mode("home", slot.design_id):
+                    if slot.state is None:
+                        self._open("(no request given; opened by a tool call)", slot=slot)
+                    text, bad = self._build(slot, slot.state)
+                    if bad:
+                        raise ValueError(f"world.designs: {ref.rel} did not build: {text}")
+                    try:
+                        ready = llm.measure("motion", **{**args, "world": {"prepare": True}})
+                    except llm.PipelineError as exc:
+                        raise ValueError(f"world.designs: {ref.rel}: {exc}") from None
+        finally:
+            self.cur, self._here.used, self._here.stack, self._here.imported = outer
+        files = [root / rel for n in graph.nodes.values() for rel in (n.ref.rel, *n.imports)]
+        return ready, [str(f) for f in files]
+
     def _build_and_export(self, root: Path, ref, tree: str):
         """Build *ref* in its own slot (free if its kernel already holds this
         build) and have that kernel write its bodies out; keep them by hash.
@@ -2486,14 +2528,17 @@ class AthenaServer(StdioServer):
                        else state.results(deep=True))
         except Exception:   # noqa: BLE001 — a record is never worth the answer
             return
-        self._write_check_record(slot, tool, results)
+        self._write_check_record(slot, tool, results, state.read)
 
     @staticmethod
-    def _write_check_record(slot: _Slot, tool: str, results) -> None:
+    def _write_check_record(slot: _Slot, tool: str, results, read=None) -> None:
         file = slot.file
         record = {"at": project_files.now_text(), "tool": tool,
                   "sha256": (file.built or {}).get("sha256", ""),
                   "items": len(results),
+                  # the project's own files it was measured with (a world, a controller, a script
+                  # and what they opened): `project` says when one has changed since
+                  "read": dict(read or {}),
                   "failing": [{"id": r.id, "says": r.says, "measured": r.measured}
                               for r in results if r.status == acceptance.FAIL],
                   "unmeasured": [r.id for r in results if r.status == acceptance.UNMEASURED],
@@ -2595,6 +2640,12 @@ class AthenaServer(StdioServer):
             elif checked and checked.get("unmeasured"):
                 lines.append("    last check could not measure: "
                              + ", ".join(checked["unmeasured"]))
+            since = files_read.changed((checked or {}).get("read"))
+            if since:
+                lines.append("    the last check is out of date: it was measured with "
+                             + ", ".join(os.path.relpath(f, os.path.realpath(root)) for f in since[:6])
+                             + (f" and {len(since) - 6} more" if len(since) > 6 else "")
+                             + ", changed since")
             if record and record.get("findings"):
                 lines.append("    notes: " + "; ".join(record["findings"]))
         lines += project_contract.summary(root)
@@ -2902,7 +2953,8 @@ class AthenaServer(StdioServer):
         with slot.lock:
             with self._aim(slot), program_recipe.using_designs(
                     self._resolve_use, importer=self._resolve_import,
-                    sections=self._resolve_section):
+                    sections=self._resolve_section), \
+                    world_settings.preparing(self._prepare_design):
                 if slot.state is None:
                     self._open("(no request given; opened by a tool call)")
                 state = slot.state
@@ -2940,6 +2992,7 @@ class AthenaServer(StdioServer):
                                    for i, w in (record.get("given_up_why") or {}).items()]
                         results = acceptance.settle(results, give_up)
                     rows += [project_check.honest(r, rel, "item") for r in results]
+                asked = one_agent.Measure(state)
                 for req in reqs:
                     kind = (req.item or {}).get("kind", "stated")
                     if req.problem or req.item is None:
@@ -2949,7 +3002,7 @@ class AthenaServer(StdioServer):
                         continue
                     try:
                         got = acceptance.evaluate([req.item], state.ctx.state,
-                                                  measure=one_agent._measure, held=False)
+                                                  measure=asked, held=False)
                     except llm.PipelineCancelled:
                         raise
                     except Exception as exc:   # noqa: BLE001 - reported, not raised
@@ -2959,7 +3012,8 @@ class AthenaServer(StdioServer):
                         continue
                     rows += [project_check.honest(r, rel, "requirement") for r in got]
                 self._write_check_record(slot, "check",
-                                         [project_check.to_result(r) for r in rows])
+                                         [project_check.to_result(r) for r in rows],
+                                         {**state.read, **asked.read})
                 return rows, built, bool(state.items)
 
     def _export(self, slot: _Slot, arguments: dict):

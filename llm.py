@@ -396,12 +396,15 @@ def read_only_call(on: bool = True):
 
 
 def runs_code(which: str, args: dict) -> bool:
-    """Does this query run a Python file of the project (a controller, a `coupled` code link)?"""
+    """Does this query run a Python file of the project (a controller, a world, a `coupled` code link)?"""
+    if which == "run_code":
+        return True
     if which == "motion":
-        return bool(args.get("controller"))
+        return bool(args.get("controller") or args.get("controllers") or args.get("world"))
     if which == "coupled":
         motion = args.get("motion")
-        return bool(args.get("code")) or (isinstance(motion, dict) and bool(motion.get("controller")))
+        return bool(args.get("code") or args.get("world")) or (isinstance(motion, dict)
+                                            and runs_code("motion", motion))
     return False
 
 
@@ -714,7 +717,14 @@ def _project_args(which: str, args: dict) -> dict:
         # project's `electrical.json` (`motor_settings.py`)
         import motor_settings
         args = motor_settings.for_call(args)
-    if which == "motion" and args.get("controller") is not None:
+    if which == "motion" and args.get("world") is not None:
+        # the project's own file of what is around the design, and the arguments it states
+        import world_settings
+        try:
+            args = world_settings.for_call(args)
+        except ValueError as exc:
+            raise PipelineError(str(exc)) from None
+    if which == "motion" and (args.get("controller") is not None or args.get("controllers") is not None):
         # the person's controller file, found in the project (`controller_settings.py`)
         import controller_settings
         try:
@@ -723,11 +733,16 @@ def _project_args(which: str, args: dict) -> dict:
             raise PipelineError(str(exc)) from None
         # an actuator's motor named by its component takes its sourced ratings
         # from `electrical.json`, as `drive`'s do (`motor_settings.py`)
-        acts = (args.get("controller") or {}).get("actuators")
-        if isinstance(acts, dict) and any(isinstance(a, dict) and a.get("motor") is not None
-                                          for a in acts.values()):
-            import motor_settings
-            args = motor_settings.for_call(args)
+        def wired(a):
+            acts = (a.get("controller") or {}).get("actuators") if isinstance(a.get("controller"), dict) else None
+            if isinstance(acts, dict) and any(isinstance(a, dict) and a.get("motor") is not None
+                                              for a in acts.values()):
+                import motor_settings
+                return motor_settings.for_call(a)
+            return a
+        args = wired(args)
+        if isinstance(args.get("controllers"), dict):
+            args["controllers"] = {n: wired({"controller": c})["controller"] for n, c in args["controllers"].items()}
     if which in ("airfoil", "wing", "propeller"):
         # a section named by its file of the project, as the text in it
         import controller_settings
@@ -743,6 +758,11 @@ def _project_args(which: str, args: dict) -> dict:
             args = dict(args, drive=got["motors"]["drive"])
     if which == "coupled":
         # each query inside it takes from the project what it would take alone
+        import world_settings
+        try:
+            args = world_settings.for_coupled(args)
+        except ValueError as exc:
+            raise PipelineError(str(exc)) from None
         if isinstance(args.get("code"), dict):
             import controller_settings
             try:
@@ -750,7 +770,11 @@ def _project_args(which: str, args: dict) -> dict:
             except ValueError as exc:
                 raise PipelineError(str(exc)) from None
         if isinstance(args.get("motion"), dict):
-            args = dict(args, motion=_project_args("motion", dict(args["motion"])))
+            asked = args["motion"]
+            args = dict(args, motion={
+                k: v for k, v in _project_args("motion", dict(asked)).items()
+                # (a world's file states how long it runs alone; here the clock is `coupled`'s)
+                if k in asked or k not in ("duration_s", "time_limit_s", "load_case")})
         if isinstance(args.get("runs"), dict):
             args = dict(args, runs={
                 name: (dict(run, args=_project_args(str(run.get("query") or "").strip().lower(),
@@ -775,7 +799,7 @@ def measure(query: str, kernel_design: str | None = None, **args) -> dict:
     which = str(query).strip().lower()
     if getattr(_call_hooks, "read_only", False) and runs_code(which, args):
         raise PipelineError(
-            f"this `{which}` runs the project's own Python (a controller or a code link), which can "
+            f"this `{which}` runs the project's own Python (a controller, a world or a code link), which can "
             f"change files, and this tool only reads. Ask it of `run_code` instead, with the same "
             f"fields: {{\"query\": \"{which}\", \"args\": {{...}}}}")
     args = _project_args(which, args)

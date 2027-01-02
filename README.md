@@ -101,7 +101,7 @@ auto-update off` turns that off. `uvx intuition-cad doctor` checks the setup.
 
 ## Examples
 
-Five ready-made projects in [`examples/`](examples/): copy a folder, open your
+Seven ready-made projects in [`examples/`](examples/): copy a folder, open your
 agent in it and ask it to build and check everything. Every requirement in
 every example passes.
 
@@ -109,7 +109,8 @@ every example passes.
 |---|---|
 | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/wall-bracket/picture.png) **[Wall shelf bracket](examples/wall-bracket/)**: a 100 N load checked by finite elements, two brackets under a plank | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/gearbox/picture.png) **[Two-stage gearbox](examples/gearbox/)**: 9:1, swept a full input turn with no collision |
 | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/hinged-box/picture.png) **[Hinged box](examples/hinged-box/)**: lid swept to 110 degrees, held together, taken apart, print-checked | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/desk-robot-arm/picture.png) **[Desk robot arm](examples/desk-robot-arm/)**: three SG90 servos, joint torque, balance, reach |
-| ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/pi-zero-case/picture.png) **[Raspberry Pi Zero 2 W case](examples/pi-zero-case/)**: a snap-fit lid, sliced layer by layer | |
+| ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/pi-zero-case/picture.png) **[Raspberry Pi Zero 2 W case](examples/pi-zero-case/)**: a snap-fit lid, sliced layer by layer | ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/rc-car/picture.png) **[RC car](examples/rc-car/)**: drive it yourself in a yard, or watch it follow a line on its own sensors |
+| ![](https://raw.githubusercontent.com/maxhersc/intuition-cad/main/examples/dock-robot/picture.png) **[Robot and charging dock](examples/dock-robot/)**: two designs in a furnished room; it finds the dock by camera, drives in and charges | |
 
 ---
 
@@ -120,11 +121,11 @@ every example passes.
 | **Build** | Parts and assemblies as Python files: constrained sketches, profiles, extrusions, revolves, lofts, holes of every kind, shells, fillets, patterns, text, threads, springs, gears that mesh, wings and propeller blades from their sections, hinges and joints. |
 | **See** | Renders from any side, cross-sections, the design posed at any joint angle. |
 | **Measure** | Distance, clearance, interference, wall thickness, sections, fits. |
-| **Simulate** | FEA stress, modes and buckling; mass, balance and joint loads; motion sweeps with collision detection; heat, settled or over time, heat-sink sizing, and air or liquid flow round the parts; several of these run together, each driving the others; beams and columns; time-stepped dynamics with motors, servos and your own controller code; thrust and drag; lift, drag, trim and stall of wings, fins and foils, and thrust and torque of propellers, fans and turbines, from their own shape; 3D-print and CNC checks. |
+| **Simulate** | FEA stress, modes and buckling; mass, balance and joint loads; motion sweeps with collision detection; heat, settled or over time, heat-sink sizing, and air or liquid flow round the parts; several of these run together, each driving the others; beams and columns; time-stepped dynamics with motors, servos and your own controller code; worlds the agent builds round the design, with the ground, the weather and noisy sensors its code has to read; thrust and drag; lift, drag, trim and stall of wings, fins and foils, and thrust and torque of propellers, fans and turbines, from their own shape; 3D-print and CNC checks. |
 | **Check** | An acceptance list measured on every build; project-wide requirements in `project.toml`; whether the assembly holds together and comes apart; interfaces and envelopes between parts. |
 | **Source** | A parts library with cited dimensions; web search and fetch, with facts checked against the page they came from. |
 | **Show you** | Studio-lit photos and videos of the design turning, moving, coming apart, or bending under load, with collisions in red and stress and heat in colour. |
-| **Adjust by hand** | A design page beside your agent: turn the part, move its joints, point at faces and edges, and watch the simulations, with no tokens used. |
+| **Adjust by hand** | A design page beside your agent: turn the part, move its joints, point at faces and edges, watch the simulations, and work the controls yourself in a world made for the design, with no tokens used. |
 | **Deliver** | STEP, STL and 3MF export; print-ready plates, laid out and opened in your slicer; a bill of materials split into make, buy and cut; an electrical record checked for power budget and wiring; a review packet for a second agent to read cold. |
 | **Bring your own** | Import a STEP from any CAD and check, measure or simulate it, or design around it. |
 

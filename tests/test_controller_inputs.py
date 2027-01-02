@@ -119,14 +119,14 @@ check("a joint that does not exist names the joints", "Lift, Mount, Shoulder" in
 r = refusal(ctl(actuators={"a": {"kind": "torque", "joint": "Mount"}}))
 check("a rigid joint cannot carry an actuator", "rigid joint" in r, r)
 r = refusal(ctl(sensors={"s": {"kind": "imu", "joint": "Shoulder"}}))
-check("a sensor kind of the note's step 4 is not built yet, and says so",
-      "not built yet" in r and "step 4" in r and "encoder and tachometer" in r, r)
+check("a sensor kind that is not built in says so, and that a world gives the controller any",
+      "not built in here" in r and "w.sensor(" in r and "encoder and tachometer" in r, r)
 r = refusal(ctl(sensors={"s": {"kind": "radar", "joint": "Shoulder"}}))
 check("an unknown sensor kind names the kinds", "encoder, tachometer" in r, r)
 r = refusal(ctl(sensors={"s": {"kind": "encoder", "joint": "Shoulder",
                                "noise": {"value": 0.1, "source": "guess"}}}))
-check("noise (step 4) is not built yet: refused, not silently dropped",
-      "'noise' is not built yet" in r, r)
+check("noise on a built-in sensor is refused, not silently dropped, and says where it is had",
+      "'noise' is not built in here" in r and "w.sensor(" in r, r)
 r = refusal(ctl(sensors={"s": {"kind": "encoder", "joint": "Lift", "counts_per_rev": 10}}))
 check("a slider's encoder takes counts_per_mm, and says so", "counts_per_mm" in r, r)
 r = refusal(ctl(actuators={"a": {"kind": "rocket", "joint": "Shoulder"}}))
